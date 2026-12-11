@@ -59,9 +59,39 @@ owner = "planetary-engineer"
 input = "docs/WORLD_GENERATION.md、世界坐标接口和首批生成技能"
 output = "显式种子、版本和块地址的两个相邻地块原型及独立测试"
 depends = ["OMG-STUDIO-001"]
-paths = ["engine/world", "engine/foundation.cmake", "tests/world_generation.cpp"]
+paths = ["engine/planet", "engine/terrain", "engine/streaming", "engine/persistence/planet_state.cpp", "game/runtime/planet_session.cpp", "tests/planet_lod.cpp", "tests/planet_terrain.cpp", "tests/planet_stream.cpp", "tests/planet_state.cpp", "tests/planet_graphics.py"]
 acceptance = ["跨零边界坐标、共享边及 ID 在正序、逆序、并发、卸载重载后相同", "错误输入不发布新块或污染旧状态"]
-status = "Ready"
+status = "Completed"
+branch = "main"
+
+candidate = "a47d35b03bdde6b6ef31a3928c9aa1013b529ddcc4a884a3f6039d34d3b08995"
+implementer = "studio-cto"
+
+[task.gate.build]
+result = "passed"
+evidence = ".agent-team/reports/phase4.md，Debug、Release、ASan 和 TSan 构建"
+
+[task.gate.test]
+result = "passed"
+by = "test-engineer"
+evidence = ".agent-team/reports/phase4.md，独立 Debug 34/34 和 1224 次边界查询"
+
+[task.gate.static]
+result = "passed"
+evidence = ".agent-team/reports/phase4.md，空白、编译诊断与 Vulkan 验证"
+
+[task.gate.interface]
+result = "passed"
+evidence = ".agent-team/reports/phase4.md，渲染、碰撞和存档回退兼容"
+
+[task.gate.review]
+result = "passed"
+by = "independent-code-reviewer"
+evidence = ".agent-team/reports/phase4.md，三项缺陷修复后复审通过"
+
+[task.gate.performance]
+result = "passed"
+evidence = ".agent-team/reports/phase4.md，七路线双轮基线与最终实测"
 
 [[task]]
 id = "OMG-WORLD-002"
@@ -73,7 +103,7 @@ output = "磁盘版本、玩家修改层和可重放的恢复用例"
 depends = ["OMG-WORLD-001"]
 paths = ["engine/persistence", "engine/foundation.cmake", "tests/world_persistence.cpp"]
 acceptance = ["保存中断后可读上一版本或完整新版本", "旧文件可迁移，未知版本显式失败，重复提交幂等"]
-status = "Backlog"
+status = "Ready"
 
 [[task]]
 id = "OMG-RENDER-001"
@@ -230,3 +260,44 @@ depends = ["OMG-RENDER-004"]
 paths = ["engine/renderer", "engine/rhi", "game/runtime", "tests/visibility.cpp"]
 acceptance = ["与 CPU 参考列表及遮挡回读核对", "大坐标镜头移动与 LOD 边界无跳变，报告 GPU 时间和显存"]
 status = "Backlog"
+
+[[task]]
+id = "OMG-ENV-001"
+title = "行星环境、流域与多区室内模拟"
+team = "World"
+owner = "environment-engineer"
+input = "Phase 4 的面积地块、邻接和地表采样，缺少统一时钟和环境状态"
+output = "按时钟推进的气候、水文、植被、房间快照及渲染、重放与诊断"
+depends = ["OMG-WORLD-001"]
+paths = ["engine/environment", "game/runtime", "engine/renderer/frame.hpp", "engine/rhi/vulkan", "shaders", "tests", "tools", "CMakeLists.txt"]
+acceptance = ["跨面水量、热惯性与多区气体测试", "恢复重放一致、运行回读与规模基准"]
+status = "Completed"
+branch = "main"
+candidate = "5fa11d67fbc444fd928ce619a56a0e09b9122e04bb06794f043b0b7a5bbcfbc8"
+implementer = "studio-cto"
+
+[task.gate.build]
+result = "passed"
+evidence = ".agent-team/reports/phase5.md，Debug、Release、ASan、TSan 和 Shader ABI 2"
+
+[task.gate.test]
+result = "passed"
+by = "test-engineer"
+evidence = ".agent-team/reports/phase5.md，独立 Debug 53/53，2040 格额外检查，Release 全年回归"
+
+[task.gate.static]
+result = "passed"
+evidence = ".agent-team/reports/phase5.md，空白、编译与核心同步验证"
+
+[task.gate.interface]
+result = "passed"
+evidence = ".agent-team/reports/phase5.md，存档、控制台和旧场景兼容"
+
+[task.gate.review]
+result = "passed"
+by = "independent-code-reviewer"
+evidence = ".agent-team/reports/phase5.md，时钟、输出路径、诊断与光照修复复审通过"
+
+[task.gate.performance]
+result = "passed"
+evidence = ".agent-team/reports/phase5.md，1512 步 CPU 基准与 1200 帧运行时对照"

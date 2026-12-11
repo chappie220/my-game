@@ -1,8 +1,8 @@
 #pragma once
 
+#include <cstdint>
 #include <filesystem>
 #include <memory>
-#include <cstdint>
 
 struct SDL_Window;
 
@@ -11,27 +11,30 @@ struct Frame;
 struct RenderStats {
     double gpuMs{-1}, shadowMs{-1}, opaqueMs{-1}, submitMs{}, uploadMs{};
     std::uint64_t allocatedBytes{};
+    std::uint64_t meshBytes{};
+    unsigned uploads{};
+    double transferMs{-1};
     unsigned draws{}, visible{}, culled{};
 };
 
 // Main-thread owner. The window must outlive the device.
 class Device {
-public:
-    Device(SDL_Window* window, bool validation);
+  public:
+    Device(SDL_Window *window, bool validation);
     ~Device();
-    Device(const Device&) = delete;
-    Device& operator=(const Device&) = delete;
+    Device(const Device &) = delete;
+    Device &operator=(const Device &) = delete;
 
     // A thrown exception requires device teardown. False is a recoverable skip.
-    bool draw(const Frame& frame);
+    bool draw(const Frame &frame);
     [[nodiscard]] RenderStats stats() const;
     void resize();
     void captureNext(std::filesystem::path ppm);
     [[nodiscard]] double gpuMilliseconds() const;
     [[nodiscard]] static unsigned validationErrors();
 
-private:
+  private:
     struct State;
     std::unique_ptr<State> state_;
 };
-}
+} // namespace omg

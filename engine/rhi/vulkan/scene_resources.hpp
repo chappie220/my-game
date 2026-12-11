@@ -44,7 +44,7 @@ struct Buffer {
             vkFreeMemory(device, memory, nullptr);
     }
     void create(VkPhysicalDevice adapter, VkDevice dev, VkDeviceSize bytes, VkBufferUsageFlags usage,
-                const void *data = nullptr) {
+                const void *data = nullptr, bool local = false) {
         device = dev;
         VkBufferCreateInfo info{};
         info.sType = VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO;
@@ -58,9 +58,12 @@ struct Buffer {
         allocated = alloc.allocationSize = requirements.size;
         alloc.memoryTypeIndex =
             memoryType(adapter, requirements.memoryTypeBits,
-                       VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT);
+                       local ? VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT
+                             : VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT);
         check(vkAllocateMemory(dev, &alloc, nullptr, &memory), "allocate scene buffer");
         check(vkBindBufferMemory(dev, handle, memory, 0), "bind scene buffer");
+        if (local)
+            return;
         check(vkMapMemory(dev, memory, 0, bytes, 0, &mapped), "map scene buffer");
         if (data)
             std::memcpy(mapped, data, bytes);

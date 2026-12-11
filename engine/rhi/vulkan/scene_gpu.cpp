@@ -56,22 +56,38 @@ VkSampler sampler(VkDevice device, VkFilter filter, VkSamplerAddressMode address
 }
 struct MeshBuffers {
     bool used{};
-    Buffer vertices, indices;
+    Buffer geometry;
+    VkDeviceSize indexOffset{};
     std::uint32_t count{};
     std::shared_ptr<const Mesh> source;
 
-    MeshBuffers(VkPhysicalDevice adapter, VkDevice device, std::shared_ptr<const Mesh> mesh)
-        : source(std::move(mesh)) {
+    static constexpr VkDeviceSize page = 26 * 1024;
+    bool pooled{};
+    void write(VkPhysicalDevice adapter, VkDevice device, std::shared_ptr<const Mesh> mesh, Buffer &upload,
+               bool pool) {
+        source = std::move(mesh);
         if (!source || source->vertices.empty() || source->indices.empty() ||
             source->indices.size() > std::numeric_limits<std::uint32_t>::max() ||
             std::ranges::any_of(source->indices,
                                 [this](auto index) { return index >= source->vertices.size(); }))
             throw std::invalid_argument("invalid indexed mesh");
         count = static_cast<std::uint32_t>(source->indices.size());
-        vertices.create(adapter, device, source->vertices.size() * sizeof(Vertex),
-                        VK_BUFFER_USAGE_VERTEX_BUFFER_BIT, source->vertices.data());
-        indices.create(adapter, device, source->indices.size() * sizeof(std::uint32_t),
-                       VK_BUFFER_USAGE_INDEX_BUFFER_BIT, source->indices.data());
+        indexOffset = source->vertices.size() * sizeof(Vertex);
+        const auto bytes = indexOffset + count * sizeof(std::uint32_t);
+        if (pool && bytes > page)
+            throw std::length_error("stream page exceeded");
+        pooled = pool;
+        const auto size = pooled ? page : bytes;
+        if (!upload.handle)
+            upload.create(adapter, device, size, VK_BUFFER_USAGE_TRANSFER_SRC_BIT);
+        std::memcpy(upload.mapped, source->vertices.data(), indexOffset);
+        std::memcpy(static_cast<std::byte *>(upload.mapped) + indexOffset, source->indices.data(),
+                    bytes - indexOffset);
+        if (!geometry.handle)
+            geometry.create(adapter, device, size,
+                            VK_BUFFER_USAGE_TRANSFER_DST_BIT | VK_BUFFER_USAGE_VERTEX_BUFFER_BIT |
+                                VK_BUFFER_USAGE_INDEX_BUFFER_BIT,
+                            nullptr, true);
     }
 };
 } // namespace
@@ -84,6 +100,9 @@ struct SceneGpu::Impl {
     Image albedo, normal;
     Buffer uniforms;
     std::unique_ptr<Buffer> staging;
+    std::vector<std::unique_ptr<Buffer>> transfers;
+    std::vector<std::unique_ptr<MeshBuffers>> freePages;
+    std::vector<std::unique_ptr<Buffer>> uploadPages;
     std::unordered_map<const Mesh *, std::unique_ptr<MeshBuffers>> meshes;
     VkSampler tileSampler{}, shadowSampler{};
     VkFormat format;
@@ -164,14 +183,14 @@ struct SceneGpu::Impl {
         depthInfo.imageLayout = VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL;
         depthInfo.loadOp = VK_ATTACHMENT_LOAD_OP_CLEAR;
         depthInfo.storeOp = shadowPass ? VK_ATTACHMENT_STORE_OP_STORE : VK_ATTACHMENT_STORE_OP_DONT_CARE;
-        depthInfo.clearValue.depthStencil = {1, 0};
+        depthInfo.clearValue.depthStencil = {(!shadowPass && frame.reverseNear > 0) ? 0.f : 1.f, 0};
         VkRenderingAttachmentInfo colorInfo{};
         colorInfo.sType = VK_STRUCTURE_TYPE_RENDERING_ATTACHMENT_INFO;
         colorInfo.imageView = pass == PassId::Opaque ? images.get(Hdr).view : target;
         colorInfo.imageLayout = VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL;
         colorInfo.loadOp = VK_ATTACHMENT_LOAD_OP_CLEAR;
         colorInfo.storeOp = VK_ATTACHMENT_STORE_OP_STORE;
-        colorInfo.clearValue.color = {{.033f, .054f, .075f, 1.f}};
+        colorInfo.clearValue.color = {{frame.clear.x, frame.clear.y, frame.clear.z, frame.fog.w>0.f ? 0.f : 1.f}};
         VkRenderingInfo info{};
         info.sType = VK_STRUCTURE_TYPE_RENDERING_INFO;
         info.renderArea = {{0, 0}, size};
@@ -185,8 +204,8 @@ struct SceneGpu::Impl {
         const VkRect2D scissor{{0, 0}, size};
         vkCmdSetViewport(cmd, 0, 1, &viewport);
         vkCmdSetScissor(cmd, 0, 1, &scissor);
-        auto selected = shadowPass             ? pipelines.shadow
-                        : useDepth             ? pipelines.opaque
+        auto selected = shadowPass ? pipelines.shadow
+                        : useDepth ? (frame.reverseNear > 0 ? pipelines.reversed : pipelines.opaque)
                         : pass == PassId::Tone ? pipelines.tone
                                                : pipelines.triangle;
         vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, selected);
@@ -203,10 +222,10 @@ struct SceneGpu::Impl {
                 ObjectData data{draw.model,
                                 {m.baseColor, m.metallic},
                                 {m.emissive, m.roughness},
-                                {m.ao, m.normalScale, m.albedoWeight, 0}};
+                                {m.ao, m.normalScale, m.albedoWeight, draw.debugLevel}, draw.climate};
                 vkCmdPushConstants(cmd, bindings.layout, objectStages, 0, sizeof(data), &data);
-                vkCmdBindVertexBuffers(cmd, 0, 1, &mesh.vertices.handle, &offset);
-                vkCmdBindIndexBuffer(cmd, mesh.indices.handle, 0, VK_INDEX_TYPE_UINT32);
+                vkCmdBindVertexBuffers(cmd, 0, 1, &mesh.geometry.handle, &offset);
+                vkCmdBindIndexBuffer(cmd, mesh.geometry.handle, mesh.indexOffset, VK_INDEX_TYPE_UINT32);
                 vkCmdDrawIndexed(cmd, draw.count, 1, draw.first, 0, 0);
                 ++stats.draws;
             }
@@ -218,10 +237,18 @@ struct SceneGpu::Impl {
     }
     // The previous submission fence has signalled. Retain each immutable snapshot
     // until its last GPU use completes, even if the resource manager unloaded it.
-    void prepare(VkCommandBuffer cmd, const Frame &frame, RenderStats &stats) {
+    void prepare(VkCommandBuffer cmd, const Frame &frame, RenderStats &stats, VkQueryPool timestamps) {
         using Clock = std::chrono::steady_clock;
         if (textureReady)
             staging.reset();
+        transfers.clear();
+        unsigned pagesUsed = 0;
+        // The same fence protects reusable transfer sources and device-local pages.
+        // Bound the number of expensive vkFreeMemory calls after a full cover switch.
+        for (unsigned i = 0; i < 8 && freePages.size() > 32; ++i)
+            freePages.pop_back();
+        stats.uploads = 0;
+        stats.meshBytes = 0;
         stats.draws = 0;
         stats.visible = frame.triangle() ? 0 : frame.visible;
         stats.culled = frame.triangle() ? 0 : frame.culled;
@@ -236,37 +263,96 @@ struct SceneGpu::Impl {
                 uploadTexture(cmd, normal, tileBytes);
                 textureReady = true;
             }
-            Uniforms u{frame.viewProjection,
-                       frame.light.shadowViewProjection,
-                       {frame.eyeWorld, frame.shadows ? 1.f : 0.f},
-                       {frame.light.direction, frame.light.intensity},
-                       {frame.light.color, 1},
-                       {frame.exposure, float(frame.lights.size()), frame.orthographic ? 1.f : 0.f, 0},
-                       {}};
+            Uniforms u{
+                frame.viewProjection,
+                frame.light.shadowViewProjection,
+                {frame.reverseNear > 0 ? frame.materialOrigin : frame.eyeWorld, frame.shadows ? 1.f : 0.f},
+                {frame.light.direction, frame.light.intensity},
+                {frame.light.color, frame.altitude},
+                {frame.exposure, float(frame.lights.size()), frame.orthographic ? 1.f : 0.f,
+                 frame.reverseNear},frame.fog,frame.sky,
+                {}};
             std::ranges::copy(frame.lights, u.lights);
             std::memcpy(uniforms.mapped, &u, sizeof(u));
+            if (timestamps)
+                vkCmdWriteTimestamp2(cmd, VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT, timestamps, 6);
+            auto pin = [&](const std::shared_ptr<const Mesh> &source) -> MeshBuffers & {
+                auto &buffer = meshes[source.get()];
+                if (!buffer) {
+                    auto start = Clock::now();
+                    const bool pooled = frame.reverseNear > 0 && source &&
+                                        source->vertices.size() * sizeof(Vertex) +
+                                                source->indices.size() * sizeof(uint32_t) <=
+                                            MeshBuffers::page;
+                    if (pooled && !freePages.empty()) {
+                        buffer = std::move(freePages.back());
+                        freePages.pop_back();
+                    } else
+                        buffer = std::make_unique<MeshBuffers>();
+                    if (pooled && pagesUsed == uploadPages.size())
+                        uploadPages.push_back(std::make_unique<Buffer>());
+                    auto &upload = pooled ? *uploadPages[pagesUsed++]
+                                          : *transfers.emplace_back(std::make_unique<Buffer>());
+                    buffer->write(adapter, device, source, upload, pooled);
+                    VkBufferCopy copy{0, 0, buffer->indexOffset + buffer->count * sizeof(std::uint32_t)};
+                    vkCmdCopyBuffer(cmd, upload.handle, buffer->geometry.handle, 1, &copy);
+                    ++stats.uploads;
+                    stats.uploadMs +=
+                        std::chrono::duration<double, std::milli>(Clock::now() - start).count();
+                }
+                buffer->used = true;
+                return *buffer;
+            };
+            for (const auto &source : frame.residentMeshes)
+                pin(source);
             for (const auto &draw : frame.draws) {
                 if (!draw.visible && !(draw.castsShadow && frame.shadows))
                     continue;
                 draw.material.validate();
-                auto &mesh = meshes[draw.mesh.get()];
-                if (!mesh) {
-                    auto start = Clock::now();
-                    mesh = std::make_unique<MeshBuffers>(adapter, device, draw.mesh);
-                    stats.uploadMs +=
-                        std::chrono::duration<double, std::milli>(Clock::now() - start).count();
-                }
+                const auto *mesh = &pin(draw.mesh);
                 if (!draw.count || draw.count % 3 || draw.first > mesh->count ||
                     draw.count > mesh->count - draw.first)
                     throw std::invalid_argument("draw outside mesh");
-                mesh->used = true;
             }
+            if (stats.uploads) {
+                VkMemoryBarrier2 barrier{};
+                barrier.sType = VK_STRUCTURE_TYPE_MEMORY_BARRIER_2;
+                barrier.srcStageMask = VK_PIPELINE_STAGE_2_COPY_BIT;
+                barrier.srcAccessMask = VK_ACCESS_2_TRANSFER_WRITE_BIT;
+                barrier.dstStageMask = VK_PIPELINE_STAGE_2_VERTEX_INPUT_BIT;
+                barrier.dstAccessMask = VK_ACCESS_2_VERTEX_ATTRIBUTE_READ_BIT | VK_ACCESS_2_INDEX_READ_BIT;
+                VkDependencyInfo deps{};
+                deps.sType = VK_STRUCTURE_TYPE_DEPENDENCY_INFO;
+                deps.memoryBarrierCount = 1;
+                deps.pMemoryBarriers = &barrier;
+                vkCmdPipelineBarrier2(cmd, &deps);
+            }
+            if (timestamps)
+                vkCmdWriteTimestamp2(cmd, VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT, timestamps, 7);
         }
-        std::erase_if(meshes, [](const auto &pair) { return !pair.second->used; });
+        for (auto it = meshes.begin(); it != meshes.end();) {
+            auto &mesh = it->second;
+            if (mesh->used) {
+                ++it;
+                continue;
+            }
+            if (mesh->pooled && freePages.size() < 512) {
+                mesh->source.reset();
+                freePages.push_back(std::move(mesh));
+            }
+            it = meshes.erase(it);
+        }
         stats.allocatedBytes = images.bytes() + albedo.allocated + normal.allocated + uniforms.allocated +
                                (staging ? staging->allocated : 0);
         for (auto &[key, mesh] : meshes)
-            stats.allocatedBytes += mesh->vertices.allocated + mesh->indices.allocated;
+            stats.meshBytes += mesh->geometry.allocated;
+        for (const auto &mesh : freePages)
+            stats.meshBytes += mesh->geometry.allocated;
+        for (const auto &upload : uploadPages)
+            stats.meshBytes += upload->allocated;
+        stats.allocatedBytes += stats.meshBytes;
+        for (const auto &upload : transfers)
+            stats.allocatedBytes += upload->allocated;
     }
 };
 
@@ -295,7 +381,7 @@ void SceneGpu::record(VkCommandBuffer cmd, VkImageView target, const Frame &fram
 #ifdef OMG_SHADER_RELOAD
     gpu.pipelines.poll(gpu.bindings.layout, gpu.format);
 #endif
-    gpu.prepare(cmd, frame, stats);
+    gpu.prepare(cmd, frame, stats, timestamps);
     for (auto pass : frame.graph().executionOrder()) {
         const unsigned query = pass == PassId::Shadow ? 2 : pass == PassId::Opaque ? 4 : 0;
         if (timestamps && query)

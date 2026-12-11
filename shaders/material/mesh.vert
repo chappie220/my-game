@@ -16,6 +16,8 @@ layout(location = 3) out vec4 t;
 layout(location = 4) out vec2 texCoord;
 layout(location = 5) out vec4 lightSpace;
 
+layout(location = 6) out vec2 surfaceData;
+
 void main() {
     vec4 relative = drawData.model * vec4(position, 1);
     mat3 basis = mat3(drawData.model);
@@ -23,7 +25,10 @@ void main() {
     n = transpose(inverse(basis)) * normal;
     t = vec4(basis * tangent.xyz, tangent.w * sign(determinant(basis)));
     vertexColor = albedo;
+    surfaceData = legacyMetalRough;
     texCoord = uv;
     lightSpace = scene.lightVP * relative;
     gl_Position = scene.viewProjection * relative;
+    // Infinite far plane with reversed D32 for planetary camera ranges.
+    if (scene.settings.w > 0.) gl_Position.z = scene.settings.w;
 }

@@ -74,7 +74,7 @@ struct Device::State {
             VkQueryPoolCreateInfo query{};
             query.sType = VK_STRUCTURE_TYPE_QUERY_POOL_CREATE_INFO;
             query.queryType = VK_QUERY_TYPE_TIMESTAMP;
-            query.queryCount = 6;
+            query.queryCount = 8;
             vk::check(vkCreateQueryPool(ctx.device, &query, nullptr, &timestamps), "create timestamp pool");
         }
     }
@@ -103,8 +103,8 @@ struct Device::State {
     void finishPrevious() {
         vk::check(vkWaitForFences(ctx.device, 1, &fence, VK_TRUE, UINT64_MAX), "wait for submission");
         if (timestamps && hasSample) {
-            std::array<uint64_t, 6> times{};
-            vk::check(vkGetQueryPoolResults(ctx.device, timestamps, 0, sceneSample ? 6 : 2, sizeof(times),
+            std::array<uint64_t, 8> times{};
+            vk::check(vkGetQueryPoolResults(ctx.device, timestamps, 0, sceneSample ? 8 : 2, sizeof(times),
                                             times.data(), sizeof(uint64_t), VK_QUERY_RESULT_64_BIT),
                       "read GPU timestamps");
             const auto mask = UINT64_MAX >> (64 - ctx.timestampBits);
@@ -115,6 +115,7 @@ struct Device::State {
             stats.gpuMs = ms(0);
             stats.shadowMs = sceneSample ? ms(2) : -1;
             stats.opaqueMs = sceneSample ? ms(4) : -1;
+            stats.transferMs = sceneSample ? ms(6) : -1;
             hasSample = false;
         }
     }
@@ -154,7 +155,7 @@ struct Device::State {
         begin.flags = VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT;
         vk::check(vkBeginCommandBuffer(commands, &begin), "begin frame");
         if (timestamps) {
-            vkCmdResetQueryPool(commands, timestamps, 0, 6);
+            vkCmdResetQueryPool(commands, timestamps, 0, 8);
             vkCmdWriteTimestamp(commands, VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT, timestamps, 0);
         }
         auto image = swap->images[index];

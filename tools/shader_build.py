@@ -8,7 +8,7 @@ import sys
 from tempfile import TemporaryDirectory
 
 # Input and output vector dimensions in location order, bindings, push block.
-VARYINGS = [3, 3, 3, 4, 2, 4]
+VARYINGS = [3, 3, 3, 4, 2, 4, 2]
 CONTRACT = {
     "triangle.vert": ([], [3], [], False),
     "triangle.frag": ([3], [4], [], False),
@@ -43,7 +43,7 @@ def reflect(name, assembly):
         require(op[0] == "OpTypeVector" and ops[op[1]] == ["OpTypeFloat", "32"], f"float vector {t}")
         return int(op[2])
 
-    def block(t, offsets, matrices=0, array=False):
+    def block(t, offsets, matrices=0, array=False, packed=False):
         op = ops[t]
         require(op[0] == "OpTypeStruct" and len(op) == len(offsets) + 1, f"block {t}")
         for i, (member, offset) in enumerate(zip(op[1:], offsets)):
@@ -53,6 +53,10 @@ def reflect(name, assembly):
                 matrix = ops[member]
                 require(matrix[0] == "OpTypeMatrix" and matrix[2] == "4" and vector(matrix[1]) == 4
                         and "ColMajor" in layout and layout.get("MatrixStride") == ["16"], "column mat4")
+            elif packed and i == len(offsets) - 1:
+                v = ops[member]
+                require(v[0] == "OpTypeVector" and v[2] == "4" and
+                        ops[v[1]] == ["OpTypeInt", "32", "0"], "packed environment samples")
             elif array and i == len(offsets) - 1:
                 lights = ops[member]
                 require(lights[0] == "OpTypeArray" and ops[lights[2]][-1] == "16"
@@ -74,7 +78,7 @@ def reflect(name, assembly):
             if "Location" in attrs:
                 io[storage][int(attrs["Location"][0])] = vector(t)
         elif storage == "PushConstant":
-            block(t, [0, 64, 80, 96], matrices=1)
+            block(t, [0, 64, 80, 96, 112], matrices=1, packed=True)
             push = True
         else:
             require(attrs.get("DescriptorSet") == ["0"] and "Binding" in attrs, f"set 0 for {ident}")
@@ -82,7 +86,7 @@ def reflect(name, assembly):
             bindings.append(binding)
             if binding == 0:
                 require(storage == "Uniform", "scene uniform")
-                block(t, [0, 64, 128, 144, 160, 176, 192], matrices=2, array=True)
+                block(t, [0, 64, 128, 144, 160, 176, 192, 208, 224], matrices=2, array=True)
             else:
                 require(storage == "UniformConstant" and ops[t][0] == "OpTypeSampledImage", "sampler")
                 image = ops[ops[t][1]]
@@ -101,7 +105,7 @@ def build(output, compiler, validator, disassembler, radius, *sources):
     out.mkdir(exist_ok=True)
     target = "--target-env=vulkan1.3"
     version = subprocess.check_output([compiler, "--version"], text=True).strip()
-    manifest = {"abi": 1, "compiler": version, "target": target, "modules": {}}
+    manifest = {"abi": 2, "compiler": version, "target": target, "modules": {}}
     with TemporaryDirectory(dir=out) as temp:
         for source in sources:
             name = Path(source).name
@@ -109,7 +113,7 @@ def build(output, compiler, validator, disassembler, radius, *sources):
             if name == "mesh.frag":
                 flags.append(f"-DPCF_RADIUS={radius}")
             expanded = subprocess.check_output([compiler, *flags, "-E", source])
-            key = sha256(json.dumps([1, version, source, flags]).encode() + expanded).hexdigest()
+            key = sha256(json.dumps([2, version, source, flags]).encode() + expanded).hexdigest()
             cached = cache / (key + ".spv")
             staged = Path(temp) / (name + ".spv")
             if cached.exists():

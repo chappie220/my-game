@@ -147,6 +147,12 @@ class ResourceManager {
         auto entry = lookup(handle);
         return entry ? entry->references : 0;
     }
+    // A shared request must continue to serve its other subscribers. A running
+    // loader keeps its publication slot even if the owner releases this handle.
+    template <class T> bool cancelIfExclusive(ResourceHandle<T> handle) {
+        auto entry = lookup(handle);
+        return entry && entry->references == 1 && workers_.cancel(*entry->task);
+    }
     template <class T> bool release(ResourceHandle<T> handle) {
         if (!lookup(handle))
             return false;

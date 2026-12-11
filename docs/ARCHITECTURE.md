@@ -27,3 +27,11 @@ SDL 和 Vulkan 队列提交均在主线程。工作池的就绪任务在互斥�
 地理、气候、城市、流送与持久化的边界见 [世界生成设计](WORLD_GENERATION.md)。实际代码先实现坐标和分块接口。游戏经济、物理、AI、音频等模块将在出现可验证的调用链时加入。
 
 生命周期、调用顺序及部分构造失败处理见 [运行时](RUNTIME_LIFECYCLE.md)。系统与存储契约分别见 [ECS 与场景](ECS_DESIGN.md)、[资源](RESOURCE_MANAGEMENT.md)、[任务调度](TASK_SCHEDULER.md) 和 [内存](MEMORY_DESIGN.md)。
+
+## 行星与流送
+
+omg_planet 提供球面坐标、拓扑与选择、地形采样、碰撞、流送和检查点。生成任务只接收定义与块地址，返回同时包含 Mesh 和碰撞位置的不可变 Terrain。ResourceManager 负责请求句柄与取消，TileStream 负责预算及代次，Session 在窗口线程管理 Scene 相机、角色与 Frame。RHI 不持有行星地址，帧内通过共享网格租约维持资源。提交成功只意味着下一次绘制可以按队列顺序使用数据，释放仍受 GPU 完成围栏约束。见[世界生成](WORLD_GENERATION.md)。
+
+## Phase 5 环境数据流
+
+omg_environment_core 依赖 omg_planet，持有稳定的区域数组、群落、建筑和环境时钟。World.advance 按小时调用 weather、hydrology、ecology 与 indoorStep。omg_environment 为无窗口模拟与 CSV 入口，omg_environment_bench 独立测量任务和子系统。omg_runtime 的 EnvironmentView 持有已发布世界及最多一个后台副本。GPU 只读帧内的雾、太阳和角点字段，模拟不读回 GPU 状态。静态地形生成、物理接触与地形流送保持原有所有权。参见[模型、持久化与运行说明](ENVIRONMENT.md)。

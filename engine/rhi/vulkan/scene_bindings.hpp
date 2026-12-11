@@ -5,15 +5,16 @@
 namespace omg::scene_detail {
 struct Uniforms {
     glm::mat4 camera, lightProjection;
-    glm::vec4 eye, lightDirection, sunColor, settings;
+    glm::vec4 eye, lightDirection, sunColor, settings, fog, sky;
     LocalLight lights[16];
 };
 struct ObjectData {
     glm::mat4 model;
     glm::vec4 baseMetal, emissiveRough, factors;
+    glm::uvec4 climate;
 };
-static_assert(sizeof(Uniforms) == 1216 && offsetof(Uniforms, lights) == 192 && sizeof(LocalLight) == 64);
-static_assert(sizeof(ObjectData) == 112 && offsetof(ObjectData, factors) == 96);
+static_assert(sizeof(Uniforms) == 1248 && offsetof(Uniforms, lights) == 224 && sizeof(LocalLight) == 64);
+static_assert(sizeof(ObjectData) == 128 && offsetof(ObjectData, climate) == 112);
 constexpr auto objectStages = VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT;
 
 struct Bindings {
