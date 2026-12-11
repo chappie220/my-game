@@ -22,7 +22,7 @@ build、static、interface、performance 在范围确实不涉及时可记 not-a
 
 Studio 变更另运行：
 
-    python3 tools/validate_studio.py --codex
+    python3 tools/validate_studio.py --codex --codex-roles
     python3 -B -m unittest discover -s tests -p test_studio.py
 
 行为用例与静态校验各自留证。选择与当前改动相关的压力、资源不足、并发和恢复场景。硬件实测需记录驱动和设备，缺测保留在证据里。

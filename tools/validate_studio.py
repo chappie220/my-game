@@ -85,10 +85,8 @@ def evidence(card):
                 f"{task_id}: missing passing or scoped evidence for {name}")
     signers = [card.get("implementer"), entries["test"].get("by"), entries["review"].get("by")]
     require(all(isinstance(signer, str) and signer.strip() for signer in signers)
-            and len(set(signers)) == len(signers),
+            and len({signer.strip().casefold() for signer in signers}) == len(signers),
             f"{task_id}: implementation, independent test and review require distinct actors")
-    require(isinstance(card.get("candidate"), str) and card["candidate"].strip(),
-            f"{task_id}: identify the accepted candidate")
 
 
 def check_board(cards, roles):
@@ -121,6 +119,11 @@ def check_board(cards, roles):
         if card["status"] == "Blocked":
             require(isinstance(card.get("blocker"), str) and card["blocker"].strip(),
                     f"{task_id}: missing blocker or unblock condition")
+        if card["status"] in {"Review", "Completed"}:
+            candidate = card.get("candidate", "")
+            require(isinstance(candidate, str)
+                    and re.fullmatch(r"[0-9a-f]{40}|[0-9a-f]{64}", candidate),
+                    f"{task_id}: candidate needs a full Git SHA or snapshot digest")
         if card["status"] == "Completed":
             evidence(card)
 
@@ -247,9 +250,27 @@ def codex_discovery(root, skills, limit):
     print(f"Codex app-server discovered {len(known)} enabled project skills and read cap {active}.")
 
 
+def codex_role_catalog(root, roles):
+    command = ["codex", "debug", "prompt-input", "--enable", "multi_agent_v2",
+               "OMG Studio local role schema probe"]
+    output = subprocess.run(command, cwd=root, check=True, capture_output=True,
+                            encoding="utf-8", timeout=20)
+    items = json.loads(output.stdout)
+    catalog = next((tool["parameters"]["properties"].get("agent_type")
+                    for item in items if item.get("type") == "additional_tools"
+                    for namespace in item["tools"] if namespace.get("name") == "collaboration"
+                    for tool in namespace["tools"] if tool.get("name") == "spawn_agent"), None)
+    require(catalog, "this Codex CLI did not expose a native role selector with multi_agent_v2")
+    available = set(re.findall(r"^([a-z0-9-]+): \{", catalog["description"], re.MULTILINE))
+    require(roles <= available, f"Codex did not advertise roles: {sorted(roles - available)}")
+    print(f"Codex CLI advertised all {len(roles)} project roles with multi_agent_v2.")
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--codex", action="store_true", help="also query the local Codex app-server")
+    parser.add_argument("--codex-roles", action="store_true",
+                        help="probe the local CLI native role selector with multi_agent_v2")
     parser.add_argument("--board", action="store_true", help="display the checked task board")
     options = parser.parse_args()
     try:
@@ -263,7 +284,9 @@ def main():
                     print(f"  {card['id']} [{card['owner']}] {card['title']}")
         if options.codex:
             codex_discovery(ROOT, skills, limit)
-    except (OSError, ValueError, KeyError, TypeError) as error:
+        if options.codex_roles:
+            codex_role_catalog(ROOT, roles)
+    except (OSError, ValueError, KeyError, TypeError, subprocess.SubprocessError) as error:
         print(f"Studio validation failed: {error}", file=sys.stderr)
         return 1
     return 0
