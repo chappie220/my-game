@@ -5,7 +5,7 @@
 
 namespace omg {
 namespace {
-thread_local bool onPoolWorker{};
+thread_local const TaskSystem *workerPool{};
 bool terminal(TaskState state) {
     return state == TaskState::completed || state == TaskState::failed || state == TaskState::cancelled;
 }
@@ -27,7 +27,7 @@ void Task::get() const {
     if (!owner_)
         throw std::logic_error("empty task handle");
     std::unique_lock lock(owner_->mutex);
-    if (onPoolWorker && !terminal(result_->state))
+    if (workerPool && !terminal(result_->state))
         throw std::logic_error("worker cannot wait for unfinished task");
     owner_->completed.wait(lock, [&] { return terminal(result_->state); });
     if (result_->error)
@@ -49,7 +49,7 @@ TaskSystem::TaskSystem(unsigned workers) {
 TaskSystem::~TaskSystem() { shutdown(); }
 
 void TaskSystem::shutdown() {
-    if (onPoolWorker)
+    if (workerPool == this)
         throw std::logic_error("shutdown requires an external owner");
     std::call_once(joined_, [&] {
         {
@@ -117,7 +117,7 @@ bool TaskSystem::Job::ready() const {
     return std::ranges::all_of(dependencies, [](const auto &dep) { return terminal(dep->state); });
 }
 void TaskSystem::run() {
-    onPoolWorker = true;
+    workerPool = this;
     for (;;) {
         std::list<Job> selected;
         std::unique_lock lock(owner_->mutex);

@@ -1,5 +1,7 @@
 #pragma once
 
+#include "engine/core/event_dispatcher.hpp"
+#include "engine/core/events.hpp"
 #include "engine/resources/resource_store.hpp"
 #include "engine/threading/task_system.hpp"
 
@@ -21,6 +23,11 @@ struct ResourceId {
 };
 
 struct CpuResourceTag;
+struct ResourceNotification {
+    ResourceEvent event;
+    ResourceId asset;
+    Handle<CpuResourceTag> handle;
+};
 template <class T> struct ResourceHandle {
     Handle<CpuResourceTag> id;
     bool operator==(const ResourceHandle &) const = default;
@@ -37,6 +44,7 @@ class ResourceManager {
         std::shared_ptr<Publication> publication;
         std::size_t references{1};
         std::optional<Task> task;
+        bool reported{};
     };
 
   public:
@@ -44,6 +52,25 @@ class ResourceManager {
                              std::pmr::memory_resource *memory = std::pmr::get_default_resource())
         : workers_(workers),
           index_(memory ? memory : throw std::invalid_argument("missing index allocator")) {}
+
+    EventDispatcher<ResourceNotification> &events() { return events_; }
+
+    // Observe terminal publications on the owner thread. Worker bodies never call clients.
+    void dispatchEvents() {
+        if (events_.observed()) {
+            entries_.each([this](auto handle, Entry &entry) {
+                if (entry.reported)
+                    return;
+                const auto state = entry.task->state();
+                if (state == TaskState::completed || state == TaskState::failed || state == TaskState::cancelled) {
+                    events_.post({state == TaskState::completed ? ResourceEvent::loaded : ResourceEvent::failed,
+                                  entry.id, handle});
+                    entry.reported = true;
+                }
+            });
+        }
+        events_.dispatch();
+    }
 
     template <class T, class Loader>
     ResourceHandle<T> request(ResourceType type, std::string name, Loader load) {
@@ -77,14 +104,15 @@ class ResourceManager {
 
     using Bytes = std::vector<std::byte>;
     ResourceHandle<Bytes> requestFile(ResourceType type, const std::filesystem::path &path) {
-        return request<Bytes>(type, path.lexically_normal().string(), [path] {
-            std::ifstream file(path, std::ios::binary | std::ios::ate);
+        const auto absolute = std::filesystem::absolute(path);
+        return request<Bytes>(type, absolute.string(), [absolute] {
+            std::ifstream file(absolute, std::ios::binary | std::ios::ate);
             const auto length = static_cast<std::streamoff>(file.tellg());
             if (length < 0 || !file.seekg(0))
-                throw std::runtime_error("cannot open resource: " + path.string());
+                throw std::runtime_error("cannot open resource: " + absolute.string());
             Bytes bytes(static_cast<std::size_t>(length));
             if (length && !file.read(reinterpret_cast<char *>(bytes.data()), length))
-                throw std::runtime_error("cannot read resource: " + path.string());
+                throw std::runtime_error("cannot read resource: " + absolute.string());
             return bytes;
         });
     }
@@ -123,9 +151,13 @@ class ResourceManager {
         if (!lookup(handle))
             return false;
         auto entry = entries_.get(handle.id);
-        if (--entry->references == 0) {
+        if (entry->references == 1) {
+            if (events_.observed())
+                events_.post({ResourceEvent::unloaded, entry->id, handle.id});
             index_.erase(entry->id);
             entries_.erase(handle.id);
+        } else {
+            --entry->references;
         }
         return true;
     }
@@ -135,6 +167,7 @@ class ResourceManager {
         auto entry = entries_.get(handle.id);
         return entry && entry->representation == typeid(T) ? entry : nullptr;
     }
+    EventDispatcher<ResourceNotification> events_;
     TaskSystem &workers_;
     ResourceStore<Entry, CpuResourceTag> entries_;
     std::pmr::map<ResourceId, Handle<CpuResourceTag>> index_;

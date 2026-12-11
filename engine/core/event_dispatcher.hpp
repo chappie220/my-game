@@ -59,6 +59,9 @@ template <class Event> class EventDispatcher {
         return Subscription(std::move(listener));
     }
 
+    bool observed() const {
+        return std::ranges::any_of(listeners_, [](const auto &weak) { return !weak.expired(); });
+    }
     void post(Event event) { queue_.push(std::move(event)); }
 
     // Callbacks may unsubscribe or post. New subscriptions and posts take effect next batch.

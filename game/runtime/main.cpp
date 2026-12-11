@@ -7,54 +7,51 @@
 
 namespace {
 omg::RuntimeConfig parse(int argc, char **argv) {
-  omg::RuntimeConfig config;
-  for (int i = 1; i < argc; ++i) {
-    std::string_view arg(argv[i]);
-    if (arg == "--triangle")
-      config.triangle = true;
-    else if (arg == "--orthographic")
-      config.orthographic = true;
-    else if (arg == "--paused")
-      config.paused = true;
-    else if (arg == "--time-scale" && i + 1 < argc) {
-      std::string_view value(argv[++i]);
-      auto [end, err] =
-          std::from_chars(value.begin(), value.end(), config.timeScale);
-      if (err != std::errc{} || end != value.end())
-        throw std::invalid_argument("invalid time scale");
-    } else if (arg == "--validation")
-      config.validation = true;
-    else if (arg == "--no-shadows")
-      config.shadows = false;
-    else if (arg == "--window-check")
-      config.checkWindow = true;
-    else if (arg == "--profile" && i + 1 < argc)
-      config.profile = argv[++i];
-    else if (arg == "--capture" && i + 1 < argc)
-      config.capture = argv[++i];
-    else if ((arg == "--frames" || arg == "--fps") && i + 1 < argc) {
-      std::string_view value(argv[++i]);
-      auto &limit = arg == "--frames" ? config.frames : config.fps;
-      auto [end, err] = std::from_chars(value.begin(), value.end(), limit);
-      if (err != std::errc{} || end != value.end() || !limit)
-        throw std::invalid_argument(std::string(arg) +
-                                    " requires a positive integer");
-    } else
-      throw std::invalid_argument("Unknown or incomplete option: " +
-                                  std::string(arg));
-  }
-  return config;
+    omg::RuntimeConfig config;
+    for (int i = 1; i < argc; ++i) {
+        std::string_view arg(argv[i]);
+        if (arg == "--triangle")
+            config.triangle = true;
+        else if (arg == "--orthographic")
+            config.orthographic = true;
+        else if (arg == "--paused")
+            config.paused = true;
+        else if (arg == "--time-scale" && i + 1 < argc) {
+            std::string_view value(argv[++i]);
+            auto [end, err] = std::from_chars(value.begin(), value.end(), config.timeScale);
+            if (err != std::errc{} || end != value.end())
+                throw std::invalid_argument("invalid time scale");
+        } else if (arg == "--validation")
+            config.validation = true;
+        else if (arg == "--no-shadows")
+            config.shadows = false;
+        else if (arg == "--window-check")
+            config.checkWindow = true;
+        else if (arg == "--profile" && i + 1 < argc)
+            config.profile = argv[++i];
+        else if (arg == "--capture" && i + 1 < argc)
+            config.capture = argv[++i];
+        else if ((arg == "--frames" || arg == "--fps") && i + 1 < argc) {
+            std::string_view value(argv[++i]);
+            auto &limit = arg == "--frames" ? config.frames : config.fps;
+            auto [end, err] = std::from_chars(value.begin(), value.end(), limit);
+            if (err != std::errc{} || end != value.end() || !limit)
+                throw std::invalid_argument(std::string(arg) + " requires a positive integer");
+        } else
+            throw std::invalid_argument("Unknown or incomplete option: " + std::string(arg));
+    }
+    return config;
 }
 
 } // namespace
 int main(int argc, char **argv) {
-  try {
-    omg::runRuntime(parse(argc, argv));
-    if (omg::Device::validationErrors())
-      throw std::runtime_error("Vulkan validation reported errors");
-    return 0;
-  } catch (const std::exception &error) {
-    omg::log(omg::LogLevel::error, error.what());
-    return 1;
-  }
+    try {
+        omg::runRuntime(parse(argc, argv));
+        if (omg::Device::validationErrors())
+            throw std::runtime_error("Vulkan validation reported errors");
+        return 0;
+    } catch (const std::exception &error) {
+        omg::log(omg::LogLevel::error, error.what());
+        return 1;
+    }
 }

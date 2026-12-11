@@ -1,6 +1,8 @@
 #pragma once
 
 #include "engine/ecs/registry.hpp"
+#include "engine/core/event_dispatcher.hpp"
+#include "engine/core/events.hpp"
 
 #include <glm/glm.hpp>
 #include <glm/gtc/quaternion.hpp>
@@ -65,8 +67,11 @@ private:
 struct SceneTag;
 using SceneId = Handle<SceneTag>;
 
+struct SceneEvent { SceneId previous, active; };
+
 class SceneManager {
 public:
+    EventDispatcher<SceneEvent> &events() { return events_; }
     SceneId create();
     bool activate(SceneId scene);
     bool destroy(SceneId scene);
@@ -77,5 +82,6 @@ public:
 private:
     ResourceStore<Scene, SceneTag> scenes_;
     SceneId active_;
+    EventDispatcher<SceneEvent> events_;
 };
 } // namespace omg
