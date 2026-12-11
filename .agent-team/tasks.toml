@@ -86,3 +86,17 @@ depends = ["OMG-STUDIO-001"]
 paths = ["engine/renderer", "game/runtime", "tests/visibility.cpp", "tests/graphics.py"]
 acceptance = ["前后遮挡、视锥边界和离屏投影者各有固定镜头", "记录验证层输出、目视和帧时成本"]
 status = "Backlog"
+
+[[task]]
+id = "OMG-CORE-002"
+title = "Phase 2 核心运行时集成与验收"
+team = "Engine"
+owner = "studio-cto"
+input = "2629daa 的渲染基线、Phase 2 系统与实机验收要求"
+output = "应用、时钟、事件、输入、内存、调度、资源、场景相机与实测基准"
+depends = ["OMG-STUDIO-001"]
+paths = ["engine", "game/runtime", "tests", "tools/core_bench.cpp", "docs"]
+acceptance = ["异常与正常退出沿依赖逆序释放", "真实 SDL 和 Vulkan 验证场景数据流", "独立测试、审查和 8 项可复测基准"]
+status = "In Progress"
+branch = "codex/omg-ai-game-studio"
+implementer = "studio-cto"

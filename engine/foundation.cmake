@@ -13,7 +13,7 @@ target_link_libraries(omg_memory_bench PRIVATE omg_foundation)
 
 if(BUILD_TESTING)
     find_package(GTest CONFIG REQUIRED)
-    add_executable(omg_foundation_tests tests/foundation_tests.cpp)
+    add_executable(omg_foundation_tests tests/foundation_tests.cpp tests/tests_runtime.cpp tests/tests_input.cpp tests/tests_scene.cpp tests/tests_systems.cpp)
     target_link_libraries(omg_foundation_tests PRIVATE omg_foundation GTest::gtest_main)
     add_test(NAME foundation COMMAND omg_foundation_tests)
 endif()

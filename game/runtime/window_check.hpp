@@ -12,7 +12,18 @@ class WindowCheck {
     bool complete() const { return stage_ == Stage::closed; }
 
   private:
-    enum class Stage { initial, resizing, minimizing, minimized, restoring, presented, closing, closed };
+    enum class Stage {
+        initial,
+        pressing,
+        releasing,
+        resizing,
+        minimizing,
+        minimized,
+        restoring,
+        presented,
+        closing,
+        closed
+    };
     Stage stage_{Stage::initial};
     unsigned restoredFrame_{};
     bool resized_{};

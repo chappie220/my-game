@@ -6,9 +6,40 @@
 #include <stdexcept>
 
 namespace omg {
+namespace {
+glm::mat4 relativeTo(glm::dmat4 world, glm::dvec3 origin) {
+    world[3] -= glm::dvec4(origin, 0);
+    return glm::mat4(world);
+}
+} // namespace
+
+glm::dmat4 Transform::localMatrix() const {
+    const auto translation = glm::translate(glm::dmat4(1), position);
+    return glm::scale(translation * glm::mat4_cast(glm::normalize(glm::dquat(rotation))), glm::dvec3(scale));
+}
+
 glm::mat4 Transform::matrix(glm::dvec3 origin) const {
-    const auto translation = glm::translate(glm::mat4(1), glm::vec3(position - origin));
-    return glm::scale(translation * glm::mat4_cast(rotation), scale);
+    return relativeTo(localMatrix(), origin);
+}
+
+glm::mat4 Camera::projection(float aspect) const {
+    if (!std::isfinite(aspect) || aspect <= 0 || !(nearPlane > 0 && farPlane > nearPlane) ||
+        !std::isfinite(farPlane))
+        throw std::invalid_argument("invalid camera frustum");
+    glm::mat4 result;
+    if (mode == Projection::Perspective) {
+        if (!(verticalFov > 0 && verticalFov < glm::pi<float>()))
+            throw std::invalid_argument("invalid camera field of view");
+        result = glm::perspectiveRH_ZO(verticalFov, aspect, nearPlane, farPlane);
+    } else {
+        const float height = orthographicHeight * .5f;
+        const float width = height * aspect;
+        if (!(height > 0 && width > 0 && std::isfinite(width)))
+            throw std::invalid_argument("invalid orthographic extent");
+        result = glm::orthoRH_ZO(-width, width, -height, height, nearPlane, farPlane);
+    }
+    result[1][1] *= -1;
+    return result;
 }
 
 Entity Scene::create(Transform initial) {
@@ -36,20 +67,84 @@ Transform &Scene::transform(Entity entity) {
     return *value;
 }
 
+Scene::Node &Scene::node(Entity entity) const {
+    if (!registry_.get<Transform>(entity))
+        throw std::out_of_range("missing transform");
+    if (nodes_.size() <= entity.slot)
+        nodes_.resize(static_cast<std::size_t>(entity.slot) + 1);
+    Node &entry = nodes_[entity.slot];
+    if (entry.entity != entity) {
+        entry = {};
+        entry.entity = entity;
+    }
+    return entry;
+}
+
+Entity Scene::parent(Entity child) const {
+    auto &entry = node(child);
+    if (entry.parent != Entity{} && !registry_.get<Transform>(entry.parent)) {
+        entry.parent = {};
+        entry.dirty = true;
+    }
+    return entry.parent;
+}
+
+void Scene::setParent(Entity child, Entity next) {
+    if (parent(child) == next)
+        return;
+    for (auto ancestor = next; ancestor != Entity{}; ancestor = parent(ancestor)) {
+        if (ancestor == child)
+            throw std::invalid_argument("scene hierarchy cycle");
+    }
+    auto &entry = node(child);
+    entry.parent = next;
+    entry.dirty = true;
+}
+
+const Scene::Node &Scene::resolve(Entity entity) const {
+    path_.clear();
+    for (auto cursor = entity; cursor != Entity{}; cursor = parent(cursor))
+        path_.push_back(cursor);
+    if (path_.empty())
+        throw std::out_of_range("missing transform");
+
+    const Node *ancestor = nullptr;
+    for (auto it = path_.rbegin(); it != path_.rend(); ++it) {
+        Node &entry = nodes_[it->slot];
+        const auto &pose = *registry_.get<Transform>(*it);
+        const auto parentRevision = ancestor ? ancestor->revision : 0;
+        if (entry.dirty || entry.parentRevision != parentRevision || entry.local != pose) {
+            const auto local = pose.localMatrix();
+            const auto orientation = glm::normalize(glm::dquat(pose.rotation));
+            entry.world = ancestor ? ancestor->world * local : local;
+            entry.orientation = ancestor ? glm::normalize(ancestor->orientation * orientation) : orientation;
+            entry.local = pose;
+            entry.parentRevision = parentRevision;
+            entry.dirty = false;
+            ++entry.revision;
+        }
+        ancestor = &entry;
+    }
+    return *ancestor;
+}
+
+glm::mat4 Scene::worldMatrix(Entity entity, glm::dvec3 origin) const {
+    return relativeTo(resolve(entity).world, origin);
+}
+
+glm::mat4 Scene::cameraView(Entity entity, glm::dvec3 origin) const {
+    if (!registry_.get<Camera>(entity))
+        throw std::out_of_range("missing camera");
+    const auto &pose = resolve(entity);
+    const auto rotation = glm::mat4_cast(glm::quat(glm::conjugate(pose.orientation)));
+    return glm::translate(rotation, -glm::vec3(glm::dvec3(pose.world[3]) - origin));
+}
+
 glm::mat4 Scene::cameraViewProjection(Entity entity, float aspect, glm::dvec3 origin) const {
     const auto *camera = registry_.get<Camera>(entity);
-    const auto *pose = registry_.get<Transform>(entity);
-    if (!camera || !pose)
+    if (!camera)
         throw std::out_of_range("missing camera");
-    if (!std::isfinite(aspect) || !(aspect > 0 && camera->nearPlane > 0 &&
-                                    camera->farPlane > camera->nearPlane && std::isfinite(camera->farPlane) &&
-                                    camera->verticalFov > 0 && camera->verticalFov < glm::pi<float>())) {
-        throw std::invalid_argument("invalid camera frustum");
-    }
-    auto projection = glm::perspectiveRH_ZO(camera->verticalFov, aspect, camera->nearPlane, camera->farPlane);
-    projection[1][1] *= -1;
-    const auto rotation = glm::mat4_cast(glm::conjugate(pose->rotation));
-    return projection * glm::translate(rotation, -glm::vec3(pose->position - origin));
+    return camera->projection(aspect) * cameraView(entity, origin);
 }
 
 void Scene::step(double seconds) {
@@ -64,11 +159,33 @@ std::vector<Entity> Scene::within(glm::dvec3 center, double radius) {
     if (!std::isfinite(radius) || radius < 0)
         throw std::invalid_argument("invalid search radius");
     std::vector<Entity> result;
-    registry_.each<Transform>([&](Entity entity, const Transform &t) {
-        const auto d = t.position - center;
-        if (std::hypot(d.x, d.y, d.z) <= radius)
+    registry_.each<Transform>([&](Entity entity, const Transform &) {
+        const auto delta = glm::dvec3(resolve(entity).world[3]) - center;
+        if (std::hypot(delta.x, delta.y, delta.z) <= radius)
             result.push_back(entity);
     });
     return result;
+}
+
+SceneId SceneManager::create() {
+    auto id = scenes_.emplace();
+    if (active_ == SceneId{})
+        active_ = id;
+    return id;
+}
+
+bool SceneManager::activate(SceneId scene) {
+    if (!scenes_.get(scene))
+        return false;
+    active_ = scene;
+    return true;
+}
+
+bool SceneManager::destroy(SceneId scene) {
+    if (!scenes_.erase(scene))
+        return false;
+    if (scene == active_)
+        active_ = {};
+    return true;
 }
 } // namespace omg
