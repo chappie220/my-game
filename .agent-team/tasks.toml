@@ -8,8 +8,36 @@ output = "来源记录、技能、角色、任务看板和验收报告"
 depends = []
 paths = [".agents", ".codex", ".agent-team", "docs/studio", "tools/validate_studio.py", "tests/test_studio.py", "AGENTS.md", "README.md"]
 acceptance = ["三套指定上游记录固定版本、许可证与取舍", "Codex 枚举项目技能及三席上限", "独立路由、门禁和 Worktree 验证有可复查证据"]
-status = "In Progress"
+status = "Completed"
 branch = "codex/omg-ai-game-studio"
+candidate = "f30416fe786e5b4e6300e0dc6f777f4898fcae6a"
+implementer = "studio-cto"
+
+[task.gate.build]
+result = "passed"
+evidence = ".agent-team/reports/bootstrap.md，独立 Worktree 干净 Debug 图形构建 29 步完成"
+
+[task.gate.test]
+result = "passed"
+by = "test-engineer"
+evidence = ".agent-team/reports/bootstrap.md，10 项 Studio 测试、3 个路由、流送夹具及故障对照。独立 CTest 6 项通过"
+
+[task.gate.static]
+result = "passed"
+evidence = ".agent-team/reports/bootstrap.md，候选空白检查、技能格式、链接检查和实际 Codex 识别"
+
+[task.gate.interface]
+result = "passed"
+evidence = ".agent-team/reports/bootstrap.md，引擎、游戏、着色器和 CMake 路径的候选对基线差异为空"
+
+[task.gate.review]
+result = "passed"
+by = "independent-code-reviewer"
+evidence = ".agent-team/reports/bootstrap.md，固定候选复核，三处发现已关闭"
+
+[task.gate.performance]
+result = "not-applicable"
+evidence = ".agent-team/reports/bootstrap.md，未修改引擎及运行时热路径，流送夹具条目压力另外实测"
 
 [[task]]
 id = "OMG-ENGINE-001"
@@ -21,7 +49,7 @@ output = "最小复现、每个堆栈的归因或缺证据说明、Runtime 对�
 depends = ["OMG-STUDIO-001"]
 paths = ["docs/ROADMAP.md", "tests/graphics.py"]
 acceptance = ["固定窗口驱动和 ICD，分别运行最小程序及 Runtime", "记录退出码、可重现性和模块归因"]
-status = "Backlog"
+status = "Ready"
 
 [[task]]
 id = "OMG-WORLD-001"
@@ -33,7 +61,7 @@ output = "显式种子、版本和块地址的两个相邻地块原型及独立�
 depends = ["OMG-STUDIO-001"]
 paths = ["engine/world", "engine/foundation.cmake", "tests/world_generation.cpp"]
 acceptance = ["跨零边界坐标、共享边及 ID 在正序、逆序、并发、卸载重载后相同", "错误输入不发布新块或污染旧状态"]
-status = "Backlog"
+status = "Ready"
 
 [[task]]
 id = "OMG-WORLD-002"
