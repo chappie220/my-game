@@ -1,0 +1,60 @@
+[[task]]
+id = "OMG-STUDIO-001"
+title = "开源研究、首批技能、自定义角色与团队验收"
+team = "Director"
+owner = "studio-cto"
+input = "项目章程、现有引擎基线、三套指定开源资料与用户 Studio 需求"
+output = "来源记录、技能、角色、任务看板和验收报告"
+depends = []
+paths = [".agents", ".codex", ".agent-team", "docs/studio", "tools/validate_studio.py", "tests/test_studio.py", "AGENTS.md", "README.md"]
+acceptance = ["三套指定上游记录固定版本、许可证与取舍", "Codex 枚举项目技能及三席上限", "独立路由、门禁和 Worktree 验证有可复查证据"]
+status = "Review"
+branch = "codex/omg-ai-game-studio"
+
+[[task]]
+id = "OMG-ENGINE-001"
+title = "归因 Runtime 与最小 SDL 程序的桌面退出分配"
+team = "QA"
+owner = "build-ci-engineer"
+input = "docs/ROADMAP.md 的 LeakSanitizer 记录、可用 ICD、合成器和符号"
+output = "最小复现、每个堆栈的归因或缺证据说明、Runtime 对照结果"
+depends = ["OMG-STUDIO-001"]
+paths = ["docs/ROADMAP.md", "tests/graphics.py"]
+acceptance = ["固定窗口驱动和 ICD，分别运行最小程序及 Runtime", "记录退出码、可重现性和模块归因"]
+status = "Backlog"
+
+[[task]]
+id = "OMG-WORLD-001"
+title = "两相邻地块的确定性生成切片"
+team = "World"
+owner = "planetary-engineer"
+input = "docs/WORLD_GENERATION.md、世界坐标接口和首批生成技能"
+output = "显式种子、版本和块地址的两个相邻地块原型及独立测试"
+depends = ["OMG-STUDIO-001"]
+paths = ["engine/world", "tests/world_generation.cpp"]
+acceptance = ["跨零边界坐标、共享边及 ID 在正序、逆序、并发、卸载重载后相同", "错误输入不发布新块或污染旧状态"]
+status = "Backlog"
+
+[[task]]
+id = "OMG-WORLD-002"
+title = "区块增量保存及中断恢复"
+team = "World"
+owner = "engine-architect"
+input = "OMG-WORLD-001 的块键、生成器版本及稳定 ID"
+output = "磁盘版本、玩家修改层和可重放的恢复用例"
+depends = ["OMG-WORLD-001"]
+paths = ["engine/persistence", "tests/world_persistence.cpp"]
+acceptance = ["保存中断后可读上一版本或完整新版本", "旧文件可迁移，未知版本显式失败，重复提交幂等"]
+status = "Backlog"
+
+[[task]]
+id = "OMG-RENDER-001"
+title = "验证独立网格实体、视锥和离屏投影"
+team = "Engine"
+owner = "rendering-engineer"
+input = "当前固定参考场景、视锥用例和 Vulkan 回读入口"
+output = "独立实例与三个有图像证据的视角"
+depends = ["OMG-STUDIO-001"]
+paths = ["engine/renderer", "game/runtime", "tests/visibility.cpp", "tests/graphics.py"]
+acceptance = ["前后遮挡、视锥边界和离屏投影者各有固定镜头", "记录验证层输出、目视和帧时成本"]
+status = "Backlog"

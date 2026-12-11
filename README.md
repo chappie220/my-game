@@ -49,3 +49,10 @@ ctest --preset asan
 - [世界生成设计](docs/WORLD_GENERATION.md)
 - [性能测量与复测方法](docs/PERFORMANCE.md)
 - [验收状态、已知限制与下一步](docs/ROADMAP.md)
+
+## AI Game Studio
+
+跨模块任务从 [OMG Skill Router](.agents/skills/omg-skill-router/SKILL.md) 进入。团队运作与 Worktree 见 [Studio 手册](.agent-team/TEAM.md)，开源选型与许可证见 [研究报告](docs/studio/open-source-research.md)。
+
+    python3 tools/validate_studio.py --board
+    python3 tools/validate_studio.py --codex
