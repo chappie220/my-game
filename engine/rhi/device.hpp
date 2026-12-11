@@ -2,11 +2,17 @@
 
 #include <filesystem>
 #include <memory>
+#include <cstdint>
 
 struct SDL_Window;
 
 namespace omg {
 struct Frame;
+struct RenderStats {
+    double gpuMs{-1}, shadowMs{-1}, opaqueMs{-1}, submitMs{}, uploadMs{};
+    std::uint64_t allocatedBytes{};
+    unsigned draws{}, visible{}, culled{};
+};
 
 // Main-thread owner. The window must outlive the device.
 class Device {
@@ -16,7 +22,9 @@ public:
     Device(const Device&) = delete;
     Device& operator=(const Device&) = delete;
 
+    // A thrown exception requires device teardown. False is a recoverable skip.
     bool draw(const Frame& frame);
+    [[nodiscard]] RenderStats stats() const;
     void resize();
     void captureNext(std::filesystem::path ppm);
     [[nodiscard]] double gpuMilliseconds() const;

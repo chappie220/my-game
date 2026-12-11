@@ -1,18 +1,23 @@
 #pragma once
 
-#include "engine/renderer/reference_mesh.hpp"
+#include "engine/renderer/mesh.hpp"
 #include "engine/renderer/render_graph.hpp"
 #include "engine/rhi/vulkan/scene_resources.hpp"
 #include <optional>
 
 namespace omg::scene_detail {
 inline VkPipeline makePipeline(VkDevice device, VkPipelineLayout layout, VkFormat color, PassId pass) {
-    const bool triangle = pass == PassId::Triangle;
+    const bool tone = pass == PassId::Tone;
+    const bool triangle = pass == PassId::Triangle || tone;
+    static_assert(sizeof(Vertex) == 68 && offsetof(Vertex, tangent) == 52);
     const bool shadow = pass == PassId::Shadow;
-    Shader vertex(device, triangle ? "triangle.vert.spv" : shadow ? "shadow.vert.spv" : "mesh.vert.spv");
+    Shader vertex(device, tone       ? "tone.vert.spv"
+                          : triangle ? "triangle.vert.spv"
+                          : shadow   ? "shadow.vert.spv"
+                                     : "mesh.vert.spv");
     std::optional<Shader> fragment;
     if (!shadow)
-        fragment.emplace(device, triangle ? "triangle.frag.spv" : "mesh.frag.spv");
+        fragment.emplace(device, tone ? "tone.frag.spv" : triangle ? "triangle.frag.spv" : "mesh.frag.spv");
     std::array<VkPipelineShaderStageCreateInfo, 2> stages{};
     stages[0].sType = VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO;
     stages[0].stage = VK_SHADER_STAGE_VERTEX_BIT;
@@ -29,7 +34,8 @@ inline VkPipeline makePipeline(VkDevice device, VkPipelineLayout layout, VkForma
         VkVertexInputAttributeDescription{1, 0, VK_FORMAT_R32G32B32_SFLOAT, offsetof(Vertex, normal)},
         VkVertexInputAttributeDescription{2, 0, VK_FORMAT_R32G32B32_SFLOAT, offsetof(Vertex, albedo)},
         VkVertexInputAttributeDescription{3, 0, VK_FORMAT_R32G32_SFLOAT, offsetof(Vertex, metalRough)},
-        VkVertexInputAttributeDescription{4, 0, VK_FORMAT_R32G32_SFLOAT, offsetof(Vertex, uv)}};
+        VkVertexInputAttributeDescription{4, 0, VK_FORMAT_R32G32_SFLOAT, offsetof(Vertex, uv)},
+        VkVertexInputAttributeDescription{5, 0, VK_FORMAT_R32G32B32A32_SFLOAT, offsetof(Vertex, tangent)}};
     VkPipelineVertexInputStateCreateInfo input{};
     input.sType = VK_STRUCTURE_TYPE_PIPELINE_VERTEX_INPUT_STATE_CREATE_INFO;
     if (!triangle) {
@@ -97,4 +103,49 @@ inline VkPipeline makePipeline(VkDevice device, VkPipelineLayout layout, VkForma
           "create graphics pipeline");
     return result;
 }
+} // namespace omg::scene_detail
+
+#include <iostream>
+namespace omg::scene_detail {
+constexpr auto hdrFormat = VK_FORMAT_R16G16B16A16_SFLOAT;
+struct Pipelines {
+    VkDevice device;
+    VkPipeline triangle{}, opaque{}, shadow{}, tone{};
+    explicit Pipelines(VkDevice dev) : device(dev) {}
+    Pipelines(const Pipelines &) = delete;
+    ~Pipelines() {
+        for (auto p : {triangle, opaque, shadow, tone})
+            vkDestroyPipeline(device, p, nullptr);
+    }
+    void rebuild(VkPipelineLayout layout, VkFormat format) {
+        Pipelines next(device);
+        next.triangle = makePipeline(device, layout, format, PassId::Triangle);
+        next.shadow = makePipeline(device, layout, format, PassId::Shadow);
+        next.opaque = makePipeline(device, layout, hdrFormat, PassId::Opaque);
+        next.tone = makePipeline(device, layout, format, PassId::Tone);
+        std::swap(triangle, next.triangle);
+        std::swap(shadow, next.shadow);
+        std::swap(opaque, next.opaque);
+        std::swap(tone, next.tone);
+    }
+#ifdef OMG_SHADER_RELOAD
+    std::filesystem::file_time_type modified{};
+    void poll(VkPipelineLayout layout, VkFormat format) {
+        std::error_code error;
+        const auto stamp = std::filesystem::last_write_time(assetPath("shaders/manifest.json"), error);
+        if (error || stamp == modified)
+            return;
+        const bool initial = modified == std::filesystem::file_time_type{};
+        modified = stamp;
+        if (initial)
+            return;
+        try {
+            rebuild(layout, format);
+            std::clog << "[Vulkan] reloaded scene pipelines\n";
+        } catch (const std::exception &e) {
+            std::cerr << "[Vulkan] retained previous pipelines: " << e.what() << '\n';
+        }
+    }
+#endif
+};
 } // namespace omg::scene_detail

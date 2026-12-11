@@ -1,15 +1,15 @@
 # Oh My Game
 
-OMG 是以 C++23、SDL3 和 Vulkan 1.3 实现的独立引擎。当前 Runtime 可以切换三角形与带深度、定向光和阴影贴图的材质测试场景。网格、渲染图、Vulkan 后端、基础 ECS 和任务系统均在此仓库中。
+OMG 是以 C++23、SDL3 和 Vulkan 1.3 实现的独立引擎。当前 Runtime 可以切换三角形与带多光源、方向光阴影和 HDR 色调映射的 PBR 材质测试场景。网格、渲染图、Vulkan 后端、基础 ECS 和任务系统均在此仓库中。
 
-![GTX 1050 Ti 上的 GPU 帧回读](docs/images/scene.png)
+![GTX 1050 Ti 上的 GPU 帧回读](docs/images/phase3.png)
 
 ## CachyOS 构建与运行
 
 在已配置 Vulkan 驱动的 CachyOS 上安装工具和开发库。使用系统包提供的 Loader、头文件与着色器工具。
 
 ```bash
-sudo pacman -S --needed clang compiler-rt cmake ninja sdl3 vulkan-headers vulkan-icd-loader vulkan-tools vulkan-validation-layers shaderc spirv-tools glm gtest
+sudo pacman -S --needed clang compiler-rt cmake ninja sdl3 vulkan-headers vulkan-icd-loader vulkan-tools vulkan-validation-layers shaderc spirv-tools glm gtest python
 tools/probe-environment.sh
 cmake --preset debug -DOMG_GRAPHICS_TESTS=ON
 cmake --build --preset debug
@@ -37,7 +37,7 @@ ctest --preset asan
 | SDL3（Zlib） | 窗口、输入、系统事件、Surface 和资源路径 |
 | Vulkan Loader / Headers（Loader 为 Apache-2.0，Headers 为 Apache-2.0 或 MIT） | 系统图形 API 与设备分派 |
 | GLM（MIT） | 相机、坐标变换与材质向量 |
-| shaderc、SPIRV-Tools（Apache-2.0） | 构建期 GLSL 编译与 SPIR-V 验证 |
+| shaderc、SPIRV-Tools（Apache-2.0） | 构建期 GLSL 编译、SPIR-V 验证与反汇编，Python 3 标准库执行接口检查 |
 | GoogleTest（BSD-3-Clause） | 测试目标 |
 | Khronos Validation Layers、vulkan-tools | 开发期 API/同步检查和硬件探测 |
 
@@ -46,6 +46,7 @@ ctest --preset asan
 - [模块依赖与线程模型](docs/ARCHITECTURE.md)
 - [核心运行时设计](docs/ENGINE_DESIGN.md)
 - [Phase 2 独立验收](.agent-team/reports/phase2.md)
+- [Phase 3 渲染验收](.agent-team/reports/phase3.md)
 - [渲染路径与同步](docs/RENDERING.md)
 - [世界生成设计](docs/WORLD_GENERATION.md)
 - [性能测量与复测方法](docs/PERFORMANCE.md)

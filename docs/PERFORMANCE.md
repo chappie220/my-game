@@ -1,6 +1,6 @@
 # 性能测量
 
-## 帧测量
+## Phase 1 帧测量基线
 
 `--profile 文件.csv` 每个成功呈现的帧写一行。使用 Release、相同视角与分辨率，关闭验证和截图。保留原始样本，记录合成器、设备、驱动和预热策略。Vulkan 时间戳仅在队列支持时启用，首次读数或无支持时为 -1。
 
@@ -60,3 +60,43 @@ done
 性能工程师用相同编译选项和核心掩码交替运行旧实现 `2629daa` 和模块候选各三次。可复用的六项基线 P50 依次为实体创建 34.65、组件访问 4.11、ECS 查询 4.49、任务提交 185.98、任务排空 1208.10、分配释放 90.40 ns。工作线程任务体取各线程实测执行区间之和再除以任务数，排空则包含唤醒、调度、汇合和等待。工作可重叠，这两项不能相加。带地址记录和同步的分配适配器每对分配释放的模块候选 P50 为 197.76 ns，最终集成复测为 206.30 ns；本次测量未观察系统 malloc、进程 RSS 或 GPU 分配全貌。前文的 PMR 历史样本使用另一种对齐和循环布局。
 
 这组负载建立 CPU 回归基线。短任务、浅层树、连续访问和较小工作集限制了外推范围。桌面调频、线程迁移和后台负载会放大峰值，应在同机同配置复测。当前尚无真实开放世界帧预算或工作窃取收益数据。最终集成原始样本位于本仓库 `build/evidence/phase2/raw-{1,2,3}.csv`。原始对照和模块候选样本分别留在 phase2-perf worktree 的 `build/microbaseline/raw-{1,2,3}.csv` 与 `build/release/raw-{1,2,3}.csv`。
+
+## Phase 3 实时渲染，2026-12-12
+
+CachyOS 原生 Wayland，GTX 1050 Ti，NVIDIA 580.196.07，960×640，FIFO 三图。Release，无截图、验证或分析器。阴影 1024²，PCF 3×3，固定默认相机。每个组合独立启动三次，每次呈现 150 帧，舍弃前 30 帧。CPU 共 360 个样本，GPU 读上一提交，去掉首个错位样本后共 357 个。所有计时单位为 ms。下列命令需要新的输出目录。
+
+```bash
+cmake --preset release
+cmake --build --preset release
+SDL_VIDEO_DRIVER=wayland python3 tools/render_bench.py build/release/omg_runtime build/measurements
+```
+
+| 对象 / 局域灯 | 帧墙钟 P50 / P95 | GPU P50 / P95 | 阴影 P50 | PBR P50 | CPU 提交 P50 | 首帧网格上传 P50 | 绘制 | 稳态场景字节 |
+|---|---|---|---:|---:|---:|---:|---:|---:|
+| 12 / 0 | 4.175 / 4.657 | 0.746 / 0.776 | 0.182 | 0.492 | 0.074 | 1.983 | 24 | 12010152 |
+| 12 / 2 | 4.155 / 4.681 | 0.874 / 0.902 | 0.187 | 0.618 | 0.070 | 1.950 | 24 | 12010152 |
+| 12 / 8 | 4.154 / 4.714 | 1.234 / 1.627 | 0.183 | 0.980 | 0.076 | 1.988 | 24 | 12010152 |
+| 256 / 2 | 6.143 / 8.570 | 5.594 / 8.051 | 2.126 | 3.374 | 0.074 | 1.828 | 473 | 12010152 |
+| 1024 / 2 | 13.951 / 17.336 | 13.047 / 16.356 | 3.295 | 9.398 | 0.083 | 2.406 | 1356 | 12038600 |
+
+frame_ms 从 poll 开始到 draw 返回，不含外层帧率限制。submit_ms 仅测 vkQueueSubmit2。mesh_upload_ms 含 CPU 验证、分配、映射和复制新网格，无后续独立 GPU 传输。稳态上传为零。阴影与 PBR 包含各自前置转换，使用 ALL_COMMANDS 时间戳，可能影响跨通道重叠。GPU 整帧另含上传命令、色调映射，不含截图和呈现。回读、交换链失效、丢帧和重建期间不宜仅凭 CSV 行号关联提交。
+
+五组均全部相机可见，剔除数为零。另在可见性机位得到 4 可见、1 剔除、6 次绘制。1024 组各轮 GPU 中位数为 13.182、13.284、12.593，最大 18.762。帧墙钟 P95 超过 60 Hz 的预算。建议先测远处低覆盖球体的 LOD 与不透明通道开销，尚无剔除或间接绘制收益结论。原始 CSV、各轮统计和二进制哈希在本机 build/p3/perf/final/。历史场景的网格和光照负载不同，不作等负载加速比较。
+
+### 帧分析
+
+[Tracy](https://github.com/wolfpld/tracy) 为可选 BSD-3-Clause 开发依赖。用与服务端同版本的 CMake 包开启 CPU 区间与帧标记。测试客户端为 v0.12.2，启用 ONLY_LOCALHOST 与 ON_DEMAND。最终采集 build/p3/phase3.tracy，2.09 s，128 帧，250 个区间。独立 capture 工具混用 GCC 和 Clang 的 LTO 链接失败，统一为 Clang 后通过。计时对照组关闭 Tracy。GPU 时间使用 RHI 查询，未接入 Tracy Vulkan 区间。
+
+```bash
+cmake --preset dev -DOMG_TRACY=ON -DCMAKE_PREFIX_PATH=/path/to/tracy-install
+cmake --build --preset dev
+build/dev/omg_runtime --objects 256 --lights 2
+# 在另一终端采集，使用 Tracy Profiler 打开文件
+tracy-capture -a 127.0.0.1 -o build/scene.tracy -s 5
+```
+
+[RenderDoc](https://github.com/baldurk/renderdoc) 是独立 MIT 工具。已配置捕获层时执行下列命令并在运行窗口按 F12。在事件列表检查 D32、RGBA16F、最后的全屏三角形和颜色输出，核对推送常量与绑定 0–4。此机 1.46 的捕获层在 Wayland 缺少 surface 支持，改用 X11。以构建目录中的临时触发器在第 5 帧实际生成 build/p3/rd/phase3_frame5.rdc，提取缩略图并目视核验。捕获工具不参与普通构建。
+
+```bash
+SDL_VIDEO_DRIVER=x11 renderdoccmd capture -w -c build/scene "$PWD/build/dev/omg_runtime"
+```

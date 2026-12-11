@@ -5,7 +5,7 @@
 #include "engine/memory/counting_resource.hpp"
 #include "engine/platform/window.hpp"
 #include "engine/renderer/frame.hpp"
-#include "engine/renderer/visibility.hpp"
+#include "engine/renderer/reference_scene.hpp"
 #include "engine/resources/resource_manager.hpp"
 #include "engine/rhi/device.hpp"
 #include "engine/scene/scene.hpp"
@@ -13,6 +13,10 @@
 #include "game/runtime/window_check.hpp"
 
 #include <format>
+#include <fstream>
+#ifdef OMG_TRACY
+#include <tracy/Tracy.hpp>
+#endif
 #include <optional>
 
 namespace omg {
@@ -47,28 +51,29 @@ class Runtime final : public ApplicationHooks {
             if (event == WindowEvent::resize || event == WindowEvent::restore)
                 services_->device.resize();
             if (event == WindowEvent::toggleScene)
-                services_->frame.graph = makeSceneGraph(!services_->frame.triangle());
+                services_->frame.setTriangle(!services_->frame.triangle());
         }));
     }
     void startup() override {
         auto &s = *services_;
-        const auto asset =
-            s.resources.request<Mesh>(ResourceType::mesh, "reference", [] { return referenceMesh(); });
         s.scenes.create();
         Scene &scene = *s.scenes.active();
-        camera_ = scene.createCamera({4, 3, 5}, {0, .6, 0});
+        const auto center = config_.farOrigin ? glm::dvec3(1.e9, -2.e9, 3.e9) : glm::dvec3{};
+        camera_ = fixture_.load(scene, s.resources, center, config_.objects, config_.lights, config_.visibilityTest);
+        if (config_.moveCamera)
+            scene.transform(camera_).position.x += .85;
         scene.entities().add<Velocity>(camera_);
         if (config_.orthographic)
             scene.entities().get<Camera>(camera_)->mode = Projection::Orthographic;
-        s.frame.graph = makeSceneGraph(config_.triangle);
-        s.frame.shadows = config_.shadows;
-        s.resources.wait(asset);
-        mesh_ = s.resources.get(asset);
-        bounds_ = {mesh_->vertices.front().position, mesh_->vertices.front().position};
-        for (const auto &vertex : mesh_->vertices) {
-            bounds_.minimum = glm::min(bounds_.minimum, vertex.position);
-            bounds_.maximum = glm::max(bounds_.maximum, vertex.position);
+        s.frame.setTriangle(config_.triangle);
+        if (!config_.graph.empty()) {
+            std::ofstream out(config_.graph);
+            out << s.frame.graph().dot();
+            out.close();
+            if (!out)
+                throw std::runtime_error("cannot export render graph");
         }
+        s.frame.shadows = config_.shadows;
         if (!config_.profile.empty())
             profile_.emplace(config_.profile);
         if (config_.checkWindow)
@@ -108,6 +113,9 @@ class Runtime final : public ApplicationHooks {
     void update(const FrameTiming &timing) override {
         auto &s = *services_;
         Scene &scene = *s.scenes.active();
+#ifdef OMG_TRACY
+        ZoneScopedN("Simulation and visibility");
+#endif
         auto input = s.window.controls();
         auto &pose = scene.transform(camera_);
         pose.rotation =
@@ -116,24 +124,27 @@ class Runtime final : public ApplicationHooks {
         scene.entities().get<Velocity>(camera_)->metersPerSecond = glm::dvec3(direction) * 2.0;
         for (unsigned tick = 0; tick < timing.fixedSteps; ++tick)
             scene.step(timing.fixedDelta);
-        s.frame.eyeWorld = glm::vec3(scene.worldMatrix(camera_)[3]);
-        s.frame.viewProjection = scene.cameraViewProjection(camera_, aspect_);
-        s.frame.mesh = intersectsFrustum(bounds_, s.frame.viewProjection) ? mesh_ : nullptr;
+        fixture_.extract(s.frame, scene, camera_, aspect_, config_.materialTest, config_.stressResources);
     }
     void render() override {
         auto &s = *services_;
+#ifdef OMG_TRACY
+        ZoneScopedN("Record, submit and present");
+#endif
         const auto beforeDraw = Clock::now();
         if (s.device.draw(s.frame)) {
             ++frames_;
+#ifdef OMG_TRACY
+            FrameMark;
+#endif
             if (profile_)
-                profile_->record(frames_, beginUpdate_, beforeDraw, Clock::now(), s.device.gpuMilliseconds());
+                profile_->record(frames_, beginUpdate_, beforeDraw, Clock::now(), s.device.stats());
         } else {
             std::this_thread::sleep_for(std::chrono::milliseconds(2));
         }
     }
     void shutdown() noexcept override {
         subscription_.reset();
-        mesh_.reset();
         services_.reset();
     }
 
@@ -143,8 +154,7 @@ class Runtime final : public ApplicationHooks {
     std::optional<EventDispatcher<WindowEvent>::Subscription> subscription_;
     std::optional<WindowCheck> check_;
     std::optional<FrameProfile> profile_;
-    std::shared_ptr<const Mesh> mesh_;
-    Bounds bounds_{};
+    ReferenceScene fixture_;
     Entity camera_{};
     Clock::time_point start_, beginUpdate_;
     float aspect_{1};

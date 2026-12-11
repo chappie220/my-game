@@ -28,28 +28,53 @@ if(BUILD_TESTING)
 endif()
 include(engine/foundation.cmake)
 set(OMG_SHADER_DIR "${CMAKE_CURRENT_BINARY_DIR}/shaders")
-foreach(shader triangle.vert triangle.frag mesh.vert mesh.frag shadow.vert)
-  set(output "${OMG_SHADER_DIR}/${shader}.spv")
-  add_custom_command(OUTPUT "${output}"
-    COMMAND ${CMAKE_COMMAND} -E make_directory "${OMG_SHADER_DIR}"
-    COMMAND Vulkan::glslc --target-env=vulkan1.3 "${PROJECT_SOURCE_DIR}/shaders/${shader}" -o "${output}"
-    COMMAND "${SPIRV_VAL}" --target-env vulkan1.3 "${output}"
-    DEPENDS "shaders/${shader}" VERBATIM)
-  list(APPEND shader_outputs "${output}")
+find_program(SPIRV_DIS spirv-dis REQUIRED)
+find_package(Python3 REQUIRED COMPONENTS Interpreter)
+set(OMG_PCF_RADIUS 1 CACHE STRING "Shadow sampling radius (0 or 1)")
+if(NOT OMG_PCF_RADIUS MATCHES "^[01]$")
+  message(FATAL_ERROR "OMG_PCF_RADIUS must be 0 or 1")
+endif()
+set(shader_sources debug/triangle.vert debug/triangle.frag material/mesh.vert
+    material/mesh.frag shadow/shadow.vert postprocess/tone.vert postprocess/tone.frag)
+set(shader_dependencies ${shader_sources} common/scene.glsl common/draw.glsl
+    lighting/brdf.glsl shadow/filter.glsl)
+list(TRANSFORM shader_dependencies PREPEND "shaders/")
+set(shader_outputs "${OMG_SHADER_DIR}/manifest.json")
+foreach(shader IN LISTS shader_sources)
+  get_filename_component(name "${shader}" NAME)
+  list(APPEND shader_outputs "${OMG_SHADER_DIR}/${name}.spv")
 endforeach()
+add_custom_command(OUTPUT ${shader_outputs}
+  COMMAND Python3::Interpreter "${PROJECT_SOURCE_DIR}/tools/shader_build.py"
+          "${OMG_SHADER_DIR}" "$<TARGET_FILE:Vulkan::glslc>" "${SPIRV_VAL}" "${SPIRV_DIS}"
+          "${OMG_PCF_RADIUS}" ${shader_sources}
+  WORKING_DIRECTORY "${PROJECT_SOURCE_DIR}/shaders"
+  DEPENDS ${shader_dependencies} tools/shader_build.py Vulkan::glslc "${SPIRV_VAL}" "${SPIRV_DIS}"
+  VERBATIM)
 add_custom_target(omg_shaders DEPENDS ${shader_outputs})
+set(OMG_SHADOW_SIZE 1024 CACHE STRING "Directional D32 map dimension")
+if(NOT OMG_SHADOW_SIZE MATCHES "^(512|1024|2048|4096)$")
+  message(FATAL_ERROR "Expected a shadow dimension of 512, 1024, 2048 or 4096")
+endif()
 add_subdirectory(engine/rhi)
+target_compile_definitions(omg_rhi PRIVATE OMG_SHADOW_SIZE=${OMG_SHADOW_SIZE}
+    $<$<CONFIG:Debug,RelWithDebInfo>:OMG_SHADER_RELOAD>)
 add_dependencies(omg_rhi omg_shaders)
 add_library(omg_platform engine/platform/window.cpp)
 target_link_libraries(omg_platform PUBLIC omg_options SDL3::SDL3 omg_foundation)
 add_executable(omg_runtime game/runtime/main.cpp game/runtime/runtime.cpp game/runtime/window_check.cpp)
 target_link_libraries(omg_runtime PRIVATE omg_platform omg_rhi glm::glm)
+option(OMG_TRACY "Enable CPU frame tracing with a system Tracy client" OFF)
+if(OMG_TRACY)
+  find_package(Tracy CONFIG REQUIRED)
+  target_link_libraries(omg_runtime PRIVATE Tracy::TracyClient)
+  target_compile_definitions(omg_runtime PRIVATE OMG_TRACY TRACY_ENABLE)
+endif()
 if(BUILD_TESTING)
   add_executable(omg_graph_tests tests/test_render_graph.cpp tests/visibility.cpp)
   target_link_libraries(omg_graph_tests PRIVATE omg_options glm::glm GTest::gtest_main)
   gtest_discover_tests(omg_graph_tests DISCOVERY_MODE PRE_TEST)
   if(OMG_GRAPHICS_TESTS)
-    find_package(Python3 REQUIRED COMPONENTS Interpreter)
     add_executable(omg_platform_tests tests/platform.cpp)
     target_link_libraries(omg_platform_tests PRIVATE omg_platform GTest::gtest_main)
     add_test(NAME runtime.input COMMAND omg_platform_tests)

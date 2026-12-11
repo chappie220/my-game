@@ -1,0 +1,140 @@
+"""Compile validated OMG shader variants and publish their ABI manifest."""
+from collections import defaultdict
+from hashlib import sha256
+import json
+from pathlib import Path
+import subprocess
+import sys
+from tempfile import TemporaryDirectory
+
+# Input and output vector dimensions in location order, bindings, push block.
+VARYINGS = [3, 3, 3, 4, 2, 4]
+CONTRACT = {
+    "triangle.vert": ([], [3], [], False),
+    "triangle.frag": ([3], [4], [], False),
+    "shadow.vert": ([3], [], [0], True),
+    "mesh.vert": ([3, 3, 3, 2, 2, 4], VARYINGS, [0], True),
+    "mesh.frag": (VARYINGS, [4], [0, 1, 2, 3], True),
+    "tone.vert": ([], [], [], False),
+    "tone.frag": ([], [4], [0, 4], False),
+}
+
+
+def reflect(name, assembly):
+    """Read only the subset of SPIR-V types supported by our pipeline layout."""
+    decorations = defaultdict(dict)
+    members = defaultdict(dict)
+    ops = {}
+    for line in assembly.splitlines():
+        tokens = line.split()
+        if tokens[:1] == ["OpDecorate"]:
+            decorations[tokens[1]][tokens[2]] = tokens[3:]
+        elif tokens[:1] == ["OpMemberDecorate"]:
+            members[tokens[1], int(tokens[2])][tokens[3]] = tokens[4:]
+        elif tokens[1:2] == ["="]:
+            ops[tokens[0]] = tokens[2:]
+
+    def require(condition, message):
+        if not condition:
+            raise ValueError(f"{name} ABI mismatch: {message}")
+
+    def vector(t):
+        op = ops[t]
+        require(op[0] == "OpTypeVector" and ops[op[1]] == ["OpTypeFloat", "32"], f"float vector {t}")
+        return int(op[2])
+
+    def block(t, offsets, matrices=0, array=False):
+        op = ops[t]
+        require(op[0] == "OpTypeStruct" and len(op) == len(offsets) + 1, f"block {t}")
+        for i, (member, offset) in enumerate(zip(op[1:], offsets)):
+            layout = members[t, i]
+            require(layout.get("Offset") == [str(offset)], f"field {i}, expected offset {offset}")
+            if i < matrices:
+                matrix = ops[member]
+                require(matrix[0] == "OpTypeMatrix" and matrix[2] == "4" and vector(matrix[1]) == 4
+                        and "ColMajor" in layout and layout.get("MatrixStride") == ["16"], "column mat4")
+            elif array and i == len(offsets) - 1:
+                lights = ops[member]
+                require(lights[0] == "OpTypeArray" and ops[lights[2]][-1] == "16"
+                        and decorations[member].get("ArrayStride") == ["64"], "16 lights, stride 64")
+                block(lights[1], [0, 16, 32, 48])
+            else:
+                require(vector(member) == 4, f"vec4 field {i}")
+
+    io = {"Input": {}, "Output": {}}
+    bindings = []
+    push = False
+    for ident, op in ops.items():
+        if op[0] != "OpVariable" or op[2] in ("Function", "Private"):
+            continue
+        storage = op[2]
+        t = ops[op[1]][2]
+        attrs = decorations[ident]
+        if storage in io:
+            if "Location" in attrs:
+                io[storage][int(attrs["Location"][0])] = vector(t)
+        elif storage == "PushConstant":
+            block(t, [0, 64, 80, 96], matrices=1)
+            push = True
+        else:
+            require(attrs.get("DescriptorSet") == ["0"] and "Binding" in attrs, f"set 0 for {ident}")
+            binding = int(attrs["Binding"][0])
+            bindings.append(binding)
+            if binding == 0:
+                require(storage == "Uniform", "scene uniform")
+                block(t, [0, 64, 128, 144, 160, 176, 192], matrices=2, array=True)
+            else:
+                require(storage == "UniformConstant" and ops[t][0] == "OpTypeSampledImage", "sampler")
+                image = ops[ops[t][1]]
+                require(image[2:] == ["2D", "0", "0", "0", "1", "Unknown"]
+                        and ops[image[1]] == ["OpTypeFloat", "32"], "sampler2D")
+    inputs, outputs, expected, has_push = CONTRACT[name]
+    require(io == {"Input": dict(enumerate(inputs)), "Output": dict(enumerate(outputs))}, f"I/O {io}")
+    require(sorted(bindings) == expected and push == has_push, f"bindings {bindings}, push={push}")
+    return {**io, "bindings": sorted(bindings), "push": push}
+
+
+def build(output, compiler, validator, disassembler, radius, *sources):
+    out = Path(output)
+    cache = out.parent / "shader-cache"
+    cache.mkdir(exist_ok=True)
+    out.mkdir(exist_ok=True)
+    target = "--target-env=vulkan1.3"
+    version = subprocess.check_output([compiler, "--version"], text=True).strip()
+    manifest = {"abi": 1, "compiler": version, "target": target, "modules": {}}
+    with TemporaryDirectory(dir=out) as temp:
+        for source in sources:
+            name = Path(source).name
+            flags = [target, "-I."]
+            if name == "mesh.frag":
+                flags.append(f"-DPCF_RADIUS={radius}")
+            expanded = subprocess.check_output([compiler, *flags, "-E", source])
+            key = sha256(json.dumps([1, version, source, flags]).encode() + expanded).hexdigest()
+            cached = cache / (key + ".spv")
+            staged = Path(temp) / (name + ".spv")
+            if cached.exists():
+                staged.write_bytes(cached.read_bytes())
+            else:
+                stage = "-fshader-stage=" + Path(source).suffix[1:]
+                subprocess.run([compiler, target, stage, "-", "-o", staged], input=expanded, check=True)
+            subprocess.run([validator, "--target-env", "vulkan1.3", staged], check=True)
+            assembly = subprocess.check_output([disassembler, "--raw-id", staged], text=True)
+            manifest["modules"][name] = dict(reflect(name, assembly), key=key, flags=flags,
+                                             sha256=sha256(staged.read_bytes()).hexdigest())
+            if not cached.exists():
+                pending = Path(temp) / "cache.tmp"
+                pending.write_bytes(staged.read_bytes())
+                pending.replace(cached)
+
+        # Publish only after every module passes. Runtime watches the manifest.
+        if set(manifest["modules"]) != CONTRACT.keys():
+            raise ValueError("incomplete shader generation")
+        for path in Path(temp).iterdir():
+            path.replace(out / path.name)
+        marker = Path(temp) / "manifest.json"
+        marker.write_text(json.dumps(manifest, indent=2, sort_keys=True) + "\n")
+        marker.replace(out / marker.name)
+
+
+if __name__ == "__main__":
+    build(*sys.argv[1:])

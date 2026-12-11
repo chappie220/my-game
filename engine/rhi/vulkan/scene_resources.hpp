@@ -33,6 +33,7 @@ struct Buffer {
     VkDevice device{};
     VkBuffer handle{};
     VkDeviceMemory memory{};
+    VkDeviceSize allocated{};
     void *mapped{};
     ~Buffer() {
         if (mapped)
@@ -54,7 +55,7 @@ struct Buffer {
         vkGetBufferMemoryRequirements(dev, handle, &requirements);
         VkMemoryAllocateInfo alloc{};
         alloc.sType = VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO;
-        alloc.allocationSize = requirements.size;
+        allocated = alloc.allocationSize = requirements.size;
         alloc.memoryTypeIndex =
             memoryType(adapter, requirements.memoryTypeBits,
                        VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT);
@@ -72,6 +73,7 @@ struct Image {
     VkDevice device{};
     VkImage handle{};
     VkDeviceMemory memory{};
+    VkDeviceSize allocated{};
     VkImageView view{};
     void create(VkPhysicalDevice adapter, VkDevice dev, VkFormat format, VkExtent2D size,
                 VkImageUsageFlags usage, VkImageAspectFlags aspect) {
@@ -91,8 +93,9 @@ struct Image {
         vkGetImageMemoryRequirements(dev, handle, &req);
         VkMemoryAllocateInfo alloc{};
         alloc.sType = VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO;
-        alloc.allocationSize = req.size;
-        alloc.memoryTypeIndex = memoryType(adapter, req.memoryTypeBits, VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT);
+        allocated = alloc.allocationSize = req.size;
+        alloc.memoryTypeIndex =
+            memoryType(adapter, req.memoryTypeBits, VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT);
         check(vkAllocateMemory(dev, &alloc, nullptr, &memory), "allocate scene image");
         check(vkBindImageMemory(dev, handle, memory, 0), "bind scene image");
         VkImageViewCreateInfo vi{};
@@ -113,11 +116,13 @@ struct Image {
     }
 };
 
-inline void transition(VkCommandBuffer cmd, VkImage image, VkImageAspectFlags aspect, VkImageLayout oldLayout,
-                       VkImageLayout newLayout, VkPipelineStageFlags srcStage, VkAccessFlags srcAccess,
-                       VkPipelineStageFlags dstStage, VkAccessFlags dstAccess) {
-    VkImageMemoryBarrier b{};
-    b.sType = VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER;
+inline void transition(VkCommandBuffer cmd, VkImage image, VkImageAspectFlags aspect,
+                       VkImageLayout oldLayout, VkImageLayout newLayout, VkPipelineStageFlags2 srcStage,
+                       VkAccessFlags2 srcAccess, VkPipelineStageFlags2 dstStage, VkAccessFlags2 dstAccess) {
+    VkImageMemoryBarrier2 b{};
+    b.sType = VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER_2;
+    b.srcStageMask = srcStage;
+    b.dstStageMask = dstStage;
     b.srcAccessMask = srcAccess;
     b.dstAccessMask = dstAccess;
     b.oldLayout = oldLayout;
@@ -126,7 +131,11 @@ inline void transition(VkCommandBuffer cmd, VkImage image, VkImageAspectFlags as
     b.dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
     b.image = image;
     b.subresourceRange = {aspect, 0, 1, 0, 1};
-    vkCmdPipelineBarrier(cmd, srcStage, dstStage, 0, 0, nullptr, 0, nullptr, 1, &b);
+    VkDependencyInfo deps{};
+    deps.sType = VK_STRUCTURE_TYPE_DEPENDENCY_INFO;
+    deps.imageMemoryBarrierCount = 1;
+    deps.pImageMemoryBarriers = &b;
+    vkCmdPipelineBarrier2(cmd, &deps);
 }
 
 struct Shader {

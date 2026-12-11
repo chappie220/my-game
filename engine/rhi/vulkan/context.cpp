@@ -56,6 +56,11 @@ std::optional<Candidate> inspect(VkPhysicalDevice adapter, VkSurfaceKHR surface)
     features2.pNext = &features;
     vkGetPhysicalDeviceFeatures2(adapter, &features2);
     if (!features.dynamicRendering) return reject("dynamic rendering unavailable");
+    if (!features.synchronization2) return reject("Synchronization2 unavailable");
+    VkFormatProperties hdr{};
+    vkGetPhysicalDeviceFormatProperties(adapter, VK_FORMAT_R16G16B16A16_SFLOAT, &hdr);
+    constexpr auto hdrFlags = VK_FORMAT_FEATURE_COLOR_ATTACHMENT_BIT | VK_FORMAT_FEATURE_SAMPLED_IMAGE_BIT;
+    if ((hdr.optimalTilingFeatures & hdrFlags) != hdrFlags) return reject("sampleable HDR target unavailable");
     VkFormatProperties depth{};
     vkGetPhysicalDeviceFormatProperties(adapter, VK_FORMAT_D32_SFLOAT, &depth);
     constexpr VkFormatFeatureFlags requiredDepth = VK_FORMAT_FEATURE_DEPTH_STENCIL_ATTACHMENT_BIT |
@@ -66,6 +71,8 @@ std::optional<Candidate> inspect(VkPhysicalDevice adapter, VkSurfaceKHR surface)
     constexpr VkFormatFeatureFlags requiredAlbedo = VK_FORMAT_FEATURE_SAMPLED_IMAGE_BIT |
         VK_FORMAT_FEATURE_SAMPLED_IMAGE_FILTER_LINEAR_BIT | VK_FORMAT_FEATURE_TRANSFER_DST_BIT;
     if ((albedo.optimalTilingFeatures & requiredAlbedo) != requiredAlbedo) return reject("filterable RGBA8 transfer destination unavailable");
+    vkGetPhysicalDeviceFormatProperties(adapter, VK_FORMAT_R8G8B8A8_SRGB, &albedo);
+    if ((albedo.optimalTilingFeatures & requiredAlbedo) != requiredAlbedo) return reject("sRGB texture unavailable");
     VkSurfaceCapabilitiesKHR caps{};
     check(vkGetPhysicalDeviceSurfaceCapabilitiesKHR(adapter, surface, &caps), "surface caps");
     if (!(caps.supportedUsageFlags & VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT)) return reject("surface cannot bind color attachments");
@@ -182,6 +189,19 @@ void Context::initialize(SDL_Window* target, bool validation) {
     VkPhysicalDeviceVulkan13Features features{};
     features.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_3_FEATURES;
     features.dynamicRendering = VK_TRUE;
+    features.synchronization2 = VK_TRUE;
+    VkPhysicalDeviceVulkan12Features optional{};
+    optional.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_2_FEATURES;
+    VkPhysicalDeviceFeatures2 support{};
+    support.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_FEATURES_2;
+    support.pNext = &optional;
+    vkGetPhysicalDeviceFeatures2(physical, &support);
+    std::clog << "[Vulkan] supported multiDrawIndirect=" << support.features.multiDrawIndirect
+              << " indirectCount=" << optional.drawIndirectCount
+              << " runtimeArray=" << optional.runtimeDescriptorArray
+              << " partiallyBound=" << optional.descriptorBindingPartiallyBound
+              << " sampledNonUniform=" << optional.shaderSampledImageArrayNonUniformIndexing
+              << " updateAfterBind=" << optional.descriptorBindingSampledImageUpdateAfterBind << '\n';
     const char* required = VK_KHR_SWAPCHAIN_EXTENSION_NAME;
     VkDeviceCreateInfo request{};
     request.sType = VK_STRUCTURE_TYPE_DEVICE_CREATE_INFO;

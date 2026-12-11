@@ -8,7 +8,7 @@ Vulkan Loader 1.4.363 枚举出 27 个实例扩展，包括 debug utils、surfac
 
 Clang 23.1.5、CMake 4.5.1、Ninja 1.13.2、SDL 3.4.22、GLM 1.0.3、GoogleTest 1.18.0。采用系统 Vulkan Headers、Loader、shaderc 2026.4 及 SPIRV-Tools。通过已配置且验证软件包签名的仓库补装 CMake、Ninja、vulkan-headers、vulkan-validation-layers 及依赖 cppdap、rhash。可运行 `tools/probe-environment.sh` 获取完整 CPU 指令、扩展、驱动与工具清单。
 
-## 范围与状态
+## Phase 1 历史基线
 
 | 项目 | 状态 | 验收证据 |
 |---|---|---|
@@ -25,13 +25,13 @@ Clang 23.1.5、CMake 4.5.1、Ninja 1.13.2、SDL 3.4.22、GLM 1.0.3、GoogleTest 
 
 Debug 桌面配置的 6 项 CTest 全部通过，其中基础系统测试程序执行 9 个 GoogleTest。其余四个预设的 4 项 CPU CTest 均通过。Release 程序与着色器目录搬移后，从另一工作目录启动并呈现成功。构建、回读与原始日志保存在本地被 Git 忽略的 `build/` 下；用于目视验收的两张 PNG 在 `docs/images/`。
 
-## 已知问题
+## Phase 1 已知问题
 
 - 完整桌面进程在 LeakSanitizer 下的退出验收仍有问题。NVIDIA/Wayland 的一次运行报告 libdbus 中 1583 字节，独立的 SDL 窗口最小程序也复现 libdbus 调用栈。将卸载前的模块映射与栈地址比对，Wayland 最小程序的调用链经过 Vulkan Loader、NVIDIA GLX / glcore 和 libdbus。X11 路径的完整进程与 SDL 最小程序都报告额外分配；llvmpipe 完整进程另报 112 字节，其栈含已卸载模块。具体外部模块归属仍需分离，当前未设置抑制规则。CPU Sanitizer 测试通过。原始诊断在 `build/evidence/asan-*.log`。
 - 当前一帧在途。窗口重建等待设备空闲，一个几何批次覆盖整个演示场景。阴影光锥范围固定。更多物体、复杂覆盖、VRAM 预算和长期运行的上限待测。
 - 通用 CTest 使用 X11 的窗口管理器通知来复测最小化/恢复。原生 Wayland 桌面操作另在本机 KWin 上验证，其他合成器待测。
 
-## 下一阶段可执行任务
+## 初期任务记录
 
 1. 为 SDL 最小程序固定 ICD、窗口驱动及加载模块符号，逐项归因 LeakSanitizer 各项报告。在同样的桌面与驱动配置上复测 Runtime 退出。
 2. 给参考场景的三颗球分配独立实体和网格实例。用前后遮挡、视锥边界和离屏投影者三个固定视角验证每个实例的裁剪与阴影。
@@ -50,3 +50,9 @@ Debug 桌面配置的 6 项 CTest 全部通过，其中基础系统测试程序�
 | OMG-RENDER-005 | GPU-driven 提交、LOD、视锥和遮挡剔除、大世界相机相对渲染 | 004 |
 
 执行归属与具体判据见 [任务账本](../.agent-team/tasks.toml)。本阶段保留单帧在途与现有材质测试场景。
+
+## Phase 3 实测进展与 Phase 4 入口
+
+2026-12-12，003、001 和 004 的场景渲染路径已集成。单网格与手工通道屏障的描述仅适用于历史基线。现有路径支持独立网格、单方向光阴影、点光和聚光、HDR、相机相对变换、双视锥裁剪和两级球体 LOD。7 个着色器模块参与构建。详见 [验收记录](../.agent-team/reports/phase3.md) 和 [帧统计](PERFORMANCE.md)。005 已有 CPU 参考路径和能力探测，GPU 间接绘制与遮挡保留为待办。
+
+Phase 4 从 OMG-WORLD-001 的相邻地块测试开始。以双精度行星中心、局部切平面和稳定的面号、层级、块坐标构造块键。先比较 Cube Sphere 的跨面邻接、角点畸变与等面积方案的采样误差，再确定拓扑。将全局地质、排水与侵蚀结果作为分层细节的输入。按种子、生成版本和块键并行生成，验证共享边、跨面法线、LOD 过渡、反序加载和卸载重建。通过现有相机相对接口接入渲染，记录流送峰值与帧时。此处为计划，未实现行星生成或飞船玩法。
