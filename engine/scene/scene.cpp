@@ -68,8 +68,8 @@ Transform &Scene::transform(Entity entity) {
 }
 
 Scene::Node &Scene::node(Entity entity) const {
-    if (!registry_.get<Transform>(entity))
-        throw std::out_of_range("missing transform");
+    if (!registry_.alive(entity))
+        throw std::out_of_range("expired entity");
     if (nodes_.size() <= entity.slot)
         nodes_.resize(static_cast<std::size_t>(entity.slot) + 1);
     Node &entry = nodes_[entity.slot];
@@ -82,7 +82,7 @@ Scene::Node &Scene::node(Entity entity) const {
 
 Entity Scene::parent(Entity child) const {
     auto &entry = node(child);
-    if (entry.parent != Entity{} && !registry_.get<Transform>(entry.parent)) {
+    if (entry.parent != Entity{} && !registry_.alive(entry.parent)) {
         entry.parent = {};
         entry.dirty = true;
     }
@@ -90,6 +90,8 @@ Entity Scene::parent(Entity child) const {
 }
 
 void Scene::setParent(Entity child, Entity next) {
+    if (!registry_.get<Transform>(child) || (next != Entity{} && !registry_.get<Transform>(next)))
+        throw std::out_of_range("missing transform");
     if (parent(child) == next)
         return;
     for (auto ancestor = next; ancestor != Entity{}; ancestor = parent(ancestor)) {
@@ -103,7 +105,7 @@ void Scene::setParent(Entity child, Entity next) {
 
 const Scene::Node &Scene::resolve(Entity entity) const {
     path_.clear();
-    for (auto cursor = entity; cursor != Entity{}; cursor = parent(cursor))
+    for (auto cursor = entity; registry_.get<Transform>(cursor); cursor = parent(cursor))
         path_.push_back(cursor);
     if (path_.empty())
         throw std::out_of_range("missing transform");
@@ -169,23 +171,36 @@ std::vector<Entity> Scene::within(glm::dvec3 center, double radius) {
 
 SceneId SceneManager::create() {
     auto id = scenes_.emplace();
-    if (active_ == SceneId{})
-        active_ = id;
+    try {
+        if (active_ == SceneId{})
+            activate(id);
+    } catch (...) {
+        scenes_.erase(id);
+        throw;
+    }
     return id;
 }
 
 bool SceneManager::activate(SceneId scene) {
     if (!scenes_.get(scene))
         return false;
+    if (active_ == scene)
+        return true;
+    if (events_.observed())
+        events_.post({active_, scene});
     active_ = scene;
     return true;
 }
 
 bool SceneManager::destroy(SceneId scene) {
-    if (!scenes_.erase(scene))
+    if (!scenes_.get(scene))
         return false;
-    if (scene == active_)
+    if (scene == active_) {
+        if (events_.observed())
+            events_.post({scene, {}});
         active_ = {};
+    }
+    scenes_.erase(scene);
     return true;
 }
 } // namespace omg

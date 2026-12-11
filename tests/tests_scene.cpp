@@ -112,3 +112,33 @@ TEST(SceneSwitch, IndependentWorldsAndActiveDestruction) {
 }
 } // namespace
 } // namespace omg
+
+TEST(SceneHierarchy, IntermediateReadPreservesLinksAcrossComponentRemoval) {
+    omg::Scene scene;
+    auto root = scene.create({{10, 0, 0}});
+    auto middle = scene.create({{5, 0, 0}});
+    auto leaf = scene.create();
+    scene.setParent(middle, root);
+    scene.setParent(leaf, middle);
+    EXPECT_EQ(scene.worldMatrix(leaf)[3].x, 15);
+    scene.entities().remove<omg::Transform>(middle);
+    EXPECT_EQ(scene.worldMatrix(leaf)[3].x, 0);
+    EXPECT_THROW(scene.setParent(root, leaf), std::invalid_argument);
+    scene.entities().add<omg::Transform>(middle, glm::dvec3{3,0,0});
+    EXPECT_EQ(scene.worldMatrix(leaf)[3].x, 13);
+}
+TEST(SceneSwitch, PublishesSwitchWithBothIdentities) {
+    omg::SceneManager scenes;
+    std::vector<omg::SceneEvent> seen;
+    auto token = scenes.events().subscribe(&seen, [&](auto event) { seen.push_back(event); });
+    auto one = scenes.create();
+    auto two = scenes.create();
+    scenes.activate(two);
+    scenes.destroy(two);
+    scenes.events().dispatch();
+    ASSERT_EQ(seen.size(), 3u);
+    EXPECT_EQ(seen[0].active, one);
+    EXPECT_EQ(seen[1].previous, one);
+    EXPECT_EQ(seen[1].active, two);
+    EXPECT_EQ(seen[2].active, omg::SceneId{});
+}

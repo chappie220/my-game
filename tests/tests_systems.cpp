@@ -167,3 +167,31 @@ TEST(ResourceManager, LoadsFileBytesInEachCategory) {
     }
 }
 } // namespace
+
+TEST(ResourceManager, FileLookupPreservesPathTraversalAndReportsTerminalTransitions) {
+    using namespace omg;
+    TaskSystem pool(1);
+    ResourceManager catalog(pool);
+    std::vector<ResourceEvent> seen;
+    auto subscription = catalog.events().subscribe(&seen, [&](const auto &update) { seen.push_back(update.event); });
+    const std::filesystem::path file = __FILE__;
+    auto missing = catalog.requestFile(ResourceType::shader, file.parent_path() / "nonexistent-subdir" / ".." / file.filename());
+    auto valid = catalog.requestFile(ResourceType::shader, file);
+    EXPECT_NE(missing, valid);
+    EXPECT_THROW(catalog.wait(missing), std::runtime_error);
+    catalog.wait(valid);
+    catalog.dispatchEvents();
+    catalog.dispatchEvents();
+    catalog.release(valid);
+    catalog.dispatchEvents();
+    EXPECT_EQ(seen, (std::vector{ResourceEvent::failed, ResourceEvent::loaded, ResourceEvent::unloaded}));
+}
+TEST(Scheduler, WorkerCanOwnAndDrainIndependentPool) {
+    omg::TaskSystem outer(1);
+    std::atomic_bool done{};
+    outer.submit([&done] {
+        omg::TaskSystem inner(1);
+        inner.submit([&done] { done = true; });
+    }).get();
+    EXPECT_TRUE(done);
+}
