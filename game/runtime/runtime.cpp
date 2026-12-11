@@ -1,0 +1,173 @@
+#include "game/runtime/runtime.hpp"
+#include "engine/core/application.hpp"
+#include "engine/core/event_dispatcher.hpp"
+#include "engine/logging/log.hpp"
+#include "engine/memory/counting_resource.hpp"
+#include "engine/platform/window.hpp"
+#include "engine/renderer/frame.hpp"
+#include "engine/renderer/visibility.hpp"
+#include "engine/resources/resource_manager.hpp"
+#include "engine/rhi/device.hpp"
+#include "engine/scene/scene.hpp"
+#include "game/runtime/profile.hpp"
+#include "game/runtime/window_check.hpp"
+
+#include <format>
+#include <optional>
+
+namespace omg {
+namespace {
+using Clock = Application::Clock;
+
+// Declaration order establishes the lifetime of every borrowed service, also
+// when constructing the device or loading the first scene fails.
+struct Services {
+  explicit Services(bool validation) : device(window.native(), validation) {}
+  Window window;
+  CountingResource memory;
+  TaskSystem workers{2};
+  ResourceManager resources{workers, &memory};
+  Device device;
+  SceneManager scenes;
+  Frame frame;
+  EventDispatcher<WindowEvent> windowEvents;
+};
+
+class Runtime final : public ApplicationHooks {
+public:
+  explicit Runtime(const RuntimeConfig &config) : config_(config) {}
+  void initialize() override {
+    services_.emplace(config_.validation);
+    subscription_.emplace(
+        services_->windowEvents.subscribe(this, [this](WindowEvent event) {
+          if (check_)
+            check_->observe(event);
+          if (event == WindowEvent::close)
+            closing_ = true;
+          if (event == WindowEvent::resize || event == WindowEvent::restore)
+            services_->device.resize();
+          if (event == WindowEvent::toggleScene)
+            services_->frame.graph =
+                makeSceneGraph(!services_->frame.triangle());
+        }));
+  }
+  void startup() override {
+    auto &s = *services_;
+    const auto asset = s.resources.request<Mesh>(
+        ResourceType::mesh, "reference", [] { return referenceMesh(); });
+    s.scenes.create();
+    Scene &scene = *s.scenes.active();
+    camera_ = scene.createCamera({4, 3, 5}, {0, .6, 0});
+    scene.entities().add<Velocity>(camera_);
+    if (config_.orthographic)
+      scene.entities().get<Camera>(camera_)->mode = Projection::Orthographic;
+    s.frame.graph = makeSceneGraph(config_.triangle);
+    s.frame.shadows = config_.shadows;
+    s.resources.wait(asset);
+    mesh_ = s.resources.get(asset);
+    bounds_ = {mesh_->vertices.front().position,
+               mesh_->vertices.front().position};
+    for (const auto &vertex : mesh_->vertices) {
+      bounds_.minimum = glm::min(bounds_.minimum, vertex.position);
+      bounds_.maximum = glm::max(bounds_.maximum, vertex.position);
+    }
+    if (!config_.profile.empty())
+      profile_.emplace(config_.profile);
+    if (config_.checkWindow)
+      check_.emplace();
+    if (!config_.capture.empty())
+      s.device.captureNext(config_.capture);
+    start_ = Clock::now();
+  }
+  FrameAction poll() override {
+    auto &s = *services_;
+    beginUpdate_ = Clock::now();
+    for (auto event : s.window.poll())
+      s.windowEvents.post(event);
+    s.windowEvents.dispatch();
+    if (closing_ || (config_.frames && frames_ >= config_.frames)) {
+      if (profile_)
+        profile_->finish();
+      if (check_ && !check_->complete())
+        throw std::runtime_error(
+            "Window check ended before close acknowledgement");
+      const double elapsed =
+          std::chrono::duration<double, std::milli>(Clock::now() - start_)
+              .count();
+      log(LogLevel::info,
+          std::format("Presented={} mean_wall_ms={:.3f} last_gpu_ms={:.3f} "
+                      "window_check={}",
+                      frames_, frames_ ? elapsed / frames_ : 0.,
+                      s.device.gpuMilliseconds(), check_ ? "passed" : "off"));
+      return FrameAction::quit;
+    }
+    if (check_)
+      check_->update(s.window, frames_);
+    const auto [w, h] = s.window.pixels();
+    if (w <= 0 || h <= 0 || s.window.minimized())
+      return FrameAction::suspend;
+    aspect_ = static_cast<float>(w) / static_cast<float>(h);
+    return FrameAction::render;
+  }
+  void update(const FrameTiming &timing) override {
+    auto &s = *services_;
+    Scene &scene = *s.scenes.active();
+    auto input = s.window.controls();
+    auto &pose = scene.transform(camera_);
+    pose.rotation =
+        glm::normalize(glm::angleAxis(-input.drag * .004f, glm::vec3(0, 1, 0)) *
+                       pose.rotation);
+    const auto direction =
+        pose.rotation * glm::vec3(input.sideways, 0, -input.forward);
+    scene.entities().get<Velocity>(camera_)->metersPerSecond =
+        glm::dvec3(direction) * 2.0;
+    for (unsigned tick = 0; tick < timing.fixedSteps; ++tick)
+      scene.step(timing.fixedDelta);
+    s.frame.eyeWorld = glm::vec3(scene.worldMatrix(camera_)[3]);
+    s.frame.viewProjection = scene.cameraViewProjection(camera_, aspect_);
+    s.frame.mesh =
+        intersectsFrustum(bounds_, s.frame.viewProjection) ? mesh_ : nullptr;
+  }
+  void render() override {
+    auto &s = *services_;
+    const auto beforeDraw = Clock::now();
+    if (s.device.draw(s.frame)) {
+      ++frames_;
+      if (profile_)
+        profile_->record(frames_, beginUpdate_, beforeDraw, Clock::now(),
+                         s.device.gpuMilliseconds());
+    } else {
+      std::this_thread::sleep_for(std::chrono::milliseconds(2));
+    }
+  }
+  void shutdown() noexcept override {
+    subscription_.reset();
+    mesh_.reset();
+    services_.reset();
+  }
+
+private:
+  const RuntimeConfig &config_;
+  std::optional<Services> services_;
+  std::optional<EventDispatcher<WindowEvent>::Subscription> subscription_;
+  std::optional<WindowCheck> check_;
+  std::optional<FrameProfile> profile_;
+  std::shared_ptr<const Mesh> mesh_;
+  Bounds bounds_{};
+  Entity camera_{};
+  Clock::time_point start_, beginUpdate_;
+  float aspect_{1};
+  unsigned frames_{};
+  bool closing_{};
+};
+} // namespace
+
+void runRuntime(const RuntimeConfig &config) {
+  Runtime runtime(config);
+  Application application(runtime);
+  application.time().setTimeScale(config.timeScale);
+  application.time().setPaused(config.paused);
+  application.setFrameLimit(config.fps);
+  application.run();
+}
+} // namespace omg

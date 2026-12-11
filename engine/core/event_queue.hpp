@@ -8,6 +8,7 @@ namespace omg {
 template <class Event> class EventQueue {
 public:
     void push(Event event) { pending_.push_back(std::move(event)); }
+    [[nodiscard]] bool empty() const noexcept { return pending_.empty(); }
     [[nodiscard]] std::vector<Event> drain() { return std::exchange(pending_, {}); }
 
 private:
