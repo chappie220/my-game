@@ -97,6 +97,64 @@ output = "应用、时钟、事件、输入、内存、调度、资源、场景�
 depends = ["OMG-STUDIO-001"]
 paths = ["engine", "game/runtime", "tests", "tools/core_bench.cpp", "docs"]
 acceptance = ["异常与正常退出沿依赖逆序释放", "真实 SDL 和 Vulkan 验证场景数据流", "独立测试、审查和 8 项可复测基准"]
-status = "In Progress"
+status = "Completed"
 branch = "codex/omg-ai-game-studio"
+candidate = "e2c57fa02a172f88cb0f338eadc7975b81e90604"
 implementer = "studio-cto"
+
+[task.gate.build]
+result = "passed"
+evidence = "五个预设实际构建，详见 .agent-team/reports/phase2.md"
+[task.gate.test]
+result = "passed"
+by = "test-engineer"
+evidence = "Debug 6/6，ASan/UBSan 和 TSan CPU 各 4/4，另有 250 次压力用例通过。桌面 LSan 外部报告单列"
+[task.gate.static]
+result = "passed"
+evidence = "候选空白检查、实际编译及 Vulkan 核心和同步验证见 .agent-team/reports/phase2.md"
+[task.gate.interface]
+result = "passed"
+evidence = "已有 API 回归、失效句柄、跨场景、焦点和异步发布测试以及实机图像回读"
+[task.gate.review]
+result = "passed"
+by = "independent-code-reviewer"
+evidence = "原层级反例与符号链接反例复核通过；独立编译运行 21 项 CPU 用例"
+[task.gate.performance]
+result = "passed"
+evidence = "docs/PERFORMANCE.md 收录固定负载、每项 300 批的最终集成实测与原始样本路径"
+
+[[task]]
+id = "OMG-RENDER-003"
+title = "Phase 3 Render Graph 与 GPU 资源寿命"
+team = "Engine"
+owner = "vulkan-rhi-engineer"
+input = "现有三通道 RenderGraph、Vulkan fence、CPU 资源快照"
+output = "可表达多批次的图资源、上传与基于提交完成点的回收"
+depends = ["OMG-CORE-002"]
+paths = ["engine/rhi", "engine/renderer/render_graph.hpp", "tests/test_render_graph.cpp"]
+acceptance = ["验证读写顺序与瞬态资源寿命", "GPU 在途时重复加载卸载与缩放，记录验证层和显存占用"]
+status = "Ready"
+
+[[task]]
+id = "OMG-RENDER-004"
+title = "Phase 3 Mesh、PBR 材质、灯光与阴影"
+team = "Engine"
+owner = "rendering-engineer"
+input = "图资源与多批次提交、独立 Mesh 实例"
+output = "网格实例、PBR 材质绑定、多光源照明与阴影覆盖"
+depends = ["OMG-RENDER-003", "OMG-RENDER-001"]
+paths = ["engine/renderer", "engine/rhi", "shaders"]
+acceptance = ["多个网格与不同材质可独立替换", "固定相机回读光照和遮挡，验证离屏投影者并逐通道测量"]
+status = "Backlog"
+
+[[task]]
+id = "OMG-RENDER-005"
+title = "Phase 3 大世界 GPU 驱动绘制与可见性"
+team = "Engine"
+owner = "rendering-engineer"
+input = "多批次场景、CPU 裁剪参考路径与双精度坐标"
+output = "GPU-driven 提交、LOD、视锥与遮挡剔除、大世界相对原点渲染"
+depends = ["OMG-RENDER-004"]
+paths = ["engine/renderer", "engine/rhi", "game/runtime", "tests/visibility.cpp"]
+acceptance = ["与 CPU 参考列表及遮挡回读核对", "大坐标镜头移动与 LOD 边界无跳变，报告 GPU 时间和显存"]
+status = "Backlog"
