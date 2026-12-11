@@ -30,3 +30,15 @@ ctest --preset debug -R runtime.graphics --output-on-failure
 | 画外投影、滤波与限制 | [阴影](SHADOW_SYSTEM.md) |
 | CPU、GPU、测量范围 | [性能](PERFORMANCE.md) |
 | 集成和独立检查 | [验收记录](../.agent-team/reports/phase3.md) |
+
+## 行星视图
+
+--planet 复用场景图和 PBR 通道，Render World 在相机相对空间裁剪地块。透视主通道在顶点阶段将裁剪空间 z 设为近平面距离，除以 w 得到无限远反向深度，D32 清零并使用 GREATER。CPU 仍用有限远面作可见性测试。普通场景和方向光阴影保留常规深度。行星在 20 km 以下启用局部方向光阴影。太阳方向随局部基变化，只供检查地形。按眼点对 65536 米取模为表面细节提供相位，水权重调节材质，调试模式以层级着色并标出边界。当前天空为清屏色。
+
+## Phase 5 环境输入
+
+启用 --environment 后，EnvironmentView 按统一模拟时钟更新太阳方向，并在近地日落时衰减直射和环境照明。高度上升后退出局部衰减，保留另一半球的白昼。Scene uniform 为 1248 B，fog 包含雾色与消光参数，sky 包含当地上方向与云量。主场景 HDR 附件 alpha 为零时，Tone 由观察射线仰角、太阳方向和云量近似天顶到地平线的亮度。近地雾使用湿度、云量和高度。没有体积云或多次散射。
+
+Shader ABI 和缓存键升级至 2，SPIR-V 构建检查 uniform 偏移、数组步长和末尾无符号四向量。Draw 推送常量 128 B，末尾四个 uint 分别存地块四角的湿润度、雪、覆盖率和秋色比例。各分量量化为 8 位，在片元阶段按 UV 插值。湿润度改变粗糙度和反照率，结合原地表水权重与积雪。植被提交复用普通网格与阴影路径。粗细边插值和区域群落可有分辨率差异。
+
+[近地白天](images/environment-walk.png)和[夜晚](images/environment-night.png)使用同一地点和种子，模拟时间分别为 30 与 42 小时。[整体视图](images/environment-globe.png)在第 2190 小时回读。

@@ -2,6 +2,14 @@
 
 OMG 是以 C++23、SDL3 和 Vulkan 1.3 实现的独立引擎。当前 Runtime 可以切换三角形与带多光源、方向光阴影和 HDR 色调映射的 PBR 材质测试场景。网格、渲染图、Vulkan 后端、基础 ECS 和任务系统均在此仓库中。
 
+使用 `./build/release/omg_runtime --environment 30 --site walk` 进入有昼夜与植被的环境预览。参见[模拟、存档与离线地图](docs/ENVIRONMENT.md)。
+
+![环境预览](docs/images/environment-walk.png)
+
+使用 `./build/debug/omg_runtime --planet --site globe` 查看整球，或用 `--site walk` 进入地面。详见[行星运行时、操作与复现](docs/WORLD_GENERATION.md)。
+
+![行星运行时](docs/images/planet-globe.png)
+
 ![GTX 1050 Ti 上的 GPU 帧回读](docs/images/phase3.png)
 
 ## CachyOS 构建与运行

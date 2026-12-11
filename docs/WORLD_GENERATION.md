@@ -1,9 +1,45 @@
-# 世界生成设计
+# 行星运行时
 
-首个可玩区域以地表为范围。引擎侧维护双精度米制坐标；渲染提交前减去局部原点，再转换为单精度。动态原点迁移时需要共同更新物理、可见性和流送查询。当前 Scene 已支持传入相机局部原点。行星表面映射和原点迁移调度属于后续工作。
+以种子 74821、行星 1、半径 6371000 米、生成器和拓扑版本 1 为回归配置。运行时通过同一球面场生成高空和近地网格。固定地点坐标见 game/runtime/planet_session.cpp，改变种子后地貌随之改变。
 
-生成输入由世界种子、生成器版本和参数快照共同标识。未来每个分块以行星 ID、面、层级和整数格坐标寻址；跨面采样必须使用同一球面方向。对象 ID 由其归属块和稳定局部编号产生。载入顺序、工作线程编号和帧时间不能进入随机序列。
+![整体视图](images/planet-globe.png)
 
-地质阶段先构造板块、隆起与盆地，再计算跨块排水、侵蚀和沉积。局部细节受母岩、坡度、水系控制。气候根据纬度、高程、太阳辐射和水汽输运生成温湿场。聚落根据水源、坡度和通达性选址，道路网络记录节点、边、坡度和连接关系，地块与建筑再从网络派生。
+## 运行与排查
 
-流送器将不可变生成结果与玩家修改分开保存。请求版本过期时丢弃异步结果。地理系统的首个验收件是两个相邻地块，验证正序、逆序与并行生成得到相同边界和标识，然后再扩大区域。上述地质、气候、城市和持久化管线均处于设计阶段。
+```bash
+cmake --preset release
+cmake --build --preset release
+build/release/omg_runtime --planet --site mountain --world-state build/expedition
+build/release/omg_runtime --planet --site edge --validation --frames 4 --tile-log build/map.csv --capture build/edge.ppm
+python3 tools/planet_map.py build/map.csv build/map.svg
+build/release/omg_runtime --planet --route walk --frames 150 --planet-stats build/walk.csv
+```
+
+使用 WASD 移动，按住左键水平拖动转向，上下键改变俯仰，滚轮改变离地高度。Tab 切换分级着色与边线。SVG 用鼠标悬浮查看块地址、缝合掩码、优先级、误差和校验值。map.csv 按激活代次保存整组地块，map.csv.events.csv 记录候选状态变化。首组为六个根，完整视图就绪后才开始计帧与截图。可加 --far-origin 检查平移十亿米量级的全局原点。
+
+| 参数 | 可选值 |
+|---|---|
+| --site | globe、equator、high、north、south、edge、corner、mountain、canyon、plateau、plain、coast、walk |
+| --route | fixed 为自由控制，walk、fast、turn、down、up、cross、churn 为固定测试轨迹 |
+
+![跨面地形](images/planet-edge.png)
+
+## 从采样到接触
+
+1. [球面方案比较](PLANET_TOPOLOGY.md)确定等角立方球。[坐标与 LOD](PLANET_COORDINATES.md)定义整数地址和双精度转换。相机从 Scene 取镜头参数，脚下优先细分。
+2. [地貌和碰撞](TERRAIN.md)从全局方向采样板块、地形、材质与法线，保证同一空间位置无需加载邻居即可重建。相邻叶最多差一级，细边移除多余中点。
+3. [流送器](PLANET_STREAMING.md)通过资源目录分派工作。地形网格和物理数据随整组提交一起激活。旧覆盖可能暂时偏粗。此版本没有连续高度形变，换级仍可能看到跳变。
+4. 地面状态下，角色实体以径向射线命中点为脚底。移动目标需要至少 18 级地块，几何法线与径向点积大于 0.60 且水权重低于 0.5。角色位置由地形接触决定。当前没有胶囊体、动态物体解算和游泳。高空观察仅为调试。
+5. [渲染路径](RENDERING.md)使用同一组索引和相机相对位置。详见[实测数据](PERFORMANCE.md)与[验收记录](../.agent-team/reports/phase4.md)。
+
+![山地块边和层级](images/planet-debug.png)
+
+## 持久化边界
+
+--world-state 指定单写者检查点前缀，父目录须存在。正常结束时轮换 .0 与 .1 两槽。位置方向、规范切线基下的航向、离地高度、修订号和最多 65536 个 19 级块的进入次数写入 OMG-P4-1。俯仰和缓存不保存。文件在同目录临时写入，刷盘后改名并同步目录。校验失败回退有效槽，定义或格式冲突、旧修订写入和双槽损坏显式失败。加载时已保存位置覆盖 --site。脚本轨迹拒绝写档。
+
+当前保存的是探测会话。地形从种子重建。玩家修改层、旧版本迁移、多写者并发仍待实现。位级复现范围限定为同一构建和数学库。
+
+## 动态环境
+
+[Phase 5 环境模拟](ENVIRONMENT.md)在固定分辨率上读取本页的可再生地表，耦合天气、流域、土壤、植物和室内。--planet 可继续运行静态地表对照，--environment 30 启用模拟。--environment-log 保存环境时钟和外部事件，与探测位置检查点分离。

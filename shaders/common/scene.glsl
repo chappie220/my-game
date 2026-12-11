@@ -12,5 +12,7 @@ layout(std140, set = 0, binding = 0) uniform Scene {
     vec4 lightDirection;
     vec4 sunColor;
     vec4 settings;
+    vec4 fog;
+    vec4 sky;
     LocalLight lights[16];
 } scene;

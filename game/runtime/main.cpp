@@ -1,6 +1,7 @@
 #include "engine/logging/log.hpp"
 #include "engine/rhi/device.hpp"
 #include "game/runtime/runtime.hpp"
+#include "engine/environment/paths.hpp"
 #include <charconv>
 #include <stdexcept>
 #include <string_view>
@@ -10,7 +11,37 @@ omg::RuntimeConfig parse(int argc, char **argv) {
     omg::RuntimeConfig config;
     for (int i = 1; i < argc; ++i) {
         std::string_view arg(argv[i]);
-        if (arg == "--triangle")
+        if (arg == "--planet")
+            config.planet = true;
+        else if ((arg == "--environment" || arg == "--weather-speed") && i+1<argc) {
+            config.planet=config.environment=true;
+            std::string_view s(argv[++i]);
+            auto &n=arg=="--environment"?config.weatherHours:config.weatherSpeed;
+            auto [p,e]=std::from_chars(s.begin(),s.end(),n);
+            if(e!=std::errc{}||p!=s.end()||n>(arg=="--environment"?100000u:48u))
+                throw std::invalid_argument("invalid environment time or speed");
+        } else if(arg=="--environment-log" && i+1<argc) {
+            config.planet=config.environment=true;
+            config.environmentLog=argv[++i];
+        }
+        else if (arg == "--tile-debug")
+            config.tileDebug = true;
+        else if (arg == "--site" && i + 1 < argc)
+            config.site = argv[++i];
+        else if (arg == "--route" && i + 1 < argc)
+            config.route = argv[++i];
+        else if (arg == "--world-state" && i + 1 < argc)
+            config.worldState = argv[++i];
+        else if (arg == "--tile-log" && i + 1 < argc)
+            config.tileLog = argv[++i];
+        else if (arg == "--planet-stats" && i + 1 < argc)
+            config.planetStats = argv[++i];
+        else if (arg == "--seed" && i + 1 < argc) {
+            std::string_view value(argv[++i]);
+            auto [end, err] = std::from_chars(value.begin(), value.end(), config.seed);
+            if (err != std::errc{} || end != value.end())
+                throw std::invalid_argument("invalid seed");
+        } else if (arg == "--triangle")
             config.triangle = true;
         else if (arg == "--visibility-test")
             config.visibilityTest = true;
@@ -58,6 +89,15 @@ omg::RuntimeConfig parse(int argc, char **argv) {
                 throw std::invalid_argument(std::string(arg) + " requires a positive integer");
         } else
             throw std::invalid_argument("Unknown or incomplete option: " + std::string(arg));
+    }
+    if(config.environment){
+        std::vector<std::filesystem::path> paths{config.environmentLog,config.capture,config.planetStats,config.tileLog,config.graph,config.profile};
+        if(!config.tileLog.empty())paths.emplace_back(config.tileLog.string()+".events.csv");
+        if(!config.worldState.empty()){
+            paths.emplace_back(config.worldState.string()+".0");
+            paths.emplace_back(config.worldState.string()+".1");
+        }
+        omg::env::distinctOutputs(paths);
     }
     return config;
 }

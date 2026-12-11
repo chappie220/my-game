@@ -6,7 +6,8 @@
 #include <optional>
 
 namespace omg::scene_detail {
-inline VkPipeline makePipeline(VkDevice device, VkPipelineLayout layout, VkFormat color, PassId pass) {
+inline VkPipeline makePipeline(VkDevice device, VkPipelineLayout layout, VkFormat color, PassId pass,
+                               bool reverse = false) {
     const bool tone = pass == PassId::Tone;
     const bool triangle = pass == PassId::Triangle || tone;
     static_assert(sizeof(Vertex) == 68 && offsetof(Vertex, tangent) == 52);
@@ -71,7 +72,7 @@ inline VkPipeline makePipeline(VkDevice device, VkPipelineLayout layout, VkForma
     depth.sType = VK_STRUCTURE_TYPE_PIPELINE_DEPTH_STENCIL_STATE_CREATE_INFO;
     depth.depthTestEnable = !triangle;
     depth.depthWriteEnable = !triangle;
-    depth.depthCompareOp = VK_COMPARE_OP_LESS;
+    depth.depthCompareOp = reverse ? VK_COMPARE_OP_GREATER : VK_COMPARE_OP_LESS;
     VkPipelineColorBlendAttachmentState blendAttachment{};
     blendAttachment.colorWriteMask = VK_COLOR_COMPONENT_R_BIT | VK_COLOR_COMPONENT_G_BIT |
                                      VK_COLOR_COMPONENT_B_BIT | VK_COLOR_COMPONENT_A_BIT;
@@ -110,11 +111,11 @@ namespace omg::scene_detail {
 constexpr auto hdrFormat = VK_FORMAT_R16G16B16A16_SFLOAT;
 struct Pipelines {
     VkDevice device;
-    VkPipeline triangle{}, opaque{}, shadow{}, tone{};
+    VkPipeline triangle{}, opaque{}, reversed{}, shadow{}, tone{};
     explicit Pipelines(VkDevice dev) : device(dev) {}
     Pipelines(const Pipelines &) = delete;
     ~Pipelines() {
-        for (auto p : {triangle, opaque, shadow, tone})
+        for (auto p : {triangle, opaque, reversed, shadow, tone})
             vkDestroyPipeline(device, p, nullptr);
     }
     void rebuild(VkPipelineLayout layout, VkFormat format) {
@@ -122,10 +123,12 @@ struct Pipelines {
         next.triangle = makePipeline(device, layout, format, PassId::Triangle);
         next.shadow = makePipeline(device, layout, format, PassId::Shadow);
         next.opaque = makePipeline(device, layout, hdrFormat, PassId::Opaque);
+        next.reversed = makePipeline(device, layout, hdrFormat, PassId::Opaque, true);
         next.tone = makePipeline(device, layout, format, PassId::Tone);
         std::swap(triangle, next.triangle);
         std::swap(shadow, next.shadow);
         std::swap(opaque, next.opaque);
+        std::swap(reversed, next.reversed);
         std::swap(tone, next.tone);
     }
 #ifdef OMG_SHADER_RELOAD

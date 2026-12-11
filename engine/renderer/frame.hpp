@@ -36,6 +36,8 @@ struct Draw {
     bool visible, castsShadow;
     glm::mat4 model;
     Material material;
+    float debugLevel{};
+    glm::uvec4 climate{}; // Four packed RGBA8 corner samples
 };
 
 struct Frame {
@@ -48,6 +50,12 @@ struct Frame {
     bool triangle() const { return graph_.executionOrder().front() == PassId::Triangle; }
     bool shadows = true;
     std::vector<Draw> draws;
+    // Mesh leases pin both active and prefetched buffers through submission.
+    std::vector<std::shared_ptr<const Mesh>> residentMeshes;
+    float reverseNear{}, altitude{};
+    glm::vec3 materialOrigin{};
+    glm::vec4 fog{}, sky{};
+    glm::vec3 clear{.033f,.054f,.075f};
     unsigned visible{}, culled{};
     std::vector<LocalLight> lights;
     float exposure{1};
