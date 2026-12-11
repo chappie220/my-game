@@ -27,4 +27,4 @@ description: 设计并验证 OMG NPC 的日程、感知、记忆、目标、导�
 ## 参考资料
 
 - [Awesome Game Dev Skills 的分层思路](https://github.com/gamedev-skills/awesome-gamedev-agent-skills/blob/38c4a0267b7fc7e454a53186992ba30d209f04ac/skills/disciplines/game-ai/SKILL.md)
-- [DetourCrowd 的路径失效处理](https://github.com/recastnavigation/recastnavigation/blob/main/DetourCrowd/Source/DetourCrowd.cpp)
+- [DetourCrowd 的路径失效处理](https://github.com/recastnavigation/recastnavigation/blob/9f4ce64458dfae86e1239c525ddc219c4e9e06f1/DetourCrowd/Source/DetourCrowd.cpp)

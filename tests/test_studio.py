@@ -28,7 +28,7 @@ def card(number, status, path, dependencies=()):
 
 def completed():
     task = card(1, "Completed", "engine/world")
-    task["candidate"] = "fixture-snapshot"
+    task["candidate"] = "a" * 40
     task["implementer"] = "fixture-worker"
     task["gate"] = {name: {"result": "passed", "evidence": "fixture observation"}
                     for name in GATES}
@@ -65,6 +65,7 @@ class StudioBoardTests(unittest.TestCase):
     def test_parallel_path_conflict_requires_handoff(self):
         first = card(1, "In Progress", "engine/world")
         second = card(2, "Review", "engine/scene")
+        second["candidate"] = "b" * 40
         self.check(first, second)
         second["paths"] = ["engine/world/coordinates.hpp"]
         with self.assertRaisesRegex(ValueError, "write overlap"):
@@ -83,6 +84,7 @@ class StudioBoardTests(unittest.TestCase):
             ("performance", {"result": "unverified"}, "evidence for performance"),
             ("test", {"result": "not-applicable"}, "evidence for test"),
             ("review", {"by": valid["implementer"]}, "require distinct actors"),
+            ("test", {"by": valid["implementer"].upper() + " "}, "require distinct actors"),
         ):
             with self.subTest(gate=gate):
                 task = deepcopy(valid)
@@ -92,6 +94,15 @@ class StudioBoardTests(unittest.TestCase):
                     task["gate"][gate].update(changes)
                 with self.assertRaisesRegex(ValueError, expected):
                     self.check(task)
+
+    def test_review_cannot_claim_a_moving_branch_as_candidate(self):
+        task = card(1, "Review", "engine/world")
+        for candidate in ("", task["branch"]):
+            task["candidate"] = candidate
+            with self.assertRaisesRegex(ValueError, "candidate needs a full"):
+                self.check(task)
+        task["candidate"] = "b" * 40
+        self.check(task)
 
     def test_blocked_task_requires_reason(self):
         blocked = card(1, "Blocked", "engine/world")

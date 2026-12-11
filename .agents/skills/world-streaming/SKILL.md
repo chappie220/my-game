@@ -28,3 +28,11 @@ description: 管理 OMG 世界分块的请求、预算、激活、卸载和故�
 ## 参考
 
 [Open Game Skills 的流送契约、状态和案例](https://github.com/jammyfu/open-game-skills/tree/cdd133e8fd71b45fb519c49cd3532b1bed3ec83c/skills/disciplines/world-streaming)。[项目现有任务与资源语义](../../../docs/ENGINE_DESIGN.md)。
+
+## 可运行验收夹具
+
+[Python 行为夹具](tests/streaming_fixture.py) 用线程门控复现迟到完成、并发回调和单项预算的拒绝及重试。以下命令从仓库根目录执行，产出发布顺序和占用峰值。
+
+    python3 -B .agents/skills/world-streaming/tests/streaming_fixture.py
+
+附加 --without-completion-guard 时，迟到回调断言预期失败。夹具仅衡量此任务的状态机判据。真实块、GPU 资源和性能预算由 C++ 运行时单独验收。
