@@ -1,0 +1,30 @@
+---
+name: shader-engineering
+description: "实现与验证 OMG GLSL/SPIR-V 的管线输入、坐标、PBR 材质、光照、阴影、采样和颜色编码，排查可见渲染缺陷。"
+---
+
+# 着色器工程
+
+## 适用范围与约束
+
+用于新增或修改 GLSL 通道、纹理和材质接口，排查着色黑屏与光照异常。通道之间的资源依赖交给 Render Graph，布局迁移与 GPU 生命周期交给 Vulkan RHI。用 CMake 的 `glslc` 与 `spirv-val` 入口输出 Vulkan 1.3 目标。当前场景使用直接定向光、金属度/粗糙度模型和阴影图；[渲染说明](../../../docs/RENDERING.md) 记录真实覆盖范围。
+
+## 工作流程和实现指导
+
+1. 从 [顶点](../../../shaders/mesh.vert)、[片元](../../../shaders/mesh.frag) 与 [管线](../../../engine/rhi/vulkan/scene_pipeline.hpp) 核对 location、set、binding、Vulkan format、矩阵布局、结构偏移和阶段可见性。C++ 对应缓冲用明确步幅、对齐和偏移断言；SPIR-V 通过结构验证后仍要验证接口与宿主数据一致。
+2. 标记每项数据所在空间、长度单位及编码。相机相对坐标先在 CPU 侧使用双精度减原点，随后转 float。验证投影后的深度范围、阴影投影除法和越界逻辑；非均匀缩放的法线按逆转置变换。基础色按 sRGB 输入时用正确的纹理格式解码；粗糙度、金属度和深度保持线性数据。光照和 PBR 计算在线性空间，留一个输出显示转换点。
+3. 用固定输入拆分可观察输出。取先后可切换的法线、粗糙度、阴影可见度或线性辐亮度仅用于定位。对归一化零向量、零粗糙度、掠射角、除零与 NaN 定义有限处理。调整阴影 bias 时同时检查自阴影条纹、阴影脱离和边缘覆盖。
+4. 使用当前参考球和地面做光照与材质对照。3×3 PCF 对参与阴影计算的每片元做 9 个样本，推广半径 r 的方窗成本为 O((2r+1)²)，阴影图存储按宽×高增长。改变样本、分辨率或分支时固定镜头、均化预热、记录逐通道 GPU 变化，核验画面差异。
+5. 引入复杂效果前用一个最小通道打通 shader→pipeline→实际呈现路径。为命令和捕获证据记录设备、驱动、窗口后端和固定视角；资源预算记录在相关质量报告。
+
+## 质量检查和验收
+
+- 构建并运行图形回归，检查 SPIR-V 验证、Vulkan 验证与可呈现回读。具备桌面与验证层时，可运行 `./build/debug/omg_runtime --validation --frames 6 --capture build/debug/shader-check.ppm`；先确认正常构建完成。
+- 保留阴影开关或材质变更的基线截图，目视检查正确性，再用像素差异定位回归。变化涉及数值边界时以极端材质数据和输入角度另设场景。
+- 常见错误包括把线性数据当 sRGB、误用 GLSL 与 CPU 的布局、把法线作为位置变换、交换链再次输出 gamma 编码，以及用平均图片差异掩盖局部严重缺陷。
+
+## 参考资料
+
+- [OMG 渲染与图形回归](../../../docs/RENDERING.md)。
+- [Awesome Gamedev 的跨引擎着色器检查](https://github.com/gamedev-skills/awesome-gamedev-agent-skills/blob/38c4a0267b7fc7e454a53186992ba30d209f04ac/skills/disciplines/shader-programming/SKILL.md)。
+- [Filament 的基于物理的材质数学](https://github.com/google/filament/blob/57d1760b7e6ec403304fa27baccdbd26be5f12a8/docs_src/src_markdeep/Filament.md.html)。
