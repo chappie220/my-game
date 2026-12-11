@@ -11,7 +11,7 @@ description: "实现和排查 OMG Vulkan 1.3 后端的设备能力、命令与�
 
 ## 工作流程和实现指导
 
-1. 从 [设备提交](../../../engine/rhi/vulkan/device.cpp)、[能力选择](../../../engine/rhi/vulkan/context.cpp)、[交换链](../../../engine/rhi/vulkan/swapchain.cpp) 追踪正常帧与失败路径。当前使用动态渲染、传统屏障和传统提交，一帧在途；引入 Synchronization2 时明确查询及启用 `synchronization2`。复用动态渲染的附件格式契约及公开的可呈现返回值。
+1. 从 [设备提交](../../../engine/rhi/vulkan/device.cpp)、[能力选择](../../../engine/rhi/vulkan/context.cpp)、[交换链](../../../engine/rhi/vulkan/swapchain.cpp) 追踪正常帧与失败路径。当前使用动态渲染、Synchronization2 屏障和提交，一帧在途；引入 Synchronization2 时明确查询及启用 `synchronization2`。复用动态渲染的附件格式契约及公开的可呈现返回值。
 2. 对每项资源记录相邻操作、读写范围、pipeline stage、access、layout、队列族及回收条件。RAW 和 WAW 需要合适的内存依赖，普通 WAR 只需执行顺序；布局转换、队列所有权移交与主机访问按各自规则建模。先以现有单队列语义证明正确，再评估异步 transfer 或 compute 的收益。
 3. 区分帧槽和交换链图像。重置命令池或覆写每帧内存前证明提交完毕；以图像索引选择呈现等待信号量，等待该图像重新获取信号后可重用。CPU 等待图形提交 fence 只证明该次图形提交完成。获取失败、零尺寸和超时可提前返回；按正常路径重置 fence 时确保成功提交会再次发信号，提交失败则进入明确错误路径。
 4. 主机可见但非一致内存按 `nonCoherentAtomSize` 与映射边界处理 flush 或 invalidate，回读先等 GPU 完成。记录 staging 何时可重用，分配失败后旧对象仍可继续使用或报告明确终止。交换链重建区分尺寸变化和格式变化，在释放旧呈现资源前证明呈现资源使用完毕。

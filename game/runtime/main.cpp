@@ -12,7 +12,26 @@ omg::RuntimeConfig parse(int argc, char **argv) {
         std::string_view arg(argv[i]);
         if (arg == "--triangle")
             config.triangle = true;
-        else if (arg == "--orthographic")
+        else if (arg == "--visibility-test")
+            config.visibilityTest = true;
+        else if (arg == "--graph" && i + 1 < argc)
+            config.graph = argv[++i];
+        else if (arg == "--material-test")
+            config.materialTest = true;
+        else if (arg == "--far-origin")
+            config.farOrigin = true;
+        else if (arg == "--move-camera")
+            config.moveCamera = true;
+        else if (arg == "--stress-resources")
+            config.stressResources = true;
+        else if ((arg == "--objects" || arg == "--lights") && i + 1 < argc) {
+            std::string_view value(argv[++i]);
+            auto &count = arg == "--objects" ? config.objects : config.lights;
+            auto [end, err] = std::from_chars(value.begin(), value.end(), count);
+            if (err != std::errc{} || end != value.end() ||
+                (arg == "--objects" ? !count || count > 100000 : count > 16))
+                throw std::invalid_argument("expected 1..100000 objects or 0..16 local lights");
+        } else if (arg == "--orthographic")
             config.orthographic = true;
         else if (arg == "--paused")
             config.paused = true;

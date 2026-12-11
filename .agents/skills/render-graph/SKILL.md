@@ -7,7 +7,7 @@ description: "设计 OMG Render Graph 的通道读写、资源版本、拓扑排
 
 ## 适用范围与约束
 
-新增通道、依赖与资源版本，或迁移图编译、缓存和瞬态资源时使用。单个 GLSL 方程和通道内部着色交给 Shader Engineering。保持 C++23 逻辑图与 Vulkan 1.3 后端分离。现有 [RenderGraph](../../../engine/renderer/render_graph.hpp) 用固定三通道数组和位掩码表达每个资源版本的单生产者，后端手工记录屏障。
+新增通道、依赖与资源版本，或迁移图编译、缓存和瞬态资源时使用。单个 GLSL 方程和通道内部着色交给 Shader Engineering。保持 C++23 逻辑图与 Vulkan 1.3 后端分离。现有 [RenderGraph](../../../engine/renderer/render_graph.hpp) 用位掩码表达每个资源版本的单生产者，后端根据图的转换计划记录屏障。
 
 ## 工作流程和实现指导
 

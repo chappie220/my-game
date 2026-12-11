@@ -1,30 +1,45 @@
 #include "engine/rhi/vulkan/scene_gpu.hpp"
 #include "engine/rhi/vulkan/scene_pipeline.hpp"
+#include "scene_bindings.hpp"
+#include "transient_images.hpp"
 #include <algorithm>
+#include <chrono>
 #include <glm/ext/matrix_clip_space.hpp>
 #include <glm/ext/matrix_transform.hpp>
 #include <glm/geometric.hpp>
 #include <glm/vec4.hpp>
 #include <ranges>
+#include <unordered_map>
 
 namespace omg {
 namespace {
 using namespace scene_detail;
-constexpr VkExtent2D shadowExtent{1024, 1024};
+
 constexpr VkExtent2D tileExtent{32, 32};
 constexpr VkPipelineStageFlags depthStages =
     VK_PIPELINE_STAGE_EARLY_FRAGMENT_TESTS_BIT | VK_PIPELINE_STAGE_LATE_FRAGMENT_TESTS_BIT;
-struct Uniforms {
-    glm::mat4 camera, lightProjection;
-    glm::vec4 eye, lightDirection;
+struct Access {
+    VkImageLayout layout;
+    VkPipelineStageFlags2 stage;
+    VkAccessFlags2 mask;
 };
-static_assert(sizeof(Uniforms) == 160);
-
-void prepareDepth(VkCommandBuffer commands, const Image &image) {
-    transition(commands, image.handle, VK_IMAGE_ASPECT_DEPTH_BIT, VK_IMAGE_LAYOUT_UNDEFINED,
-               VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL, VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT, 0,
-               depthStages,
-               VK_ACCESS_DEPTH_STENCIL_ATTACHMENT_READ_BIT | VK_ACCESS_DEPTH_STENCIL_ATTACHMENT_WRITE_BIT);
+Access accessFor(GraphAccess usage, bool depth) {
+    switch (usage) {
+    case GraphAccess::Undefined:
+        return {VK_IMAGE_LAYOUT_UNDEFINED, VK_PIPELINE_STAGE_2_NONE, 0};
+    case GraphAccess::DepthWrite:
+        return {VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL, depthStages,
+                VK_ACCESS_2_DEPTH_STENCIL_ATTACHMENT_READ_BIT |
+                    VK_ACCESS_2_DEPTH_STENCIL_ATTACHMENT_WRITE_BIT};
+    case GraphAccess::ColorWrite:
+        return {VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL, VK_PIPELINE_STAGE_2_COLOR_ATTACHMENT_OUTPUT_BIT,
+                VK_ACCESS_2_COLOR_ATTACHMENT_WRITE_BIT};
+    case GraphAccess::Sampled:
+        return {depth ? VK_IMAGE_LAYOUT_DEPTH_STENCIL_READ_ONLY_OPTIMAL
+                      : VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL,
+                VK_PIPELINE_STAGE_2_FRAGMENT_SHADER_BIT, VK_ACCESS_2_SHADER_SAMPLED_READ_BIT};
+    }
+    throw std::logic_error("unknown graph access");
 }
 VkSampler sampler(VkDevice device, VkFilter filter, VkSamplerAddressMode address) {
     VkSamplerCreateInfo info{};
@@ -40,6 +55,7 @@ VkSampler sampler(VkDevice device, VkFilter filter, VkSamplerAddressMode address
     return result;
 }
 struct MeshBuffers {
+    bool used{};
     Buffer vertices, indices;
     std::uint32_t count{};
     std::shared_ptr<const Mesh> source;
@@ -64,128 +80,84 @@ struct SceneGpu::Impl {
     VkPhysicalDevice adapter;
     VkDevice device;
     VkExtent2D extent;
-    std::unique_ptr<Image> depth;
-    Image shadow, albedo;
-    Buffer uniforms, staging;
-    std::unique_ptr<MeshBuffers> mesh;
+    TransientImages images;
+    Image albedo, normal;
+    Buffer uniforms;
+    std::unique_ptr<Buffer> staging;
+    std::unordered_map<const Mesh *, std::unique_ptr<MeshBuffers>> meshes;
     VkSampler tileSampler{}, shadowSampler{};
-    VkDescriptorSetLayout descriptorLayout{};
-    VkDescriptorPool pool{};
-    VkDescriptorSet descriptor{};
-    VkPipelineLayout layout{};
-    VkPipeline triangle{}, opaque{}, caster{};
+    VkFormat format;
+    Bindings bindings;
+    Pipelines pipelines;
     bool textureReady{};
 
-    Impl(VkPhysicalDevice adapterHandle, VkDevice deviceHandle, VkExtent2D size)
-        : adapter(adapterHandle), device(deviceHandle), extent(size) {}
-
+    Impl(VkPhysicalDevice a, VkDevice dev, VkExtent2D size, VkFormat color)
+        : adapter(a), device(dev), extent(size), format(color), bindings(dev), pipelines(dev) {}
     ~Impl() {
-        vkDestroyPipeline(device, triangle, nullptr);
-        vkDestroyPipeline(device, opaque, nullptr);
-        vkDestroyPipeline(device, caster, nullptr);
-        vkDestroyPipelineLayout(device, layout, nullptr);
-        vkDestroyDescriptorPool(device, pool, nullptr);
-        vkDestroyDescriptorSetLayout(device, descriptorLayout, nullptr);
         vkDestroySampler(device, tileSampler, nullptr);
         vkDestroySampler(device, shadowSampler, nullptr);
     }
 
+    void barrier(VkCommandBuffer cmd, GraphTransition t) {
+        if (t.resource == Color)
+            return; // swapchain acquire and export belong to Device.
+        bool z = t.resource != Hdr;
+        const auto &image = images.get(t.resource);
+        auto from = accessFor(t.before, z), to = accessFor(t.after, z);
+        transition(cmd, image.handle, z ? VK_IMAGE_ASPECT_DEPTH_BIT : VK_IMAGE_ASPECT_COLOR_BIT,
+                   from.layout, to.layout, from.stage, from.mask, to.stage, to.mask);
+    }
+    static constexpr unsigned tileBytes = tileExtent.width * tileExtent.height * 4;
     void createResources() {
-        shadow.create(adapter, device, VK_FORMAT_D32_SFLOAT, shadowExtent,
-                      VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT | VK_IMAGE_USAGE_SAMPLED_BIT,
-                      VK_IMAGE_ASPECT_DEPTH_BIT);
-        albedo.create(adapter, device, VK_FORMAT_R8G8B8A8_UNORM, tileExtent,
+        normal.create(adapter, device, VK_FORMAT_R8G8B8A8_UNORM, tileExtent,
                       VK_IMAGE_USAGE_TRANSFER_DST_BIT | VK_IMAGE_USAGE_SAMPLED_BIT,
                       VK_IMAGE_ASPECT_COLOR_BIT);
-        std::array<std::uint8_t, tileExtent.width * tileExtent.height * 4> pixels{};
+        albedo.create(adapter, device, VK_FORMAT_R8G8B8A8_SRGB, tileExtent,
+                      VK_IMAGE_USAGE_TRANSFER_DST_BIT | VK_IMAGE_USAGE_SAMPLED_BIT,
+                      VK_IMAGE_ASPECT_COLOR_BIT);
+        std::array<std::uint8_t, tileBytes * 2> pixels{};
         for (std::uint32_t y = 0; y < tileExtent.height; ++y) {
             for (std::uint32_t x = 0; x < tileExtent.width; ++x) {
                 auto offset = 4 * (y * tileExtent.width + x);
                 auto value = static_cast<std::uint8_t>(x == 0 || y == 0 ? 190 : 252);
                 pixels[offset] = pixels[offset + 1] = pixels[offset + 2] = value;
                 pixels[offset + 3] = 255;
+                offset += tileBytes;
+                pixels[offset] = x == 1 ? 96 : x == 31 ? 160 : 128;
+                pixels[offset + 1] = y == 1 ? 96 : y == 31 ? 160 : 128;
+                pixels[offset + 2] = pixels[offset + 3] = 255;
             }
         }
-        staging.create(adapter, device, pixels.size(), VK_BUFFER_USAGE_TRANSFER_SRC_BIT, pixels.data());
+        staging = std::make_unique<Buffer>();
+        staging->create(adapter, device, pixels.size(), VK_BUFFER_USAGE_TRANSFER_SRC_BIT, pixels.data());
         uniforms.create(adapter, device, sizeof(Uniforms), VK_BUFFER_USAGE_UNIFORM_BUFFER_BIT);
         tileSampler = sampler(device, VK_FILTER_LINEAR, VK_SAMPLER_ADDRESS_MODE_REPEAT);
         shadowSampler = sampler(device, VK_FILTER_NEAREST, VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_BORDER);
     }
 
-    void createDescriptors() {
-        const VkDescriptorSetLayoutBinding bindings[] = {
-            {0, VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER, 1,
-             VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT, nullptr},
-            {1, VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, 1, VK_SHADER_STAGE_FRAGMENT_BIT, nullptr},
-            {2, VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, 1, VK_SHADER_STAGE_FRAGMENT_BIT, nullptr}};
-        VkDescriptorSetLayoutCreateInfo set{};
-        set.sType = VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO;
-        set.bindingCount = 3;
-        set.pBindings = bindings;
-        check(vkCreateDescriptorSetLayout(device, &set, nullptr, &descriptorLayout),
-              "create descriptor set layout");
-        const VkDescriptorPoolSize sizes[] = {{VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER, 1},
-                                              {VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, 2}};
-        VkDescriptorPoolCreateInfo pi{};
-        pi.sType = VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO;
-        pi.maxSets = 1;
-        pi.poolSizeCount = 2;
-        pi.pPoolSizes = sizes;
-        check(vkCreateDescriptorPool(device, &pi, nullptr, &pool), "create descriptor pool");
-        VkDescriptorSetAllocateInfo ai{};
-        ai.sType = VK_STRUCTURE_TYPE_DESCRIPTOR_SET_ALLOCATE_INFO;
-        ai.descriptorPool = pool;
-        ai.descriptorSetCount = 1;
-        ai.pSetLayouts = &descriptorLayout;
-        check(vkAllocateDescriptorSets(device, &ai, &descriptor), "allocate scene descriptors");
-        VkDescriptorBufferInfo buffer{uniforms.handle, 0, sizeof(Uniforms)};
-        const VkDescriptorImageInfo images[] = {
-            {tileSampler, albedo.view, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL},
-            {shadowSampler, shadow.view, VK_IMAGE_LAYOUT_DEPTH_STENCIL_READ_ONLY_OPTIMAL}};
-        std::array<VkWriteDescriptorSet, 3> writes{};
-        for (std::uint32_t i = 0; i < writes.size(); ++i) {
-            auto &write = writes[i];
-            write.sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET;
-            write.dstSet = descriptor;
-            write.dstBinding = i;
-            write.descriptorCount = 1;
-            write.descriptorType = bindings[i].descriptorType;
-            if (i == 0)
-                write.pBufferInfo = &buffer;
-            else
-                write.pImageInfo = &images[i - 1];
-        }
-        vkUpdateDescriptorSets(device, static_cast<std::uint32_t>(writes.size()), writes.data(), 0, nullptr);
-        VkPipelineLayoutCreateInfo li{};
-        li.sType = VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO;
-        li.setLayoutCount = 1;
-        li.pSetLayouts = &descriptorLayout;
-        check(vkCreatePipelineLayout(device, &li, nullptr, &layout), "create scene pipeline layout");
-    }
-
-    void uploadTexture(VkCommandBuffer cmd) {
-        transition(cmd, albedo.handle, VK_IMAGE_ASPECT_COLOR_BIT, VK_IMAGE_LAYOUT_UNDEFINED,
+    void uploadTexture(VkCommandBuffer cmd, const Image &texture, unsigned offset) {
+        transition(cmd, texture.handle, VK_IMAGE_ASPECT_COLOR_BIT, VK_IMAGE_LAYOUT_UNDEFINED,
                    VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT, 0,
                    VK_PIPELINE_STAGE_TRANSFER_BIT, VK_ACCESS_TRANSFER_WRITE_BIT);
         VkBufferImageCopy copy{};
+        copy.bufferOffset = offset;
         copy.imageSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1};
         copy.imageExtent = {tileExtent.width, tileExtent.height, 1};
-        vkCmdCopyBufferToImage(cmd, staging.handle, albedo.handle, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, 1,
-                               &copy);
-        transition(cmd, albedo.handle, VK_IMAGE_ASPECT_COLOR_BIT, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL,
+        vkCmdCopyBufferToImage(cmd, staging->handle, texture.handle, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL,
+                               1, &copy);
+        transition(cmd, texture.handle, VK_IMAGE_ASPECT_COLOR_BIT, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL,
                    VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL, VK_PIPELINE_STAGE_TRANSFER_BIT,
                    VK_ACCESS_TRANSFER_WRITE_BIT, VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT,
                    VK_ACCESS_SHADER_READ_BIT);
-        textureReady = true;
     }
 
-    void renderPass(VkCommandBuffer cmd, PassId pass, VkImageView target, bool drawMesh) {
+    void renderPass(VkCommandBuffer cmd, PassId pass, VkImageView target, const Frame &frame,
+                    RenderStats &stats) {
         const bool shadowPass = pass == PassId::Shadow;
-        const bool useDepth = pass != PassId::Triangle;
+        const bool useDepth = shadowPass || pass == PassId::Opaque;
         auto size = shadowPass ? shadowExtent : extent;
-        auto &z = shadowPass ? shadow : *depth;
-        if (useDepth)
-            prepareDepth(cmd, z);
+        auto &z = images.get(shadowPass ? ShadowMap : Depth);
+
         VkRenderingAttachmentInfo depthInfo{};
         depthInfo.sType = VK_STRUCTURE_TYPE_RENDERING_ATTACHMENT_INFO;
         depthInfo.imageView = z.view;
@@ -195,7 +167,7 @@ struct SceneGpu::Impl {
         depthInfo.clearValue.depthStencil = {1, 0};
         VkRenderingAttachmentInfo colorInfo{};
         colorInfo.sType = VK_STRUCTURE_TYPE_RENDERING_ATTACHMENT_INFO;
-        colorInfo.imageView = target;
+        colorInfo.imageView = pass == PassId::Opaque ? images.get(Hdr).view : target;
         colorInfo.imageLayout = VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL;
         colorInfo.loadOp = VK_ATTACHMENT_LOAD_OP_CLEAR;
         colorInfo.storeOp = VK_ATTACHMENT_STORE_OP_STORE;
@@ -213,63 +185,126 @@ struct SceneGpu::Impl {
         const VkRect2D scissor{{0, 0}, size};
         vkCmdSetViewport(cmd, 0, 1, &viewport);
         vkCmdSetScissor(cmd, 0, 1, &scissor);
-        auto selected = shadowPass ? caster : useDepth ? opaque : triangle;
+        auto selected = shadowPass             ? pipelines.shadow
+                        : useDepth             ? pipelines.opaque
+                        : pass == PassId::Tone ? pipelines.tone
+                                               : pipelines.triangle;
         vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, selected);
-        if (useDepth && drawMesh) {
+        if (pass != PassId::Triangle)
+            vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, bindings.layout, 0, 1,
+                                    &bindings.descriptor, 0, nullptr);
+        if (useDepth) {
             constexpr VkDeviceSize offset = 0;
-            vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, layout, 0, 1, &descriptor, 0,
-                                    nullptr);
-            vkCmdBindVertexBuffers(cmd, 0, 1, &mesh->vertices.handle, &offset);
-            vkCmdBindIndexBuffer(cmd, mesh->indices.handle, 0, VK_INDEX_TYPE_UINT32);
-            vkCmdDrawIndexed(cmd, mesh->count, 1, 0, 0, 0);
-        } else if (!useDepth) {
+            for (const auto &draw : frame.draws) {
+                if (shadowPass ? (!draw.castsShadow || !frame.shadows) : !draw.visible)
+                    continue;
+                auto &mesh = *meshes.at(draw.mesh.get());
+                const auto &m = draw.material;
+                ObjectData data{draw.model,
+                                {m.baseColor, m.metallic},
+                                {m.emissive, m.roughness},
+                                {m.ao, m.normalScale, m.albedoWeight, 0}};
+                vkCmdPushConstants(cmd, bindings.layout, objectStages, 0, sizeof(data), &data);
+                vkCmdBindVertexBuffers(cmd, 0, 1, &mesh.vertices.handle, &offset);
+                vkCmdBindIndexBuffer(cmd, mesh.indices.handle, 0, VK_INDEX_TYPE_UINT32);
+                vkCmdDrawIndexed(cmd, draw.count, 1, draw.first, 0, 0);
+                ++stats.draws;
+            }
+        } else {
             vkCmdDraw(cmd, 3, 1, 0, 0);
+            ++stats.draws;
         }
         vkCmdEndRendering(cmd);
-        if (shadowPass) {
-            transition(cmd, shadow.handle, VK_IMAGE_ASPECT_DEPTH_BIT,
-                       VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL,
-                       VK_IMAGE_LAYOUT_DEPTH_STENCIL_READ_ONLY_OPTIMAL, depthStages,
-                       VK_ACCESS_DEPTH_STENCIL_ATTACHMENT_WRITE_BIT, VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT,
-                       VK_ACCESS_SHADER_READ_BIT);
+    }
+    // The previous submission fence has signalled. Retain each immutable snapshot
+    // until its last GPU use completes, even if the resource manager unloaded it.
+    void prepare(VkCommandBuffer cmd, const Frame &frame, RenderStats &stats) {
+        using Clock = std::chrono::steady_clock;
+        if (textureReady)
+            staging.reset();
+        stats.draws = 0;
+        stats.visible = frame.triangle() ? 0 : frame.visible;
+        stats.culled = frame.triangle() ? 0 : frame.culled;
+        stats.uploadMs = 0;
+        for (auto &[key, mesh] : meshes)
+            mesh->used = false;
+        if (!frame.triangle()) {
+            if (frame.lights.size() > 16)
+                throw std::invalid_argument("local light capacity");
+            if (!textureReady) {
+                uploadTexture(cmd, albedo, 0);
+                uploadTexture(cmd, normal, tileBytes);
+                textureReady = true;
+            }
+            Uniforms u{frame.viewProjection,
+                       frame.light.shadowViewProjection,
+                       {frame.eyeWorld, frame.shadows ? 1.f : 0.f},
+                       {frame.light.direction, frame.light.intensity},
+                       {frame.light.color, 1},
+                       {frame.exposure, float(frame.lights.size()), frame.orthographic ? 1.f : 0.f, 0},
+                       {}};
+            std::ranges::copy(frame.lights, u.lights);
+            std::memcpy(uniforms.mapped, &u, sizeof(u));
+            for (const auto &draw : frame.draws) {
+                if (!draw.visible && !(draw.castsShadow && frame.shadows))
+                    continue;
+                draw.material.validate();
+                auto &mesh = meshes[draw.mesh.get()];
+                if (!mesh) {
+                    auto start = Clock::now();
+                    mesh = std::make_unique<MeshBuffers>(adapter, device, draw.mesh);
+                    stats.uploadMs +=
+                        std::chrono::duration<double, std::milli>(Clock::now() - start).count();
+                }
+                if (!draw.count || draw.count % 3 || draw.first > mesh->count ||
+                    draw.count > mesh->count - draw.first)
+                    throw std::invalid_argument("draw outside mesh");
+                mesh->used = true;
+            }
         }
+        std::erase_if(meshes, [](const auto &pair) { return !pair.second->used; });
+        stats.allocatedBytes = images.bytes() + albedo.allocated + normal.allocated + uniforms.allocated +
+                               (staging ? staging->allocated : 0);
+        for (auto &[key, mesh] : meshes)
+            stats.allocatedBytes += mesh->vertices.allocated + mesh->indices.allocated;
     }
 };
 
 SceneGpu::SceneGpu(VkPhysicalDevice adapter, VkDevice device, VkFormat color, VkExtent2D extent)
-    : impl_(std::make_unique<Impl>(adapter, device, extent)) {
-    resize(extent);
+    : impl_(std::make_unique<Impl>(adapter, device, extent, color)) {
     impl_->createResources();
-    impl_->createDescriptors();
-    impl_->triangle = makePipeline(device, impl_->layout, color, PassId::Triangle);
-    impl_->opaque = makePipeline(device, impl_->layout, color, PassId::Opaque);
-    impl_->caster = makePipeline(device, impl_->layout, color, PassId::Shadow);
+    impl_->bindings.create();
+    resize(extent);
+    impl_->pipelines.rebuild(impl_->bindings.layout, color);
 }
 SceneGpu::~SceneGpu() = default;
 
 void SceneGpu::resize(VkExtent2D extent) {
-    if (impl_->depth && impl_->extent.width == extent.width && impl_->extent.height == extent.height)
+    auto &gpu = *impl_;
+    if (gpu.images.bytes() && gpu.extent.width == extent.width && gpu.extent.height == extent.height)
         return;
-    auto depth = std::make_unique<Image>();
-    depth->create(impl_->adapter, impl_->device, VK_FORMAT_D32_SFLOAT, extent,
-                  VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT, VK_IMAGE_ASPECT_DEPTH_BIT);
-    impl_->depth = std::move(depth);
-    impl_->extent = extent;
+    gpu.images.resize(gpu.adapter, gpu.device, extent);
+    gpu.bindings.update(gpu.uniforms, gpu.tileSampler, gpu.shadowSampler, gpu.albedo,
+                        gpu.images.get(ShadowMap), gpu.normal, gpu.images.get(Hdr));
+    gpu.extent = extent;
 }
 
-void SceneGpu::record(VkCommandBuffer commands, VkImageView target, const Frame &frame) {
+void SceneGpu::record(VkCommandBuffer cmd, VkImageView target, const Frame &frame, VkQueryPool timestamps,
+                      RenderStats &stats) {
     auto &gpu = *impl_;
-    if (!frame.triangle()) {
-        if (frame.mesh && (!gpu.mesh || gpu.mesh->source != frame.mesh))
-            gpu.mesh = std::make_unique<MeshBuffers>(gpu.adapter, gpu.device, frame.mesh);
-        if (!gpu.textureReady)
-            gpu.uploadTexture(commands);
-        Uniforms u{frame.viewProjection, frame.light.shadowViewProjection,
-                   glm::vec4(frame.eyeWorld, frame.shadows ? 1.f : 0.f),
-                   glm::vec4(frame.light.direction, 0.f)};
-        std::memcpy(gpu.uniforms.mapped, &u, sizeof(u));
+#ifdef OMG_SHADER_RELOAD
+    gpu.pipelines.poll(gpu.bindings.layout, gpu.format);
+#endif
+    gpu.prepare(cmd, frame, stats);
+    for (auto pass : frame.graph().executionOrder()) {
+        const unsigned query = pass == PassId::Shadow ? 2 : pass == PassId::Opaque ? 4 : 0;
+        if (timestamps && query)
+            vkCmdWriteTimestamp2(cmd, VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT, timestamps, query);
+        for (auto t : frame.graph().transitions(pass))
+            gpu.barrier(cmd, t);
+        gpu.renderPass(cmd, pass, target, frame, stats);
+        if (timestamps && query)
+            vkCmdWriteTimestamp2(cmd, VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT, timestamps, query + 1);
     }
-    for (auto pass : frame.graph.executionOrder())
-        gpu.renderPass(commands, pass, target, static_cast<bool>(frame.mesh));
 }
 } // namespace omg

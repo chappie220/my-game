@@ -85,7 +85,31 @@ output = "独立实例与三个有图像证据的视角"
 depends = ["OMG-STUDIO-001"]
 paths = ["engine/renderer", "game/runtime", "tests/visibility.cpp", "tests/graphics.py"]
 acceptance = ["前后遮挡、视锥边界和离屏投影者各有固定镜头", "记录验证层输出、目视和帧时成本"]
-status = "Backlog"
+status = "Completed"
+branch = "main"
+candidate = "4e8c6ced1c0cf38f8cfcc710be0cf1adc7aac7f07ff9b1daa40d406fd532134f"
+implementer = "studio-cto"
+
+[task.gate.build]
+result = "passed"
+evidence = "Debug、dev、Release、ASan 构建和七个着色器验证见 .agent-team/reports/phase3.md"
+[task.gate.test]
+result = "passed"
+by = "test-engineer"
+evidence = "独立 14/14，相机平移、正交遮挡、边界和画外投影回读，见 .agent-team/reports/phase3.md"
+[task.gate.static]
+result = "passed"
+evidence = "git diff --check 及 Vulkan 核心、同步验证通过，见 .agent-team/reports/phase3.md"
+[task.gate.interface]
+result = "passed"
+evidence = "图与 RHI 调用、SPIR-V 反射及 相机平移、正交遮挡、边界和画外投影回读，见 .agent-team/reports/phase3.md"
+[task.gate.review]
+result = "passed"
+by = "independent-code-reviewer"
+evidence = "最终快照二次复核，计时、正交视线、异常路径、槽位与同步见 .agent-team/reports/phase3.md"
+[task.gate.performance]
+result = "passed"
+evidence = "docs/PERFORMANCE.md 的五组实测与分位数，1024 物体帧墙钟 P95 超过 16.67 ms"
 
 [[task]]
 id = "OMG-CORE-002"
@@ -133,7 +157,31 @@ output = "可表达多批次的图资源、上传与基于提交完成点的回�
 depends = ["OMG-CORE-002"]
 paths = ["engine/rhi", "engine/renderer/render_graph.hpp", "tests/test_render_graph.cpp"]
 acceptance = ["验证读写顺序与瞬态资源寿命", "GPU 在途时重复加载卸载与缩放，记录验证层和显存占用"]
-status = "Ready"
+status = "Completed"
+branch = "main"
+candidate = "4e8c6ced1c0cf38f8cfcc710be0cf1adc7aac7f07ff9b1daa40d406fd532134f"
+implementer = "studio-cto"
+
+[task.gate.build]
+result = "passed"
+evidence = "Debug、dev、Release、ASan 构建和七个着色器验证见 .agent-team/reports/phase3.md"
+[task.gate.test]
+result = "passed"
+by = "test-engineer"
+evidence = "独立 14/14，图冲突、槽位复用、两轮600帧替换和窗口重建，见 .agent-team/reports/phase3.md"
+[task.gate.static]
+result = "passed"
+evidence = "git diff --check 及 Vulkan 核心、同步验证通过，见 .agent-team/reports/phase3.md"
+[task.gate.interface]
+result = "passed"
+evidence = "图与 RHI 调用、SPIR-V 反射及 图冲突、槽位复用、两轮600帧替换和窗口重建，见 .agent-team/reports/phase3.md"
+[task.gate.review]
+result = "passed"
+by = "independent-code-reviewer"
+evidence = "最终快照二次复核，计时、正交视线、异常路径、槽位与同步见 .agent-team/reports/phase3.md"
+[task.gate.performance]
+result = "passed"
+evidence = "docs/PERFORMANCE.md 的五组实测与分位数，1024 物体帧墙钟 P95 超过 16.67 ms"
 
 [[task]]
 id = "OMG-RENDER-004"
@@ -145,7 +193,31 @@ output = "网格实例、PBR 材质绑定、多光源照明与阴影覆盖"
 depends = ["OMG-RENDER-003", "OMG-RENDER-001"]
 paths = ["engine/renderer", "engine/rhi", "shaders"]
 acceptance = ["多个网格与不同材质可独立替换", "固定相机回读光照和遮挡，验证离屏投影者并逐通道测量"]
-status = "Backlog"
+status = "Completed"
+branch = "main"
+candidate = "4e8c6ced1c0cf38f8cfcc710be0cf1adc7aac7f07ff9b1daa40d406fd532134f"
+implementer = "studio-cto"
+
+[task.gate.build]
+result = "passed"
+evidence = "Debug、dev、Release、ASan 构建和七个着色器验证见 .agent-team/reports/phase3.md"
+[task.gate.test]
+result = "passed"
+by = "test-engineer"
+evidence = "独立 14/14，多网格、PBR参数、多光源和阴影图像差异，见 .agent-team/reports/phase3.md"
+[task.gate.static]
+result = "passed"
+evidence = "git diff --check 及 Vulkan 核心、同步验证通过，见 .agent-team/reports/phase3.md"
+[task.gate.interface]
+result = "passed"
+evidence = "图与 RHI 调用、SPIR-V 反射及 多网格、PBR参数、多光源和阴影图像差异，见 .agent-team/reports/phase3.md"
+[task.gate.review]
+result = "passed"
+by = "independent-code-reviewer"
+evidence = "最终快照二次复核，计时、正交视线、异常路径、槽位与同步见 .agent-team/reports/phase3.md"
+[task.gate.performance]
+result = "passed"
+evidence = "docs/PERFORMANCE.md 的五组实测与分位数，1024 物体帧墙钟 P95 超过 16.67 ms"
 
 [[task]]
 id = "OMG-RENDER-005"

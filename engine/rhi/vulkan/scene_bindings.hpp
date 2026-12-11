@@ -1,0 +1,93 @@
+#pragma once
+#include "engine/renderer/frame.hpp"
+#include "scene_resources.hpp"
+
+namespace omg::scene_detail {
+struct Uniforms {
+    glm::mat4 camera, lightProjection;
+    glm::vec4 eye, lightDirection, sunColor, settings;
+    LocalLight lights[16];
+};
+struct ObjectData {
+    glm::mat4 model;
+    glm::vec4 baseMetal, emissiveRough, factors;
+};
+static_assert(sizeof(Uniforms) == 1216 && offsetof(Uniforms, lights) == 192 && sizeof(LocalLight) == 64);
+static_assert(sizeof(ObjectData) == 112 && offsetof(ObjectData, factors) == 96);
+constexpr auto objectStages = VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT;
+
+struct Bindings {
+    VkDevice device;
+    VkDescriptorSetLayout descriptorLayout{};
+    VkDescriptorPool pool{};
+    VkDescriptorSet descriptor{};
+    VkPipelineLayout layout{};
+
+    explicit Bindings(VkDevice dev) : device(dev) {}
+    Bindings(const Bindings &) = delete;
+    ~Bindings() {
+        vkDestroyPipelineLayout(device, layout, nullptr);
+        vkDestroyDescriptorPool(device, pool, nullptr);
+        vkDestroyDescriptorSetLayout(device, descriptorLayout, nullptr);
+    }
+    void create() {
+        std::array<VkDescriptorSetLayoutBinding, 5> bindings{};
+        bindings[0] = {0, VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER, 1, objectStages, nullptr};
+        for (unsigned i = 1; i < bindings.size(); ++i)
+            bindings[i] = {i, VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, 1, VK_SHADER_STAGE_FRAGMENT_BIT,
+                           nullptr};
+        VkDescriptorSetLayoutCreateInfo set{};
+        set.sType = VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO;
+        set.bindingCount = bindings.size();
+        set.pBindings = bindings.data();
+        check(vkCreateDescriptorSetLayout(device, &set, nullptr, &descriptorLayout),
+              "create descriptor set layout");
+        const VkDescriptorPoolSize sizes[] = {{VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER, 1},
+                                              {VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, 4}};
+        VkDescriptorPoolCreateInfo pi{};
+        pi.sType = VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO;
+        pi.maxSets = 1;
+        pi.poolSizeCount = 2;
+        pi.pPoolSizes = sizes;
+        check(vkCreateDescriptorPool(device, &pi, nullptr, &pool), "create descriptor pool");
+        VkDescriptorSetAllocateInfo ai{};
+        ai.sType = VK_STRUCTURE_TYPE_DESCRIPTOR_SET_ALLOCATE_INFO;
+        ai.descriptorPool = pool;
+        ai.descriptorSetCount = 1;
+        ai.pSetLayouts = &descriptorLayout;
+        check(vkAllocateDescriptorSets(device, &ai, &descriptor), "allocate scene descriptors");
+        VkPushConstantRange range{objectStages, 0, sizeof(ObjectData)};
+        VkPipelineLayoutCreateInfo li{};
+        li.sType = VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO;
+        li.setLayoutCount = 1;
+        li.pSetLayouts = &descriptorLayout;
+        li.pushConstantRangeCount = 1;
+        li.pPushConstantRanges = &range;
+        check(vkCreatePipelineLayout(device, &li, nullptr, &layout), "create scene pipeline layout");
+    }
+    void update(const Buffer &uniforms, VkSampler tile, VkSampler nearest, const Image &albedo,
+                const Image &shadow, const Image &normal, const Image &hdr) {
+        VkDescriptorBufferInfo buffer{uniforms.handle, 0, sizeof(Uniforms)};
+        const VkDescriptorImageInfo images[] = {
+            {tile, albedo.view, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL},
+            {nearest, shadow.view, VK_IMAGE_LAYOUT_DEPTH_STENCIL_READ_ONLY_OPTIMAL},
+            {tile, normal.view, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL},
+            {nearest, hdr.view, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL}};
+        std::array<VkWriteDescriptorSet, 5> writes{};
+        for (unsigned i = 0; i < writes.size(); ++i) {
+            auto &w = writes[i];
+            w.sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET;
+            w.dstSet = descriptor;
+            w.dstBinding = i;
+            w.descriptorCount = 1;
+            w.descriptorType =
+                i ? VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER : VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER;
+            if (i)
+                w.pImageInfo = &images[i - 1];
+            else
+                w.pBufferInfo = &buffer;
+        }
+        vkUpdateDescriptorSets(device, writes.size(), writes.data(), 0, nullptr);
+    }
+};
+} // namespace omg::scene_detail
