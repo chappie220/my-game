@@ -6,6 +6,10 @@
 
 namespace omg {
 Window::Window() {
+    mapping_.bind("sideways", {{Button{Key::d}}, {Button{Key::a}, -1}, {PadAxis::leftX}});
+    mapping_.bind("forward", {{Button{Key::w}}, {Button{Key::s}, -1}, {PadAxis::leftY, -1}});
+    mapping_.bind("close", {{Button{Key::escape}}});
+    mapping_.bind("toggleScene", {{Button{Key::tab}}});
     if (!SDL_Init(SDL_INIT_VIDEO | SDL_INIT_GAMEPAD))
         throw std::runtime_error(std::string("SDL_Init: ") + SDL_GetError());
     window_.reset(
@@ -16,6 +20,7 @@ Window::Window() {
         SDL_Quit();
         throw std::runtime_error("SDL_CreateWindow: " + error);
     }
+    input_.setFocus(SDL_GetWindowFlags(native()) & SDL_WINDOW_INPUT_FOCUS);
 }
 Window::~Window() {
     pad_.reset();
@@ -28,11 +33,31 @@ std::pair<int, int> Window::pixels() const {
         throw std::runtime_error(SDL_GetError());
     return {width, height};
 }
+void Window::selectGamepad(SDL_JoystickID id) {
+    pad_.reset(SDL_OpenGamepad(id));
+    if (pad_)
+        input_.setGamepad(id);
+}
+
 std::vector<WindowEvent> Window::poll() {
+    static_assert(int(PadButton::misc6) == SDL_GAMEPAD_BUTTON_MISC6);
+    static_assert(int(PadAxis::rightTrigger) == SDL_GAMEPAD_AXIS_RIGHT_TRIGGER);
     EventQueue<WindowEvent> events;
-    drag_ = 0;
+    input_.beginFrame();
+    const auto button = [&](Button source, bool down) {
+        const bool wasDown = input_.button(source).down;
+        input_.apply(ButtonEvent{source, down});
+        if (wasDown || !input_.button(source).down)
+            return;
+        if (mapping_.matches("close", source))
+            events.push(WindowEvent::close);
+        if (mapping_.matches("toggleScene", source))
+            events.push(WindowEvent::toggleScene);
+    };
     SDL_Event event;
     while (SDL_PollEvent(&event)) {
+        if (auto *target = SDL_GetWindowFromEvent(&event); target && target != native())
+            continue;
         switch (event.type) {
         case SDL_EVENT_QUIT:
         case SDL_EVENT_WINDOW_CLOSE_REQUESTED:
@@ -48,30 +73,61 @@ std::vector<WindowEvent> Window::poll() {
             events.push(WindowEvent::resize);
             break;
         case SDL_EVENT_WINDOW_FOCUS_LOST:
-            keys_.fill(false);
+        case SDL_EVENT_WINDOW_FOCUS_GAINED: {
+            const bool focused = event.type == SDL_EVENT_WINDOW_FOCUS_GAINED;
+            input_.setFocus(focused);
+            events.push(focused ? WindowEvent::focusGained : WindowEvent::focusLost);
             break;
+        }
         case SDL_EVENT_KEY_UP:
         case SDL_EVENT_KEY_DOWN:
-            if (event.key.scancode > SDL_SCANCODE_UNKNOWN && event.key.scancode < SDL_SCANCODE_COUNT)
-                keys_[event.key.scancode] = event.type == SDL_EVENT_KEY_DOWN;
-            if (event.type == SDL_EVENT_KEY_UP)
-                break;
-            if (event.key.key == SDLK_ESCAPE)
-                events.push(WindowEvent::close);
-            if (event.key.key == SDLK_TAB && !event.key.repeat)
-                events.push(WindowEvent::toggleScene);
+            if (!event.key.repeat && event.key.scancode > SDL_SCANCODE_UNKNOWN &&
+                event.key.scancode < SDL_SCANCODE_COUNT)
+                button(Key(event.key.scancode), event.type == SDL_EVENT_KEY_DOWN);
+            break;
+        case SDL_EVENT_MOUSE_BUTTON_UP:
+        case SDL_EVENT_MOUSE_BUTTON_DOWN:
+            input_.apply(MotionEvent{event.button.x, event.button.y, 0, 0, false});
+            button(MouseButton(event.button.button), event.type == SDL_EVENT_MOUSE_BUTTON_DOWN);
             break;
         case SDL_EVENT_MOUSE_MOTION:
-            if (event.motion.state & SDL_BUTTON_LMASK)
-                drag_ += event.motion.xrel;
+            input_.apply(MotionEvent{event.motion.x, event.motion.y, event.motion.xrel,
+                                     event.motion.yrel,
+                                     bool(event.motion.state & SDL_BUTTON_LMASK)});
             break;
+        case SDL_EVENT_MOUSE_WHEEL: {
+            const float sign = event.wheel.direction == SDL_MOUSEWHEEL_FLIPPED ? -1.f : 1.f;
+            input_.apply(WheelEvent{sign * event.wheel.x, sign * event.wheel.y});
+            break;
+        }
         case SDL_EVENT_GAMEPAD_ADDED:
             if (!pad_)
-                pad_.reset(SDL_OpenGamepad(event.gdevice.which));
+                selectGamepad(event.gdevice.which);
             break;
         case SDL_EVENT_GAMEPAD_REMOVED:
-            if (pad_ && SDL_GetGamepadID(pad_.get()) == event.gdevice.which)
+            if (input_.gamepad() == event.gdevice.which) {
                 pad_.reset();
+                input_.setGamepad({});
+                int count{};
+                std::unique_ptr<SDL_JoystickID, decltype(&SDL_free)> ids(SDL_GetGamepads(&count),
+                                                                         SDL_free);
+                for (int i = 0; ids && !pad_ && i < count; ++i)
+                    if (ids.get()[i] != event.gdevice.which)
+                        selectGamepad(ids.get()[i]);
+            }
+            break;
+        case SDL_EVENT_GAMEPAD_BUTTON_DOWN:
+        case SDL_EVENT_GAMEPAD_BUTTON_UP:
+            if (input_.gamepad() == event.gbutton.which)
+                button(PadButton(event.gbutton.button),
+                       event.type == SDL_EVENT_GAMEPAD_BUTTON_DOWN);
+            break;
+        case SDL_EVENT_GAMEPAD_AXIS_MOTION:
+            if (input_.gamepad() == event.gaxis.which) {
+                const auto raw = event.gaxis.value;
+                input_.apply(
+                    AxisEvent{PadAxis(event.gaxis.axis), raw / (raw < 0 ? 32768.f : 32767.f)});
+            }
             break;
         default:
             break;
@@ -80,11 +136,6 @@ std::vector<WindowEvent> Window::poll() {
     return events.drain();
 }
 Controls Window::controls() const {
-    auto axis = [this](SDL_GamepadAxis channel) {
-        float value = pad_ ? SDL_GetGamepadAxis(pad_.get(), channel) / 32768.f : 0.f;
-        return std::abs(value) > .18f ? value : 0.f;
-    };
-    return {keys_[SDL_SCANCODE_D] - keys_[SDL_SCANCODE_A] + axis(SDL_GAMEPAD_AXIS_LEFTX),
-            keys_[SDL_SCANCODE_W] - keys_[SDL_SCANCODE_S] - axis(SDL_GAMEPAD_AXIS_LEFTY), drag_};
+    return {mapping_.value("sideways", input_), mapping_.value("forward", input_), input_.dragX()};
 }
 } // namespace omg

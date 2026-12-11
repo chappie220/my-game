@@ -35,6 +35,8 @@ corner = pixels[:3]
 foreground = sum(pixels[i:i+3] != corner for i in range(0,len(pixels),3))
 assert .03 < foreground / (triangle[0]*triangle[1]) < .8, "Triangle coverage"
 lit = capture("scene")
+orthographic = capture("orthographic", "--orthographic")
+assert different_pixels(lit, orthographic, 10) > .05, "Camera projection did not change the rendered scene"
 unshadowed = capture("unshadowed", "--no-shadows")
 assert different_pixels(triangle, lit, 10) > .05, "Mesh and triangle frames match"
 shadow_fraction = different_pixels(lit, unshadowed, 5)

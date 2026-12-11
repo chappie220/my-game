@@ -15,11 +15,25 @@ template <class... Components> class Registry {
     using Row = std::tuple<std::optional<Components>...>;
     ResourceStore<Row, EntityTag> rows_;
 
+    unsigned iterations_{};
+    void requireStructuralAccess() const {
+        if (iterations_ != 0)
+            throw std::logic_error("structural mutation inside registry query");
+    }
+
 public:
-    Entity create() { return rows_.emplace(); }
-    bool destroy(Entity entity) { return rows_.erase(entity); }
+    Entity create() {
+        requireStructuralAccess();
+        return rows_.emplace();
+    }
+    bool destroy(Entity entity) {
+        requireStructuralAccess();
+        return rows_.erase(entity);
+    }
+    bool alive(Entity entity) const { return rows_.get(entity) != nullptr; }
 
     template <class C, class... Args> C &add(Entity entity, Args &&...args) {
+        requireStructuralAccess();
         auto *row = rows_.get(entity);
         if (!row)
             throw std::out_of_range("expired entity");
@@ -39,6 +53,7 @@ public:
     }
 
     template <class C> bool remove(Entity entity) {
+        requireStructuralAccess();
         auto *row = rows_.get(entity);
         if (!row)
             return false;
@@ -50,6 +65,11 @@ public:
     }
 
     template <class... Required, class F> void each(F &&system) {
+        struct Iteration {
+            unsigned &count;
+            explicit Iteration(unsigned &depth) : count(depth) { ++count; }
+            ~Iteration() { --count; }
+        } scope(iterations_);
         rows_.each([&](Entity entity, Row &row) {
             if ((std::get<std::optional<Required>>(row).has_value() && ...)) {
                 std::invoke(system, entity, *std::get<std::optional<Required>>(row)...);

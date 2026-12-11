@@ -808,3 +808,7 @@ These principles govern all development decisions:
 12. Continue iterating until the requested acceptance criteria are satisfied.
 
 **The ultimate objective is to build an original, persistent, believable, systemic open world powered by an independently developed engine.**
+
+## 23. AI Game Studio
+
+跨模块开发先读 [.agents/skills/omg-skill-router/SKILL.md](.agents/skills/omg-skill-router/SKILL.md)。按 [.agent-team/TEAM.md](.agent-team/TEAM.md) 分派独立任务和验收，按需读取技能。实现、独立测试和审查分别留证。任务、接口归属和合并授权遵守 [.agent-team/INTEGRATION.md](.agent-team/INTEGRATION.md)。

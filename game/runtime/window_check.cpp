@@ -2,6 +2,15 @@
 #include <stdexcept>
 
 namespace omg {
+namespace {
+void pushFocus(SDL_Window *window, SDL_EventType type) {
+    SDL_Event event{};
+    event.type = type;
+    event.window.windowID = SDL_GetWindowID(window);
+    if (!SDL_PushEvent(&event))
+        throw std::runtime_error(SDL_GetError());
+}
+} // namespace
 void WindowCheck::observe(WindowEvent event) {
     if (stage_ == Stage::resizing && event == WindowEvent::resize)
         resized_ = true;
@@ -18,6 +27,23 @@ void WindowCheck::update(Window &window, unsigned frames) {
                                  std::to_string(int(stage_)));
     auto *handle = window.native();
     if (stage_ == Stage::initial && frames >= 2) {
+        pushFocus(handle, SDL_EVENT_WINDOW_FOCUS_GAINED);
+        SDL_Event key{};
+        key.type = SDL_EVENT_KEY_DOWN;
+        key.key.windowID = SDL_GetWindowID(handle);
+        key.key.scancode = SDL_SCANCODE_W;
+        if (!SDL_PushEvent(&key))
+            throw std::runtime_error(SDL_GetError());
+        stage_ = Stage::pressing;
+    } else if (stage_ == Stage::pressing) {
+        if (!window.input().button(Key::w).pressed || window.controls().forward != 1)
+            throw std::runtime_error("Mapped forward action was not observed");
+        pushFocus(handle, SDL_EVENT_WINDOW_FOCUS_LOST);
+        stage_ = Stage::releasing;
+    } else if (stage_ == Stage::releasing) {
+        if (!window.input().button(Key::w).released || window.controls().forward != 0)
+            throw std::runtime_error("Focus loss did not release forward");
+        pushFocus(handle, SDL_EVENT_WINDOW_FOCUS_GAINED);
         stage_ = Stage::resizing;
         if (!SDL_SetWindowSize(handle, 720, 480))
             throw std::runtime_error(SDL_GetError());

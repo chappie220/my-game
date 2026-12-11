@@ -3,8 +3,13 @@
 #include <gtest/gtest.h>
 
 TEST(Platform, KeyboardMouseFocusAndGamepadLifecycle) {
+    // SDL's hardware focus and these injected focus events are independent.
+    ASSERT_TRUE(SDL_SetHint(SDL_HINT_JOYSTICK_ALLOW_BACKGROUND_EVENTS, "1"));
     omg::Window window;
     window.poll();
+    SDL_Event focus{};
+    focus.type = SDL_EVENT_WINDOW_FOCUS_GAINED;
+    ASSERT_TRUE(SDL_PushEvent(&focus));
     SDL_Event key{};
     key.type = SDL_EVENT_KEY_DOWN;
     key.key.scancode = SDL_SCANCODE_W;
@@ -18,12 +23,14 @@ TEST(Platform, KeyboardMouseFocusAndGamepadLifecycle) {
     window.poll();
     EXPECT_FLOAT_EQ(window.controls().forward, 1);
     EXPECT_FLOAT_EQ(window.controls().drag, 18);
-    SDL_Event focus{};
     focus.type = SDL_EVENT_WINDOW_FOCUS_LOST;
     ASSERT_TRUE(SDL_PushEvent(&focus));
     window.poll();
     EXPECT_FLOAT_EQ(window.controls().forward, 0);
     EXPECT_FLOAT_EQ(window.controls().drag, 0);
+    focus.type = SDL_EVENT_WINDOW_FOCUS_GAINED;
+    ASSERT_TRUE(SDL_PushEvent(&focus));
+    window.poll();
 
     SDL_VirtualJoystickDesc desc{};
     SDL_INIT_INTERFACE(&desc);
@@ -40,8 +47,21 @@ TEST(Platform, KeyboardMouseFocusAndGamepadLifecycle) {
     SDL_UpdateJoysticks();
     window.poll();
     EXPECT_NEAR(window.controls().sideways, .5f, .01f);
+    ASSERT_TRUE(SDL_SetJoystickVirtualButton(stick, SDL_GAMEPAD_BUTTON_SOUTH, true));
+    SDL_UpdateJoysticks();
+    window.poll();
+    EXPECT_TRUE(window.input().button(omg::PadButton::south).pressed);
     SDL_CloseJoystick(stick);
     ASSERT_TRUE(SDL_DetachVirtualJoystick(id));
     window.poll();
     EXPECT_FLOAT_EQ(window.controls().sideways, 0);
+    EXPECT_TRUE(window.input().button(omg::PadButton::south).released);
+    EXPECT_FALSE(window.input().gamepad().has_value());
+    const auto replacement = SDL_AttachVirtualJoystick(&desc);
+    ASSERT_NE(replacement, 0u) << SDL_GetError();
+    window.poll();
+    EXPECT_EQ(window.input().gamepad(), replacement);
+    EXPECT_FALSE(window.input().button(omg::PadButton::south).down);
+    ASSERT_TRUE(SDL_DetachVirtualJoystick(replacement));
+    window.poll();
 }
