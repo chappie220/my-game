@@ -17,7 +17,7 @@ ctest --preset debug
 ./build/debug/omg_runtime --validation
 ```
 
-默认显示材质球。W/A/S/D 或手柄左摇杆移动相机，按住鼠标左键水平拖动转向，Tab 切换三角形，Esc 或窗口关闭按钮退出。可执行文件与同级 `shaders/` 目录可一起移动。使用 `--frames 60` 限定成功呈现帧数，`--capture frame.ppm` 回读一帧，`--triangle` 启动三角形模式，`--no-shadows` 用于阴影对照。
+默认显示材质球。W/A/S/D 或手柄左摇杆移动相机，按住鼠标左键水平拖动转向，Tab 切换三角形，Esc 或窗口关闭按钮退出。可执行文件与同级 `shaders/` 目录可一起移动。使用 `--frames 60` 限定成功呈现帧数，`--capture frame.ppm` 回读一帧，`--triangle` 启动三角形模式，`--no-shadows` 用于阴影对照。`--orthographic` 切换正交投影，`--fps 30` 限制呈现循环，`--time-scale 0.5` 以半速推进模拟，`--paused` 暂停固定步。
 
 `debug`、`dev`、`release`、`asan` 和 `tsan` 均有配置、构建与测试预设。每个预设使用独立的构建目录。例如运行下面的内存安全测试。
 
@@ -44,7 +44,8 @@ ctest --preset asan
 ## 工程资料
 
 - [模块依赖与线程模型](docs/ARCHITECTURE.md)
-- [基础运行时与 ECS](docs/ENGINE_DESIGN.md)
+- [核心运行时设计](docs/ENGINE_DESIGN.md)
+- [Phase 2 独立验收](.agent-team/reports/phase2.md)
 - [渲染路径与同步](docs/RENDERING.md)
 - [世界生成设计](docs/WORLD_GENERATION.md)
 - [性能测量与复测方法](docs/PERFORMANCE.md)
