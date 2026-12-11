@@ -1,0 +1,51 @@
+# Oh My Game
+
+OMG 是以 C++23、SDL3 和 Vulkan 1.3 实现的独立引擎。当前 Runtime 可以切换三角形与带深度、定向光和阴影贴图的材质测试场景。网格、渲染图、Vulkan 后端、基础 ECS 和任务系统均在此仓库中。
+
+![GTX 1050 Ti 上的 GPU 帧回读](docs/images/scene.png)
+
+## CachyOS 构建与运行
+
+在已配置 Vulkan 驱动的 CachyOS 上安装工具和开发库。使用系统包提供的 Loader、头文件与着色器工具。
+
+```bash
+sudo pacman -S --needed clang compiler-rt cmake ninja sdl3 vulkan-headers vulkan-icd-loader vulkan-tools vulkan-validation-layers shaderc spirv-tools glm gtest
+tools/probe-environment.sh
+cmake --preset debug -DOMG_GRAPHICS_TESTS=ON
+cmake --build --preset debug
+ctest --preset debug
+./build/debug/omg_runtime --validation
+```
+
+默认显示材质球。W/A/S/D 或手柄左摇杆移动相机，按住鼠标左键水平拖动转向，Tab 切换三角形，Esc 或窗口关闭按钮退出。可执行文件与同级 `shaders/` 目录可一起移动。使用 `--frames 60` 限定成功呈现帧数，`--capture frame.ppm` 回读一帧，`--triangle` 启动三角形模式，`--no-shadows` 用于阴影对照。
+
+`debug`、`dev`、`release`、`asan` 和 `tsan` 均有配置、构建与测试预设。每个预设使用独立的构建目录。例如运行下面的内存安全测试。
+
+```bash
+cmake --preset asan
+cmake --build --preset asan
+ctest --preset asan
+```
+
+默认 CTest 运行 CPU 用例，可在无显示器环境执行。`OMG_GRAPHICS_TESTS=ON` 加入 SDL 输入和桌面 GPU 集成测试，需要 Python 3、可呈现的设备及验证层。Wayland 桌面启用 XWayland 时，窗口生命周期用例选择 X11 驱动以观察最小化和恢复事件。图像保存到构建目录的 `captures/`。
+
+## 依赖用途
+
+| 依赖 | 用途 |
+|---|---|
+| Clang / compiler-rt、CMake、Ninja | C++23 编译、诊断、构建预设和 Sanitizer |
+| SDL3（Zlib） | 窗口、输入、系统事件、Surface 和资源路径 |
+| Vulkan Loader / Headers（Loader 为 Apache-2.0，Headers 为 Apache-2.0 或 MIT） | 系统图形 API 与设备分派 |
+| GLM（MIT） | 相机、坐标变换与材质向量 |
+| shaderc、SPIRV-Tools（Apache-2.0） | 构建期 GLSL 编译与 SPIR-V 验证 |
+| GoogleTest（BSD-3-Clause） | 测试目标 |
+| Khronos Validation Layers、vulkan-tools | 开发期 API/同步检查和硬件探测 |
+
+## 工程资料
+
+- [模块依赖与线程模型](docs/ARCHITECTURE.md)
+- [基础运行时与 ECS](docs/ENGINE_DESIGN.md)
+- [渲染路径与同步](docs/RENDERING.md)
+- [世界生成设计](docs/WORLD_GENERATION.md)
+- [性能测量与复测方法](docs/PERFORMANCE.md)
+- [验收状态、已知限制与下一步](docs/ROADMAP.md)
