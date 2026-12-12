@@ -5,6 +5,8 @@ namespace omg::city {
 // Samples at (2,5,8,11,14)² on a 16-interval patch include the climate anchor.
 // Bits are y-major, low x first. A region can contain disconnected islands.
 inline constexpr double minimumRecoveredWater = .02;
+// Share the glacial veto with the finer metropolitan corner survey.
+inline constexpr double maximumSettlementIce = .4;
 struct LandComponent {
   Id id{};
   unsigned mask{};

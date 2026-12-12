@@ -218,12 +218,12 @@ Plan plan(const GlobalPlan &g, Id place, Options options) {
   p.agriculture = g.agriculture.at(r);
   p.region = g.regions.at(r);
   p.farmBudget = farmAllocation(g, *it);
-  if (!it->parent)
-    for (auto &other : g.places)
-      if (other.parent && other.region == r)
-        p.reserves.push_back(other);
+  for (auto &other : g.places)
+    if (other.id != it->id && other.region == r)
+      p.reserves.push_back(other);
   p.budget = options;
   resolve(p, g.land.at(r));
+  p.initialTarget = p.budget.target;
   p.id = identity(place, p.profile);
   using Clock = std::chrono::steady_clock;
   auto mark = Clock::now();
@@ -239,7 +239,7 @@ Plan plan(const GlobalPlan &g, Id place, Options options) {
     try {
       survey(p, local.region->corridor);
       p.ms.survey += lap();
-      grow(p, g);
+      grow(p, g, options);
       p.ms.growth += lap();
       break;
     } catch (const LandShortfall &) {

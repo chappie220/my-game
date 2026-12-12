@@ -102,8 +102,8 @@ void survey(Plan &p, Point approach) {
       // area never uses the land quota, even in the island/coast studies.
       double radial = glm::length(c.center);
       if (p.scale <= Scale::Town)
-        radial += p.pitch * (s.ice > .2 || s.height < 6. || s.channel > .91 ||
-                                     s.slope > .07
+        radial += p.pitch * (s.ice > maximumSettlementIce || s.height < 6. ||
+                                     s.channel > .91 || s.slope > .07
                                  ? 8.
                                  : 0.);
       ranked.emplace_back(
@@ -153,13 +153,19 @@ void survey(Plan &p, Point approach) {
       }
     }
     c.slope = std::max(c.slope, grade);
+    // The threshold for cultivating a field is stricter than that for a
+    // foundation. Short town streets can follow steeper terraces without
+    // relaxing the grade limit on any road or elevated corridor.
+    c.frozenSoil = ice > .2;
+    const bool local = p.scale <= Scale::Town;
     if (minZ < 6.)
       c.terrain = GroundType::Wetland;
-    else if (ice > .2)
+    else if (ice > maximumSettlementIce)
       c.terrain = GroundType::Preserve;
     else if (c.incision >= .9625)
       c.terrain = GroundType::River;
-    else if (c.slope > .092 || grade > .055 || maxZ - minZ > .073 * p.pitch)
+    else if (c.slope > .092 || grade > (local ? .082 : .055) ||
+             maxZ - minZ > (local ? .11 : .073) * p.pitch)
       c.terrain = GroundType::Mountain;
   }
   for (auto &other : p.reserves) {
@@ -250,8 +256,11 @@ void survey(Plan &p, Point approach) {
     // Prefer a local terrace with room for several through routes.
     double cost = distance + p.pitch * (7. * c.slope + .85 * (4 - count) -
                                         .17 * c.waterfront);
-    if (!fit.empty() && fit[i] < p.budget.target * 1.e6)
+    if (!fit.empty() && fit[i] < p.budget.target * 1.e6) {
       cost += 1.e6 + (p.budget.target * 1.e6 - fit[i]) / p.pitch;
+      if (fit[i] < compactTownArea * p.place.residents)
+        cost += 1.e6;
+    }
     if (cost < best) {
       best = cost;
       p.core = i;

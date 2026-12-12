@@ -205,7 +205,7 @@ struct Neighborhood {
       incision{}; // m, m², tangent, [0,1]
   GroundType terrain{};
   Pattern pattern{};
-  bool development{}, waterfront{};
+  bool development{}, waterfront{}, frozenSoil{};
   unsigned district{none}, node{none}, fabric{none};
   double density{}, access{}, transit{};
   unsigned firstBlock{}, blockCount{};
@@ -312,8 +312,9 @@ struct Plan {
   Scale scale{};
   double housingScale{1.}, workplaceScale{1.};
   std::array<CropArea, unsigned(Crop::Count)> crops{};
-  double farmBudget{}; // m² reserved by regional land planning
-  Options budget;      // resolved targets, km²
+  double farmBudget{};    // m² reserved by regional land planning
+  double initialTarget{}; // km² before detailed topographic constraints
+  Options budget;         // resolved targets, km²
   planet::Tangent frame{};
   double pitch{};              // nominal neighborhood side length in metres
   unsigned side{}, core{none}; // odd dense raster side, core cell index

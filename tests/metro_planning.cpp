@@ -478,6 +478,62 @@ TEST(MetroPlanning, CompactUrbanMarketHonorsTheMeasuredHousingDemand) {
       }
   EXPECT_EQ(homes, p.totals.capacity.residents);
 }
+TEST(MetroPlanning, HighlandTerracesRespectMarketsAndExplicitAreaLimits) {
+  auto world = planSettlements();
+  unsigned cold = 0;
+  for (auto region : {140u, 1203u, 332u, 185u, 985u, 13u, 581u}) {
+    SCOPED_TRACE(region);
+    auto center =
+        std::ranges::find(world.centers, region, &city::Center::region);
+    ASSERT_NE(center, world.centers.end());
+    auto p = plan(world, center->id);
+    EXPECT_LT(p.budget.target, p.initialTarget);
+    EXPECT_GE(p.continuity.built, p.budget.target * km2 - 1.);
+    EXPECT_LE(p.continuity.built, p.budget.development * km2 + 1.);
+    EXPECT_EQ(p.continuity.roadComponents, 1u);
+    EXPECT_EQ(p.continuity.mainComponents, 1u);
+    EXPECT_EQ(p.totals.assigned.residents, p.place.residents);
+    EXPECT_EQ(p.totals.assigned.employment(), p.place.jobs);
+    for (auto &c : p.cells) {
+      if (c.frozenSoil)
+        EXPECT_NE(c.pattern, Pattern::Farmland);
+      if (!c.built())
+        continue;
+      cold += c.frozenSoil;
+      ASSERT_EQ(c.terrain, GroundType::Land);
+      for (auto corner : c.corners)
+        ASSERT_LE(planet::sample(p.world, p.up(corner)).ice,
+                  maximumSettlementIce);
+    }
+    if (region == 140u) {
+      auto limit = p.budget;
+      limit.target = p.initialTarget;
+      limit.development = limit.target * 1.2;
+      EXPECT_THROW(plan(world, center->id, limit), std::runtime_error);
+    }
+  }
+  EXPECT_GT(cold, 0u);
+}
+TEST(MetroPlanning, RuralPlansProtectNeighboringSettlementsInBothDirections) {
+  auto world = planSettlements();
+  for (auto id : {7266004322987756697ULL, 10351492832682396564ULL}) {
+    SCOPED_TRACE(id);
+    auto p = plan(world, id);
+    ASSERT_EQ(p.place.region, 279u);
+    EXPECT_EQ(p.totals.assigned.residents, p.place.residents);
+    EXPECT_FALSE(p.reserves.empty());
+    for (auto &site : world.places) {
+      if (site.region != p.place.region || site.id == id)
+        continue;
+      ASSERT_TRUE(std::ranges::contains(p.reserves, site.id, &Place::id));
+      auto center = Point(p.frame.local(site.up * p.world.radius));
+      for (auto &cell : p.cells)
+        if (cell.built() || cell.pattern == Pattern::Farmland)
+          EXPECT_GE(glm::distance(center, cell.center),
+                    site.radius + p.pitch * .84);
+    }
+  }
+}
 TEST(MetroPlanning, Delta) {
   auto p = plan(study("river"));
   verify(p);

@@ -311,11 +311,27 @@ struct Catchment {
 };
 } // namespace
 
-void grow(Plan &p, const GlobalPlan &world) {
+void grow(Plan &p, const GlobalPlan &world, Options requested) {
   Catchment site(p, world);
   auto target = p.budget.target * 1.e6;
-  site.add(p.core, Function::Core, site.mainRadius * .53);
   auto &order = site.order;
+  // A mountain town can trade a low-density fringe for a more compact
+  // neighborhood. Only consider ground connected to the actual access point.
+  // Keep looking if the resulting market would require an urban high-rise.
+  if (!requested.target && p.scale == Scale::Town &&
+      p.place.type >= SettlementType::Town) {
+    double available = 0.;
+    for (auto i : order)
+      available += p.cells[i].area;
+    if (available < target && available >= compactTownArea * p.place.residents) {
+      target = .91 * available;
+      if (!requested.development)
+        p.budget.development = available * 1.e-6;
+      p.budget.target = target * 1.e-6;
+      site.mainRadius = std::sqrt(target / std::numbers::pi);
+    }
+  }
+  site.add(p.core, Function::Core, site.mainRadius * .53);
   double housing = 0.;
   bool large = target >= 50.e6 && order.size() > 64;
   double fringe = large ? std::min(target * .041, 26.e6) : 0.;

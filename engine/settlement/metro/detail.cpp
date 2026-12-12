@@ -450,8 +450,7 @@ void balance(Plan &p) {
   auto supplied = measure(p);
   // After rounding floors and clipping sloped sites, allow taller buildings
   // on the remaining suitable city lots, within a bounded number of passes.
-  for (unsigned pass = 0; pass < 3 && p.place.type < SettlementType::Town;
-       ++pass) {
+  for (unsigned pass = 0; pass < 3; ++pass) {
     auto homes = p.housingScale, work = p.workplaceScale;
     if (supplied.residents < p.place.residents)
       p.housingScale =

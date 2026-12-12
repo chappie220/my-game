@@ -67,19 +67,19 @@ void recover(const PlanningClimate &climate, RegionProfile &p,
     f.curvature += (neighbor.height - h.height) / (d * d);
   }
   f.coast = 1. - double(s.dry) / count;
-  f.geology = h.ice > .4                ? Geology::Glacial
-              : h.rock + h.gravel > .44 ? Geology::Bedrock
-              : h.sand > .42            ? Geology::Sand
-                                        : Geology::Sediment;
+  f.geology = h.ice > maximumSettlementIce ? Geology::Glacial
+              : h.rock + h.gravel > .44    ? Geology::Bedrock
+              : h.sand > .42               ? Geology::Sand
+                                           : Geology::Sediment;
   f.soil = f.temperature < 271.15 ? env::Soil::frozen
            : h.rock > .58         ? env::Soil::rocky
            : h.sand > .42         ? env::Soil::sand
                                   : env::Soil::loam;
   f.vegetation = h.vegetation;
-  f.cover = h.ice > .4           ? Cover::Ice
-            : h.vegetation > .5  ? Cover::Forest
-            : h.vegetation > .12 ? Cover::Grass
-                                 : Cover::Bare;
+  f.cover = h.ice > maximumSettlementIce ? Cover::Ice
+            : h.vegetation > .5          ? Cover::Forest
+            : h.vegetation > .12         ? Cover::Grass
+                                         : Cover::Bare;
   f.nutrients = unit(.4 * h.soil + .18 * h.vegetation);
   f.depth = .05 + .3 * h.soil;
   f.drainage = unit((.5 + .35 * h.sand) / (1. + 2. * slope));
@@ -130,7 +130,8 @@ RegionProfile surveyRegion(const PlanningClimate &climate, unsigned index,
     s.plain |= slope < .04 && h.height < 900.;
     s.mountain |= slope > .11 || h.height > 1500.;
     s.valley |= h.incision > .25 && slope < .11;
-    bool usable = h.height >= 6. && h.water < .1 && h.ice <= .4 && slope <= .11;
+    bool usable = h.height >= 6. && h.water < .1 &&
+                  h.ice <= maximumSettlementIce && slope <= .11;
     if (usable) {
       s.usableMask |= 1u << k;
       s.buildableArea += a;
