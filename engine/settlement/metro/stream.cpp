@@ -31,22 +31,51 @@ SpatialIndex::SpatialIndex(const Plan &p)
     }
 }
 
-std::vector<Selection> SpatialIndex::select(const Plan &p, Point eye,
-                                            double altitude,
-                                            StreamBudget budget) const {
+unsigned SpatialIndex::locate(const Plan &p, Point eye) const {
+  if (revision != p.revision || !std::isfinite(glm::length(eye)))
+    throw std::invalid_argument("invalid metropolitan lookup");
+  for (const auto &chunk : chunks) {
+    if (eye != glm::clamp(eye, chunk.minimum, chunk.maximum))
+      continue;
+    for (auto i : chunk.cells) {
+      auto &c = p.cells[i];
+      bool inside = true;
+      for (unsigned k = 0; k < 4; ++k) {
+        auto a = c.corners[k], e = c.corners[(k + 1) % 4] - a, v = eye - a;
+        if (e.x * v.y - e.y * v.x < -1.e-7) {
+          inside = false;
+          break;
+        }
+      }
+      if (inside)
+        return i;
+    }
+  }
+  return none;
+}
+
+std::vector<Selection>
+SpatialIndex::select(const Plan &p, Point eye, double altitude,
+                     StreamBudget budget,
+                     std::span<const Selection> previous) const {
   if (revision != p.revision || !std::isfinite(glm::length(eye)) ||
       !(altitude >= 0. && std::isfinite(altitude)) ||
       !(budget.districtRadius >= budget.neighborhoodRadius &&
         budget.neighborhoodRadius >= budget.buildingRadius &&
         budget.buildingRadius > 0. && std::isfinite(budget.districtRadius)))
     throw std::invalid_argument("invalid metropolitan cover query");
-  if (!budget.pages || altitude > budget.districtRadius)
+  // Hysteresis is a camera decision only, never an input to generation.
+  double keep = previous.empty() ? 1. : 1.085;
+  if (!budget.pages || altitude > budget.districtRadius * keep)
     return {};
-  using Candidate = std::pair<double, unsigned>;
+  std::map<unsigned, Selection> last;
+  for (auto s : previous)
+    last.emplace(s.cell, s);
+  using Candidate = std::tuple<double, unsigned, double>;
   std::vector<Candidate> order;
   for (auto &chunk : chunks) {
     if (glm::distance(eye, glm::clamp(eye, chunk.minimum, chunk.maximum)) >
-        budget.districtRadius)
+        budget.districtRadius * keep)
       continue;
     for (auto i : chunk.cells) {
       auto &c = p.cells[i];
@@ -66,27 +95,64 @@ std::vector<Selection> SpatialIndex::select(const Plan &p, Point eye,
                 v - e * std::clamp(glm::dot(v, e) / glm::dot(e, e), 0., 1.)));
       }
       auto d = std::hypot(inside ? 0. : distance, altitude);
-      if (d <= budget.districtRadius)
-        order.emplace_back(d, i);
+      bool retain = last.contains(i);
+      if (d <= budget.districtRadius * (retain ? keep : 1.))
+        order.emplace_back(d * (retain ? .965 : 1.), i, d);
     }
   }
   std::ranges::sort(order);
   std::vector<Selection> result;
   result.reserve(std::min<size_t>(order.size(), budget.pages));
   auto snapped = glm::round(eye / 64.) * 64.;
-  for (auto [distance, i] : order) {
+  for (auto [priority, i, distance] : order) {
     if (result.size() >= budget.pages)
       break;
-    if (distance <= budget.buildingRadius && budget.facades) {
+    auto prev = last.find(i);
+    auto lod = prev == last.end() ? Lod::Metropolitan : prev->second.lod;
+    if (distance <=
+            budget.buildingRadius * (lod == Lod::Building ? 1.18 : 1.) &&
+        budget.facades) {
       --budget.facades;
-      result.push_back({i, Lod::Building, snapped});
+      auto focus = snapped;
+      if (lod == Lod::Building && glm::distance(prev->second.focus, eye) < 53.)
+        focus = prev->second.focus;
+      result.push_back({i, Lod::Building, focus});
     } else
-      result.push_back({i, distance <= budget.neighborhoodRadius
-                               ? Lod::Neighborhood
-                               : Lod::District});
+      result.push_back(
+          {i, distance <= budget.neighborhoodRadius *
+                              (lod >= Lod::Neighborhood ? 1.13 : 1.)
+                  ? Lod::Neighborhood
+                  : Lod::District});
   }
   return result;
 }
+void Transition::begin(Id next) {
+  if (active())
+    throw std::logic_error("transition still in flight");
+  if (current == next)
+    return;
+  previous = current;
+  current = next;
+  elapsed = 0.;
+}
+void Transition::advance(double seconds, Id desired) {
+  if (!(seconds >= 0. && std::isfinite(seconds)))
+    throw std::invalid_argument("invalid transition interval");
+  if (!active() || !seconds)
+    return;
+  double increment = std::min(seconds, .05) / .46;
+  elapsed += desired == previous ? -increment : increment;
+  if (elapsed <= 0. || elapsed >= 1.) {
+    if (elapsed <= 0.)
+      current = previous;
+    previous = 0;
+    elapsed = 1.;
+  }
+}
+float Transition::weight() const {
+  return float(elapsed * elapsed * (3. - 2. * elapsed));
+}
+
 Id editId(const Changes &changes) {
   Id id = derive(changes.base, 974, changes.revision);
   for (auto [parcel, edit] : changes.parcels) {

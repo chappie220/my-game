@@ -30,6 +30,13 @@ struct DirectionalLight {
 struct LocalLight {
     glm::vec4 positionRange, colorIntensity, directionOuter, params;
 };
+// Complementary windows refer to the same ordered pixel mask in the color
+// and depth passes. The default interval keeps the ordinary opaque path.
+struct Coverage {
+    float lower{}, upper{1.f};
+    bool full() const { return lower == 0.f && upper == 1.f; }
+    bool empty() const { return lower >= upper; }
+};
 struct Draw {
     std::shared_ptr<const Mesh> mesh;
     std::uint32_t first, count;
@@ -38,6 +45,7 @@ struct Draw {
     Material material;
     float debugLevel{};
     glm::uvec4 climate{}; // Four packed RGBA8 corner samples
+    Coverage coverage{};
 };
 
 struct Frame {

@@ -35,11 +35,11 @@ if(NOT OMG_PCF_RADIUS MATCHES "^[01]$")
   message(FATAL_ERROR "OMG_PCF_RADIUS must be 0 or 1")
 endif()
 set(shader_sources debug/triangle.vert debug/triangle.frag material/mesh.vert
-    material/mesh.frag shadow/shadow.vert postprocess/tone.vert postprocess/tone.frag)
-set(shader_dependencies ${shader_sources} common/scene.glsl common/draw.glsl
+    material/mesh.frag shadow/shadow.vert shadow/coverage.frag postprocess/tone.vert postprocess/tone.frag)
+set(shader_dependencies ${shader_sources} common/scene.glsl common/draw.glsl common/coverage.glsl
     lighting/brdf.glsl shadow/filter.glsl)
 list(TRANSFORM shader_dependencies PREPEND "shaders/")
-set(shader_outputs "${OMG_SHADER_DIR}/manifest.json")
+set(shader_outputs "${OMG_SHADER_DIR}/manifest.json" "${OMG_SHADER_DIR}/transition.frag.spv")
 foreach(shader IN LISTS shader_sources)
   get_filename_component(name "${shader}" NAME)
   list(APPEND shader_outputs "${OMG_SHADER_DIR}/${name}.spv")

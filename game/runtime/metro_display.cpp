@@ -62,39 +62,58 @@ const CityModel *Display::poll() {
       data_->overviewMs, data_->bytes, Ms(Clock::now() - started_).count());
   return data_.get();
 }
-bool Display::stream(Point eye, double altitude) {
+bool Display::stream(Point eye, double altitude, double seconds) {
   auto &p = data_->plan;
   if (!last_ || *last_ != eye || altitude_ != altitude) {
-    auto next = data_->index.select(p, eye, altitude);
+    auto next = data_->index.select(p, eye, altitude, {}, desired_);
     last_ = eye;
     altitude_ = altitude;
     if (next != desired_) {
       desired_ = std::move(next);
       logged_ = false;
       for (auto &[_, slot] : slots_)
-        slot.wanted = false;
+        slot.wanted = 0;
       for (auto &s : desired_)
-        slots_[s.cell].wanted = true;
-      std::erase_if(slots_, [&](auto &entry) {
-        auto &slot = entry.second;
-        if (slot.wanted)
-          return false;
-        release(slot);
-        ++evicted_;
-        return true;
-      });
+        slots_[s.cell].wanted = pageKey(p, s, data_->editKey);
     }
   }
   bool ready = true;
+  unsigned inFlight = 0;
+  for (auto &[_, slot] : slots_) {
+    if (slot.task && slot.pending != slot.wanted)
+      release(slot);
+    inFlight += slot.task.has_value();
+    auto &fade = slot.fade;
+    if (fade.active()) {
+      auto key = fade.current;
+      fade.advance(seconds, slot.wanted);
+      if (!fade.active()) {
+        if (key != fade.current)
+          slot.page = std::move(slot.previous);
+        slot.previous.reset();
+      }
+    }
+    if (!slot.wanted && !fade.active() && slot.page) {
+      slot.previous = std::move(slot.page);
+      fade.begin(0);
+    }
+    ready &= !fade.active();
+  }
+  std::erase_if(slots_, [&](auto &entry) {
+    auto &slot = entry.second;
+    if (slot.wanted || slot.fade.active())
+      return false;
+    ++evicted_;
+    return true;
+  });
   unsigned launched = 0, consumed = 0;
   for (auto &s : desired_) {
     auto &slot = slots_.at(s.cell);
-    auto id = pageKey(p, s, data_->editKey);
-    if (slot.task && slot.pending != id)
-      release(slot);
-    if (slot.page && id == slot.active)
+    auto id = slot.wanted;
+    if (slot.fade.active() || (slot.page && id == slot.fade.current))
       continue;
-    if (!slot.task && launched < 24) {
+    ready = false;
+    if (!slot.task && launched < 18 && inFlight < 36) {
       slot.pending = id;
       slot.issued = Clock::now();
       slot.task = catalog_.request<GeometryPage>(
@@ -102,21 +121,21 @@ bool Display::stream(Point eye, double altitude) {
           [data = data_, s] { return geometry(*data, s); });
       ++launched;
       ++requests_;
+      ++inFlight;
     }
-    if (slot.task && consumed < 24 &&
+    if (slot.task && consumed < 18 &&
         catalog_.state(*slot.task) != ResourceState::loading) {
       catalog_.wait(*slot.task);
-      // Old slices remain usable until the exact requested version arrives.
+      slot.previous = std::move(slot.page);
       slot.page = catalog_.get(*slot.task);
-      slot.active = id;
+      slot.fade.begin(id);
       release(slot);
       double latency = Ms(Clock::now() - slot.issued).count();
       accumulated_ += latency;
       highLatency_ = std::max(highLatency_, latency);
       ++consumed;
       ++published_;
-    } else
-      ready = false;
+    }
   }
   if (ready && !logged_) {
     report();
@@ -151,44 +170,66 @@ void Display::report() const {
       highLatency_, requests_, published_, evicted_, cancelled_, peakKiB());
 }
 bool Display::draw(Frame &frame, const glm::mat4 &model, Point eye,
-                   double altitude) {
+                   double altitude, double seconds, float opacity) {
   if (!poll())
     return false;
-  bool ready = stream(eye, altitude);
+  bool ready = stream(eye, altitude, seconds);
   constexpr std::array<Material, 1> palette{};
   for (auto &chunk : data_->overview) {
     auto start = frame.draws.size();
     submitInstance(frame, {std::shared_ptr<const Mesh>(data_, &chunk.mesh), {}},
                    model, palette);
-    if (start == frame.draws.size() || slots_.empty())
+    if (start == frame.draws.size())
       continue;
-    // A chunk has one immutable index buffer. Cut out exactly the replaced
-    // sections, retaining all ground and coalescing adjacent unchanged spans.
+    frame.draws.back().coverage = {0, opacity};
+    if (slots_.empty())
+      continue;
+    // Retain all ground and coalesce adjacent unchanged spans. During a fade
+    // a section is drawn only on the complement of its replacement page.
     auto draw = frame.draws.back();
     frame.draws.pop_back();
     unsigned pos = draw.first, last = pos + draw.count;
-    auto submit = [&](unsigned end) {
-      if (end <= pos)
-        return;
-      draw.first = pos;
-      draw.count = end - pos;
-      frame.draws.push_back(draw);
+    auto submit = [&](unsigned end, Coverage coverage) {
+      if (end > pos && !coverage.empty()) {
+        draw.first = pos;
+        draw.count = end - pos;
+        draw.coverage = coverage;
+        frame.draws.push_back(draw);
+      }
+      pos = end;
     };
     for (auto &section : chunk.sections) {
       auto it = slots_.find(section.cell);
-      if (it == slots_.end() || !it->second.page)
+      if (it == slots_.end())
         continue;
-      submit(section.first);
-      pos = section.first + section.count;
+      auto &slot = it->second;
+      if (!slot.page && !slot.previous)
+        continue;
+      auto split = slot.fade.weight() * opacity;
+      submit(section.first, {0, opacity});
+      if (!slot.page)
+        submit(section.first + section.count, {0, split});
+      else if (!slot.previous)
+        submit(section.first + section.count, {split, opacity});
+      else
+        pos += section.count;
     }
-    submit(last);
+    submit(last, {0, opacity});
   }
+  auto drawPage = [&](const std::shared_ptr<const GeometryPage> &page,
+                      Coverage coverage) {
+    if (!page || page->mesh.indices.empty() || coverage.empty())
+      return;
+    auto first = frame.draws.size();
+    submitInstance(frame, {std::shared_ptr<const Mesh>(page, &page->mesh), {}},
+                   model, palette);
+    if (frame.draws.size() != first)
+      frame.draws.back().coverage = coverage;
+  };
   for (auto &[_, slot] : slots_) {
-    if (!slot.page || slot.page->mesh.indices.empty())
-      continue;
-    submitInstance(
-        frame, {std::shared_ptr<const Mesh>(slot.page, &slot.page->mesh), {}},
-        model, palette);
+    auto split = opacity * slot.fade.weight();
+    drawPage(slot.page, {0, split});
+    drawPage(slot.previous, {split, opacity});
   }
   return ready;
 }

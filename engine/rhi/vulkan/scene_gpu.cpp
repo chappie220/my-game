@@ -213,16 +213,31 @@ struct SceneGpu::Impl {
             vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, bindings.layout, 0, 1,
                                     &bindings.descriptor, 0, nullptr);
         if (useDepth) {
+            auto bound = selected;
+            const auto transition = shadowPass ? pipelines.transitionShadow
+                : frame.reverseNear > 0 ? pipelines.transitionReverse : pipelines.transition;
             constexpr VkDeviceSize offset = 0;
             for (const auto &draw : frame.draws) {
                 if (shadowPass ? (!draw.castsShadow || !frame.shadows) : !draw.visible)
                     continue;
+                auto pipeline = draw.coverage.full() ? selected : transition;
+                if (bound != pipeline) {
+                    vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, pipeline);
+                    bound = pipeline;
+                }
+                auto packed = draw.debugLevel;
+                if (pipeline == transition) {
+                    // Two exact 12-bit cutoffs in the debug lane. Retain the
+                    // minimum Vulkan push constant size of 128 bytes.
+                    auto cutoff = [](float x) { return uint32_t(std::round(x * 4095.f)); };
+                    packed = -float((cutoff(draw.coverage.lower) << 12) | cutoff(draw.coverage.upper));
+                }
                 auto &mesh = *meshes.at(draw.mesh.get());
                 const auto &m = draw.material;
                 ObjectData data{draw.model,
                                 {m.baseColor, m.metallic},
                                 {m.emissive, m.roughness},
-                                {m.ao, m.normalScale, m.albedoWeight, draw.debugLevel}, draw.climate};
+                                {m.ao, m.normalScale, m.albedoWeight, packed}, draw.climate};
                 vkCmdPushConstants(cmd, bindings.layout, objectStages, 0, sizeof(data), &data);
                 vkCmdBindVertexBuffers(cmd, 0, 1, &mesh.geometry.handle, &offset);
                 vkCmdBindIndexBuffer(cmd, mesh.geometry.handle, mesh.indexOffset, VK_INDEX_TYPE_UINT32);
@@ -308,6 +323,9 @@ struct SceneGpu::Impl {
             for (const auto &draw : frame.draws) {
                 if (!draw.visible && !(draw.castsShadow && frame.shadows))
                     continue;
+                if (!(draw.coverage.lower >= 0.f && draw.coverage.lower <= draw.coverage.upper &&
+                      draw.coverage.upper <= 1.f))
+                    throw std::invalid_argument("invalid draw coverage");
                 draw.material.validate();
                 const auto *mesh = &pin(draw.mesh);
                 if (!draw.count || draw.count % 3 || draw.first > mesh->count ||
@@ -348,6 +366,7 @@ struct SceneGpu::Impl {
             stats.meshBytes += mesh->geometry.allocated;
         for (const auto &mesh : freePages)
             stats.meshBytes += mesh->geometry.allocated;
+        stats.deviceLocalBytes = images.bytes() + albedo.allocated + normal.allocated + stats.meshBytes;
         for (const auto &upload : uploadPages)
             stats.meshBytes += upload->allocated;
         stats.allocatedBytes += stats.meshBytes;

@@ -23,3 +23,5 @@
 工作分配采用同一张集成任务卡。studio-cto 负责公开头、勘测与生长、分区、建筑、流送、运行时、集成测试、CMake 和文档。procedural-city-engineer 在单独工作树负责 metro/network.cpp 的接续、路权与闭合街廓。tools-editor-engineer 独占 tools/metropolitan.cpp 的只读检查器。候选由 test-engineer 和 independent-code-reviewer 各自独立验收。
 
 近场街面由 rendering-engineer 在独立工作树实现，唯一写入 game/runtime/metro_streetscape.cpp。接口只追加一个街区的街面、绿化与公共空间。建筑、地形、镜头、加载和 GPU 提交继续由集成负责人维护。
+
+补充要求包含移动和地区交界的平滑过渡。集成负责人维护渲染帧、Vulkan、GLSL 和实时采样，过渡期间新旧表示按互补的屏幕覆盖范围同时提交，完整覆盖继续使用原管线。procedural-city-engineer 在单独工作树独占 tests/metro_planning.cpp 的八样区规格，签核仍交给独立测试与审查角色。
