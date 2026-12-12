@@ -108,18 +108,20 @@ def verify(log, view, plan):
                 'buildings': str(plan['totals']['buildings']), 'edited': '0'}
     if (any(fields.get(k) != v for k, v in expected.items())
             or re.findall(r'^Metro camera=(\d+)\b', log, re.M) != [str(CAMERAS[view][0])]
-            or not re.search(r'\bPresented=8\b', log)
+            or not re.search(r'\b(?:Presented|Rendered)=8\b', log)
             or 'VUID-' in log or 'Validation Error' in log):
         raise ValueError(f"{plan['study']} {view}: failed to reproduce {expected}\n{log}")
 
 
 def capture(args, folder, view, plan):
     ppm, png = folder / (view + '.ppm'), folder / (view + '.png')
-    cmd = [args.runtime, '--hidden', '--settlement', 'metro-' + folder.name,
+    cmd = [args.runtime, '--headless', '--fps', '30', '--settlement', 'metro-' + folder.name,
            '--frames', '8', '--size', args.size, '--capture', ppm, *CAMERAS[view][1:]]
     if args.validation:
         cmd.append('--validation')
     log = run(*cmd)
+    if '[Vulkan] offscreen ' not in log or '[Vulkan] swapchain' in log:
+        raise ValueError(f'{view}: expected offscreen Vulkan output')
     verify(log, view, plan)
     if args.validation and 'synchronization validation requested' not in log:
         raise ValueError(f'{view}: Vulkan validation unavailable\n{log}')
@@ -347,7 +349,7 @@ def main():
     mode.add_argument('--reindex', action='store_true', help='only rebuild the root HTML from existing studies')
     parser.add_argument('--studies', nargs='+', help='default: all keys from planner --help')
     parser.add_argument('--runtime', type=Path, help='omg_runtime executable for all three views')
-    parser.add_argument('--size', help='SDL window size in WIDTHxHEIGHT, default 1280x720')
+    parser.add_argument('--size', help='Offscreen target size in WIDTHxHEIGHT, default 1280x720')
     parser.add_argument('--validation', action='store_true', help='enable Vulkan validation for each capture')
     args = parser.parse_args()
     if args.reindex and (args.runtime or args.studies):

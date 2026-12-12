@@ -4,7 +4,7 @@ set(CMAKE_CXX_STANDARD 23)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(CMAKE_CXX_EXTENSIONS OFF)
 include(CTest)
-option(OMG_GRAPHICS_TESTS "Run tests requiring a desktop and Vulkan validation" OFF)
+option(OMG_GRAPHICS_TESTS "Run headless Vulkan and virtual SDL integration tests" OFF)
 set(OMG_SANITIZER "" CACHE STRING "address or thread")
 add_library(omg_options INTERFACE)
 target_include_directories(omg_options INTERFACE "${PROJECT_SOURCE_DIR}")
@@ -157,5 +157,9 @@ if(BUILD_TESTING)
     set_tests_properties(runtime.environment PROPERTIES TIMEOUT 240 LABELS gpu RUN_SERIAL ON)
     add_test(NAME runtime.planet COMMAND "${Python3_EXECUTABLE}" "${PROJECT_SOURCE_DIR}/tests/planet_graphics.py" $<TARGET_FILE:omg_runtime> "${CMAKE_BINARY_DIR}/planet-captures")
     set_tests_properties(runtime.planet PROPERTIES TIMEOUT 240 LABELS gpu RUN_SERIAL ON)
+    # Keep the suite isolated even if a new CLI case forgets --headless.
+    set_tests_properties(runtime.metropolitan runtime.civilization runtime.settlement runtime.input
+        runtime.graphics runtime.environment runtime.planet PROPERTIES ENVIRONMENT_MODIFICATION
+        "DISPLAY=unset:;WAYLAND_DISPLAY=unset:;WAYLAND_SOCKET=unset:;XAUTHORITY=unset:;SDL_VIDEO_DRIVER=set:dummy")
   endif()
 endif()

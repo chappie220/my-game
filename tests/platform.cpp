@@ -5,7 +5,9 @@
 TEST(Platform, KeyboardMouseFocusAndGamepadLifecycle) {
     // SDL's hardware focus and these injected focus events are independent.
     ASSERT_TRUE(SDL_SetHint(SDL_HINT_JOYSTICK_ALLOW_BACKGROUND_EVENTS, "1"));
-    omg::Window window;
+    omg::Window window(960, 640, true, true);
+    ASSERT_STREQ(SDL_GetCurrentVideoDriver(), "dummy");
+    ASSERT_TRUE(SDL_InitSubSystem(SDL_INIT_GAMEPAD)) << SDL_GetError();
     window.poll();
     SDL_Event focus{};
     focus.type = SDL_EVENT_WINDOW_FOCUS_GAINED;

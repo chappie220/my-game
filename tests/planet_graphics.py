@@ -14,7 +14,7 @@ def run(name, *args, frames=4):
     stats = folder / (name + ".csv")
     log = folder / (name + "-tiles.csv")
     output.unlink(missing_ok=True)
-    cmd = [str(binary), "--planet", "--validation", "--frames", str(frames),
+    cmd = [str(binary), "--headless", "--planet", "--validation", "--frames", str(frames),
            "--planet-stats", str(stats), "--capture", str(output), "--tile-log", str(log), *args]
     proc = subprocess.run(cmd, timeout=90, stderr=subprocess.PIPE, text=True)
     print(proc.stderr, file=sys.stderr)

@@ -11,12 +11,12 @@ folder.mkdir(parents=True, exist_ok=True)
 def capture(name, *args, frames=3):
     path = folder / (name + '.ppm')
     path.unlink(missing_ok=True)
-    proc = subprocess.run([runtime, *args, '--frames', str(frames), '--validation',
+    proc = subprocess.run([runtime, '--headless', *args, '--frames', str(frames), '--validation',
                            '--capture', path], text=True, capture_output=True,
                           timeout=150)
     (folder / (name + '.log')).write_text(proc.stdout + proc.stderr)
     proc.check_returncode()
-    assert f'Presented={frames} ' in proc.stderr
+    assert f'Rendered={frames} ' in proc.stderr and '[Vulkan] offscreen ' in proc.stderr
     header, size, maximum, pixels = path.read_bytes().split(b'\n', 3)
     assert header == b'P6' and maximum == b'255'
     w, h = map(int, size.split())
