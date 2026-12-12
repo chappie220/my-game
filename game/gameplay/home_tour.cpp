@@ -6,6 +6,48 @@
 
 namespace omg::city::home {
 namespace {
+// Stay on the straight part of the opposite sidewalk. The turn must
+// actually take the fitted building out of residency before we come back.
+struct StreetVisit {
+  Point opposite, turn;
+};
+
+StreetVisit alongStreet(const Neighborhood &game, const Plan &p) {
+  auto &road = game.approachRoad();
+  auto &lot = game.lots().at(p.building);
+  auto local = [&](Point point) { return Point(p.local(Vec(point, 0.))); };
+  auto half = road.width * .5;
+  for (size_t i = 1; i < road.line.size(); ++i) {
+    auto a = road.line[i - 1], b = road.line[i];
+    double length = glm::distance(a, b);
+    if (length < road.width)
+      continue;
+    auto direction = (b - a) / length;
+    double station = glm::dot(game.sidewalk() - a, direction);
+    auto axis = a + station * direction;
+    auto inward = game.sidewalk() - axis;
+    if (station < 0. || station > length ||
+        std::abs(glm::length(inward) - half) > .9 ||
+        glm::dot(inward, p.y) < half * .7)
+      continue;
+    auto opposite = axis - glm::normalize(inward) * (half - .68);
+    // Prefer the longer arm and leave room at the junction. Short blocks
+    // and bends can have no unobstructed side of sufficient length.
+    double first = station < length * .5 ? 1. : -1.;
+    for (double sign : {first, -first}) {
+      auto available = (sign > 0. ? length - station : station) - half;
+      for (double walk = 0.; walk <= available; walk += .25) {
+        auto q = opposite + direction * (walk * sign);
+        if (game.nearest(q) || !std::isfinite(game.streetHeight(q)))
+          break;
+        if (lot.distance(q) >= 27. && walk > 0.)
+          return {local(opposite), local(q)};
+      }
+    }
+  }
+  throw std::invalid_argument("no long straight frontage at this address");
+}
+
 struct WindowVisit {
   Point turn, target;
   Id pane;
@@ -50,9 +92,9 @@ WindowVisit approachWindow(Residence &home, const Room &room, Id door,
 
 bool Tour::supports(std::string_view destination) {
   constexpr std::string_view names[]{
-      "home", "living",   "window",   "lights-out", "upstairs",
-      "door", "entrance", "foyer",    "hardware",   "bedroom-door",
-      "ajar", "doorstep", "peephole", "locked",     "thumbturn"};
+      "home",     "living", "window",    "lights-out",   "upstairs", "door",
+      "entrance", "foyer",  "hardware",  "bedroom-door", "ajar",     "doorstep",
+      "peephole", "locked", "thumbturn", "frontage"};
   return std::ranges::find(names, destination) != std::end(names);
 }
 Tour::Tour(Neighborhood &game, std::string_view destination)
@@ -94,7 +136,8 @@ Tour::Tour(Neighborhood &game, std::string_view destination)
     throw std::invalid_argument("address has no door viewer");
   const bool doorstep = destination == "doorstep" || peephole ||
                         destination == "locked" || destination == "thumbturn";
-  const bool doorway = destination == "door" || doorstep;
+  const bool frontage = destination == "frontage";
+  const bool doorway = destination == "door" || doorstep || frontage;
   if (doorway)
     visit(at, {.21, 2.48}, -.157, .95);
   if (destination == "hardware") {
@@ -120,12 +163,27 @@ Tour::Tour(Neighborhood &game, std::string_view destination)
     visit(at, {.12, 1.55}, -.22, 1.31, {front.id, Target::Door, 6});
   } else {
     visit({x - .10, -1.55}, {.10, 1.55}, -.205, doorway ? 1.04 : .54);
-    if (destination == "ajar") {
+    if (destination == "ajar" || frontage) {
       visit(at, {.10, 1.55}, -.205, 1.45, {front.id, Target::Door, 4});
-      return;
-    }
-    visit(at, {.10, 1.55}, -.205, doorway ? 1.9 : 1.04,
-          {front.id, Target::Door});
+      if (!frontage)
+        return;
+      auto view = alongStreet(game, p);
+      auto follow = [&](Point q, double pause = 0.) {
+        visit(q, Point(x, 0.) - q, .012, pause);
+        path_.back().trackEntrance = true;
+      };
+      auto stance = at;
+      visit(pavement, Point(x, 0.) - pavement, .012);
+      follow(view.opposite);
+      follow(view.turn);
+      follow(view.turn, .75);
+      follow(view.opposite);
+      follow(pavement);
+      visit(stance, {.10, 1.55}, -.205);
+      visit(at, {.10, 1.55}, -.205, 1.9, {front.id, Target::Door, 5});
+    } else
+      visit(at, {.10, 1.55}, -.205, doorway ? 1.9 : 1.04,
+            {front.id, Target::Door});
   }
   visit({x, .63}, ahead, -.075);
   // Step to the latch side, out of the leaf's sweep, before pulling it shut.
@@ -289,6 +347,11 @@ void Tour::advance(Neighborhood &game, unsigned frame, unsigned frames,
     auto blend =
         fraction < .5 ? distance(fraction) : 1. - distance(1. - fraction);
     auto desired = glm::mix(leg.start, leg.end, blend);
+    if (leg.trackEntrance) {
+      auto offset = Point(p.doors.front().closed.center().x, 0.) - desired;
+      auto sight = p.x * offset.x + p.y * offset.y;
+      yaw = std::atan2(sight.y, sight.x);
+    }
     auto delta = desired - Point(p.local(pose.feet));
     auto velocity = (p.x * delta.x + p.y * delta.y) * (rate / 1.82);
     Point forward{std::cos(yaw), std::sin(yaw)};

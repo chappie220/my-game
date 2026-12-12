@@ -101,6 +101,7 @@ void Neighborhood::choose(std::optional<Id> wanted) {
     if (!std::isfinite(ground_.height(start)))
       continue;
     start_ = id;
+    approachEdge_ = parcel->edge;
     session_.feet = Vec(start, ground_.height(start));
     auto d = b.entrance - start;
     session_.yaw = std::atan2(d.y, d.x);

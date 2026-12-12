@@ -69,6 +69,7 @@ class Neighborhood {
   HomeSave session_;
   Id start_{}, nearby_{}, room_{};
   Point sidewalk_{};
+  unsigned approachEdge_{};
   double eyeHeight_{}, pendingAir_{}, longitude_{}, startHour_{};
   env::Cell site_{};
   glm::dmat3 axes_{};
@@ -99,6 +100,7 @@ public:
   Id nearest(Point) const;
   Id start() const { return start_; }
   Point sidewalk() const { return sidewalk_; }
+  const Edge &approachRoad() const { return s_.graph.edges.at(approachEdge_); }
   Id nearby() const { return nearby_; }
   Id room() const { return room_; }
   Vec eye() const { return {session_.feet.x, session_.feet.y, eyeHeight_}; }

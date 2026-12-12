@@ -199,5 +199,64 @@ TEST(HomeStreet, CachedDrawTracksARealDoorAfterTheInteriorIsReleased) {
     ASSERT_EQ(expected.vertices[i].position, closed->vertices[i].position);
   }
 }
+
+TEST(HomeStreet, WalkPastTheUnloadRadiusAndReturnThroughTheSameDoor) {
+  auto req = streetSurvey();
+  auto s = generate(req);
+  Neighborhood game(s, req.config, {}, req.key(), shop);
+  auto &lot = game.lots().at(shop);
+  auto plan = game.residence(shop).plan;
+  Tour visit(game, "frontage");
+  HomeScene scene;
+  bool equipped = false, released = false, returned = false;
+  auto before = Point(game.session().feet);
+  double farthest = 0.;
+  for (unsigned i = 0; i < 41; ++i) {
+    visit.advance(game, i, 41, [&](const Neighborhood &g) {
+      auto &session = g.session();
+      auto feet = Point(session.feet);
+      EXPECT_LE(glm::distance(feet, before), 1.82 / Tour::rate + 1.e-7);
+      before = feet;
+      auto d = lot.distance(feet);
+      farthest = std::max(farthest, d);
+      if (equipped && d > 14.) {
+        auto &state = session.homes.at(shop);
+        EXPECT_EQ(state.targetDegrees.front(), 40u);
+        EXPECT_NEAR(state.doors.front(), Door::travel(40), 1.e-7);
+        EXPECT_GT(glm::dot(glm::normalize(Point(g.facing())),
+                           glm::normalize(lot.building->entrance - feet)),
+                  .999);
+      }
+    });
+    Frame frame;
+    frame.eyeWorld = game.eye();
+    frame.light.direction = game.weather().sun;
+    scene.draw(frame, game, 1. / 60.);
+    auto &home = game.residence(shop);
+    if (lot.distance(before) > 25.) {
+      EXPECT_TRUE(equipped);
+      EXPECT_TRUE(home.rooms.empty());
+      released = true;
+    } else if (lot.distance(before) < 3.) {
+      EXPECT_FALSE(home.rooms.empty());
+      equipped = true;
+      returned |= released;
+    }
+  }
+  EXPECT_GE(farthest, 27.);
+  EXPECT_TRUE(returned);
+  EXPECT_EQ(game.room(), plan.doors.front().to);
+  EXPECT_EQ(game.session().homes.at(shop).doors.front(), 0.);
+}
+
+TEST(HomeStreet, AShortFrontageDoesNotInventARouteThroughAnotherLot) {
+  auto req = streetSurvey();
+  auto s = generate(req);
+  Neighborhood game(s, req.config, {}, req.key(), 16647127773330804827ULL);
+  EXPECT_THROW(Tour(game, "frontage"), std::invalid_argument);
+  EXPECT_DOUBLE_EQ(game.session().seconds, 0.);
+  EXPECT_NO_THROW(Tour(game, "doorstep").advance(game, 0, 1));
+  EXPECT_NE(game.room(), 0u);
+}
 } // namespace
 } // namespace omg::city::home

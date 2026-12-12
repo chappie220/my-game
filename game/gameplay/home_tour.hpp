@@ -17,6 +17,7 @@ class Tour {
     double yaw{}, pitch{}, turn{}, tilt{};
     unsigned first{}, ticks{};
     Trigger control;
+    bool trackEntrance{};
   };
   std::vector<Leg> path_;
   unsigned last_{}, time_{}, leg_{};

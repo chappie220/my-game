@@ -63,6 +63,37 @@ def pose(log):
     return re.search(r'Walk finish (x=.+? room=\d+) ', log)[1]
 
 
+def frontage(work, shop, hour, count):
+    # At 3/8 of the walk the near and street facades share the shop windows.
+    # Reject high-frequency coverage noise without requiring exact RGB values.
+    folder = Path(work) / f'frontage-{hour}'
+    log = run(folder.name, '--play', '--building', shop, '--no-hud', '--hour', hour,
+              '--route', 'frontage', '--capture-sequence', folder, frames=count)
+    assert 'room=0 ' not in log and 'visited=1 ' in log
+    assert len(list(folder.glob('*.ppm'))) == count
+    patch = folder / f'{3*(count-1)//8:05}.ppm'
+    image = pixels(patch)
+    (root / f'{folder.name}.ppm').write_bytes(patch.read_bytes())
+
+    def light(x, y):
+        r, g, b = image[3*(401*y+x):3*(401*y+x+1)]
+        return .2126*r + .7152*g + .0722*b
+
+    dots = 0
+    for y in range(125, 149):
+        for x in range(218, 246):
+            middle = sorted(light(x+i, y+j) for i in (-1, 0, 1) for j in (-1, 0, 1))[4]
+            dots += abs(middle-light(x, y)) > 10
+    assert dots < .2*28*24, (folder, dots)
+    if hour == '18.35':
+        # Outbound, distant shell and return must all have a lit entrance.
+        for i in range(5, 12):
+            frame = pixels(folder / f'{i:05}.ppm')
+            lit = sum(frame[3*(y*401+x)] > 92 for y in range(118, 154) for x in range(182, 207))
+            assert lit > 20, (i, lit)
+    return pose(log)
+
+
 day, living = shot('living', '--route', 'living')
 night, after = shot('night', '--route', 'living', '--hour', '21')
 off, dark = shot('lights-out', '--route', 'lights-out', '--hour', '21')
@@ -150,6 +181,9 @@ with tempfile.TemporaryDirectory(dir=root) as work:
     assert change(glazed, angled) > .25
     opaque_only = run('shop-viewer', '--play', '--building', shop, '--route', 'peephole', ok=False)
     assert 'address has no door viewer' in opaque_only
+    day_return = frontage(work, shop, '15.75', 9)
+    dusk_return = frontage(work, shop, '18.35', 17)
+    assert day_return == dusk_return
     slot = Path(work) / 'progress'
     previous = Path(str(slot) + '.prev')
     flags = ['--home-state', slot]
