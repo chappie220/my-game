@@ -14,24 +14,43 @@ omg::RuntimeConfig parse(int argc, char **argv) {
     bool explicitRings = false, explicitSeed = false;
     std::set<std::string_view> metroOverrides;
     std::set<std::string_view> sceneOptions;
-    bool repeatedSceneOption = false;
+    bool repeatedSceneOption = false, play = false;
     for (int i = 1; i < argc; ++i) {
         std::string_view arg(argv[i]);
         if (arg == "--settlement" || arg == "--city-view" || arg == "--route" ||
-            arg == "--center" || arg == "--district")
+            arg == "--center" || arg == "--district" || arg == "--home-state" ||
+            arg == "--play" || arg == "--cutaway" || arg == "--hour" || arg == "--building")
             repeatedSceneOption |= !sceneOptions.insert(arg).second;
         if (arg == "--settlement" && i+1<argc)
             config.settlement=argv[++i];
-        else if (arg == "--district" && i + 1 < argc) {
+        else if (arg == "--play")
+            play = true;
+        else if (arg == "--no-hud")
+            config.hideHud = true;
+        else if (arg == "--home-state" && i + 1 < argc) {
+            config.homeState = argv[++i];
+            if (config.homeState.empty())
+                throw std::invalid_argument("empty home slot path");
+        } else if (arg == "--hour" && i + 1 < argc) {
             std::string_view value(argv[++i]);
-            auto &id = config.district.emplace();
+            auto [end, ec] = std::from_chars(value.begin(), value.end(), config.hour);
+            if (ec != std::errc{} || end != value.end() || !(config.hour >= 0. && config.hour < 24.))
+                throw std::invalid_argument("--hour requires local solar time in [0, 24)");
+        } else if (arg == "--cutaway" && i + 1 < argc) {
+            std::string_view value(argv[++i]);
+            auto [end, ec] = std::from_chars(value.begin(), value.end(), config.cutaway);
+            if (ec != std::errc{} || end != value.end() || !config.cutaway)
+                throw std::invalid_argument("--cutaway requires a one-based floor number");
+        } else if ((arg == "--district" || arg == "--building") && i + 1 < argc) {
+            std::string_view value(argv[++i]);
+            auto &id = (arg == "--district" ? config.district : config.building).emplace();
             auto [end, error] = std::from_chars(value.begin(), value.end(), id);
             if (error != std::errc{} || end != value.end() || !id)
-                throw std::invalid_argument("--district requires a positive uint64 ID");
+                throw std::invalid_argument("expected a positive uint64 ID");
         }
         else if(arg=="--city-view" && i+1<argc){
             config.cityView=argv[++i];
-            if(config.cityView!="street" && config.cityView!="junction" && config.cityView!="skyline" && config.cityView!="bridge")
+            if(config.cityView!="street" && config.cityView!="junction" && config.cityView!="skyline" && config.cityView!="bridge" && config.cityView!="walk")
                 throw std::invalid_argument("invalid city view");
         }
         else if(arg=="--city-plan" && i+1<argc)
@@ -175,6 +194,23 @@ omg::RuntimeConfig parse(int argc, char **argv) {
         } else
             throw std::invalid_argument("Unknown or incomplete option: " + std::string(arg));
     }
+    if (play) {
+        if (!config.cityView.empty() && config.cityView != "walk")
+            throw std::invalid_argument("--play selects its own camera");
+        config.cityView = "walk";
+        if (config.settlement.empty()) config.settlement = "plain";
+    }
+    const bool walk = config.cityView == "walk";
+    const bool homeTour = config.route == "home" || config.route == "living" || config.route == "upstairs";
+    if (walk) {
+        if (repeatedSceneOption || config.layers || config.district || config.settlement == "metro" ||
+            config.settlement.starts_with("metro-") || (config.route != "fixed" && !homeTour))
+            throw std::invalid_argument("walking requires a local settlement survey and unique options");
+        if (homeTour && (!config.frames || config.cutaway || config.paused || config.timeScale != 1.))
+            throw std::invalid_argument("walking tour requires --frames and controls its own timing and camera");
+    } else if (config.building || config.cutaway || !config.homeState.empty() || config.hideHud ||
+               sceneOptions.contains("--hour") || homeTour)
+        throw std::invalid_argument("walking options require --play or --city-view walk");
     const bool global = config.settlement=="global" || config.settlement=="metro";
     const bool metroStudy = config.settlement.starts_with("metro-");
     if (!metroOverrides.empty() && config.settlement != "metro")
@@ -251,6 +287,10 @@ omg::RuntimeConfig parse(int argc, char **argv) {
             paths.emplace_back(config.worldState.string() + ".0");
             paths.emplace_back(config.worldState.string() + ".1");
         }
+    }
+    if (!config.homeState.empty()) {
+        paths.push_back(config.homeState);
+        paths.emplace_back(config.homeState.string() + ".prev");
     }
     omg::env::distinctOutputs(paths, config.sequence);
     return config;

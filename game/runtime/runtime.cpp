@@ -113,6 +113,8 @@ public:
     if (closing_ || (config_.frames && frames_ >= config_.frames)) {
       if (planet_)
         planet_->finish();
+      if (city_)
+        city_->finish();
       if (profile_)
         profile_->finish();
       if (check_ && !check_->complete())
@@ -145,7 +147,9 @@ public:
 #endif
     if(city_){
       city_->update(s.frame,scene,s.window,timing,aspect_,frames_);
-      if(city_->ready()&&!frames_&&!config_.capture.empty())
+      const unsigned captureFrame = config_.cityView == "walk" && config_.route != "fixed"
+                                      ? config_.frames-1 : 0u;
+      if(city_->ready() && frames_ == captureFrame && !config_.capture.empty())
         s.device.captureNext(config_.capture);
       return;
     }
