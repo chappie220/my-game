@@ -84,6 +84,11 @@ def capture(name, *scene, sequence=0):
     # moving camera on either side. An eased endpoint can legitimately stop.
     assert max(abs(a-b) for a, b in zip(brightness, brightness[1:])) < 13
     if 'metro-descent' in scene and n >= 181:
+        # This overview has no pages to prewarm. The first GPU submission
+        # must be the visible city, with no earlier timing sample.
+        startup, = attributes(log, '[INFO] Settlement startup_ms=')
+        assert startup['submissions'] == '1', startup
+        assert float(rows[0]['previous_gpu_ms']) == -1, rows[0]
         # The initial 4% hold and the first eased step share a lens. A
         # projection switch here shifts roofs even at nearly zero velocity.
         start = int(.04 * (n-1))

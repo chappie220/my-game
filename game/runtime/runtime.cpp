@@ -179,6 +179,14 @@ public:
 #ifdef OMG_TRACY
     ZoneScopedN("Record, submit and present");
 #endif
+    // No desktop needs refreshing while an offscreen survey is pending.
+    // Keep polling events and workers. Submit partial scenes and prefetches
+    // as usual so uploads are still spread over the loading frames.
+    if (config_.headless && city_ && !frames_ && !city_->ready() &&
+        s.frame.draws.empty() && s.frame.residentMeshes.empty()) {
+      std::this_thread::sleep_for(std::chrono::milliseconds(5));
+      return;
+    }
     if (!config_.sequence.empty() && (!planet_ || planet_->ready()) &&
         (!city_ || frames_ || city_->ready()))
       s.device.captureNext(config_.sequence / std::format("{:05}.ppm", frames_));
