@@ -36,23 +36,23 @@ def run(name, *args, ok=True, frames=1, dimensions=size):
     return log
 
 
-def pixels(path):
+def pixels(path, dimensions=size):
     with path.open('rb') as f:
         assert f.readline().strip() == b'P6'
         w, h = map(int, f.readline().split())
-        assert f'{w}x{h}' == size and f.readline().strip() == b'255'
+        assert f'{w}x{h}' == dimensions and f.readline().strip() == b'255'
         data = f.read()
     assert len(data) == w * h * 3 and len(set(data)) > 40, path
     return data
 
 
-def shot(name, *args, frames=1, building=house):
+def shot(name, *args, frames=1, building=house, dimensions=size):
     path = root / f'{name}.ppm'
     path.unlink(missing_ok=True)
     log = run(name, '--play', '--building', building, '--no-hud', *args,
-              '--capture', path, frames=frames)
+              '--capture', path, frames=frames, dimensions=dimensions)
     assert f'Walk building={building} ' in log
-    return pixels(path), log
+    return pixels(path, dimensions), log
 
 
 def change(a, b, tolerance=15):
@@ -61,6 +61,31 @@ def change(a, b, tolerance=15):
 
 def pose(log):
     return re.search(r'Walk finish (x=.+? room=\d+) ', log)[1]
+
+
+def plank_joints():
+    # The eight grooves used to break into dashes as their width fell below
+    # a pixel. Compare at the same pose against an area-averaged reference.
+    address = '9523210320405049838'
+    width, height, scale = 601, 401, 4
+    args = ('--route', 'entrance', '--hour', '15.75')
+    regular, a = shot('planks', *args, building=address, dimensions=f'{width}x{height}')
+    sharp, b = shot('planks-reference', *args, building=address,
+                    dimensions=f'{scale*width}x{scale*height}')
+    assert pose(a) == pose(b)
+
+    def value(image, stride, x, y):
+        i = 3 * (y * stride + x)
+        return .2126*image[i] + .7152*image[i+1] + .0722*image[i+2]
+
+    # Inside the boards, clear of the hinge, trim and handle.
+    errors = 0
+    for y in range(78, 296):
+        for x in range(270, 354):
+            mean = sum(value(sharp, scale*width, scale*x+i, scale*y+j)
+                       for i in range(scale) for j in range(scale)) / (scale*scale)
+            errors += abs(value(regular, width, x, y) - mean) > 20
+    assert errors < .005 * (296-78) * (354-270), errors
 
 
 def frontage(work, shop, hour, count):
@@ -94,6 +119,7 @@ def frontage(work, shop, hour, count):
     return pose(log)
 
 
+plank_joints()
 day, living = shot('living', '--route', 'living')
 night, after = shot('night', '--route', 'living', '--hour', '21')
 off, dark = shot('lights-out', '--route', 'lights-out', '--hour', '21')

@@ -22,8 +22,13 @@ void leaf(const Maker &m, const Joinery &j, const Building &b) {
       m.panel({x, -j.half - .003, z}, X * width, Z * height, tint(wood, .63f));
     };
     if (design == 2) {
-      for (int i = 1; i < 9; ++i)
-        inset(.08, h * i / 9., w - .16, .011);
+      // Preserve the broad cuts rather than undersampling narrow grooves.
+      double pitch = (h - .012) / plankCourses;
+      for (unsigned i = 0; i < plankCourses; ++i) {
+        auto stain = coursePaint(tint(wood, .82f), key, i);
+        m.panel({boardStart * .5, -j.half - .003, .012 + pitch * (i + .5)},
+                X * (w - boardStart), Z * pitch, stain);
+      }
     } else {
       if (!design)
         inset(0., .562, w - .314, .69);

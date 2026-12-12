@@ -27,7 +27,10 @@ enum class Finish {
   WalnutMoulding,
   LacquerMoulding,
   GroundCover,
-  Coir
+  Coir,
+  // The fractional part of the negative material tag carries the
+  // board pitch in metres (< 0.5). UVs remain in physical metres.
+  BevelledWood
 };
 inline glm::vec2 finish(Finish kind, float roughness) {
   return {-2.f - float(kind), roughness};

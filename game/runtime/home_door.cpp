@@ -134,11 +134,11 @@ void join(const Maker &m, const Joinery &j, bool six) {
   }
 }
 
-// A flush plank leaf for newer houses. Narrow rebated joints and a
+// A flush plank leaf for newer houses. Chamfered edges and a
 // full-height metal inlay allow one continuous solid stile under the lock.
 void boards(const Maker &m, const Joinery &j, Id design) {
   double w = j.width, h = j.height;
-  double edge = .5 * w, jamb = .145;
+  double edge = .5 * w, jamb = plankStile;
   auto wood = tint(j.timber, .82f);
   m.box({0., 0., (h + .012) * .5}, {w, 2. * j.half - .011, h - .012},
         tint(wood, .37f));
@@ -148,23 +148,12 @@ void boards(const Maker &m, const Joinery &j, Id design) {
           wood);
     double strip = -edge + jamb + .012;
     m.box({strip, y, (h + .012) * .5}, {.009, .0065, h - .012}, bronze);
-    constexpr int courses = 9;
-    double length = edge - strip - .012, pitch = (h - .012) / courses;
-    for (int i = 0; i < courses; ++i) {
-      auto block =
-          m.at({edge - length * .5, y, .012 + pitch * (i + .5)}, Z, -X);
-      auto grain = tint(wood, .82f + .05f * float((design >> (3 * i)) & 7));
-      auto first = m.start();
-      block.box({}, {pitch - .004, .0065, length}, grain);
-      for (auto n = first; n < m.start(); ++n) {
-        auto &v = m.fit.mesh.vertices[n];
-        v.uv.y += float(i) * .79f;
-        // Rough end grain in the rebate receives little skylight.
-        if (std::abs(v.normal.z) > .9f) {
-          v.metalRough = finish(Finish::WalnutMoulding, .63f);
-          v.albedo *= .31f;
-        }
-      }
+    double pitch = (h - .012) / plankCourses;
+    for (unsigned i = 0; i < plankCourses; ++i) {
+      auto z = .012 + pitch * (side > 0. ? i + 1 : i);
+      auto block = m.at({edge, side * j.half, z}, Z * -side, -X);
+      plank(block, pitch, .0055, w - boardStart, coursePaint(wood, design, i),
+            double(i) * .79);
     }
     auto eye = m.at({0., side * j.half, Door::viewerHeight}, X, side * Y);
     eye.turn({}, {{.017, 0.}, {.016, .005}, {.011, .006}}, bronze, 16);
@@ -256,7 +245,8 @@ DoorLeaf buildDoor(const Door &d, Id design, Use use) {
   // Cut successive doors from separate lengths of the same timber.
   auto shift = float((design >> 15) & 1023u) * .008f;
   for (auto &v : panel.mesh.vertices)
-    if (v.metalRough.x == finish(Finish::Walnut, 1.f).x)
+    if (v.metalRough.x == finish(Finish::Walnut, 1.f).x ||
+        std::round(v.metalRough.x) == finish(Finish::BevelledWood, 1.f).x)
       v.uv.y += shift;
   hardware(j, m, j.make(handles), j.make(latch));
   if (!d.from)

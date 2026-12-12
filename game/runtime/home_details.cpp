@@ -1,4 +1,5 @@
 #include "engine/settlement/furnishing_items.hpp"
+#include "game/runtime/home_joinery.hpp"
 #include "game/runtime/home_mesh.hpp"
 
 namespace omg::city::home {
@@ -96,7 +97,7 @@ void dress(const Maker &base, const Window &w, const Room &room) {
 // Clad only the clear pier between door trim and the nearest window.
 // Returns the material-dependent outer surface for the light and plaque.
 double pier(const Maker &m, const Building &building, double side, double span,
-            double top) {
+            double top, bool reduced) {
   auto use = building.use;
   constexpr double inset = .16;
   double depth = side < 0 ? .025 : .014;
@@ -144,7 +145,13 @@ double pier(const Maker &m, const Building &building, double side, double span,
       auto slat = (key & 4) ? walnut : oak;
       slat.finish = Finish::Walnut;
       slat.color *= .89f + .041f * float((3 * i) % 5);
-      skin(pitch * (i + .5), pitch - .009, slat);
+      if (reduced) {
+        skin(pitch * (i + .5), pitch, joinery::tint(slat, .94f));
+      } else {
+        auto x = mid + (i - .5 * count) * pitch;
+        joinery::plank(m.at({x, -depth, 0.}), pitch, depth - .006, top, slat,
+                       .73 * (i + (side > 0. ? count : 0)));
+      }
     }
   }
   return depth;
@@ -174,7 +181,7 @@ std::optional<Vec> portal(const Maker &base, const Plan &plan,
       continue;
     auto m = base.at({jamb, 0, 0});
     double top = h.z + .13;
-    double depth = pier(m, building, side, span, top);
+    double depth = pier(m, building, side, span, top, reduced);
     if (side > 0)
       continue;
     // Keep a 5 mm margin on both sides of the plaque. A tight pier can
