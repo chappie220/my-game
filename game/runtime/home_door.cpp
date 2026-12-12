@@ -5,6 +5,30 @@ namespace omg::city::home {
 namespace {
 using namespace joinery;
 
+Finish mouldingFinish(Finish base) {
+  return base == Finish::Lacquer ? Finish::LacquerMoulding
+                                 : Finish::WalnutMoulding;
+}
+
+// The short returns from a stile or rail into a recessed field see the
+// opposite lip at grazing angles. Keep both broad faces and the exposed
+// perimeter of the door in the original finish. Local X runs across stock.
+enum class Rebate { Both, NegativeX, PositiveX };
+void rebatedMember(const Maker &m, Vec center, Vec size, Paint p,
+                   Rebate rebate = Rebate::Both) {
+  auto first = m.start();
+  m.box(center, size, p);
+  auto across = glm::vec3(m.axes[0]);
+  auto cut = finish(mouldingFinish(p.finish), p.roughness);
+  for (auto i = first; i < m.start(); ++i) {
+    auto &v = m.fit.mesh.vertices[i];
+    float side = glm::dot(v.normal, across);
+    if ((side < -.5f && rebate != Rebate::PositiveX) ||
+        (side > .5f && rebate != Rebate::NegativeX))
+      v.metalRough = cut;
+  }
+}
+
 // Continuous mitred panel profiles. Each step is actual section geometry,
 // including the narrow shadow line, concave cove and raised central field.
 void panel(const Maker &m, const Joinery &j, double x0, double x1, double z0,
@@ -23,8 +47,7 @@ void panel(const Maker &m, const Joinery &j, double x0, double x1, double z0,
   auto last = ring(-.0015, -.001);
   auto edge = [&](double inset, double depth, Paint p) {
     auto next = ring(inset, depth);
-    p.finish = p.finish == Finish::Lacquer ? Finish::LacquerMoulding
-                                           : Finish::WalnutMoulding;
+    p.finish = mouldingFinish(p.finish);
     for (unsigned i = 0; i < 4; ++i) {
       unsigned k = (i + 1) % 4;
       auto first = m.start();
@@ -78,25 +101,29 @@ void join(const Maker &m, const Joinery &j, bool six) {
   // Stiles span both faces. Rails run horizontally between the stiles.
   for (double s : {-1., 1.}) {
     auto start = m.start();
-    m.box({s * (w - stile) * .5, 0., (h + .012) * .5},
-          {stile, thickness, h - .012}, tint(wood, s < 0 ? .99f : 1.02f));
+    rebatedMember(m, {s * (w - stile) * .5, 0., (h + .012) * .5},
+                  {stile, thickness, h - .012},
+                  tint(wood, s < 0 ? .99f : 1.02f),
+                  s < 0 ? Rebate::PositiveX : Rebate::NegativeX);
     // The two stiles are separate cuts, unlike the matched veneer.
     if (s > 0.)
       for (auto n = start; n < m.start(); ++n)
         m.fit.mesh.vertices[n].uv.y += 2.41f;
   }
-  auto rail = [&](double lo, double hi) {
+  auto rail = [&](double lo, double hi, Rebate rebate = Rebate::Both) {
     auto horizontal = m.at({0., 0., (lo + hi) * .5}, Z, -X);
     auto start = m.start();
-    horizontal.box({}, {hi - lo, thickness, 2. * a}, tint(wood, .92f));
+    rebatedMember(horizontal, {}, {hi - lo, thickness, 2. * a},
+                  tint(wood, .92f), rebate);
     for (auto n = start; n < m.start(); ++n)
       m.fit.mesh.vertices[n].uv.y += float(lo);
   };
-  rail(.012, bottom);
+  rail(.012, bottom, Rebate::PositiveX);
   rail(lower, upper);
-  rail(top, h);
+  rail(top, h, Rebate::NegativeX);
   auto mullion = [&](double lo, double hi) {
-    m.box({0., 0., (lo + hi) * .5}, {.079, thickness, hi - lo}, wood);
+    rebatedMember(m, {0., 0., (lo + hi) * .5}, {.079, thickness, hi - lo},
+                  wood);
   };
   double cap = top - .32;
   if (!j.d.from) {
