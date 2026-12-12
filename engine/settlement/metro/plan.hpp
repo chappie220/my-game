@@ -308,6 +308,9 @@ struct Plan {
 
 // A metropolitan identity belongs to the regional place, never to a tile.
 // Its revision also includes the planning budget, demand and expansion inputs.
+inline Id identity(Id place, Id profile) {
+  return derive(derive(place, 951, version), 952, profile);
+}
 Plan plan(const GlobalPlan &, Id place, Options = {});
 Plan plan(const Study &);
 Continuity analyze(const Plan &);

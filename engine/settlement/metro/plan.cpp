@@ -223,7 +223,7 @@ Plan plan(const GlobalPlan &g, Id place, Options options) {
         p.reserves.push_back(other);
   p.budget = options;
   resolve(p, g.land.at(r));
-  p.id = derive(derive(place, 951, version), 952, p.profile);
+  p.id = identity(place, p.profile);
   using Clock = std::chrono::steady_clock;
   auto mark = Clock::now();
   auto lap = [&] {

@@ -383,25 +383,6 @@ Junctions junctions(const Plan &p, unsigned cell,
   return local;
 }
 
-// A sidewalk on a shared edge must sample the same side of the terrain crease
-// regardless of which street or page requested that corner.
-double terrain(const Plan &p, unsigned cell, Point pos) {
-  for (unsigned step = 0; step < 2; ++step) {
-    auto &q = p.cells[cell].corners;
-    unsigned next = cell;
-    for (unsigned j = 0; j < 4; ++j)
-      if (cross(q[(j + 1) % 4] - q[j], pos - q[j]) < -1.e-7) {
-        next = p.neighbor(cell, j);
-        break;
-      }
-    if (next == cell || next == none ||
-        p.cells[next].pattern == Pattern::Outside)
-      break;
-    cell = next;
-  }
-  return ground(p.cells[cell], pos);
-}
-
 struct Road {
   const Plan &p;
   const Street &s;
@@ -433,7 +414,7 @@ struct Road {
     auto pos =
         glm::mix(Point(origin), b.point, t) + glm::mix(start, end, t) * y;
     double z = s.crossing == Crossing::Surface
-                   ? terrain(p, s.cell, pos)
+                   ? pavement(p, s.cell, pos)
                    : std::lerp(origin.z + y * rise, b.elevation, t);
     return {pos, z + asphaltHeight + lift};
   }
@@ -677,7 +658,7 @@ struct Scene : Geometry {
             Point{std::cos(a.angle + .5 * gap), std::sin(a.angle + .5 * gap)};
         auto midpoint = [&](double distance) {
           auto point = n.point + dir * distance;
-          return D(point, terrain(p, n.cell, point) + asphaltHeight);
+          return D(point, pavement(p, n.cell, point) + asphaltHeight);
         };
         auto &s = p.streets[a.road], &t = p.streets[b.road];
         Edge mid{midpoint(.5 * (carriageway(s) + carriageway(t))),
@@ -922,7 +903,7 @@ struct Scene : Geometry {
       auto x = std::lerp(begin, end, (k + .5) / piers);
       auto at = r.at(x, 0., -depth);
       auto foot = bridge ? planet::sample(p.world, p.up(Point(at))).height - 2.5
-                         : terrain(p, s.cell, Point(at)) - .25;
+                         : pavement(p, s.cell, Point(at)) - .25;
       if (at.z - foot < 2.)
         continue;
       auto width = std::min(.43 * s.width, 3.5);

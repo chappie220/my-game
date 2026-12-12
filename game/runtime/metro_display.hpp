@@ -10,7 +10,7 @@ namespace omg::city::metro {
 class Display {
 public:
   Display(ResourceManager &, std::string key, std::function<Plan()> load,
-          std::filesystem::path journal = {});
+          std::filesystem::path journal = {}, bool standalone = true);
   ~Display();
   Display(const Display &) = delete;
   Display &operator=(const Display &) = delete;
