@@ -1,5 +1,6 @@
 #include "game/runtime/metro_geometry.hpp"
 #include "game/runtime/metro_streetscape.hpp"
+#include "game/runtime/metro_yards.hpp"
 #include <algorithm>
 #include <chrono>
 #include <numeric>
@@ -255,6 +256,7 @@ GeometryPage geometry(const CityModel &city, const Selection &selection) {
         aggregate(m, p, b);
   }
   fields(m, c, page, near);
+  yards(m, p, page, selection);
   for (auto &lot : page.lots) {
     auto &b = lot.building;
     auto center = (b.footprint[0] + b.footprint[2]) * .5;

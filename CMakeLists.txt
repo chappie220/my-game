@@ -87,7 +87,8 @@ add_library(omg_settlement engine/settlement/site.cpp engine/settlement/roads.cp
     engine/settlement/metro/growth.cpp engine/settlement/metro/districts.cpp
     engine/settlement/metro/network.cpp engine/settlement/metro/land_use.cpp
     engine/settlement/metro/detail.cpp engine/settlement/metro/analysis.cpp
-    engine/settlement/metro/stream.cpp engine/settlement/metro/transition.cpp)
+    engine/settlement/metro/stream.cpp engine/settlement/metro/transition.cpp
+    engine/settlement/metro/courtyard.cpp)
 target_link_libraries(omg_settlement PUBLIC omg_environment_core)
 target_compile_options(omg_settlement PRIVATE -ffp-contract=off)
 add_executable(omg_civilization tools/civilization.cpp tools/world_atlas.cpp tools/civilization_map.cpp tools/civilization_audit.cpp tools/inspector.cpp tools/study.cpp tools/study_maps.cpp)
@@ -99,7 +100,7 @@ target_link_libraries(omg_settlement_bench PRIVATE omg_settlement)
 add_executable(omg_settlement_audit tools/settlement_audit.cpp)
 target_link_libraries(omg_settlement_audit PRIVATE omg_settlement)
 add_executable(omg_runtime game/runtime/metro_geometry.cpp game/runtime/metro_surface.cpp game/runtime/metro_camera.cpp game/runtime/metro_view.cpp
-    game/runtime/metro_display.cpp game/runtime/metro_streetscape.cpp game/runtime/metro_world.cpp
+    game/runtime/metro_display.cpp game/runtime/metro_streetscape.cpp game/runtime/metro_yards.cpp game/runtime/metro_world.cpp
     game/runtime/civilization_overlay.cpp game/runtime/civilization_session.cpp game/runtime/crossing.cpp game/runtime/cultivation.cpp game/runtime/settlement_landscape.cpp game/runtime/settlement_pages.cpp game/runtime/settlement_view.cpp game/runtime/environment_view.cpp game/runtime/foliage.cpp game/runtime/planet_session.cpp game/runtime/main.cpp game/runtime/runtime.cpp game/runtime/window_check.cpp)
 target_link_libraries(omg_runtime PRIVATE omg_platform omg_rhi omg_settlement glm::glm)
 option(OMG_TRACY "Enable CPU frame tracing with a system Tracy client" OFF)
@@ -118,6 +119,7 @@ if(BUILD_TESTING)
       tests/metro_network.cpp tests/metro_planning.cpp tests/metro_stream.cpp tests/metro_access.cpp
       tests/metro_camera.cpp game/runtime/metro_camera.cpp
       tests/metro_surface.cpp game/runtime/metro_surface.cpp
+      tests/metro_yards.cpp game/runtime/metro_yards.cpp
       tests/region.cpp tests/multi_region.cpp tests/survey.cpp tests/fields.cpp tests/corridors.cpp tests/global.cpp tests/studies.cpp tests/policy.cpp tests/land.cpp tests/zoning.cpp tests/population.cpp tests/access.cpp tests/highway.cpp tests/irrigation.cpp tests/agronomy.cpp tests/industry.cpp tests/envelope.cpp tests/replay.cpp tests/regional_stream.cpp tools/inspector.cpp)
   target_link_libraries(omg_settlement_tests PRIVATE omg_settlement GTest::gtest_main)
   gtest_discover_tests(omg_settlement_tests DISCOVERY_MODE PRE_TEST)
