@@ -28,7 +28,7 @@ cmake --preset debug -DOMG_PCF_RADIUS=1
 cmake --build --preset debug --target omg_shaders
 ```
 
-半径 1 进行 3×3 深度比较，半径 0 为单次比较。Ninja 在依赖及命令不变时跳过构建。有改动时，`tools/shader_build.py` 预处理 GLSL，按 ABI 版本、编译器版本、源路径、目标与宏参数及展开后的内容生成 SHA-256 键，在构建目录的 `shader-cache` 中复用模块。所有模块包括命中缓存的模块均经过 Vulkan 1.3 SPIR-V 验证。
+半径 1 对[滑动的 3×3 窗口](SHADOW_SYSTEM.md)做覆盖积分，半径 0 为单次比较。Ninja 在依赖及命令不变时跳过构建。有改动时，`tools/shader_build.py` 预处理 GLSL，按 ABI 版本、编译器版本、源路径、目标与宏参数及展开后的内容生成 SHA-256 键，在构建目录的 `shader-cache` 中复用模块。所有模块包括命中缓存的模块均经过 Vulkan 1.3 SPIR-V 验证。
 
 脚本读取 SPIR-V 反汇编结果，检查本管线支持的输入输出向量、描述符、矩阵排列、结构偏移、光源数组长度与步长及推送常量。它只支持当前接口子集。全部通过后逐文件替换平铺的 SPIR-V，最后原子替换 `shaders/manifest.json`，提供模块哈希、缓存键与反射结果。编译或接口校验失败时旧版文件保持可用。发布过程不支持两个并行构建写同一目录。
 

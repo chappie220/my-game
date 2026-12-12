@@ -63,7 +63,7 @@ inline VkPipeline makePipeline(VkDevice device, VkPipelineLayout layout, VkForma
     raster.sType = VK_STRUCTURE_TYPE_PIPELINE_RASTERIZATION_STATE_CREATE_INFO;
     raster.polygonMode = VK_POLYGON_MODE_FILL;
     raster.lineWidth = 1.f;
-    // Cover the depth gradient across the nearest-sampled 3x3 PCF footprint.
+    // Cover the depth gradient across the sliding 3x3 PCF footprint.
     raster.depthBiasEnable = shadow;
     raster.depthBiasConstantFactor = 2.f;
     raster.depthBiasSlopeFactor = 2.5f;
