@@ -615,6 +615,33 @@ output = "按实际行为路由的本地技能、可执行的验证步骤及路�
 depends = ["OMG-STUDIO-001"]
 paths = [".agents/skills", "tools/validate_studio.py", "tests/test_studio.py"]
 acceptance = ["本地条目通过发现、引用和路由校验，过时名称要能被反例检出", "独立用真实请求复验技能导航和执行结果"]
-status = "In Progress"
+status = "Completed"
+candidate = "1057cf339b35247488e58344bb41b9d42176524343030f6a6cd177af6a569a47"
 branch = "codex/phase6-metropolitan"
 implementer = "studio-cto"
+
+[task.gate.build]
+result = "passed"
+evidence = ".agent-team/reports/skills-refresh.md，Release 独立构建，复核最终候选构建输入相同"
+
+[task.gate.test]
+result = "passed"
+by = "test-engineer"
+evidence = ".agent-team/reports/skills-refresh.md，独立模拟广州与香洲请求、球面复算、双向选页和街景，最终 Studio 12/12"
+
+[task.gate.static]
+result = "passed"
+evidence = ".agent-team/reports/skills-refresh.md，21 项格式检查、路由反例、Git 空白诊断"
+
+[task.gate.interface]
+result = "passed"
+evidence = ".agent-team/reports/skills-refresh.md，Codex 发现 21 个技能和 22 个角色，验证 CLI 面积参数和导出"
+
+[task.gate.review]
+result = "passed"
+by = "independent-code-reviewer"
+evidence = ".agent-team/reports/skills-refresh.md，初审问题均经修复后复验"
+
+[task.gate.performance]
+result = "not-applicable"
+evidence = "技能与工作室工具无引擎热路径变更，流送夹具另验证有限预算"
