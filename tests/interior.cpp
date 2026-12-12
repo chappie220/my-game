@@ -1,3 +1,4 @@
+#include "engine/settlement/approach.hpp"
 #include "game/gameplay/home_tour.hpp"
 #include "game/runtime/home_mesh.hpp"
 #include "game/runtime/home_scene.hpp"
@@ -129,6 +130,88 @@ TEST(HomeSession, RoutedInputsReturnToStreetAtAnyRenderingRate) {
   EXPECT_TRUE(interests.contains(home::Purpose::Bedroom));
   EXPECT_FALSE(a.room());
   EXPECT_EQ(a.session().homes.at(a.start()).doors.front(), 0.);
+}
+
+omg::Mesh paths(const Snapshot &s) {
+  omg::Mesh m;
+  for (auto &b : s.buildings) {
+    auto parcel = std::ranges::find(s.parcels, b.parcel, &Parcel::id);
+    if (parcel == s.parcels.end())
+      throw std::logic_error("building has no parcel");
+    home::appendApproach(m, *s.grid, *parcel, b);
+  }
+  return m;
+}
+
+TEST(HomeSession, StreetAndExposedSoilBothReachTheHillsideDoor) {
+  Request r;
+  r.config = scenario("mountain");
+  r.config.world.seed = 74821;
+  r.config.rings = 2;
+  r.config.kind = Kind::Town;
+  auto s = generate(r);
+  ASSERT_TRUE(s.grid);
+  auto mesh = paths(s);
+  for (Id id : {15366772716325544494ULL, 15242912516225076159ULL}) {
+    SCOPED_TRACE(id);
+    home::Neighborhood entry(s, r.config, mesh, r.key(), id);
+    auto &p = entry.residence(id).plan;
+    auto &door = p.doors.front();
+    auto &toe = *std::ranges::min_element(p.surfaces, {},
+                                          [](auto &b) { return b.lo.y; });
+    for (double x : {-.53, -.105, 0., .105, .53}) {
+      auto start = p.world(
+          {door.closed.center().x + x, toe.lo.y - home::bodyRadius, 0.});
+      double ground = (*s.grid)(Point(start)).height - p.origin.z;
+      EXPECT_LE(toe.hi.z - ground, home::stepHeight);
+      EXPECT_LE(toe.lo.z, ground);
+    }
+    home::Tour(entry, "doorstep").advance(entry, 0, 1);
+    EXPECT_EQ(entry.room(), door.to);
+    auto &state = entry.session().homes.at(id);
+    EXPECT_FALSE(state.locked());
+    EXPECT_EQ(state.targetDegrees.front(), 0u);
+    EXPECT_EQ(state.doors.front(), 0.);
+    home::Neighborhood roundTrip(s, r.config, mesh, r.key(), id);
+    auto street = roundTrip.session().feet;
+    home::Tour(roundTrip, "home").advance(roundTrip, 0, 1);
+    EXPECT_FALSE(roundTrip.room());
+    EXPECT_LT(glm::distance(roundTrip.session().feet, street), .07);
+  }
+}
+
+TEST(HomeSession, CrossTheOpenDoorAndWalkAroundTheShelfToAWindow) {
+  struct Address {
+    const char *name;
+    unsigned rings;
+    Id id;
+  };
+  constexpr Address cases[]{{"bay", 1, 10363604781334834977ULL},
+                            {"irregular", 1, 12611820492644126841ULL},
+                            {"coast", 1, 2333323372171896682ULL},
+                            {"flood", 4, 15607605526740795978ULL}};
+  for (auto [name, rings, id] : cases) {
+    SCOPED_TRACE(name);
+    Request r;
+    r.config = scenario(name);
+    r.config.world.seed = 74821;
+    r.config.rings = rings;
+    if (rings > 1)
+      r.config.kind = Kind::Urban;
+    auto s = generate(r);
+    ASSERT_TRUE(s.grid);
+    auto mesh = paths(s);
+    home::Neighborhood game(s, r.config, mesh, r.key(), id);
+    home::Tour(game, "window").advance(game, 0, 1);
+    auto focus = game.action();
+    ASSERT_EQ(focus.target, home::Target::Window);
+    auto &open = game.session().homes.at(id).windows;
+    EXPECT_EQ(std::ranges::count(open, true), 1);
+    EXPECT_TRUE(open.at(focus.index));
+    auto &pane = game.residence(id).plan.windows.at(focus.index);
+    EXPECT_EQ(pane.room, game.room());
+    EXPECT_TRUE(pane.operable);
+  }
 }
 
 TEST(HomeSession, RotatedSurveyPreservesSupportOnExactStairEdges) {
