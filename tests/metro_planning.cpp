@@ -189,6 +189,8 @@ void fabric(const Plan &p) {
     }
   }
   auto &v = p.continuity;
+  EXPECT_EQ(v.incompleteFrontages, 0u);
+  EXPECT_DOUBLE_EQ(v.adjacentShare, 1.);
   EXPECT_NEAR(jurisdiction, v.jurisdiction, 1.);
   EXPECT_NEAR(development, v.development, 1.);
   EXPECT_NEAR(built, v.built, 1.);
@@ -434,6 +436,11 @@ TEST(MetroPlanning, Guangzhou) {
   EXPECT_GE(p.continuity.main / km2, 1300.);
   verify(p);
   seamParcels(p);
+  auto &g = p.continuity.districtDensity;
+  EXPECT_GT(g.contacts, 1000u);
+  EXPECT_LT(g.mean, .05);
+  EXPECT_LT(g.p95, .12);
+  EXPECT_LT(g.maximum, .21);
   banks(p);
   river(p);
 }
@@ -514,6 +521,20 @@ TEST(MetroPlanning, Shenzhen) {
   EXPECT_NEAR(p.continuity.development / km2, 1130.74, .3);
   EXPECT_NEAR(p.continuity.built / km2, 987.31, .3);
   verify(p);
+}
+TEST(MetroPlanning, Guangxi) {
+  for (auto key : {"guilin", "liuzhou", "nanning"}) {
+    SCOPED_TRACE(key);
+    const auto &ref = study(key);
+    auto p = plan(ref);
+    EXPECT_EQ(p.policy.identity, ref.identity);
+    EXPECT_EQ(p.place.residents, ref.catchment);
+    EXPECT_NEAR(p.continuity.jurisdiction / km2, ref.options.jurisdiction, .3);
+    EXPECT_NEAR(p.continuity.built / km2, ref.options.target, .3);
+    EXPECT_GT(p.continuity.main, .9 * p.continuity.built);
+    EXPECT_GT(p.continuity.bridges, 0u);
+    verify(p);
+  }
 }
 } // namespace
 } // namespace omg::city::metro

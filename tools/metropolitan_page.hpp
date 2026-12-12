@@ -163,7 +163,8 @@ el('plan').remove();
 const S=data.summary,A=S.area_km2,N=S.counts,C=S.continuity;
 const {nodes,blocks,cells,districts,roads,centers}=data;
 const studies={guangzhou:'广州级沿江都市',river:'沿江多中心城市',coast:'沿海大型城市',
-  mountain:'山地边缘城市',satellites:'都市与卫星城',farms:'都市与农业腹地',xiangzhou:'香洲式滨海城区',shenzhen:'深圳级滨海都市'};
+  mountain:'山地边缘城市',satellites:'都市与卫星城',farms:'都市与农业腹地',xiangzhou:'香洲式滨海城区',shenzhen:'深圳级滨海都市',
+  guilin:'桂林式山水城区',liuzhou:'柳州式沿江工业城市',nanning:'南宁式河谷城市'};
 const roles=['中央商务区','历史城区','高密住宅','中密住宅','低密住宅','商业区','工业区','物流区',
   '教育区','医疗区','行政服务区','滨水区','生态区','交通枢纽','卫星城','乡村聚落','农业区'];
 const districtsInk=['#b73f43','#b48457','#dd7a52','#efaf71','#f2d1a1','#bd6e95','#9585b6','#6b6196',
