@@ -5,10 +5,12 @@
 #include "engine/settlement/scenarios.hpp"
 #include "engine/settlement/traversal.hpp"
 #include "tools/inspector.hpp"
+#include "tools/world_atlas.hpp"
 #include <algorithm>
 #include <charconv>
 #include <chrono>
 #include <iostream>
+#include <set>
 #include <sys/resource.h>
 
 namespace {
@@ -106,6 +108,38 @@ void summary(const GlobalPlan &plan, double ms) {
     bridges += e.bridge;
     km += e.meters * .001;
   }
+  unsigned samples = 0, dry = 0, recovered = 0, completed = 0, failed = 0,
+           active = 0, cancelled = 0;
+  std::set<Id> masses, occupied;
+  for (auto &r : plan.survey) {
+    samples += r.samples;
+    dry += r.dry > 0;
+    recovered += r.recovered;
+    for (auto &c : r.components)
+      masses.insert(c.id);
+  }
+  for (auto &p : plan.centers)
+    occupied.insert(plan.survey[p.region].landmass);
+  for (auto &r : plan.progress) {
+    completed += r.state == Progress::Complete;
+    active += r.state == Progress::Running;
+    failed += r.state == Progress::Failed;
+    cancelled += r.state == Progress::Cancelled;
+  }
+  auto &m = plan.ms;
+  std::cout << "samples=" << samples << " dry_regions=" << dry
+            << " recovered=" << recovered << " landmasses=" << masses.size()
+            << " inhabited_landmasses=" << occupied.size()
+            << " places=" << plan.places.size() << " active=" << active
+            << " peak_active=" << plan.peakActive << " completed=" << completed
+            << " failed=" << failed << " cancelled=" << cancelled << '\n'
+            << "climate_ms=" << m.climate << " scan_ms=" << m.scan
+            << " classification_ms=" << m.classification
+            << " candidate_ms=" << m.candidates
+            << " population_ms=" << m.population
+            << " placement_ms=" << m.placement << " road_ms=" << m.routing
+            << " agriculture_ms=" << m.agronomy << " land_ms=" << m.land
+            << '\n';
   rusage usage{};
   getrusage(RUSAGE_SELF, &usage);
   std::cout << "plan=" << plan.id << " seed=" << plan.config.world.seed
@@ -136,7 +170,7 @@ int main(int argc, char **argv) {
       return 0;
     }
     GlobalConfig config;
-    std::filesystem::path recipe, save;
+    std::filesystem::path recipe, save, atlas;
     bool customized = false, fixed = false;
     std::string_view mode = "summary";
     for (int i = 1; i < argc; ++i) {
@@ -152,7 +186,11 @@ int main(int argc, char **argv) {
         if (err != std::errc{} || end != s.end())
           throw std::invalid_argument("invalid numeric option");
       };
-      if (arg == "--save" || arg == "--replay" || arg == "--study") {
+      if (arg == "atlas") {
+        if (++i == argc || !argv[i][0])
+          throw std::invalid_argument("missing atlas directory");
+        atlas = argv[i];
+      } else if (arg == "--save" || arg == "--replay" || arg == "--study") {
         if (++i == argc || !argv[i][0])
           throw std::invalid_argument("missing plan argument");
         if (arg == "--study") {
@@ -176,7 +214,8 @@ int main(int argc, char **argv) {
       else
         throw std::invalid_argument(
             "usage: omg_civilization study KEY DIRECTORY or omg_civilization "
-            "[summary|regions|corridors|map|audit|inspect|roads] "
+            "[summary|regions|corridors|map|atlas "
+            "DIRECTORY|audit|inspect|roads] "
             "[--seed "
             "N] "
             "[--region-level 1..6] [--population N] [--study KEY|--replay "
@@ -191,6 +230,8 @@ int main(int argc, char **argv) {
       saveRecipe(save, plan);
     auto ms =
         std::chrono::duration<double, std::milli>(Clock::now() - start).count();
+    if (!atlas.empty())
+      worldAtlas(plan, atlas);
     std::cout.precision(17);
     if (mode == "inspect" || mode == "roads") {
       auto sections = refineTransport(plan);

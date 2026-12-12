@@ -41,6 +41,13 @@ omg::RuntimeConfig parse(int argc, char **argv) {
             else if (arg=="--population") config.population=n;
             else config.regionLevel=unsigned(n);
         }
+        else if (arg=="--world-layer" && i+1<argc) {
+            std::string_view s(argv[++i]);
+            auto [end,ec]=std::from_chars(s.begin(),s.end(),config.worldLayer);
+            if(ec!=std::errc{}||end!=s.end()||config.worldLayer>6)
+                throw std::invalid_argument("world layer requires 0..6");
+        } else if(arg=="--terrain-only")
+            config.terrainOnly=true;
         else if (arg == "--planet")
             config.planet = true;
         else if ((arg == "--environment" || arg == "--weather-speed") && i+1<argc) {
@@ -121,13 +128,13 @@ omg::RuntimeConfig parse(int argc, char **argv) {
         } else
             throw std::invalid_argument("Unknown or incomplete option: " + std::string(arg));
     }
-    if (!config.cityPlan.empty() && (config.settlement!="global" || explicitSeed || config.population || config.regionLevel))
+    if (!config.cityPlan.empty() && ((!config.planet && config.settlement!="global") || explicitSeed || config.population || config.regionLevel))
         throw std::invalid_argument("use --city-plan with --settlement global and no plan overrides");
     if (config.settlement.starts_with("study-") && (explicitRings || config.seed!=74821))
         throw std::invalid_argument("study regions select their own density and seed");
     if (config.settlement=="global" && explicitRings)
         throw std::invalid_argument("global settlement size is selected by population");
-    if (config.settlement!="global" && (config.center || config.population || config.regionLevel))
+    if (!config.planet && config.settlement!="global" && (config.center || config.population || config.regionLevel))
         throw std::invalid_argument("global options require --settlement global");
     if(!config.settlement.empty()){
         if(config.planet||config.triangle)throw std::invalid_argument("conflicting scene modes");
@@ -136,8 +143,22 @@ omg::RuntimeConfig parse(int argc, char **argv) {
             throw std::invalid_argument("conflicting settlement cameras");
     }else if(!config.cityView.empty()||!config.cityChanges.empty()||config.layers||config.rings!=1)
         throw std::invalid_argument("settlement options require --settlement");
-    if(config.environment){
-        std::vector<std::filesystem::path> paths{config.environmentLog,config.capture,config.planetStats,config.tileLog,config.graph,config.profile};
+    // The unqualified global entry opens the whole planet. Explicit local
+    // inspector options retain the existing fixed-survey CLI.
+    if (config.settlement=="global" && !config.center && config.cityChanges.empty()
+        && config.cityView.empty() && !config.layers && !config.moveCamera && !config.orthographic) {
+        config.settlement.clear();
+        config.planet=true;
+    }
+    if ((config.terrainOnly || config.worldLayer) && !config.planet)
+        throw std::invalid_argument("planet layers require a planetary scene");
+    if (config.terrainOnly && (config.center || config.population || config.regionLevel ||
+        config.worldLayer || !config.cityPlan.empty() || config.route=="settlements"))
+        throw std::invalid_argument("conflicting civilization options");
+    if (config.planet && config.center && (config.route!="fixed" || !config.worldState.empty()))
+        throw std::invalid_argument("planetary center conflicts with route or checkpoint");
+    if(config.planet){
+        std::vector<std::filesystem::path> paths{config.cityPlan,config.environmentLog,config.capture,config.planetStats,config.tileLog,config.graph,config.profile};
         if(!config.tileLog.empty())paths.emplace_back(config.tileLog.string()+".events.csv");
         if(!config.worldState.empty()){
             paths.emplace_back(config.worldState.string()+".0");

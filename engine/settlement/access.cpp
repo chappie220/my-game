@@ -162,11 +162,20 @@ AccessNetwork buildAccess(const GlobalPlan &plan) {
         : e->road == Road::Arterial  ? Primary
         : e->road == Road::Collector ? Secondary
                                      : Tertiary;
+    // A non-residential survey is keyed by its landscape ID so an
+    // agricultural destination can be routed to without creating a city.
+    auto farm = [&](unsigned k) {
+      return residents[k] == 0 && k < plan.land.size() &&
+             plan.land[k].farmland > 0.;
+    };
+    if (road == Tertiary && (farm(i) || farm(j)))
+      road = Agricultural;
     for (unsigned region : {i, j}) {
       auto &r = plan.regions[region];
       auto &v = hub[region];
       if (v == none)
-        v = node(n, derive(r.id, 822), r.up, AccessKind::Junction);
+        v = node(n, derive(r.id, farm(region) ? 719 : 822), r.up,
+                 AccessKind::Junction);
       auto start = v;
       Id side = derive(e->id, 823, r.id);
       if (standard(road).controlled) {

@@ -212,7 +212,8 @@ void assignRoads(std::span<const RegionProfile> regions,
 TransportNetwork connectRegions(const planet::Definition &world,
                                 std::span<const RegionProfile> regions,
                                 std::span<const Center> centers,
-                                std::span<const LandUse> land) {
+                                std::span<const LandUse> land,
+                                GenerationQueue *queue) {
   if (!land.empty() && land.size() != regions.size())
     throw std::invalid_argument("missing land use");
   world.validate();
@@ -242,7 +243,11 @@ TransportNetwork connectRegions(const planet::Definition &world,
           std::ranges::all_of(r.roads, fraction)))
       throw std::invalid_argument("invalid transport profile");
   }
-  for (unsigned i = 0; i < regions.size(); ++i) {
+  // Each job owns all outgoing surveys to higher addresses. Only the
+  // canonical reduction mutates the shared adjacency and path search.
+  std::vector<std::vector<Link>> staged(regions.size());
+  auto survey = [&](unsigned i) {
+    std::vector<Link> from;
     const auto &a = regions[i];
     auto neighbors = a.adjacent;
     std::ranges::sort(neighbors);
@@ -267,14 +272,38 @@ TransportNetwork connectRegions(const planet::Definition &world,
           }
         link->edge.a = i;
         link->edge.b = j;
-        vertices[i].incident.push_back(links.size());
-        vertices[j].incident.push_back(links.size());
-        links.push_back(*link);
+        from.push_back(*link);
       }
     }
-  }
+    staged[i] = std::move(from);
+  };
+  if (queue)
+    queue->run(Stage::Roads, dependency(Stage::Land), survey);
+  else
+    for (unsigned i = 0; i < regions.size(); ++i)
+      survey(i);
+  for (const auto &from : staged)
+    for (auto &link : from) {
+      vertices[link.edge.a].incident.push_back(links.size());
+      vertices[link.edge.b].incident.push_back(links.size());
+      links.push_back(link);
+    }
   network.expanded = expand(vertices, links);
   network.components = centers.size() - join(vertices, links);
+  // Retain feeder paths from productive, unpopulated catchments to the
+  // nearest reachable market. Every predecessor belongs to one Dijkstra
+  // tree, so these branches cannot introduce cycles into the road forest.
+  for (unsigned i = 0; i < land.size(); ++i) {
+    if (land[i].farmland < 40000. || vertices[i].source == none)
+      continue;
+    for (unsigned j = i; vertices[j].previous != none;) {
+      auto &link = links[vertices[j].previous];
+      if (link.selected)
+        break;
+      link.selected = true;
+      j = other(link, j);
+    }
+  }
   assignRoads(regions, vertices, links);
   for (const auto &link : links) {
     if (!link.selected)

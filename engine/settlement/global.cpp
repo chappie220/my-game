@@ -1,4 +1,5 @@
 #include "engine/settlement/global.hpp"
+#include "engine/environment/world.hpp"
 #include "engine/planet/coordinates.hpp"
 #include <algorithm>
 #include <bit>
@@ -31,31 +32,85 @@ struct Bid {
   Id assigned{};
 };
 
-// Cap a rank-size distribution at each cell's carrying capacity. Saturated
-// cells leave the pool once. Largest remainders conserve whole people.
-void distribute(GlobalPlan &plan) {
+std::vector<Bid> evaluate(GlobalPlan &plan, GenerationQueue &queue) {
   auto &regions = plan.regions;
-  std::vector<Bid> bids;
-  for (unsigned i = 0; i < regions.size(); ++i) {
-    auto &p = regions[i];
-    if (!p.excluded.empty() || !p.capacity || p.suitability < .25)
-      continue;
+  std::vector<Bid> bids(regions.size());
+  queue.run(Stage::Candidate, dependency(Stage::Agriculture), [&](unsigned i) {
+    const auto &p = regions[i];
+    const auto &land = plan.survey[i];
+    auto &reason = plan.reason[i];
+    if (!p.excluded.empty()) {
+      reason = p.excluded;
+      return;
+    }
+    if (!p.capacity || !land.usable) {
+      reason = "no buildable capacity";
+      return;
+    }
+    if (p.suitability < .25) {
+      reason = "low suitability";
+      return;
+    }
+    // A stronger neighbouring service centre can support low-access
+    // cropland without a second urban nucleus competing for the same water.
+    if (p.suitability < .47 && p.agriculture > .16 &&
+        p.features.accessibility < .42 && p.features.water > .25 &&
+        std::ranges::max(plan.agriculture[i].scores) > .12 &&
+        std::ranges::any_of(p.adjacent, [&](unsigned j) {
+          const auto &peer = regions[j];
+          return plan.survey[j].landmass == land.landmass &&
+                 peer.suitability > p.suitability + .15 &&
+                 peer.features.accessibility > p.features.accessibility;
+        })) {
+      reason = "agricultural service area";
+      return;
+    }
+    reason = "population budget";
     double market = 0;
     for (auto j : p.adjacent)
-      market += regions[j].suitability * .25;
-    double quality =
-        p.suitability * (.5 + .25 * market + .15 * p.features.water +
-                         .10 * p.features.resources);
+      if (plan.survey[j].landmass == land.landmass)
+        market += regions[j].suitability * .25;
+    auto &f = p.features;
     auto &d = plan.policies[i].demand;
     double jobs = .4 * d.industry + .35 * d.commerce + .25 * d.agriculture;
+    double quality =
+        p.suitability * (.5 + .25 * market + .15 * f.water + .10 * f.resources);
     quality *= .69 + .15 * jobs + .08 * d.housing + .05 * d.urban +
-               .03 * p.features.accessibility;
-    bids.push_back({i, p.capacity, quality});
-  }
+               .03 * f.accessibility;
+    // A narrow shelf on an island cannot compete as an entire fertile cell.
+    quality *= (.52 + .48 * std::sqrt(land.buildableArea / f.area)) *
+               (1. - .18 * f.geologicalRisk + .1 * p.agriculture);
+    bids[i] = {i, p.capacity, quality};
+  });
+  std::erase_if(bids, [](const Bid &b) { return !b.capacity; });
+  return bids;
+}
+
+// Cap a rank-size distribution at each cell's carrying capacity. Saturated
+// cells leave the pool once. Largest remainders conserve whole people.
+void distribute(GlobalPlan &plan, std::vector<Bid> bids) {
+  auto &regions = plan.regions;
   std::ranges::sort(bids, {},
                     [](auto &b) { return std::pair{-b.quality, b.region}; });
-  // Keep very small targets concentrated instead of scattering single people.
+  // Where the budget supports several hubs, let the best site on each
+  // substantial landmass compete before allocating extra satellites. The
+  // service bonus changes selection at low budgets, never the physical veto.
   auto target = plan.config.population;
+  const size_t limit = std::max<Id>(1, target / 500);
+  if (limit < bids.size() && limit > 1) {
+    std::set<Id> represented;
+    std::vector<Bid> priority, remaining;
+    for (auto b : bids) {
+      auto &s = plan.survey[b.region];
+      if (s.massArea >= 1.e10 && represented.insert(s.landmass).second)
+        priority.push_back(b);
+      else
+        remaining.push_back(b);
+    }
+    priority.insert(priority.end(), remaining.begin(), remaining.end());
+    bids.swap(priority);
+  }
+  // Keep very small targets concentrated instead of scattering single people.
   Id unmet = target;
   for (size_t i = 0; i < bids.size(); ++i) {
     unmet -= std::min(unmet, bids[i].capacity);
@@ -103,14 +158,16 @@ void distribute(GlobalPlan &plan) {
   }
   plan.unallocated = target;
   for (auto &b : bids)
-    if (b.assigned)
+    if (b.assigned) {
+      plan.reason[b.region].clear();
       plan.centers.push_back({derive(regions[b.region].id, 601), b.region,
                               b.assigned, tierFor(b.assigned)});
+    }
   std::ranges::sort(plan.centers, {},
                     [](auto &c) { return std::pair{~c.population, c.region}; });
 }
 
-void allocateLand(GlobalPlan &plan) {
+void allocateLand(GlobalPlan &plan, GenerationQueue &queue, bool reconcile) {
   plan.land.assign(plan.regions.size(), {});
   for (auto &e : plan.transport.corridors) {
     // Reserve half of each right of way on each side of the shared edge.
@@ -121,34 +178,48 @@ void allocateLand(GlobalPlan &plan) {
   std::vector<Id> residents(plan.land.size());
   for (auto &c : plan.centers)
     residents[c.region] = c.population;
-  for (unsigned i = 0; i < plan.land.size(); ++i) {
-    auto &p = plan.regions[i];
-    auto &l = plan.land[i];
-    double area = p.features.area;
-    l.transport = std::min(area, l.transport);
-    double available = (area - l.transport) * (1. - p.features.protection);
-    if (p.excluded.empty()) {
-      double urbanShare = std::clamp(std::log10(1. + residents[i]) * .22 - .69 +
-                                         .24 * plan.policies[i].demand.urban,
-                                     0., .98);
-      l.urban =
-          std::min(available, urbanShare * residents[i] * 10000. / p.density);
-      l.rural = std::min(available - l.urban,
-                         (1. - urbanShare) * residents[i] * 950.);
-      // Nearby markets can also support production outside a settled cell.
-      double demand = residents[i] ? 1. : l.transport > 0 ? .65 : .0;
-      for (auto j : p.adjacent)
-        if (residents[j])
-          demand = std::max(demand, .42);
-      const double potential = std::ranges::max(plan.agriculture[i].scores);
-      l.farmland = (available - l.urban - l.rural) * demand *
-                   std::min(p.agriculture, potential) *
-                   (.55 + .45 * plan.policies[i].demand.agriculture);
-    }
-    l.reserve =
-        std::max(0., area - l.transport - l.urban - l.rural - l.farmland);
-    partition(l, p, plan.policies[i]);
-  }
+  queue.run(
+      reconcile ? Stage::Reconcile : Stage::Land,
+      dependency(reconcile ? Stage::Roads : Stage::Candidate), [&](unsigned i) {
+        auto &p = plan.regions[i];
+        LandUse l;
+        l.transport = plan.land[i].transport;
+        double area = p.features.area;
+        l.transport = std::min(area, l.transport);
+        double available =
+            std::max(0., std::min(area, plan.survey[i].buildableArea) -
+                             l.transport) *
+            (1. - p.features.protection);
+        if (p.excluded.empty()) {
+          double urbanShare =
+              std::clamp(std::log10(1. + residents[i]) * .22 - .69 +
+                             .24 * plan.policies[i].demand.urban,
+                         0., .98);
+          l.urban = std::min(available,
+                             urbanShare * residents[i] * 10000. / p.density);
+          l.rural = std::min(available - l.urban,
+                             (1. - urbanShare) * residents[i] * 950.);
+          // Nearby markets can also support production outside a settled cell.
+          double demand = residents[i] ? 1. : l.transport > 0 ? .65 : .0;
+          // Rain-fed farms can supply their own district even without an urban
+          // market. Uninhabited worlds never consume the agricultural budget.
+          if (plan.config.population && p.agriculture > .13 &&
+              p.features.water > .25)
+            demand =
+                std::max(demand, .25 * plan.policies[i].demand.agriculture);
+          for (auto j : p.adjacent)
+            if (residents[j])
+              demand = std::max(demand, .42);
+          const double potential = std::ranges::max(plan.agriculture[i].scores);
+          l.farmland = (available - l.urban - l.rural) * demand *
+                       std::min(p.agriculture, potential) *
+                       (.55 + .45 * plan.policies[i].demand.agriculture);
+        }
+        l.reserve =
+            std::max(0., area - l.transport - l.urban - l.rural - l.farmland);
+        partition(l, p, plan.policies[i]);
+        plan.land[i] = std::move(l);
+      });
 }
 } // namespace
 
@@ -171,7 +242,8 @@ Id planId(const GlobalConfig &config) {
   return key;
 }
 
-GlobalPlan planSettlements(const GlobalConfig &config) {
+GlobalPlan planSettlements(const GlobalConfig &config,
+                           const Scheduling &options) {
   GlobalPlan plan;
   Id key = planId(config);
   auto &world = config.world;
@@ -187,26 +259,101 @@ GlobalPlan planSettlements(const GlobalConfig &config) {
   };
   plan.climate = std::make_shared<PlanningClimate>(world, config.level);
   plan.ms.climate = lap();
-  plan.regions = classifyRegions(*plan.climate);
+  const auto count = plan.climate->snapshot->grid().size();
+  plan.regions.resize(count);
+  plan.progress.resize(count);
+  plan.survey.resize(count);
+  plan.reason.resize(count);
+  plan.agriculture.resize(count);
+  GenerationQueue queue(plan.progress, options);
+  queue.run(Stage::Scan, 0, [&](unsigned i) {
+    LandSurvey survey;
+    plan.regions[i] = surveyRegion(*plan.climate, i, survey);
+    plan.survey[i] = std::move(survey);
+  });
+  plan.ms.scan = lap();
+  queue.run(Stage::Classification, dependency(Stage::Scan), [&](unsigned i) {
+    auto p = plan.regions[i];
+    classifySurvey(p, plan.survey[i]);
+    auto &s = plan.survey[i];
+    if (!s.recovered)
+      p.capacity =
+          Id(p.capacity * std::min(1., s.buildableArea / p.features.area));
+    plan.regions[i] = p;
+  });
+  auto incomplete = [&](unsigned i) {
+    return plan.progress[i].state != Progress::Complete;
+  };
+  for (unsigned i = 0; i < count; ++i) {
+    auto &p = plan.regions[i];
+    if (incomplete(i)) {
+      // Never mistake a failed survey for an uninhabited buildable region.
+      plan.survey[i] = {};
+      p = observedCenter(*plan.climate, i);
+      p.features.cover = Cover::Ocean;
+      p.features.protection = 1.;
+      classifySurvey(p, plan.survey[i]);
+      p.excluded = "unclassified";
+    }
+    plan.progress[i].id = p.id;
+  }
+  finishSurvey(*plan.climate, plan.regions, plan.survey);
   plan.policies = policies(plan.regions, config.identities);
   plan.ms.classification = lap();
-  plan.agriculture.reserve(plan.regions.size());
-  for (auto &r : plan.regions)
-    plan.agriculture.push_back(r.excluded.empty() ? agronomy(r.features)
-                                                  : Agronomy{});
+  queue.run(Stage::Agriculture, dependency(Stage::Classification),
+            [&](unsigned i) {
+              auto &r = plan.regions[i];
+              if (r.excluded.empty())
+                plan.agriculture[i] = agronomy(r.features);
+            });
   plan.ms.agronomy = lap();
-  distribute(plan);
+  auto bids = evaluate(plan, queue);
+  plan.ms.candidates = lap();
+  distribute(plan, std::move(bids));
   plan.ms.population = lap();
-  // Reserve land before routing. The second pass reconciles actual right of
-  // way.
-  allocateLand(plan);
+  allocateLand(plan, queue, false);
   plan.ms.land = lap();
-  plan.transport = connectRegions(world, plan.regions, plan.centers, plan.land);
+  plan.transport =
+      connectRegions(world, plan.regions, plan.centers, plan.land, &queue);
   plan.ms.routing = lap();
-  allocateLand(plan);
+  allocateLand(plan, queue, true);
   plan.ms.land += lap();
-  populate(plan);
+  populate(plan, queue);
   plan.ms.placement = lap();
+  plan.peakActive = queue.peakActive();
+  // A permanently failed late stage invalidates its provisional demand and
+  // shared ports. Reconcile using an exclusion mask, never a half-built graph.
+  Scheduling retry = options;
+  bool reconcile = false;
+  std::stop_source skipped;
+  skipped.request_stop();
+  for (unsigned i = 0; i < count; ++i) {
+    if (!incomplete(i))
+      continue;
+    auto &r = plan.progress[i];
+    if (r.stage > Stage::Classification) {
+      retry.cancellation[i] = skipped.get_token();
+      reconcile = true;
+    }
+    plan.reason[i] =
+        r.state == Progress::Cancelled ? "cancelled" : "generation failed";
+    auto &l = plan.land[i];
+    l.reserve = plan.regions[i].features.area;
+    partition(l, plan.regions[i], plan.policies[i]);
+  }
+  if (reconcile) {
+    auto result = planSettlements(config, retry);
+    for (unsigned i = 0; i < count; ++i)
+      if (incomplete(i)) {
+        result.progress[i] = plan.progress[i];
+        result.reason[i] = plan.reason[i];
+      }
+    return result;
+  }
+  // Partial results cannot alias a complete plan in the resource cache.
+  for (unsigned i = 0; i < count; ++i)
+    if (incomplete(i))
+      plan.id = derive(plan.id, 879, plan.regions[i].id);
   std::set<Id> seen{key};
   auto check = [&](auto &list) {
     for (auto &item : list)

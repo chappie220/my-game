@@ -79,19 +79,19 @@ add_library(omg_settlement engine/settlement/site.cpp engine/settlement/roads.cp
     engine/settlement/pavement.cpp engine/settlement/neighborhoods.cpp engine/settlement/lots.cpp engine/settlement/buildings.cpp
     engine/settlement/utilities.cpp engine/settlement/edits.cpp engine/settlement/stream.cpp
     engine/settlement/contact.cpp engine/settlement/region.cpp engine/settlement/corridors.cpp
-    engine/settlement/fields.cpp engine/settlement/global.cpp engine/settlement/policy.cpp engine/settlement/land.cpp engine/settlement/zoning.cpp engine/settlement/population.cpp
+    engine/settlement/fields.cpp engine/settlement/global.cpp engine/settlement/generation_queue.cpp engine/settlement/survey.cpp engine/settlement/policy.cpp engine/settlement/land.cpp engine/settlement/zoning.cpp engine/settlement/population.cpp
     engine/settlement/access.cpp engine/settlement/highway.cpp engine/settlement/traversal.cpp engine/settlement/scenarios.cpp
     engine/settlement/agronomy.cpp engine/settlement/irrigation.cpp engine/settlement/industry.cpp
     engine/settlement/regional_stream.cpp engine/settlement/replay.cpp)
 target_link_libraries(omg_settlement PUBLIC omg_environment_core)
 target_compile_options(omg_settlement PRIVATE -ffp-contract=off)
-add_executable(omg_civilization tools/civilization.cpp tools/civilization_map.cpp tools/civilization_audit.cpp tools/inspector.cpp tools/study.cpp tools/study_maps.cpp)
+add_executable(omg_civilization tools/civilization.cpp tools/world_atlas.cpp tools/civilization_map.cpp tools/civilization_audit.cpp tools/inspector.cpp tools/study.cpp tools/study_maps.cpp)
 target_link_libraries(omg_civilization PRIVATE omg_settlement)
 add_executable(omg_settlement_bench tools/settlement_bench.cpp)
 target_link_libraries(omg_settlement_bench PRIVATE omg_settlement)
 add_executable(omg_settlement_audit tools/settlement_audit.cpp)
 target_link_libraries(omg_settlement_audit PRIVATE omg_settlement)
-add_executable(omg_runtime game/runtime/crossing.cpp game/runtime/cultivation.cpp game/runtime/settlement_landscape.cpp game/runtime/settlement_pages.cpp game/runtime/settlement_view.cpp game/runtime/environment_view.cpp game/runtime/foliage.cpp game/runtime/planet_session.cpp game/runtime/main.cpp game/runtime/runtime.cpp game/runtime/window_check.cpp)
+add_executable(omg_runtime game/runtime/civilization_overlay.cpp game/runtime/civilization_session.cpp game/runtime/crossing.cpp game/runtime/cultivation.cpp game/runtime/settlement_landscape.cpp game/runtime/settlement_pages.cpp game/runtime/settlement_view.cpp game/runtime/environment_view.cpp game/runtime/foliage.cpp game/runtime/planet_session.cpp game/runtime/main.cpp game/runtime/runtime.cpp game/runtime/window_check.cpp)
 target_link_libraries(omg_runtime PRIVATE omg_platform omg_rhi omg_settlement glm::glm)
 option(OMG_TRACY "Enable CPU frame tracing with a system Tracy client" OFF)
 if(OMG_TRACY)
@@ -100,11 +100,12 @@ if(OMG_TRACY)
   target_compile_definitions(omg_runtime PRIVATE OMG_TRACY TRACY_ENABLE)
 endif()
 if(BUILD_TESTING)
+  add_test(NAME civilization.atlas COMMAND "${Python3_EXECUTABLE}" "${PROJECT_SOURCE_DIR}/tests/world_atlas.py" $<TARGET_FILE:omg_civilization>)
   add_test(NAME civilization.export COMMAND "${Python3_EXECUTABLE}" "${PROJECT_SOURCE_DIR}/tests/civilization.py" $<TARGET_FILE:omg_civilization>)
   add_test(NAME civilization.inspect COMMAND "${Python3_EXECUTABLE}" "${PROJECT_SOURCE_DIR}/tests/inspector.py" $<TARGET_FILE:omg_civilization>)
   add_test(NAME civilization.study COMMAND "${Python3_EXECUTABLE}" "${PROJECT_SOURCE_DIR}/tests/study_maps.py" $<TARGET_FILE:omg_civilization>)
   add_executable(omg_settlement_tests tests/settlement.cpp tests/city_roads.cpp tests/city_utilities.cpp tests/city_lots.cpp tests/city_morphology.cpp
-      tests/region.cpp tests/fields.cpp tests/corridors.cpp tests/global.cpp tests/studies.cpp tests/policy.cpp tests/land.cpp tests/zoning.cpp tests/population.cpp tests/access.cpp tests/highway.cpp tests/irrigation.cpp tests/agronomy.cpp tests/industry.cpp tests/envelope.cpp tests/replay.cpp tests/regional_stream.cpp tools/inspector.cpp)
+      tests/region.cpp tests/multi_region.cpp tests/survey.cpp tests/fields.cpp tests/corridors.cpp tests/global.cpp tests/studies.cpp tests/policy.cpp tests/land.cpp tests/zoning.cpp tests/population.cpp tests/access.cpp tests/highway.cpp tests/irrigation.cpp tests/agronomy.cpp tests/industry.cpp tests/envelope.cpp tests/replay.cpp tests/regional_stream.cpp tools/inspector.cpp)
   target_link_libraries(omg_settlement_tests PRIVATE omg_settlement GTest::gtest_main)
   gtest_discover_tests(omg_settlement_tests DISCOVERY_MODE PRE_TEST)
   add_executable(omg_environment_tests tests/weather.cpp tests/hydrology.cpp tests/indoor.cpp tests/environment.cpp)
@@ -120,6 +121,8 @@ if(BUILD_TESTING)
   target_link_libraries(omg_graph_tests PRIVATE omg_options glm::glm GTest::gtest_main)
   gtest_discover_tests(omg_graph_tests DISCOVERY_MODE PRE_TEST)
   if(OMG_GRAPHICS_TESTS)
+    add_test(NAME runtime.civilization COMMAND "${Python3_EXECUTABLE}" "${PROJECT_SOURCE_DIR}/tests/planet_civilization.py" $<TARGET_FILE:omg_runtime> "${CMAKE_BINARY_DIR}/civilization-captures")
+    set_tests_properties(runtime.civilization PROPERTIES TIMEOUT 360 LABELS gpu RUN_SERIAL ON)
     add_test(NAME runtime.settlement COMMAND "${Python3_EXECUTABLE}" "${PROJECT_SOURCE_DIR}/tests/settlement_graphics.py" $<TARGET_FILE:omg_runtime> "${CMAKE_BINARY_DIR}/settlement-captures")
     set_tests_properties(runtime.settlement PROPERTIES TIMEOUT 310 LABELS gpu RUN_SERIAL ON)
     add_executable(omg_platform_tests tests/platform.cpp)
