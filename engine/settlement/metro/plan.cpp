@@ -262,6 +262,7 @@ Plan plan(const GlobalPlan &g, Id place, Options options) {
   p.revision = derive(p.revision, 955, options.extraCenters);
 
   divide(p);
+  transition(p, g);
   p.ms.districts = lap();
   connect(p);
   p.ms.roads = lap();

@@ -92,6 +92,7 @@ std::optional<Mass> mass(const Plan &p, const Plot &lot) {
   auto &c = p.cells[b.cell];
   auto role = p.districts[c.district].role;
   auto use = activity(b, role, lot.id);
+  auto &f = p.fabric[c.fabric];
   double intensity = b.density;
   double step = rand01(lot.id, 969);
   double market = std::clamp(
@@ -108,12 +109,9 @@ std::optional<Mass> mass(const Plan &p, const Plot &lot) {
     break;
   case Use::Apartment:
     levels = 2. + market * (2. + intensity * intensity * (12. + 14. * step));
-    if (role == Function::HighDensity)
-      levels += 4.;
-    if (role == Function::Historic)
-      levels = 3. + 4. * step;
-    if (role == Function::LowDensity)
-      levels = 3. + 3. * step;
+    levels += 4. * f.high;
+    levels = std::lerp(levels, 3. + 4. * step, f.historic);
+    levels = std::lerp(levels, 2. + 3. * step, f.low);
     if (role == Function::Waterfront)
       levels *= .8;
     if (p.place.type >= SettlementType::Town)
@@ -124,10 +122,18 @@ std::optional<Mass> mass(const Plan &p, const Plot &lot) {
     break;
   case Use::Office:
     levels = 3. + jobs * intensity * intensity * (8. + 20. * step);
-    if (role == Function::Core)
-      levels += 7. + 12. * rand01(lot.id, 970);
-    if (role == Function::Historic)
-      levels = 3. + 4. * step;
+    // Large floor plates on accessible core lots support a small number of
+    // much taller office towers. Keep the distribution continuous across CBD
+    // edges instead of handing every lot the same height bonus.
+    if (p.scale >= Scale::MediumCity) {
+      double premium = std::pow(rand01(lot.id, 970), 4.);
+      double floorDemand =
+          std::clamp(std::sqrt(double(p.place.jobs) / 3500000.), .35, 1.35);
+      levels += f.core * (5. + 8. * step) + f.skyline * (6. + premium * 72.) *
+                                                floorDemand *
+                                                (.67 + .33 * c.access);
+    }
+    levels = std::lerp(levels, 3. + 4. * step, f.historic);
     depth = 26. + step * 9.;
     storey = 3.95;
     gap = 3.2;
@@ -159,9 +165,12 @@ std::optional<Mass> mass(const Plan &p, const Plot &lot) {
   bool home = use == Use::House || use == Use::Apartment;
   double scale = home ? p.housingScale : p.workplaceScale;
   double vertical = use == Use::Factory ? .32 : use == Use::House ? .5 : .78;
-  if (role == Function::Core)
-    vertical *= .69;
+  vertical *= 1. - .31 * f.core;
   levels *= std::pow(scale, vertical);
+  if (home)
+    levels = std::lerp(levels, 1. + 1.7 * step, f.fringe * .64);
+  if (use == Use::Office)
+    levels = std::min(108., levels);
   double horizontal = std::pow(std::min(scale, 1.), (1. - vertical) * .5);
   depth = std::max(8., depth * horizontal);
   if (c.slope > .052)
@@ -243,7 +252,7 @@ void account(Totals &t, const Mass &m, Function role) {
   }
 }
 
-glm::vec3 color(const Plan &p, Use use, Id id) {
+glm::vec3 color(const Fabric &f, Use use, Id id) {
   using V = glm::vec3;
   constexpr std::array palette{
       V{.76, .68, .55}, V{.49, .53, .51}, V{.64, .48, .35}, V{.65, .65, .61},
@@ -253,7 +262,9 @@ glm::vec3 color(const Plan &p, Use use, Id id) {
     value = glm::mix(value, V{.18, .32, .41}, .52f);
   if (use == Use::Factory)
     value = glm::mix(value, V{.26, .36, .42}, .48f);
-  return value * float(.73 + .33 * p.policy.architecture.lightness);
+  value = glm::mix(value, V{.66, .47, .328}, float(.42 * f.historic));
+  value = glm::mix(value, V{.48, .57, .635}, float(.35 * f.core));
+  return value * float(.73 + .33 * f.architecture.lightness);
 }
 
 Lot materialize(const Plan &p, const Plot &plot, const Mass &m) {
@@ -279,10 +290,10 @@ Lot materialize(const Plan &p, const Plot &plot, const Mass &m) {
                  high - low + (m.floors >= 8 ? 3.1 : .7),
                  m.floors,
                  m.roof,
-                 color(p, m.use, plot.id),
+                 color(p.fabric[c.fabric], m.use, plot.id),
                  0,
                  m.apron};
-  model.style = p.policy.architecture;
+  model.style = p.fabric[c.fabric].architecture;
   auto frontage = b.frontage[plot.side];
   Point access;
   double nearest = 1.e20;

@@ -45,7 +45,9 @@ Zone designation(const Plan &p, const Neighborhood &c, const Block &b) {
   default:
     break;
   }
-  double mix = .09 + .25 * c.transit + .13 * p.policy.demand.commerce;
+  auto &f = p.fabric[c.fabric];
+  double mix = .07 + .22 * c.transit + .13 * p.policy.demand.commerce +
+               .24 * f.retail - .07 * f.fringe;
   if (roll < .05)
     return Zone::Public;
   if (roll < mix)
@@ -163,8 +165,8 @@ void allocateLots(const Plan &p, const Neighborhood &c, Block &b) {
                   : role == LowDensity || role == Village
                       ? 33.
                       : 34. + 8. * b.density;
-  target *= 1. + .16 * (p.policy.architecture.footprint[2] -
-                        p.policy.architecture.footprint[0]);
+  auto &a = p.fabric[c.fabric].architecture;
+  target *= 1. + .16 * (a.footprint[2] - a.footprint[0]);
   for (unsigned j = 0; j < 2; ++j) {
     unsigned side = b.axis + 2 * j;
     double frontage = length(side) - b.halfWidth[(side + 1) % 4] -
@@ -176,6 +178,7 @@ void allocateLots(const Plan &p, const Neighborhood &c, Block &b) {
 
 void program(Plan &p) {
   auto start = Clock::now();
+  streetDensity(p);
   OpenSpace parks(p);
   for (auto &s : p.streets) {
     auto d = p.cells[s.cell].district;
@@ -186,8 +189,6 @@ void program(Plan &p) {
     auto &c = p.cells[i];
     if (!c.built())
       continue;
-    c.density =
-        std::clamp(.86 * c.density + .12 * c.access + .09 * c.transit, .06, 1.);
     double developed = 0.;
     for (unsigned k = 0; k < c.blockCount; ++k) {
       auto &b = p.blocks[c.firstBlock + k];

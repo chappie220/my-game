@@ -147,6 +147,10 @@ struct Totals {
   Totals &operator+=(const Totals &);
 };
 
+struct Fabric {
+  Architecture architecture;
+  double core{}, historic{}, retail{}, high{}, low{}, fringe{}, skyline{};
+};
 struct Neighborhood {
   Id id{};
   Quad corners{};
@@ -157,7 +161,7 @@ struct Neighborhood {
   GroundType terrain{};
   Pattern pattern{};
   bool development{}, waterfront{};
-  unsigned district{none}, node{none};
+  unsigned district{none}, node{none}, fabric{none};
   double density{}, access{}, transit{};
   unsigned firstBlock{}, blockCount{};
   Totals totals;
@@ -258,6 +262,7 @@ struct Plan {
   std::vector<Place> reserves;
   std::vector<Neighborhood> cells; // row major, y north
   std::vector<Segment> boundary, developmentBoundary;
+  std::vector<Fabric> fabric;  // soft local style, indexed only for built cells
   std::vector<Center> centers; // core first
   std::vector<District> districts;
   std::vector<Link> links;
