@@ -2,6 +2,7 @@
 #include <algorithm>
 #include <numbers>
 #include <numeric>
+#include <queue>
 
 namespace omg::city::metro {
 namespace {
@@ -61,6 +62,74 @@ Sample probe(const Plan &p, Point point) {
 Id address(Id parent, int x, int y) {
   return derive(parent, 956, (Id(std::uint32_t(x)) << 32) | std::uint32_t(y));
 }
+using Rank = std::pair<double, unsigned>;
+
+// Compare the mean height of a terrace with the broader watershed. Sample
+// across the entire chart before drawing any boundaries. An administrative
+// line must never turn a coastal valley or forest into a ridge.
+void relief(Plan &p, std::vector<Rank> &ranked) {
+  const unsigned stride = p.side + 1;
+  std::vector<glm::dvec3> sums(stride * stride, glm::dvec3{});
+  auto at = [&](unsigned x, unsigned y) -> auto & {
+    return sums[y * stride + x];
+  };
+  for (unsigned y = 0; y < p.side; ++y) {
+    glm::dvec3 row{};
+    for (unsigned x = 0; x < p.side; ++x) {
+      auto &c = p.cells[y * p.side + x];
+      if (c.terrain != GroundType::Ocean)
+        row += glm::dvec3{1., c.elevation, c.elevation * c.elevation};
+      at(x + 1, y + 1) = row + at(x + 1, y);
+    }
+  }
+  auto sample = [&](unsigned x, unsigned y, unsigned radius) {
+    auto x0 = x - std::min(x, radius), x1 = std::min(p.side, x + radius + 1);
+    auto y0 = y - std::min(y, radius), y1 = std::min(p.side, y + radius + 1);
+    auto data = at(x1, y1) - at(x0, y1) - at(x1, y0) + at(x0, y0);
+    double mean = data.y / data.x;
+    return std::pair{mean,
+                     std::sqrt(std::max(0., data.z / data.x - mean * mean))};
+  };
+  auto near = unsigned(std::round(1000. / p.pitch));
+  auto far = unsigned(std::round(4800. / p.pitch));
+  std::vector<double> affinity(p.cells.size());
+  for (auto [rank, i] : ranked) {
+    auto &c = p.cells[i];
+    auto [local, height] = sample(i % p.side, i / p.side, near);
+    auto [region, spread] = sample(i % p.side, i / p.side, far);
+    c.position = float(std::tanh((local - region) / std::max(4., spread)));
+    c.relief = float(glm::smoothstep(1.25, 15., height));
+    // Crossing a local divide costs more than continuing down its valley.
+    affinity[i] = rank * (1. + .17 * c.position + .09 * c.relief);
+  }
+  // Grow a connected catchment. The search can cross marine water to an
+  // island, but the passage never counts towards the terrestrial area.
+  std::priority_queue<Rank, std::vector<Rank>, std::greater<>> next;
+  std::vector<bool> queued(p.cells.size());
+  auto offer = [&](unsigned i) {
+    if (i == none || queued[i])
+      return;
+    queued[i] = true;
+    auto &c = p.cells[i];
+    double score =
+        c.terrain == GroundType::Ocean ? glm::length(c.center) : affinity[i];
+    next.emplace(score, i);
+  };
+  offer(unsigned(p.cells.size() / 2));
+  ranked.clear();
+  auto remaining = p.budget.jurisdiction * 1.e6;
+  while (remaining > 0. && !next.empty()) {
+    auto [score, i] = next.top();
+    next.pop();
+    auto &c = p.cells[i];
+    if (c.terrain != GroundType::Ocean) {
+      ranked.emplace_back(score, i);
+      remaining -= c.area;
+    }
+    for (unsigned dir = 0; dir < 4; ++dir)
+      offer(p.neighbor(i, dir));
+  }
+}
 } // namespace
 void survey(Plan &p, Point approach) {
   Chart chart(p, approach);
@@ -111,7 +180,10 @@ void survey(Plan &p, Point approach) {
               .35 * std::abs(s.height - p.region.features.elevation),
           i);
     }
-  std::ranges::sort(ranked);
+  if (p.scale >= Scale::SmallCity)
+    relief(p, ranked);
+  else
+    std::ranges::sort(ranked);
   const auto quota = p.budget.jurisdiction * 1.e6;
   double assigned = 0.;
   struct Corner {
