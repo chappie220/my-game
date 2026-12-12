@@ -1,5 +1,6 @@
 #include "engine/settlement/metro/stages.hpp"
 #include <algorithm>
+#include <queue>
 
 namespace omg::city::metro {
 namespace {
@@ -17,6 +18,52 @@ struct Influence {
     shore += other.shore * k;
   }
 };
+
+// Job-rich secondary centers share an office market with their immediate
+// neighbors. Spread that premium along the surveyed street approaches, not
+// across open water, cliffs or a motorway bypass. A transfer station anchors
+// a smaller cluster than the commercial center, and neither replaces the CBD.
+void secondaryMarkets(Plan &p) {
+  if (p.scale < Scale::SmallCity)
+    return;
+  using Step = std::pair<double, unsigned>;
+  std::priority_queue<Step, std::vector<Step>, std::greater<>> pending;
+  std::vector<double> cost(p.cells.size(), 1.e12);
+  for (auto &center : p.centers) {
+    if (!center.secondary || !p.cells[center.cell].urban() ||
+        (center.role != Commercial && center.role != Transit))
+      continue;
+    cost[center.cell] = center.role == Commercial ? 0. : .34;
+    pending.emplace(cost[center.cell], center.cell);
+  }
+  double radius =
+      std::clamp(std::sqrt(p.budget.target * 1600.), 1.5 * p.pitch, 1900.);
+  while (!pending.empty()) {
+    auto [distance, i] = pending.top();
+    pending.pop();
+    if (distance != cost[i] || distance >= 3.)
+      continue;
+    const auto &c = p.cells[i];
+    auto &f = p.fabric[c.fabric];
+    auto demand = .58 * glm::smoothstep(30., 120., p.budget.target) *
+                  (.54 + .28 * c.transit + .18 * c.access) *
+                  (.52 + .48 * std::min(1., f.hub + f.retail));
+    f.skyline += (1. - f.skyline) * demand * std::exp(-distance * distance);
+    for (unsigned side = 0; side < 4; ++side) {
+      auto j = p.neighbor(i, side);
+      if (j == none || !p.cells[j].urban())
+        continue;
+      auto &other = p.cells[j];
+      double weight = 1.37 - .22 * (c.transit + other.transit);
+      double time =
+          distance + weight * glm::distance(c.center, other.center) / radius;
+      if (time < cost[j]) {
+        cost[j] = time;
+        pending.emplace(time, j);
+      }
+    }
+  }
+}
 } // namespace
 // Diffuse soft preferences over traversable neighboring land. A river,
 // preserved hillside or industrial exclusion is still a hard constraint.
@@ -110,6 +157,7 @@ void transition(Plan &p, const GlobalPlan &global) {
 }
 
 void streetDensity(Plan &p) {
+  secondaryMarkets(p);
   // Access and transit include neighborhood roads from the other side of a
   // boundary. A bus stop never boosts one entire page and skips its neighbor.
   std::vector<double> served(p.fabric.size());
@@ -131,5 +179,65 @@ void streetDensity(Plan &p) {
                                value * (1. - .65 * p.fabric[c.fabric].fringe),
                            .06, 1.);
   }
+}
+
+// A smooth density target can still yield a jump in the built street wall.
+// A narrow lot may lose floors to slenderness limits, or a freight parcel may
+// face a much taller residential block. Compare fitted buildings across all
+// shared streets before setting the final apartment and office floor counts.
+bool gradeHeights(Plan &p) {
+  if (p.budget.target <= 5.)
+    return false;
+  std::vector<glm::dvec2> actual(p.fabric.size(), glm::dvec2(0.));
+  std::vector<unsigned> occupied;
+  for (unsigned i = 0; i < p.cells.size(); ++i) {
+    auto &c = p.cells[i];
+    if (!c.urban() || !c.totals.buildings)
+      continue;
+    auto &value = actual[c.fabric];
+    for (auto &b : p.blocksOf(i))
+      value.x += b.meanHeight * b.buildings;
+    value.x /= double(c.totals.buildings);
+    value.y = c.totals.floors / c.area;
+    occupied.push_back(i);
+  }
+  auto smooth = actual, next = actual;
+  for (unsigned step = 0; step < 3; ++step) {
+    for (auto i : occupied) {
+      auto &c = p.cells[i];
+      auto value = smooth[c.fabric];
+      for (unsigned edge = 0; edge < 4; ++edge) {
+        auto j = p.neighbor(i, edge);
+        if (j == none)
+          continue;
+        auto &d = p.cells[j];
+        if (!d.urban() || !d.totals.buildings)
+          continue;
+        double contrast =
+            glm::smoothstep(.06, .25, std::abs(c.density - d.density));
+        double weight = std::clamp(
+            .18 * p.pitch / glm::distance(c.center, d.center), .12, .20);
+        value += weight * (1. - .6 * contrast) *
+                 (smooth[d.fabric] - smooth[c.fabric]);
+      }
+      next[c.fabric] = value;
+    }
+    std::swap(smooth, next);
+  }
+  double maturity = glm::smoothstep(5., 30., p.budget.target);
+  bool changed = false;
+  for (auto i : occupied) {
+    auto k = p.cells[i].fabric;
+    auto delta = (smooth[k] - actual[k]) / (actual[k] + glm::dvec2(1.5, .4));
+    auto &f = p.fabric[k];
+    double limit = 1. + .46 * (1. - f.historic) * (1. - f.freight);
+    double factor = std::clamp(1. + 1.14 * delta.x + .08 * delta.y, .54, limit);
+    // Don't resurvey a neighborhood to shave a fraction of a storey.
+    double meters = std::abs(factor - 1.) * actual[k].x;
+    f.heightFactor =
+        std::lerp(1., factor, maturity * glm::smoothstep(.9, 2., meters));
+    changed |= f.heightFactor != 1.;
+  }
+  return changed;
 }
 } // namespace omg::city::metro

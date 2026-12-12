@@ -523,6 +523,82 @@ void seamParcels(const Plan &p) {
   EXPECT_EQ(std::adjacent_find(ids.begin(), ids.end()), ids.end());
 }
 
+// Sample the generated parcels on both sides, independently of the folded
+// block heights. A density-only interpolation would miss a stepped skyline.
+void streetWalls(const Plan &p) {
+  std::vector<double> heights(p.cells.size()), jumps;
+  auto height = [&](unsigned i) {
+    auto &value = heights[i];
+    if (!value) {
+      auto page = generate(p, i);
+      EXPECT_EQ(page.lots.size(), p.cells[i].totals.buildings);
+      for (auto &lot : page.lots)
+        value += lot.building.height;
+      value /= double(page.lots.size());
+    }
+    return value;
+  };
+  for (unsigned i = 0; i < p.cells.size(); ++i) {
+    auto &a = p.cells[i];
+    if (!a.urban() || !a.totals.buildings)
+      continue;
+    for (unsigned edge = 0; edge < 4; ++edge) {
+      auto j = p.neighbor(i, edge);
+      if (j == none || j <= i)
+        continue;
+      auto &b = p.cells[j];
+      if (b.urban() && b.totals.buildings && b.district != a.district)
+        jumps.push_back(std::abs(height(i) - height(j)));
+    }
+  }
+  auto &stats = p.continuity.districtHeight;
+  ASSERT_EQ(stats.contacts, jumps.size());
+  ASSERT_FALSE(jumps.empty());
+  std::ranges::sort(jumps);
+  EXPECT_NEAR(jumps[std::ceil(.95 * jumps.size()) - 1], stats.p95, 1.e-8);
+  EXPECT_NEAR(jumps.back(), stats.maximum, 1.e-8);
+  EXPECT_LT(stats.mean, 7.5);
+  EXPECT_LT(stats.p95, 19.);
+  EXPECT_LT(p.continuity.districtFar.mean, .5);
+}
+
+// Secondary job markets have recognizable clusters of their own. Preserve
+// lower centers too, and keep the dominant concentration at the main hub.
+void skyline(const Plan &p) {
+  double main = 0., second = 0.;
+  unsigned clusters = 0, lower = 0;
+  for (auto &center : p.centers) {
+    if (center.cell != p.core &&
+        (!center.secondary || center.role != Function::Commercial))
+      continue;
+    auto &d = p.districts.at(center.district);
+    auto at = p.cells.at(center.cell).center;
+    double peak = 0.;
+    unsigned offices = 0;
+    for (auto i : d.cells) {
+      if (glm::distance(p.cells.at(i).center, at) > 1200.)
+        continue;
+      for (auto &lot : generate(p, i).lots) {
+        auto &b = lot.building;
+        peak = std::max(peak, b.height);
+        offices += b.use == Use::Office && b.height >= 85.;
+      }
+    }
+    if (center.cell == p.core) {
+      main = peak;
+      EXPECT_GT(offices, 60u);
+    } else {
+      second = std::max(second, peak);
+      clusters += offices >= 3;
+      lower += peak < 100.;
+    }
+  }
+  EXPECT_GT(main, 180.);
+  EXPECT_LT(second, .88 * main);
+  EXPECT_GE(clusters, 3u);
+  EXPECT_GT(lower, 0u);
+}
+
 TEST(MetroPlanning, Guangzhou) {
   auto p = plan(study("guangzhou"));
   EXPECT_EQ(p.policy.identity, Identity::Guangzhou);
@@ -539,6 +615,8 @@ TEST(MetroPlanning, Guangzhou) {
   EXPECT_NEAR(p.continuity.woodland / km2, 389.19832035 * 20. / 3., .14);
   verify(p);
   seamParcels(p);
+  streetWalls(p);
+  skyline(p);
   auto &g = p.continuity.districtDensity;
   EXPECT_GT(g.contacts, 1000u);
   EXPECT_LT(g.mean, .05);
@@ -549,9 +627,9 @@ TEST(MetroPlanning, Guangzhou) {
   auto &c = p.continuity;
   EXPECT_EQ(c.withinDensity.contacts + g.contacts, c.adjacentDensity.contacts);
   EXPECT_GT(c.coreHeight.contacts, 20u);
-  EXPECT_LT(c.coreHeight.mean, 11.);
-  EXPECT_LT(c.coreHeight.p95, 27.);
-  EXPECT_LT(c.districtHeight.p95, 13.);
+  EXPECT_LT(c.coreHeight.mean, 6.);
+  EXPECT_LT(c.coreHeight.p95, 15.);
+  EXPECT_LT(c.districtHeight.p95, 9.);
   EXPECT_LT(c.districtFar.mean, .34);
   EXPECT_EQ(c.districtHeight.contacts, c.districtFar.contacts);
   banks(p);
@@ -949,6 +1027,7 @@ TEST(MetroPlanning, Shenzhen) {
   EXPECT_NEAR(p.continuity.garden / km2, 11345.51 / 100., .14);
   EXPECT_NEAR(p.continuity.woodland / km2, 64323.61 / 100., .14);
   verify(p);
+  streetWalls(p);
 }
 TEST(MetroPlanning, ZhuhaiAndItsThreeDistrictsUseSeparateCatchments) {
   auto &all = study("zhuhai");
@@ -979,6 +1058,7 @@ TEST(MetroPlanning, ZhuhaiAndItsThreeDistrictsUseSeparateCatchments) {
     EXPECT_EQ(p.totals.assigned.employment(), p.place.jobs);
     ASSERT_NO_FATAL_FAILURE(transport(p));
     ASSERT_NO_FATAL_FAILURE(fabric(p));
+    streetWalls(p);
     if (ref.key == "zhuhai") {
       EXPECT_NEAR(p.continuity.development / km2, 525.16, .3);
       EXPECT_GT(p.continuity.bridges, 0u);
@@ -1024,6 +1104,7 @@ TEST(MetroPlanning, Guangxi) {
       EXPECT_EQ(p.continuity.unreachableFields, 0u);
     }
     verify(p);
+    streetWalls(p);
   }
 }
 } // namespace

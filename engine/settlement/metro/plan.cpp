@@ -181,7 +181,8 @@ Id revision(const Plan &p) {
     auto &a = f.architecture;
     real(a.pitched, a.timber, a.lightness, a.shade, a.coastal, a.insulation,
          a.balcony, a.courtyard, f.core, f.historic, f.retail, f.high, f.low,
-         f.fringe, f.skyline, f.waterfront, f.civic, f.hub, f.freight);
+         f.fringe, f.skyline, f.waterfront, f.civic, f.hub, f.freight,
+         f.heightFactor);
     for (unsigned i = 0; i < a.height.size(); ++i)
       real(a.height[i], a.footprint[i]);
   }
