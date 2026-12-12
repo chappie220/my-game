@@ -1,5 +1,6 @@
 """Offline catalog CLI and lossless image conversion. No window or GPU needed."""
 import json
+import os
 from pathlib import Path
 import re
 import struct
@@ -31,6 +32,51 @@ def records(index):
     assert str(index.parent) not in html and str(planner) not in html
     data = html.split('<script id="catalog" type="application/json">', 1)[1].split('</script>', 1)[0]
     return {s['study']: s for s in json.loads(data)}
+
+
+def check_gallery_motion(index):
+    # Keep the real offline DOM, including the fallback when the partner
+    # only has a map. Drive transition callbacks without a compositor clock.
+    probe = index.with_name('probe.html')
+    script = r"""<script>
+    (async()=>{
+      let pending, skipped=0, animated=0, reduce=false;
+      Object.defineProperty(reduced,'matches',{get:()=>reduce});
+      const check=(condition,why)=>{if(!condition)throw Error(why)};
+      document.startViewTransition=update=>{
+        animated++;
+        pending=update();
+        return {skipTransition(){skipped++}};
+      };
+      const move=async hash=>{
+        const done=new Promise(ok=>addEventListener('hashchange',ok,{once:true}));
+        location.hash=hash;
+        await done;
+        await pending;
+      };
+      await move('xiangzhou/top/guangzhou');
+      check(primary.study==='xiangzhou'&&partner.study==='guangzhou','partner');
+      check(document.images.length===1&&document.images[0].naturalWidth===257,'decode');
+      check(document.querySelector('.secondary .scene.plan'),'missing partner photo');
+      await move('guangzhou/map');
+      check(!partner&&view==='map'&&document.querySelector('.primary .plan svg'),'map');
+      check(skipped===1&&animated===2,'redirect');
+      reduce=true;
+      await move('xiangzhou/top');
+      check(animated===2&&primary.study==='xiangzhou'&&!partner,'reduced motion');
+      document.body.dataset.motion='passed';
+    })().catch(e=>document.body.dataset.error=e.message);
+    </script>"""
+    probe.write_text(index.read_text(encoding='utf-8').replace('</html>', script + '</html>'),
+                     encoding='utf-8')
+    with TemporaryDirectory() as tmp:
+        result = subprocess.run([os.environ['OMG_METRO_BROWSER'], '--headless', '--disable-gpu',
+                                 '--no-first-run', '--disable-background-networking',
+                                 '--user-data-dir=' + tmp, '--virtual-time-budget=3000',
+                                 '--dump-dom', probe.as_uri()], capture_output=True, text=True, timeout=90)
+    assert result.returncode == 0, result.stderr
+    assert '<body data-motion="passed">' in result.stdout, result.stdout.partition('<body')[2][:150]
+    probe.unlink()
 
 
 def rgb_fixture(folder):
@@ -132,6 +178,8 @@ with TemporaryDirectory() as tmp:
     media = records(index)['xiangzhou']
     assert media['images'] == {'top': {'width': 257, 'height': 127, 'verified': False}}
     assert set(media['videos']) == {p.name for p in movies}
+    if os.environ.get('OMG_METRO_BROWSER'):
+        check_gallery_motion(index)
     previous = index.read_bytes()
     stale = site / 'top.log'
     other = data['guangzhou']

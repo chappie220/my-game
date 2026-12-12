@@ -96,6 +96,14 @@ aside details p{margin:8px 0}
  .tools{top:62px;left:10px;max-width:calc(100% - 20px)}.scale{right:10px;bottom:10px}
 }
 @media(max-width:540px){.files a:nth-child(n+3){display:none}}
+@media(max-width:460px){
+ nav{display:grid;grid-template-columns:repeat(12,minmax(0,1fr));width:calc(100% - 20px)}
+ nav button{grid-column:span 3;padding:8px 1px}
+ nav button:nth-child(n+5){grid-column:span 4}
+ .tools{top:96px;display:grid;grid-template-columns:1fr 1fr}
+ .tools label{white-space:nowrap}
+ .tools:not([hidden])~.zoom{top:162px}
+}
 </style>
 <header>
   <div class="mark">
