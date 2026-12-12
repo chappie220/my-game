@@ -122,6 +122,7 @@ with TemporaryDirectory() as tmp:
     coast = json.loads((other / 'summary.json').read_text(encoding='utf-8'))
     assert coast['budget_source'] == {'built': 'model', 'development': 'model', 'jurisdiction': 'reference'}
     assert coast['budget_km2']['jurisdiction'] == 539.76
+    assert coast['reference_population'] == 1443500 and coast['reference_urban_percent'] == 99.93
     journal = Path(tmp) / 'changes.city'
     lot = rows(other / 'core_lots.csv')[0]['parcel_id']
     verify = ('xiangzhou', '--city-edits', journal)

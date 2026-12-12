@@ -4,6 +4,7 @@
 #include "engine/settlement/global.hpp"
 #include "engine/settlement/metro/options.hpp"
 #include <limits>
+#include <optional>
 
 namespace omg::city::metro {
 inline constexpr unsigned none = std::numeric_limits<unsigned>::max();
@@ -29,6 +30,8 @@ struct Study {
   Options options;
   Id catchment{}; // Optional measured population, see docs/METRO_REFERENCES.md
   Id seed{74821};
+  // Census statistic for comparison only, not a fraction of land or FAR.
+  std::optional<double> referenceUrbanPercent{};
   GlobalConfig config() const;
 };
 inline constexpr std::array studies{
@@ -37,7 +40,9 @@ inline constexpr std::array studies{
           Identity::Guangzhou,
           300000000,
           {1431.83, 2135., 7434.4},
-          19101000},
+          19101000,
+          74821,
+          87.56},
     Study{"river", 1394, Identity::Delta, 300000000, {}},
     Study{"coast", 1515, Identity::Xiangzhou, 4000000000, {}},
     Study{"mountain", 367, Identity::Guilin, 1500000000, {}},
@@ -48,14 +53,41 @@ inline constexpr std::array studies{
           Identity::Xiangzhou,
           300000000,
           {0., 0., 539.76},
-          1443500},
+          1443500,
+          74821,
+          99.93},
+    Study{"zhuhai",
+          1515,
+          Identity::Zhuhai,
+          300000000,
+          {0., 525.16, 1725.07},
+          2543100,
+          74821,
+          90.96},
+    Study{"jinwan",
+          373,
+          Identity::Zhuhai,
+          300000000,
+          {0., 0., 570.99},
+          468000,
+          74821,
+          96.20},
+    Study{"doumen",
+          1380,
+          Identity::Zhuhai,
+          300000000,
+          {0., 0., 614.32},
+          631600,
+          74821,
+          66.59},
     Study{"shenzhen",
           1519,
           Identity::Shenzhen,
           300000000,
           {987.31, 1130.74, 1997.47},
           18248500,
-          74833},
+          74833,
+          99.79},
     Study{"guilin",
           367,
           Identity::Guilin,

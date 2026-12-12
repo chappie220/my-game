@@ -88,12 +88,13 @@ void transition(Plan &p, const GlobalPlan &global) {
     f.waterfront =
         std::clamp(v.shore + .35 * v.roles[unsigned(Waterfront)], 0., 1.);
     f.low = v.roles[unsigned(LowDensity)] + .65 * v.roles[unsigned(Ecology)];
-    f.fringe = p.scale >= Scale::MediumCity ? v.fringe : 0.;
+    // An office center and a suburban edge develop together as the market
+    // grows. Do not switch both on at the 50 km² classification boundary.
+    double maturity = glm::smoothstep(5., 50., p.budget.target);
+    f.fringe = v.fringe * maturity;
     double distance = glm::distance(c.center, p.cells[p.core].center);
     f.skyline =
-        p.scale < Scale::MediumCity
-            ? 0.
-            : std::exp(-distance * distance / (p.budget.target * 1850.));
+        maturity * std::exp(-distance * distance / (p.budget.target * 1850.));
     if (c.urban()) {
       c.density = std::clamp(std::lerp(c.density, v.density, .82) *
                                  (1. - .48 * f.fringe),
