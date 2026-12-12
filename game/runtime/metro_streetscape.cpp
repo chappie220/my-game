@@ -1018,18 +1018,10 @@ struct Scene : Geometry {
 
   void space(const Block &block) {
     auto outline = p.outline(block);
-    std::array<double, 4> inset;
-    for (unsigned i = 0; i < 4; ++i) {
-      auto a = outline[i], n = left(glm::normalize(outline[(i + 1) % 4] - a));
-      double d = std::min(glm::dot(n, outline[(i + 2) % 4] - a),
-                          glm::dot(n, outline[(i + 3) % 4] - a));
-      inset[i] = (block.halfWidth[i] + .16) / d;
-    }
+    const auto inner = publicSpaceOutline(p, block);
     auto xy = [&](double u, double v) {
-      auto x = std::lerp(inset[3], 1. - inset[1], u);
-      auto y = std::lerp(inset[0], 1. - inset[2], v);
-      return glm::mix(glm::mix(outline[0], outline[1], x),
-                      glm::mix(outline[3], outline[2], x), y);
+      return glm::mix(glm::mix(inner[0], inner[1], u),
+                      glm::mix(inner[3], inner[2], u), v);
     };
     auto tile = [&](double u0, double v0, double u1, double v1, double h,
                     V color) {
@@ -1053,7 +1045,7 @@ struct Scene : Geometry {
              color * ((i + j) % 2 ? .965f : 1.f));
       }
     if (sports) {
-      court({xy(0, 0), xy(1, 0), xy(1, 1), xy(0, 1)});
+      court(inner);
       return;
     }
     // Paths meet the surrounding sidewalks. The two arms stop at a common
@@ -1153,16 +1145,36 @@ void Canopy::append(Mesh &mesh) {
     geometry.grow(tree);
 }
 
+Quad publicSpaceOutline(const Plan &p, const Block &block) {
+  auto outline = p.outline(block);
+  std::array<double, 4> inset;
+  for (unsigned i = 0; i < 4; ++i) {
+    auto a = outline[i], n = left(glm::normalize(outline[(i + 1) % 4] - a));
+    double d = std::min(glm::dot(n, outline[(i + 2) % 4] - a),
+                        glm::dot(n, outline[(i + 3) % 4] - a));
+    inset[i] = (block.halfWidth[i] + .16) / d;
+  }
+  auto xy = [&](double u, double v) {
+    auto x = std::lerp(inset[3], 1. - inset[1], u);
+    auto y = std::lerp(inset[0], 1. - inset[2], v);
+    return glm::mix(glm::mix(outline[0], outline[1], x),
+                    glm::mix(outline[3], outline[2], x), y);
+  };
+  return {xy(0, 0), xy(1, 0), xy(1, 1), xy(0, 1)};
+}
+
 void streetscape(Mesh &mesh, const Plan &p, const Page &page,
                  std::span<const unsigned> streets, Point focus,
                  double detailRadius, Canopy &canopy) {
   Interchanges interchanges(p, streets);
   Scene scene{{mesh}, p, page, focus, detailRadius, interchanges, {}, canopy};
-  scene.protectEntrances();
-  Trims trims;
-  auto nodes = junctions(p, page.cell, streets, trims);
-  for (auto id : streets)
-    scene.street(id, nodes, trims);
+  if (!streets.empty()) {
+    scene.protectEntrances();
+    Trims trims;
+    auto nodes = junctions(p, page.cell, streets, trims);
+    for (auto id : streets)
+      scene.street(id, nodes, trims);
+  }
   for (auto &b : p.blocksOf(page.cell))
     if (b.space != Space::None)
       scene.space(b);
