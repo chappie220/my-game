@@ -49,9 +49,12 @@ def check_gallery_motion(index):
         return {skipTransition(){skipped++}};
       };
       const move=async hash=>{
-        const done=new Promise(ok=>addEventListener('hashchange',ok,{once:true}));
-        location.hash=hash;
-        await done;
+        // Virtual time can expire before Chrome dispatches a queued fragment
+        // navigation. Dispatch just that event here, keeping the real router,
+        // image decode and transition callback in the assertion path.
+        const oldURL=location.href;
+        history.replaceState(null,'','#'+hash);
+        dispatchEvent(new HashChangeEvent('hashchange',{oldURL,newURL:location.href}));
         await pending;
       };
       await move('xiangzhou/top/guangzhou');
