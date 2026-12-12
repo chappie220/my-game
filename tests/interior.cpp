@@ -1,7 +1,9 @@
 #include "game/gameplay/home_tour.hpp"
 #include "game/runtime/home_mesh.hpp"
+#include "game/runtime/home_scene.hpp"
 #include <algorithm>
 #include <future>
+#include <glm/gtc/matrix_transform.hpp>
 #include <gtest/gtest.h>
 #include <set>
 
@@ -125,5 +127,75 @@ TEST(HomeSession, RoutedInputsReturnToStreetAtAnyRenderingRate) {
   EXPECT_TRUE(interests.contains(home::Purpose::Bedroom));
   EXPECT_FALSE(a.room());
   EXPECT_EQ(a.session().homes.at(a.start()).doors.front(), 0.);
+}
+
+TEST(HomeSession, RotatedSurveyPreservesSupportOnExactStairEdges) {
+  auto req = plain();
+  auto s = generate(req);
+  unsigned exercised = 0;
+  for (auto &b : s.buildings) {
+    if (b.floors < 2)
+      continue;
+    auto plan = home::layout(b, s.utilities, std::cref(*s.grid));
+    ASSERT_TRUE(plan);
+    auto &p = *plan;
+    auto state = home::initial(p, {});
+    home::Collision c{p, {}, state.doors, {}};
+    for (auto &flight : p.stairs) {
+      auto &well = flight.well;
+      auto x = well.center().x + .59;
+      auto feet = p.local(p.world({x, well.lo.y - .025, well.lo.z}));
+      ASSERT_TRUE(home::canStand(c, feet));
+      for (unsigned i = 0; i < flight.count; ++i) {
+        auto y =
+            glm::mix(well.lo.y, flight.landing, double(i) / (flight.count - 1));
+        feet = home::walk(c, feet, {0., y - feet.y});
+        ASSERT_NEAR(feet.y, y, 1.e-8);
+        feet = p.local(p.world(feet));
+        ASSERT_TRUE(home::canStand(c, feet)) << b.id << " " << i;
+        ++exercised;
+      }
+      EXPECT_NEAR(feet.z, well.center().z, 1.e-8);
+      feet = home::walk(c, feet, {0., well.lo.y - .30 - feet.y});
+      EXPECT_NEAR(feet.z, well.lo.z, 1.e-8);
+    }
+  }
+  EXPECT_GT(exercised, 190u);
+}
+TEST(HomeScene, LightHeightsAndFadeIntervalsMatchSurveySpace) {
+  auto req = plain();
+  auto s = generate(req);
+  home::Neighborhood game(s, req.config, {}, req.key());
+  auto &plan = game.residence(game.start()).plan;
+  auto target = plan.world(plan.levels.front().inside.center());
+  home::HomeScene view;
+  omg::Frame frame;
+  frame.viewProjection =
+      glm::mat4(glm::orthoRH_ZO(-20., 20., -20., 20., .1, 100.) *
+                glm::lookAtRH(target + home::Vec(0., 0., 40.), target,
+                              home::Vec(0., 1., 0.)));
+  for (double distance : {.5, 14.001, 18., 22.90, 22.95, 23., 24.}) {
+    frame.draws.clear();
+    frame.eyeWorld = glm::vec3(
+        plan.world({plan.doors.front().closed.center().x, -distance, 1.6}));
+    view.draw(frame, game, .016);
+    ASSERT_FALSE(frame.draws.empty());
+    if (distance < 1.) {
+      ASSERT_FALSE(frame.lights.empty());
+      for (auto &light : frame.lights) {
+        EXPECT_GT(light.positionRange.z, light.params.z);
+        EXPECT_LT(light.positionRange.z, light.params.w);
+      }
+    }
+    for (auto &draw : frame.draws) {
+      auto mask = draw.coverage;
+      EXPECT_GT(std::round(mask.upper * 2047), std::round(mask.lower * 2047));
+      if (distance >= 22.95 &&
+          draw.material.model != omg::Material::Model::Standard)
+        EXPECT_GT(
+            glm::distance(glm::vec3(draw.model[3]), glm::vec3(plan.origin)),
+            .01f);
+    }
+  }
 }
 } // namespace

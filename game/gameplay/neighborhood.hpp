@@ -60,6 +60,7 @@ class Neighborhood {
   std::filesystem::path slot_;
   HomeSave session_;
   Id start_{}, nearby_{}, room_{};
+  Point sidewalk_{};
   double eyeHeight_{}, pendingAir_{}, longitude_{}, startHour_{};
   env::Cell site_{};
   glm::dmat3 axes_{};
@@ -80,6 +81,7 @@ public:
   void release(Id);
   Id nearest(Point) const;
   Id start() const { return start_; }
+  Point sidewalk() const { return sidewalk_; }
   Id nearby() const { return nearby_; }
   Id room() const { return room_; }
   Vec eye() const { return {session_.feet.x, session_.feet.y, eyeHeight_}; }

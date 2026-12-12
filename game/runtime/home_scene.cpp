@@ -17,6 +17,11 @@ M model(const Plan &p) {
 }
 void submit(Frame &f, const std::shared_ptr<const Mesh> &m, const M &matrix,
             Material material, Coverage coverage = {}, bool shadow = true) {
+  // Cull sub-quantum slivers before entering the dedicated shader. An
+  // empty prefix would otherwise pack as -0.0, the full-coverage marker.
+  auto interval = [](float x) { return std::round(x * 2047.f) / 2047.f; };
+  coverage.lower = interval(coverage.lower);
+  coverage.upper = interval(coverage.upper);
   if (!m || m->indices.empty() || coverage.empty())
     return;
   auto first = f.draws.size();
@@ -104,15 +109,17 @@ void HomeScene::building(Frame &frame, Neighborhood &game, const Address &lot,
         continue;
       auto center = p.world(l.bulb);
       auto &d = room->clear;
+      // The light and fragment positions are in survey metres. Local XY axes
+      // describe the room section, vertical limits include the foundation.
       auto half =
-          glm::max(Point(l.bulb) - Point(d.lo), Point(d.hi) - Point(l.bulb));
+          glm::min(Point(l.bulb) - Point(d.lo), Point(d.hi) - Point(l.bulb));
       auto rank = glm::distance(Vec(frame.eyeWorld), center);
       if (game.nearby() == b.id && game.room() == l.room)
         rank -= 6.;
       lamps_.push_back({{{V(center), l.radius},
                          {1.f, .758f, .528f, l.intensity * weight},
                          {p.x, 0., -3.},
-                         {half, d.lo.z, d.hi.z}},
+                         {half, p.origin.z + d.lo.z, p.origin.z + d.hi.z}},
                         rank});
     }
     auto pane = [&](const Mesh &mesh, const M &matrix) {

@@ -91,14 +91,19 @@ void Neighborhood::choose(std::optional<Id> wanted) {
     auto parcel = std::ranges::find(s_.parcels, b.parcel, &Parcel::id);
     if (parcel == s_.parcels.end())
       continue;
-    auto start = parcel->access - p.y * .68;
+    sidewalk_ = parcel->access - p.y * .68;
+    auto &edge = s_.graph.edges.at(parcel->edge);
+    auto start = sidewalk_ - p.y * std::min(4.6, edge.width * .45) -
+                 p.x * std::min(2.15, lots_.at(id).width * .18);
+    if (!std::isfinite(ground_.height(start)) || nearest(start))
+      start = sidewalk_;
     if (!std::isfinite(ground_.height(start)))
       continue;
     start_ = id;
     session_.feet = Vec(start, ground_.height(start));
     auto d = b.entrance - start;
     session_.yaw = std::atan2(d.y, d.x);
-    session_.pitch = .075;
+    session_.pitch = .186;
     return;
   }
   throw std::invalid_argument(
@@ -297,6 +302,9 @@ void Neighborhood::step(Intent in, double dt) {
 void Neighborhood::save() {
   if (slot_.empty())
     return;
+  auto &house = residence(nearby_);
+  if (!canStand(collision(house), house.plan.local(session_.feet)))
+    throw std::runtime_error("refusing to save a blocked home pose");
   environment(pendingAir_);
   pendingAir_ = 0.;
   saveHome(slot_, key_, resolver(), session_);
