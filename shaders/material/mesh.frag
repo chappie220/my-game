@@ -6,8 +6,8 @@
 #include "common/draw.glsl"
 #ifdef OMG_TRANSITION
 #include "common/coverage.glsl"
-#include "common/walk_coverage.glsl"
 #endif
+#include "common/walk_coverage.glsl"
 #include "lighting/brdf.glsl"
 #include "shadow/filter.glsl"
 
@@ -273,6 +273,6 @@ void main() {
         shellTag + float((uint(-drawData.factors.w)>>11u)&2047u)/2047. : 1.;
     outColor = vec4(clamp(hdr, 0., 65504.), alpha);
 #else
-    outColor = vec4(clamp(hdr, 0., 65504.), 1.);
+    outColor = vec4(clamp(hdr, 0., 65504.), scene.sky.w<-.5 ? detailTag : 1.);
 #endif
 }
