@@ -308,6 +308,8 @@ struct SceneGpu::Impl {
             }
             if (frame.lights.size() > 16)
                 throw std::invalid_argument("local light capacity");
+            if (!frame.volumes.empty() && frame.volumes.size() != frame.lights.size())
+                throw std::invalid_argument("local light volume count");
             if (!textureReady) {
                 uploadTexture(cmd, albedo, 0);
                 uploadTexture(cmd, normal, tileBytes);
@@ -321,8 +323,9 @@ struct SceneGpu::Impl {
                 {frame.light.color, frame.altitude},
                 {frame.exposure, float(frame.lights.size()), frame.orthographic ? 1.f : 0.f,
                  frame.reverseNear}, frame.fog, frame.sky, frame.blendSphere,
-                {}};
+                {}, {}};
             std::ranges::copy(frame.lights, u.lights);
+            std::ranges::copy(frame.volumes, u.volumes);
             std::memcpy(uniforms.mapped, &u, sizeof(u));
             if (timestamps)
                 vkCmdWriteTimestamp2(cmd, VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT, timestamps, 6);
