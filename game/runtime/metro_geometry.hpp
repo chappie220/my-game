@@ -27,7 +27,7 @@ struct CityModel {
 };
 struct GeometryPage {
   Mesh mesh;
-  unsigned proxies{}, facades{}, plots{};
+  unsigned proxies{}, facades{}, plots{}, trees{};
   double parcelMs{}, buildingMs{}, meshMs{};
 };
 GeometryPage geometry(const CityModel &, const Selection &);
