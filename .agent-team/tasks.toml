@@ -447,6 +447,7 @@ branch = "codex/livable-interiors"
 implementer = "procedural-city-engineer"
 # At 2a6bc6e4, freeze interior.hpp before dispatch. Studio CTO owns interfaces, layout, runtime, shaders, integration and docs.
 # Asset: furnishing.* + tests/furnishing.cpp. Physics: interior_motion.* + tests/interior_motion.cpp.
+# Tools: game/runtime/home_hud.cpp and tests/home_hud.cpp. CTO owns the overlay interface and Vulkan backend.
 # Environment: home_state.* + home_save.* + tests/home_state.cpp. Independent QA and review on the integrated candidate.
 
 [[task]]

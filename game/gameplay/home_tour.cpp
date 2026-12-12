@@ -1,0 +1,135 @@
+#include "game/gameplay/home_tour.hpp"
+#include <algorithm>
+#include <cmath>
+#include <format>
+#include <numbers>
+
+namespace omg::city::home {
+Tour::Tour(Neighborhood &game, std::string_view destination)
+    : address_(game.start()) {
+  if (destination != "home" && destination != "living" &&
+      destination != "upstairs")
+    throw std::invalid_argument("unknown walking itinerary");
+  auto &p = game.residence(address_).plan;
+  auto &pose = game.session();
+  auto at = Point(p.local(pose.feet));
+  auto street = at;
+  auto yaw = pose.yaw, pitch = pose.pitch;
+  auto visit = [&](Point q, Point look, double tilt, double pause = 0.,
+                   bool use = false, bool light = false) {
+    auto face = p.x * look.x + p.y * look.y;
+    double angle =
+        std::remainder(std::atan2(face.y, face.x) - yaw, 2. * std::numbers::pi);
+    double seconds = std::max(
+        {pause, glm::distance(q, at) / 1.68, std::abs(angle) / 1.92, .05});
+    unsigned ticks = unsigned(std::ceil(seconds * 60.));
+    path_.push_back(
+        {at, q, yaw, pitch, angle, tilt - pitch, last_, ticks, use, light});
+    last_ += ticks;
+    at = q;
+    yaw += angle;
+    pitch = tilt;
+  };
+  auto x = p.doors.front().closed.center().x;
+  Point ahead{0, 1}, back{0, -1};
+  visit({x, -1.26}, ahead, -.10);
+  visit(at, ahead, -.10, .91, true);
+  visit({x, .63}, ahead, -.075);
+  auto roomVisit = [&](unsigned k, bool final) {
+    auto door = std::ranges::find_if(p.doors, [&](auto &d) {
+      if (!d.from)
+        return false;
+      auto room = std::ranges::find(p.rooms, d.to, &Room::id);
+      return room->floor == k;
+    });
+    if (door == p.doors.end())
+      throw std::logic_error("missing room access");
+    auto q = Point(door->closed.center());
+    double side = q.x < x ? -1. : 1.;
+    auto center = Point(x, q.y);
+    Point across{side, .36};
+    visit(center, k ? back : ahead, -.06);
+    visit(at, {side, .1}, -.14);
+    // Leave a clear line behind the jamb and in front of the furniture.
+    visit(q + Point(.57 * side, 0), across, -.195);
+    visit(at, {side, -.34}, -.18, .96);
+    if (!final) {
+      visit(at, across, -.21, .62, false, true);
+      visit(at, {side, 0}, -.15, .7, false, true);
+      visit(center, {side, -.01}, -.12);
+    }
+  };
+  roomVisit(0, destination == "living");
+  if (destination == "living")
+    return;
+  if (p.stairs.empty() && destination == "upstairs")
+    throw std::invalid_argument("address has no second floor");
+  if (!p.stairs.empty()) {
+    auto &stairs = p.stairs.front();
+    auto well = stairs.well;
+    double mid = well.center().x;
+    double y = well.lo.y - .48, turn = glm::mix(stairs.landing, well.hi.y, .47);
+    Point foot{mid + .59, y}, top{mid - .59, y};
+    Point right{foot.x, turn}, left{top.x, turn};
+    visit(at, ahead, .015);
+    visit(foot, ahead, .105);
+    visit(right, ahead, .24);
+    visit(left, {-1, 0}, -.075);
+    visit(at, back, .16);
+    visit(top, back, .11);
+    roomVisit(1, destination == "upstairs");
+    if (destination == "upstairs")
+      return;
+    visit(at, ahead, -.12);
+    visit(top, ahead, -.37);
+    visit(left, ahead, -.52);
+    visit(right, {1, 0}, -.27);
+    visit(at, back, -.46);
+    visit(foot, back, -.37);
+  }
+  visit({x, .62}, back, -.05);
+  visit({x, -1.31}, back, -.13);
+  visit(at, ahead, -.13);
+  visit(at, ahead, -.13, .83, true);
+  visit(street, ahead, .105);
+}
+void Tour::advance(Neighborhood &game, unsigned frame, unsigned frames) {
+  if (!frames || frame >= frames)
+    throw std::invalid_argument("invalid walking tour frame");
+  auto target = frames == 1
+                    ? last_
+                    : unsigned(std::uint64_t(frame) * last_ / (frames - 1));
+  if (target < time_)
+    throw std::invalid_argument("cannot rewind live session");
+  auto &p = game.residence(address_).plan;
+  while (time_ < target) {
+    auto &leg = path_.at(leg_);
+    auto step = time_ - leg.first;
+    double fraction = double(step + 1) / leg.ticks;
+    auto alpha = glm::smoothstep(0., 1., fraction);
+    auto &pose = game.session();
+    double yaw = leg.yaw + leg.turn * alpha;
+    auto desired = glm::mix(leg.start, leg.end, fraction);
+    auto delta = desired - Point(p.local(pose.feet));
+    auto velocity = (p.x * delta.x + p.y * delta.y) * (60. / 1.82);
+    Point forward{std::cos(yaw), std::sin(yaw)};
+    Intent in;
+    in.move = {glm::dot(velocity, Point(forward.y, -forward.x)),
+               glm::dot(velocity, forward)};
+    in.turn = std::remainder(yaw - pose.yaw, 2. * std::numbers::pi);
+    in.tilt = leg.pitch + leg.tilt * alpha - pose.pitch;
+    in.use = leg.use && !step;
+    in.light = leg.light && !step;
+    game.step(in, 1. / 60.);
+    ++time_;
+    if (step + 1 == leg.ticks) {
+      auto error = glm::distance(leg.end, Point(p.local(pose.feet)));
+      if (error > .07)
+        throw std::runtime_error(
+            std::format("walk blocked at building {} leg {} by {:.3f}m",
+                        p.building, leg_, error));
+      ++leg_;
+    }
+  }
+}
+} // namespace omg::city::home
