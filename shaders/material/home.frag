@@ -137,6 +137,50 @@ float floorShadow(int index, vec2 local, float distanceZ, float above) {
     }
     return 1.-.88*blocked*info.w*scene.eye.w*(1.-smoothstep(.035,.16,above));
 }
+// A ray from the emitter must pass both edges of the reveal and reach
+// the neighbour, not merely be close to its wall. Source-relative metres
+// avoid cancellation in settlements far from the camera origin.
+float crossing(int i,vec3 ray,vec4 gate,vec4 h) {
+    vec4 room=scene.volumes[i].adjacent;
+    vec2 q=abs(ray.xy-room.xy)-room.zw;
+    float boundary=max(max(q.x,q.y),max(h.x-ray.z-.22,ray.z-h.y-.48));
+    if (boundary>=.08) return 0.;
+    float width=length(gate.zw);
+    vec2 normal=gate.zw/width;
+    float reach=dot(ray.xy,normal);
+    float plane=dot(gate.xy,normal);
+    if (reach<plane-.002 || reach<=.001) return 0.;
+    vec2 tangent=vec2(-normal.y,normal.x);
+    vec2 fraction=min(vec2(1.),(plane+vec2(-h.z,h.z))/reach);
+    vec2 lateral=dot(tangent,ray.xy)*fraction-dot(tangent,gate.xy);
+    vec2 z=ray.z*fraction;
+    vec2 edge=max(abs(lateral)-width,max(h.x-z,z-h.y));
+    vec2 radius=.005+.092*(1.-fraction);
+    vec2 visibility=1.-smoothstep(-radius,radius,edge);
+    return min(visibility.x,visibility.y)*(1.-smoothstep(.005,.08,boundary));
+}
+float cross2(vec2 a,vec2 b) { return a.x*b.y-a.y*b.x; }
+float leafShadow(int i,vec3 ray,vec4 h) {
+    vec4 slab=scene.volumes[i].leaf;
+    vec2 axis=slab.zw-slab.xy;
+    float den=cross2(ray.xy,axis);
+    if (abs(den)<.00001) return 1.;
+    float t=cross2(slab.xy,axis)/den;
+    if (t<=0. || t>=1.) return 1.;
+    float u=cross2(slab.xy,ray.xy)/den;
+    float span=length(axis), off=abs(u-.5)*span;
+    float z=ray.z*t;
+    float edge=max(off-.5*span-.012,max(h.x-z,z-h.y));
+    float blur=.008+.104*(1.-t);
+    float opaque=1.-smoothstep(-blur,blur,edge);
+    // The glass region transmits part of the incident light. Fine
+    // glazing bars stay in the sun shadow map.
+    if (h.w>0.) {
+        float glass=max(off-h.w,max(h.x+.25-z,z-h.y+.14));
+        opaque*=.38+.62*smoothstep(-blur,blur,glass);
+    }
+    return 1.-opaque;
+}
 vec3 lampContribution(int index, Surface s, vec3 N, vec3 V, inout float occlusion) {
     LocalLight lamp = scene.lights[index];
     vec3 delta = lamp.positionRange.xyz-world;
@@ -148,16 +192,27 @@ vec3 lampContribution(int index, Surface s, vec3 N, vec3 V, inout float occlusio
     // Room bounds in the luminaire's oriented frame. A narrow falloff
     // at the jamb avoids lighting a different flat through a solid wall.
     float outside = max(max(q.x,q.y),max(lamp.params.z-world.z,world.z-lamp.params.w));
-    if (outside>=.12) return vec3(0.);
-    float fade = (1.-smoothstep(.021,.12,outside))*(1.-d2/(r*r));
-    float base = lamp.colorIntensity.w*fade*fade/max(.32,d2);
+    vec4 gate=scene.volumes[index].doorway;
+    float through=1.;
+    float attenuation=1.-smoothstep(.021,.12,outside);
+    if (dot(gate.zw,gate.zw)>.001) {
+        vec3 ray=vec3(local,-delta.z);
+        vec4 h=scene.volumes[index].reveal;
+        if (outside>.021)
+            attenuation=max(attenuation,crossing(index,ray,gate,h));
+        if (attenuation<=0.) return vec3(0.);
+        through=leafShadow(index,ray,h);
+    }
+    if (attenuation<=0.) return vec3(0.);
+    float fade=attenuation*(1.-d2/(r*r));
+    float base = lamp.colorIntensity.w*fade*fade*through/max(.32,d2);
     float shadow = floorShadow(index,local,delta.z,world.z-lamp.params.z);
     occlusion = min(occlusion, 1.-.38*(1.-shadow)*min(1.,lamp.colorIntensity.w*.2));
     vec3 L = unitVector(delta);
     // Approximate a single diffuse return, limited by room area. Keep
     // specular and directional lighting separate from this low-frequency term.
     float area = 4.*lamp.params.x*lamp.params.y;
-    float bounce = .09*lamp.colorIntensity.w*fade/(4.+area);
+    float bounce = .09*lamp.colorIntensity.w*fade*mix(through,1.,.12)/(4.+area);
     return lamp.colorIntensity.rgb*(base*shadow*scatter(s,N,V,L)
            + bounce*s.albedo*(1.-s.metal)*(.5+.5*shadow));
 }

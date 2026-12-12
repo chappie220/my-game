@@ -36,6 +36,46 @@ LightVolume volume(const Residence &house, const Room &room, Vec bulb,
   result.offsetCountWeight = {Point(d.center() - bulb), float(count), detail};
   return result;
 }
+
+// One portal per luminaire. Room lights spill into the hall, the front
+// hall lights spill onto the porch and the two porch fixtures face inward.
+void doorway(LightVolume &v, const Plan &p, const State *state, Use use,
+             Vec bulb, Id sourceRoom) {
+  auto it = sourceRoom ? std::ranges::find(p.doors, sourceRoom, &Door::to)
+                       : p.doors.begin();
+  if (it == p.doors.end())
+    return;
+  const auto &door = *it;
+  auto box = door.passage();
+  auto center = Point(box.center());
+  auto normal = Point{0., sourceRoom ? -1. : 1.};
+  double depth = p.thickness;
+  if (door.from) {
+    depth = partitionThickness;
+    normal = {center.x > bulb.x ? 1. : -1., 0.};
+    center.x += normal.x * (depth - box.size().x) * .5;
+  } else
+    center.y = depth * .5;
+  double width = box.size()[door.from ? 1 : 0];
+  v.doorway = {center - Point(bulb), normal * (.5 * width)};
+  auto q = state ? state->doors[size_t(it - p.doors.begin())]
+                 : double(initiallyOpen(p, door));
+  auto slab = door.panel();
+  Point a(slab.center()), b(a);
+  unsigned axis = door.from ? 1 : 0;
+  a[axis] = slab.lo[axis];
+  b[axis] = slab.hi[axis];
+  v.leaf = {door.rotate(a, q) - Point(bulb), door.rotate(b, q) - Point(bulb)};
+  bool glazed = !door.from && use != Use::House && use != Use::Apartment;
+  v.reveal = {box.lo.z - bulb.z, box.hi.z - bulb.z, depth * .5,
+              glazed ? width * .5 - .192 : 0.};
+  auto room = sourceRoom ? door.from : door.to;
+  if (room) {
+    auto &bounds = std::ranges::find(p.rooms, room, &Room::id)->clear;
+    v.adjacent = {Point(bounds.center() - bulb), Point(bounds.size()) * .5};
+  } else
+    v.adjacent = {center.x - bulb.x, -1.35 - bulb.y, 1.64, 1.35};
+}
 void submit(Frame &f, const std::shared_ptr<const Mesh> &m, const M &matrix,
             Material material, Coverage coverage = {}, bool shadow = true) {
   // Cull sub-quantum slivers before entering the dedicated shader. An
@@ -102,6 +142,7 @@ void HomeScene::building(Frame &frame, Neighborhood &game, const Address &lot,
       auto center = p.world(sconce);
       LightVolume porch;
       porch.offsetCountWeight = {0.f, -1.28f, 0.f, 0.f};
+      doorway(porch, p, s, b.use, sconce, 0);
       lamps_.push_back({{{V(center), 3.95f},
                          {1.f, .64f, .33f, dusk * weight * 4.6f},
                          {p.x, 0., -3.},
@@ -112,10 +153,11 @@ void HomeScene::building(Frame &frame, Neighborhood &game, const Address &lot,
       // Limit spill to the outer reveal even on thick masonry walls.
       auto edge = float(p.thickness - lens.y);
       porch.offsetCountWeight = {0.f, edge - 1.54f, 0.f, 0.f};
+      doorway(porch, p, s, b.use, lens, 0);
       lamps_.push_back({{{V(p.world(lens)), 4.4f},
                          {1.f, .718f, .458f, dusk * weight * 6.9f},
                          {p.x, 0., -3.},
-                         {1.52f, 1.54f, b.base - .45, b.base + lens.z}},
+                         {1.52f, 1.54f, b.base - .45, b.base + lens.z + .02}},
                         porch,
                         glm::distance(e, lens)});
     }
@@ -185,11 +227,14 @@ void HomeScene::building(Frame &frame, Neighborhood &game, const Address &lot,
       // doorway should not reorder the light budget in one frame.
       auto rank = glm::distance(e, glm::clamp(e, d.lo, d.hi)) +
                   .18 * glm::distance(e, l.bulb) + 4. * (1. - weight);
+      auto fixture = volume(house, *room, l.bulb, levelWeight);
+      if (cut < 0)
+        doorway(fixture, p, s, b.use, l.bulb, l.room);
       lamps_.push_back({{{V(center), l.radius},
                          {1.f, .758f, .528f, l.intensity * weight},
                          {p.x, 0., -3.},
                          {half, p.origin.z + d.lo.z, p.origin.z + d.hi.z}},
-                        volume(house, *room, l.bulb, levelWeight),
+                        fixture,
                         rank});
     }
     pane(share(asset->panes), transform, coverage);

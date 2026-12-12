@@ -291,7 +291,8 @@ void walls(Shell &part, const Plan &plan, const Building &building,
     auto [l, h] = d.closed;
     if (std::abs(l.z - a.z) > .001)
       continue;
-    doorFrame(part.fittings, part.panes, d, d.from ? .14 : t, building);
+    doorFrame(part.fittings, part.panes, d, d.from ? partitionThickness : t,
+              building);
     if (!d.from) {
       joinery.trim({(l.x + h.x) * .5, -.42, h.z + .206},
                    {h.x - l.x + 1.38, .92, .122}, black);

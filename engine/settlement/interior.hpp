@@ -10,6 +10,7 @@ namespace omg::city::home {
 // Metres in the building's right-handed frame. Origin at the left front
 // exterior corner at finished floor level. +X along the street, +Y in, +Z up.
 using Vec = glm::dvec3;
+inline constexpr double partitionThickness = .14;
 struct Box {
   Vec lo{}, hi{};
   Vec center() const { return (lo + hi) * .5; }

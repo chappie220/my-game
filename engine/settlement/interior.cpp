@@ -4,7 +4,7 @@
 
 namespace omg::city::home {
 namespace {
-constexpr double partition = .14, doorWidth = .81, coreWidth = 2.40;
+constexpr double partition = partitionThickness, doorWidth = .81, coreWidth = 2.40;
 constexpr double tolerance = .00001;
 constexpr double going = .27;
 constexpr double maxRise = .18;
