@@ -238,7 +238,7 @@ Plan plan(const GlobalPlan &g, Id place, Options options) {
     try {
       survey(p, local.region->corridor);
       p.ms.survey += lap();
-      grow(p);
+      grow(p, g);
       p.ms.growth += lap();
       break;
     } catch (const LandShortfall &) {
