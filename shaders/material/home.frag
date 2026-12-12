@@ -77,9 +77,22 @@ void finish(int type, vec2 p, float width, vec2 footprint, inout vec3 color, ino
         float bend=noise2(wood*vec2(23.,4.35));
         float contour=wood.x+slow*.062+bend*.009;
         float fine=grain(vec2(contour,wood.y*.27),61.,width);
-        float grainLine=grain(vec2(contour,wood.y*.076),93.,across);
-        contour+=.0017*fine;
-        float radial=mod(contour+.11,.243)-.1215;
+        float corrugated=contour+.0017*fine;
+        // Skip the whole group once its coarsest band is unresolved.
+        float grainLine=0., fiber=0., streak=0., vessel=0., pores=0., speck=0.;
+        if (across*93.<.88) {
+            grainLine=grain(vec2(contour,wood.y*.076),93.,across);
+            fiber=grain(vec2(corrugated,wood.y*.076),177.,across);
+            // The pore, streak and fine surface bands all fade to zero
+            // by this footprint. Avoid evaluating their noise beyond it.
+            if (across*332.<.88) {
+                streak=grain(vec2(corrugated,wood.y*.041),332.,across);
+                vessel=grain(vec2(corrugated,wood.y*.155),496.,across);
+                pores=smoothstep(.082,.44,-vessel);
+                speck=grain(wood,349.,width);
+            }
+        }
+        float radial=mod(corrugated+.11,.243)-.1215;
         float depth=.065+.086*noise2(wood*vec2(3.,2.75))+.008*bend;
         float radius=length(vec2(radial,depth));
         float radialWidth=across*(abs(radial)/radius+.16)+along*.16;
@@ -89,16 +102,6 @@ void finish(int type, vec2 p, float width, vec2 footprint, inout vec3 color, ino
         float phase=radius*127.+stain*.76+.16*sin(radius*218.)+.36*fine+.17*grainLine;
         float stripe=.5+.5*cos(2.*pi*phase);
         float ring=(.27-stripe*stripe*stripe*stripe)*resolve(167.,radialWidth);
-        float fiber=grain(vec2(contour,wood.y*.076),177.,across);
-        float streak=0., vessel=0., pores=0., speck=0.;
-        // The pore, streak and fine surface bands all fade to zero
-        // by this footprint. Avoid evaluating their noise beyond it.
-        if (across*332.<.88) {
-            streak=grain(vec2(contour,wood.y*.041),332.,across);
-            vessel=grain(vec2(contour,wood.y*.155),496.,across);
-            pores=smoothstep(.082,.44,-vessel);
-            speck=grain(wood,349.,width);
-        }
         float strength=type==15?1.:.18;
         float tone=.37*slow+.32*stain+.18*ring+.315*fiber+.26*streak+.29*grainLine;
         tone+=.27*speck+.185*vessel-.36*pores;
@@ -281,6 +284,7 @@ void main() {
     float rough=surfaceData.y;
     vec2 slope;
     bool moulding = type==19 || type==20;
+    bool plank = type==23;
     if (type<0) {
         // Existing street and roof geometry has no interior finish code.
         rough = max(.78,rough);
@@ -288,8 +292,29 @@ void main() {
         float sand = grain(metric,172.,width);
         c *= 1.+.27*chips+.46*sand+.105*grain(metric,3.4,width);
         slope = vec2(chips,sand)*.16;
-    } else
-        finish(moulding?(type==19?15:18):type,metric,width,footprint,c,rough,slope);
+    } else {
+        int finishType = (plank || type==19) ? 15 : type==20 ? 18 : type;
+        finish(finishType,metric,width,footprint,c,rough,slope);
+        if (plank) {
+            // The mesh carries the actual 1.75 mm V-cut. Integrate both
+            // slopes over the pixel footprint. Clipping the span at the
+            // two shoulders also handles samples just outside the joint.
+            float pitch = -surfaceData.x-2.-float(type);
+            float d = metric.x > .5*pitch ? metric.x-pitch : metric.x;
+            float r = max(.5*(abs(dx.x)+abs(dy.x)),.00001);
+            const float bevel = .0035;
+            vec2 ends = clamp(d+vec2(-r,r),-bevel,bevel);
+            float coverage = (ends.y-ends.x)/(2.*r);
+            float tilt = (abs(ends.y)-abs(ends.x))/(2.*r);
+            float valley = coverage-dot(ends*abs(ends),vec2(-1.,1.))/(4.*r*bevel);
+            c *= 1.-.14*coverage-.67*valley;
+            // The slope takes the values -1, 0, +1. Its second moment
+            // is the covered fraction. Broaden unresolved highlights.
+            float variance = max(coverage - tilt*tilt,0.);
+            rough += .21*coverage+.36*variance;
+            slope.x -= .5*tilt;
+        }
+    }
     vec3 N=unitVector(G+T*slope.x+B*slope.y);
     float metal = type==17?.92:type==4?.89:type==5?.78:.0;
     c=clamp(c,0.,1.);

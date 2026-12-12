@@ -54,6 +54,16 @@ inline Paint tint(Paint p, float scale) {
   p.color *= scale;
   return p;
 }
+// Front at local Y=0, stock behind it, fibres along +Z. Full and
+// reduced meshes share the pitch and stain of every individual board.
+constexpr unsigned plankCourses = 9;
+constexpr double plankStile = .145, boardStart = plankStile + .024;
+inline Paint coursePaint(Paint wood, Id design, unsigned index) {
+  return tint(wood, .82f + .05f * float((design >> (3 * index)) & 7));
+}
+void plank(const Maker &, double pitch, double depth, double length, Paint,
+           double cut);
+
 // Share the entrance palette and rail positions between the articulated
 // model and the reduced survey mesh.
 struct GlazedOpening {

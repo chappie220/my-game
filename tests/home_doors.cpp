@@ -3,6 +3,7 @@
 #include "game/runtime/home_door.hpp"
 #include "game/runtime/home_scene.hpp"
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <cstdlib>
 #include <glm/gtc/matrix_transform.hpp>
@@ -119,6 +120,54 @@ TEST(HomeDoors, MirroredVeneerUsesTheSameMetricAxesOnBothFaces) {
   EXPECT_GT(mirrored, 0u);
   EXPECT_GT(front, 0u);
   EXPECT_GT(back, 0u);
+}
+
+TEST(HomeDoors, BothFacesCloseEveryBevelAtTheSameCourseHeight) {
+  auto r = survey();
+  auto s = generate(r);
+  Neighborhood game(s, r.config, {}, r.key());
+  auto door = game.residence(game.start()).plan.doors.front();
+  const auto type = finish(Finish::BevelledWood, 1.f).x;
+  // The 240 mm stock is cut to the aperture, including a short lintel.
+  for (double height : {2.08, 2.38}) {
+    door.closed.hi.z = door.closed.lo.z + height;
+    auto bounds = door.panel();
+    auto pitch = bounds.size().z / 9.;
+    auto leaf = buildDoor(door, 2, Use::House);
+    inspect(leaf.panel);
+    std::array<std::array<unsigned, 10>, 2> joints{};
+    for (auto &v : leaf.panel.vertices) {
+      if (std::round(v.metalRough.x) != type)
+        continue;
+      ASSERT_NEAR(type - v.metalRough.x, pitch, 2.e-6);
+      auto face = v.normal.y > 0.f;
+      ASSERT_NEAR(v.normal.y, face ? 1. : -1., 1.e-6);
+      ASSERT_NEAR(v.tangent.z, -v.normal.y, 1.e-6);
+      double across = v.uv.x;
+      double depth =
+          face ? bounds.hi.y - v.position.y : v.position.y - bounds.lo.y;
+      double distance = std::min(across, pitch - across);
+      if (distance < .00001) {
+        ASSERT_NEAR(depth, .00175, 2.e-6);
+        auto row = (v.position.z - bounds.lo.z) / pitch;
+        auto k = std::lround(row);
+        ASSERT_NEAR(row, k, 1.e-5);
+        ASSERT_GE(k, 0);
+        ASSERT_LE(k, 9);
+        ++joints[face][k];
+      } else {
+        ASSERT_NEAR(distance, .0035, 2.e-6);
+        ASSERT_NEAR(depth, 0., 2.e-6);
+      }
+    }
+    for (const auto &face : joints) {
+      // An outside edge has two ends, an internal one meets its neighbour.
+      EXPECT_EQ(face.front(), 2u);
+      EXPECT_EQ(face.back(), 2u);
+      for (size_t k = 1; k + 1 < face.size(); ++k)
+        EXPECT_EQ(face[k], 4u);
+    }
+  }
 }
 
 TEST(HomeDoors, EveryLeverRemainsWithinItsPhysicalEnvelopeWhenDepressed) {
