@@ -18,53 +18,14 @@ double height(const CityModel &city, Point q) {
     return 0.;
   return city.surface.height(p, i, q);
 }
-// Select an actual surface street near the requested center. Keep the camera
-// off elevated corridors and away from bridge approaches.
-struct Stand {
-  Point at, forward;
-};
-Stand street(const Plan &p, unsigned center) {
-  auto &c = p.cells[p.centers.at(center).cell];
-  std::vector<Point> elevated;
-  for (auto &node : p.nodes)
-    if (node.elevated && glm::distance(node.point, c.center) < 1300.)
-      elevated.push_back(node.point);
-  double best = -1.e12;
-  Stand result{c.center, {0., 1.}};
-  for (auto &s : p.streets) {
-    if (s.crossing != Crossing::Surface || s.kind > StreetClass::Residential ||
-        s.kind < StreetClass::Primary || !p.cells[s.cell].built())
-      continue;
-    auto a = p.nodes[s.a].point, b = p.nodes[s.b].point;
-    if (glm::distance(a, c.center) < glm::distance(b, c.center))
-      std::swap(a, b);
-    double distance = glm::distance(a, c.center);
-    if (distance > 1000.)
-      continue;
-    auto direction = glm::normalize(b - a);
-    auto at = glm::mix(a, b, .42);
-    auto &owner = p.cells[s.cell];
-    double score = 2.7 * s.width - .047 * distance + 16. * owner.density -
-                   200. * owner.slope;
-    score -= .04 * std::abs(glm::distance(a, b) - 126.);
-    if (std::ranges::any_of(
-            elevated, [&](Point q) { return glm::distance(q, at) < 150.; }))
-      score -= 150.;
-    if (score > best) {
-      result = {at + Point(direction.y, -direction.x) * (s.width * .215),
-                direction};
-      best = score;
-    }
-  }
-  return result;
-}
 } // namespace
 View::View(const RuntimeConfig &config, ResourceManager &catalog, Entity camera,
            std::shared_ptr<const GlobalPlan> g, Id place)
     : camera_(camera), ortho_(config.orthographic), motion_(config.moveCamera),
       shadows_(config.shadows), interactive_(!config.frames),
       traverseFrames_(config.route == "metro" ? config.frames : 0),
-      descentFrames_(config.route == "metro-descent" ? config.frames : 0) {
+      descentFrames_(config.route == "metro-descent" ? config.frames : 0),
+      district_(config.district) {
   if (descentFrames_)
     ortho_ = true;
   if (config.cityView == "bridge")
@@ -99,33 +60,38 @@ void View::frameSite(const CityModel &city, float aspect) {
     ortho_ = false;
   }
   initialized_ = true;
-  target_ = p.cells[p.centers.at(center_).cell].center;
+  const auto *district = district_ ? &districtAt(p, *district_) : nullptr;
+  if (district)
+    center_ = district->center;
+  const auto &site = p.centers.at(center_);
+  target_ = p.cells[site.cell].center;
   yaw_ = -.52;
-  auto stand = street(p, center_);
+  Stand stand{};
+  if (mode_ == Mode::Street || mode_ == Mode::Junction)
+    stand = streetStand(p, city.index, center_, district != nullptr);
   switch (mode_) {
   case Mode::Overview: {
-    Point lo{1.e12}, hi{-1.e12};
-    for (auto &cell : p.cells)
-      if (cell.built())
-        for (auto q : cell.corners) {
-          lo = glm::min(lo, q);
-          hi = glm::max(hi, q);
-        }
-    target_ = (lo + hi) * .5;
+    auto frame = overviewFrame(p, district, aspect, ortho_);
+    target_ = frame.target;
+    range_ = frame.range;
     yaw_ = 0.;
     pitch_ = ortho_ ? 1.57079 : 1.15;
-    auto extent = std::max((hi.x - lo.x) / aspect, hi.y - lo.y);
-    range_ = extent * (ortho_ ? 1.11 : 1.24);
     break;
   }
   case Mode::Skyline:
-    range_ = std::min(1480.,
-                      std::max(450., .72 * std::sqrt(p.budget.target) * 1000.));
+    range_ = district ? std::clamp(.72 * std::sqrt(district->area), 240., 1480.)
+                      : std::clamp(.72 * std::sqrt(p.budget.target) * 1000.,
+                                   450., 1480.);
     pitch_ = .308;
     yaw_ = 1.04;
     break;
   case Mode::Junction:
     target_ = stand.at + stand.forward * (p.pitch * .145);
+    if (district) {
+      auto cell = city.index.locate(p, target_);
+      if (cell == none || p.cells[cell].district != site.district)
+        target_ = stand.at;
+    }
     range_ = 164.;
     pitch_ = .86;
     yaw_ = -std::atan2(stand.forward.x, stand.forward.y) - .39;
@@ -175,9 +141,11 @@ void View::frameSite(const CityModel &city, float aspect) {
     redirect_ = true;
   }
   std::cout << std::format(
-      "Metro camera={} center={} role={} x={:.2f} y={:.2f} range={:.2f}\n",
-      unsigned(mode_), p.centers.at(center_).id, name(p.centers[center_].role),
-      target_.x, target_.y, range_);
+      "Metro camera={} center={} role={} x={:.2f} y={:.2f} range={:.2f}{}\n",
+      unsigned(mode_), site.id, name(site.role), target_.x, target_.y, range_,
+      district
+          ? std::format(" district={} street={}", district->id, stand.street)
+          : "");
 }
 Shot View::pose(const CityModel &city) const {
   auto &p = city.plan;
@@ -275,11 +243,19 @@ void View::warmDestination(Frame &frame, float aspect) {
 bool View::update(Frame &frame, Scene &scene, const Window &window,
                   const FrameTiming &timing, float aspect,
                   unsigned frameIndex) {
+  auto &keys = window.input();
+  if (interactive_) {
+    // Preserve taps during asynchronous survey loading. Opposite taps
+    // cancel, and a lost focus invalidates any unconsumed navigation.
+    if (!keys.focused())
+      districtSteps_ = 0;
+    districtSteps_ += int(keys.button(Key(SDL_SCANCODE_PAGEDOWN)).pressed) -
+                      int(keys.button(Key(SDL_SCANCODE_PAGEUP)).pressed);
+  }
   auto city = display_->poll();
   if (!city)
     return false;
   auto &p = city->plan;
-  auto &keys = window.input();
   auto input = interactive_ ? window.controls() : Controls{};
   double dt = std::min(.05, timing.variableDelta);
   if (!interactive_ && !motion_)
@@ -300,21 +276,43 @@ bool View::update(Frame &frame, Scene &scene, const Window &window,
   } else if (traverseFrames_)
     current_ = travel(*city, frameIndex);
   else {
-    if (!initialized_)
+    if (!initialized_) {
       frameSite(*city, aspect);
+      // A redirect in the first ready frame must start at a real pose.
+      current_ = pose(*city);
+    }
+    bool reframe = false;
     for (unsigned i = 0; i < 5; ++i)
       if (interactive_ && keys.button(Key(30 + i)).pressed) {
         mode_ = Mode(i);
-        frameSite(*city, aspect);
+        if (mode_ == Mode::Bridge)
+          district_.reset();
+        reframe = true;
       }
-    if (interactive_ &&
-        (keys.button(Key::left).pressed || keys.button(Key::right).pressed)) {
+    if (interactive_ && keys.button(Key(SDL_SCANCODE_0)).pressed) {
+      district_.reset();
+      districtSteps_ = 0;
+      mode_ = Mode::Overview;
+      reframe = true;
+    } else if (districtSteps_) {
+      auto id = p.districts.at(p.centers.at(center_).district).id;
+      auto &next = districtAt(p, id, districtSteps_);
+      districtSteps_ = 0;
+      reframe |= district_ != next.id;
+      district_ = next.id;
+      if (mode_ == Mode::Bridge)
+        mode_ = Mode::Overview;
+    } else if (interactive_ && (keys.button(Key::left).pressed ||
+                                keys.button(Key::right).pressed)) {
+      district_.reset();
       auto n = unsigned(p.centers.size());
       center_ = (center_ + (keys.button(Key::left).pressed ? n - 1 : 1)) % n;
       if (mode_ == Mode::Overview)
         mode_ = Mode::Skyline;
-      frameSite(*city, aspect);
+      reframe = true;
     }
+    if (reframe)
+      frameSite(*city, aspect);
     if (flight_) {
       current_ = flight_->advance(timing.elapsed);
       if (flight_->arrived())

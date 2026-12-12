@@ -94,6 +94,22 @@ def matches(runtime_survey, summary):
     assert int(runtime_survey['buildings']) == summary['totals']['buildings']
 
 
+def district_camera(atlas, role, label, mode, *scene):
+    with (atlas / 'districts.csv').open(encoding='utf-8') as rows:
+        district = next(d for d in csv.DictReader(rows) if d['role'] == role)
+    log, survey = capture(label, *scene, '--district', district['district_id'])
+    matches(survey, json.loads((atlas / 'summary.json').read_text(encoding='utf-8')))
+    camera, = attributes(log, 'Metro camera')
+    assert camera['camera'] == str(mode) and camera['role'] == role
+    assert camera['center'] == district['center_id']
+    assert camera['district'] == district['district_id']
+    if mode == 3:
+        assert int(camera['street']) > 0
+        levels = attributes(log, 'Metro stream')[-1]
+        assert 0 < int(levels['building']) <= 12 and int(levels['pages']) <= 288
+    return camera
+
+
 with TemporaryDirectory(dir=outputs) as staging:
     tmp = Path(staging)
     for args in (('--target', 'nan'), ('--jurisdiction', '0'), ('--extra-centers', '33'),
@@ -103,11 +119,24 @@ with TemporaryDirectory(dir=outputs) as staging:
         '--target', '150', valid=False)
     run(runtime, '--hidden', '--frames', '4', '--settlement', 'metro-guangzhou',
         '--route', 'metro', '--orthographic', valid=False)
+    for invalid in ('-1', '0', '4.5', '123x', '18446744073709551616'):
+        log = run(runtime, '--settlement', 'metro', '--district', invalid, valid=False)
+        assert '--district requires' in log
+    for conflict in (('--settlement', 'global'), ('--settlement', 'metro', '--district', '2'),
+                     ('--settlement', 'metro', '--city-view', 'bridge'),
+                     ('--settlement', 'metro', '--route', 'metro-descent'),
+                     ('--settlement', 'metro', '--move-camera')):
+        log = run(runtime, '--district', '1', '--frames', '3', *conflict, valid=False)
+        assert '--district' in log
     custom = ('--population', '750000', '--region-level', '2', '--target', '14',
               '--development', '20', '--jurisdiction', '60', '--extra-centers', '3')
     run(exporter, 'global', *custom, tmp / 'custom')
     _, survey = capture('custom', '--settlement', 'metro', *custom, '--orthographic')
-    matches(survey, json.loads((tmp / 'custom/summary.json').read_text(encoding='utf-8')))
+    custom_summary = json.loads((tmp / 'custom/summary.json').read_text(encoding='utf-8'))
+    matches(survey, custom_summary)
+    district_camera(tmp / 'custom', 'Core', 'custom-district', 0,
+                    '--settlement', 'metro', '--center', custom_summary['place_id'],
+                    *custom, '--orthographic')
 
     run(exporter, 'xiangzhou', tmp / 'coast')
     coast = json.loads((tmp / 'coast/summary.json').read_text(encoding='utf-8'))
@@ -124,6 +153,20 @@ with TemporaryDirectory(dir=outputs) as staging:
     assert 0 < int(street['building']) <= 12 and int(street['pages']) <= 288
     assert 0 < int(street['facades']) < int(survey['buildings'])
     assert int(street['proxies']) > 0
+
+    run(exporter, 'guangzhou', tmp / 'guangzhou')
+    city = ('--settlement', 'metro-guangzhou')
+    core = district_camera(tmp / 'guangzhou', 'Core', 'core-street', 3,
+                           *city, '--city-view', 'street')
+    industry = district_camera(tmp / 'guangzhou', 'Industry', 'industry-street', 3,
+                               *city, '--city-view', 'street')
+    assert core['street'] != industry['street']
+    district_camera(tmp / 'guangzhou', 'Agriculture', 'farm-overview', 0, *city)
+    district_camera(tmp / 'coast', 'Village', 'village-skyline', 1,
+                    '--settlement', 'metro-xiangzhou', '--city-view', 'skyline')
+    mismatch = run(runtime, '--hidden', '--frames', '1', '--validation',
+                   '--settlement', 'metro-xiangzhou', '--district', core['district'], valid=False)
+    assert 'unknown district ' + core['district'] in mismatch
 
     log, survey = capture('crossing', '--settlement', 'metro-guangzhou', '--route', 'metro',
                           sequence=121)

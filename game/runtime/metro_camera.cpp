@@ -1,9 +1,101 @@
 #include "game/runtime/metro_camera.hpp"
 #include <algorithm>
 #include <cmath>
+#include <format>
 #include <numbers>
+#include <stdexcept>
 
 namespace omg::city::metro {
+const District &districtAt(const Plan &p, Id id, std::int64_t offset) {
+  auto found = std::ranges::find(p.districts, id, &District::id);
+  if (found == p.districts.end())
+    throw std::invalid_argument(
+        std::format("unknown district {} in metropolis {}", id, p.id));
+  auto count = std::int64_t(p.districts.size());
+  auto current = found - p.districts.begin();
+  return p.districts[(current + offset % count + count) % count];
+}
+
+OverviewFrame overviewFrame(const Plan &p, const District *district,
+                            double aspect, bool orthographic) {
+  Point lo{1.e12}, hi{-1.e12};
+  auto include = [&](Point q) {
+    lo = glm::min(lo, q);
+    hi = glm::max(hi, q);
+  };
+  if (district) {
+    for (auto &edge : district->boundary)
+      for (auto q : edge)
+        include(q);
+  } else {
+    for (auto &cell : p.cells)
+      if (cell.built())
+        for (auto q : cell.corners)
+          include(q);
+  }
+  if (!(aspect > 0. && std::isfinite(aspect) && hi.x > lo.x && hi.y > lo.y))
+    throw std::invalid_argument("invalid metropolitan camera extent");
+  auto extent = std::max((hi.x - lo.x) / aspect, hi.y - lo.y);
+  return {(lo + hi) * .5, extent * (orthographic ? 1.11 : 1.24)};
+}
+
+// Select an actual surface street near the requested center. Keep the camera
+// off elevated corridors and away from bridge approaches.
+Stand streetStand(const Plan &p, const SpatialIndex &index, unsigned center,
+                  bool inDistrict) {
+  auto &site = p.centers.at(center);
+  auto &c = p.cells[site.cell];
+  std::vector<Point> elevated;
+  for (auto &node : p.nodes)
+    if (node.elevated && glm::distance(node.point, c.center) < 1300.)
+      elevated.push_back(node.point);
+  double best = -std::numeric_limits<double>::infinity();
+  Stand result{c.center, {0., 1.}};
+  auto consider = [&](const Street &s) {
+    if (s.crossing != Crossing::Surface || s.kind > StreetClass::Residential ||
+        s.kind < StreetClass::Primary || !p.cells[s.cell].built())
+      return;
+    auto a = p.nodes[s.a].point, b = p.nodes[s.b].point;
+    if (glm::distance(a, c.center) < glm::distance(b, c.center))
+      std::swap(a, b);
+    double distance = glm::distance(a, c.center);
+    if (distance > 1000.)
+      return;
+    auto direction = glm::normalize(b - a);
+    auto at = glm::mix(a, b, .42);
+    auto &owner = p.cells[s.cell];
+    double score = 2.7 * s.width - .047 * distance + 16. * owner.density -
+                   200. * owner.slope;
+    score -= .04 * std::abs(glm::distance(a, b) - 126.);
+    if (std::ranges::any_of(
+            elevated, [&](Point q) { return glm::distance(q, at) < 150.; }))
+      score -= 150.;
+    if (score <= best)
+      return;
+    at += Point(direction.y, -direction.x) * (s.width * .215);
+    if (inDistrict) {
+      // A shared street has a single owner, but the chosen shoulder can
+      // fall across its district boundary. Check the actual eye location.
+      auto cell = index.locate(p, at);
+      if (cell == none || p.cells[cell].district != site.district)
+        return;
+    }
+    result = {at, direction, s.id};
+    best = score;
+  };
+  if (inDistrict) {
+    for (auto i : p.districts.at(site.district).cells)
+      for (auto j : index.streets.at(i))
+        consider(p.streets.at(j));
+    if (!std::isfinite(best))
+      throw std::runtime_error("district has no accessible surface street");
+  } else {
+    for (auto &s : p.streets)
+      consider(s);
+  }
+  return result;
+}
+
 glm::dvec3 Shot::forward() const {
   return {-std::sin(yaw) * std::cos(pitch), std::cos(yaw) * std::cos(pitch),
           -std::sin(pitch)};
@@ -20,7 +112,9 @@ namespace {
 double altitude(const Shot &s) { return std::max(1.7, s.eye.z - s.datum); }
 bool deepZoom(const Shot &a, const Shot &b) {
   double x = altitude(a), y = altitude(b);
-  return std::max(x, y) > 2700. && std::max(x, y) > 3.5 * std::min(x, y);
+  // A redirect high above a distant district still needs the roof crossing.
+  return std::max(x, y) > 2700. && std::max(x, y) > 3.5 * std::min(x, y) &&
+         glm::distance(Point(a.eye), Point(b.eye)) < std::max(x, y);
 }
 double ease(double t) { return t * t * t * (10. + t * (6. * t - 15.)); }
 double window(double a, double b, double t) {
@@ -95,17 +189,25 @@ Shot Flight::sample(double t) const {
   double span = glm::distance(Point(from.eye), Point(to.eye));
   // Rise above the avenue before traversing roofs. Finish the horizontal
   // motion early so the last metres descend vertically onto the sidewalk.
-  double lift = std::min(6500., .19 * span + std::min(430., .91 * span));
+  double lift = std::min(18000., .19 * span + std::min(430., .91 * span));
   double lane = ease(std::clamp((t - .16) / .68, 0., 1.));
   auto eye = glm::mix(from.eye, to.eye, lane);
-  eye.z = std::lerp(from.eye.z, to.eye.z, blend) +
-          lift * std::pow(std::sin(std::numbers::pi * t), 2.);
+  // Keep ground elevation tied to horizontal travel. Even a 50 ms tick
+  // should move a street camera only centimetres on departure and arrival.
+  double datum = std::lerp(from.datum, to.datum, lane);
+  double rise = lift * std::pow(std::sin(std::numbers::pi * t), 4.);
+  eye.z = datum +
+          std::lerp(from.eye.z - from.datum, to.eye.z - to.datum, blend) + rise;
+  // Tilt down over the crossing to keep the city in view.
+  double pitch = std::lerp(from.pitch, to.pitch, blend);
+  double sweep = glm::smoothstep(300., 1800., span) * window(0., .38, t) *
+                 window(0., .38, 1. - t);
   return {eye,
           from.yaw + blend * yaw,
-          std::lerp(from.pitch, to.pitch, blend),
-          std::exp(std::lerp(std::log(from.range), std::log(to.range), blend)),
+          std::lerp(pitch, std::max(pitch, 1.04), sweep),
+          geometric(from.range, to.range, blend) + rise,
           std::lerp(from.fov, to.fov, blend),
-          std::lerp(from.datum, to.datum, lane)};
+          datum};
 }
 Traverse::Traverse(const Plan &p) {
   // Derive the route from a genuine shared district side. Prefer several

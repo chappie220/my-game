@@ -2,6 +2,22 @@
 #include "engine/settlement/metro/stream.hpp"
 
 namespace omg::city::metro {
+// Resolve the exported district ID in this plan. Offsets follow districts.csv
+// order, even if the order of the center table changes.
+const District &districtAt(const Plan &, Id, std::int64_t offset = 0);
+struct OverviewFrame {
+  Point target;
+  double range;
+};
+OverviewFrame overviewFrame(const Plan &, const District *, double aspect,
+                            bool orthographic);
+struct Stand {
+  Point at, forward;
+  Id street{};
+};
+Stand streetStand(const Plan &, const SpatialIndex &, unsigned center,
+                  bool inDistrict);
+
 struct Shot {
   glm::dvec3 eye{};
   double yaw{}, pitch{}, range{}, fov{};

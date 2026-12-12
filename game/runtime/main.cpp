@@ -13,10 +13,22 @@ omg::RuntimeConfig parse(int argc, char **argv) {
     omg::RuntimeConfig config;
     bool explicitRings = false, explicitSeed = false;
     std::set<std::string_view> metroOverrides;
+    std::set<std::string_view> sceneOptions;
+    bool repeatedSceneOption = false;
     for (int i = 1; i < argc; ++i) {
         std::string_view arg(argv[i]);
+        if (arg == "--settlement" || arg == "--city-view" || arg == "--route" ||
+            arg == "--center" || arg == "--district")
+            repeatedSceneOption |= !sceneOptions.insert(arg).second;
         if (arg == "--settlement" && i+1<argc)
             config.settlement=argv[++i];
+        else if (arg == "--district" && i + 1 < argc) {
+            std::string_view value(argv[++i]);
+            auto &id = config.district.emplace();
+            auto [end, error] = std::from_chars(value.begin(), value.end(), id);
+            if (error != std::errc{} || end != value.end() || !id)
+                throw std::invalid_argument("--district requires a positive uint64 ID");
+        }
         else if(arg=="--city-view" && i+1<argc){
             config.cityView=argv[++i];
             if(config.cityView!="street" && config.cityView!="junction" && config.cityView!="skyline" && config.cityView!="bridge")
@@ -174,6 +186,14 @@ omg::RuntimeConfig parse(int argc, char **argv) {
     if ((global || metroStudy) && explicitRings)
         throw std::invalid_argument("global settlement size is selected by population");
     const bool metroRoute = config.route == "metro" || config.route == "metro-descent";
+    if (config.district) {
+        if (!metroStudy && config.settlement != "metro")
+            throw std::invalid_argument("--district requires --settlement metro or metro-<study>");
+        if (repeatedSceneOption)
+            throw std::invalid_argument("duplicate scene option for --district");
+        if (config.route != "fixed" || config.cityView == "bridge" || config.moveCamera)
+            throw std::invalid_argument("--district conflicts with a route, bridge or moving camera");
+    }
     if ((metroStudy || config.settlement=="metro") && config.route!="fixed" && !metroRoute)
         throw std::invalid_argument("unknown metropolitan route");
     if (metroRoute || config.cityView == "bridge") {

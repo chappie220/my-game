@@ -12,7 +12,7 @@ struct RuntimeConfig {
     std::string cityView;
     city::metro::Options metroOptions;
     unsigned rings{1}, layers{};
-    std::optional<std::uint64_t> center, population;
+    std::optional<std::uint64_t> center, population, district;
     std::optional<unsigned> regionLevel;
     std::filesystem::path cityChanges, cityPlan;
     bool planet{}, tileDebug{}, environment{}, terrainOnly{};
