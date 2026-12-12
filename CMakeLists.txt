@@ -78,7 +78,7 @@ target_link_libraries(omg_environment_bench PRIVATE omg_environment_core)
 add_library(omg_settlement engine/settlement/site.cpp engine/settlement/roads.cpp
     engine/settlement/pavement.cpp engine/settlement/neighborhoods.cpp engine/settlement/lots.cpp engine/settlement/buildings.cpp
     engine/settlement/utilities.cpp engine/settlement/edits.cpp engine/settlement/stream.cpp
-    engine/settlement/contact.cpp engine/settlement/interior.cpp engine/settlement/region.cpp engine/settlement/corridors.cpp
+    engine/settlement/contact.cpp engine/settlement/interior.cpp engine/settlement/home_state.cpp engine/settlement/region.cpp engine/settlement/corridors.cpp
     engine/settlement/fields.cpp engine/settlement/global.cpp engine/settlement/generation_queue.cpp engine/settlement/survey.cpp engine/settlement/policy.cpp engine/settlement/land.cpp engine/settlement/zoning.cpp engine/settlement/population.cpp
     engine/settlement/access.cpp engine/settlement/highway.cpp engine/settlement/traversal.cpp engine/settlement/scenarios.cpp
     engine/settlement/agronomy.cpp engine/settlement/irrigation.cpp engine/settlement/industry.cpp

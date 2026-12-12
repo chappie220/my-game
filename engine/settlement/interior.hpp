@@ -83,5 +83,7 @@ struct Plan {
 // Threshold rise is measured above the approach pavement. Sites without a
 // viable stair core or with an unsupported program keep their closed shell.
 std::optional<Plan> layout(const Envelope &, double thresholdRise);
+inline constexpr double approachLift = .078;
+std::optional<Plan> layout(const Building &, const Utilities &, const Survey &);
 Id roomAt(const Plan &, Vec feet);
 } // namespace omg::city::home
