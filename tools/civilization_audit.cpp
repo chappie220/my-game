@@ -32,12 +32,15 @@ Result survey(const GlobalPlan &plan, const Center &center) {
   }
   bool valid = inside && !s.graph.edges.empty() && !s.blocks.blocks.empty() &&
                !s.buildings.empty();
-  return {std::format("{},{},{},{},{},{},{},{},{},{},{},{},{},{}", center.id,
-                      center.region, center.population,
-                      s.site.candidates.size(), distance, site.up.x, site.up.y,
-                      site.up.z, s.graph.edges.size(), s.blocks.blocks.size(),
-                      s.buildings.size(), s.fields.size(), area, water),
-          valid};
+  return {
+      std::format("{},{},{},{},{},{},{},{},{},{},{},{},{},{},{}", center.id,
+                  center.region, center.population, s.site.candidates.size(),
+                  distance, site.up.x, site.up.y, site.up.z,
+                  s.graph.edges.size(), s.blocks.blocks.size(),
+                  s.buildings.size(), s.fields.size(), area, water,
+                  std::ranges::count(s.site.candidates, "no developable block",
+                                     &Candidate::rejected)),
+      valid};
 }
 } // namespace
 
@@ -50,8 +53,9 @@ int auditCenters(const GlobalPlan &plan) {
   for (size_t i = 0; i < results.size(); ++i)
     tasks.push_back(
         pool.submit([&, i] { results[i] = survey(plan, plan.centers[i]); }));
-  std::cout << "center,region,population,candidates,offset_m,x,y,z,roads,"
-               "blocks,buildings,fields,planted_m2,irrigation_L_day\n";
+  std::cout
+      << "center,region,population,candidates,offset_m,x,y,z,roads,"
+         "blocks,buildings,fields,planted_m2,irrigation_L_day,block_retries\n";
   size_t failures = 0;
   for (size_t i = 0; i < tasks.size(); ++i) {
     try {

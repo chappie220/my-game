@@ -53,8 +53,8 @@ struct District {
 };
 struct Architecture {
   double pitched{}, timber{}, lightness{}; // [0,1]
-  double shade{}, coastal{}, insulation{}, balcony{}, courtyard{};
   std::array<double,3> height{}, footprint{}; // probabilities, low/mid/high, small/medium/large
+  double shade{}, coastal{}, insulation{}, balcony{}, courtyard{};
 };
 struct Layout {
   Id id{};
@@ -160,6 +160,7 @@ struct Building {
   unsigned attempt{};   // zero for first choice
   double apron{};       // clear depth to the frontage, m
   Polygon serviceBay{}; // off-street loading or short-stay parking
+  std::optional<Architecture> style{};
 };
 Blocks polygonize(const Layout &, const Graph &);
 void planNeighborhoods(const Layout &, const Graph &, Blocks &, const Survey &);

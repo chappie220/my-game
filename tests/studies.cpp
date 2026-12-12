@@ -1,4 +1,6 @@
 #include "engine/settlement/scenarios.hpp"
+#include "engine/settlement/stream.hpp"
+#include <algorithm>
 #include <gtest/gtest.h>
 #include <set>
 namespace omg::city {
@@ -45,6 +47,47 @@ TEST(Studies, RouteSectionsAreOnTheSelectedLink) {
     EXPECT_FALSE(path.structures.empty());
     EXPECT_LE(path.grade, .1);
     EXPECT_LT(path.cost, path.surfaceCost);
+  }
+}
+} // namespace omg::city
+
+namespace omg::city {
+TEST(Studies, ShoreHasUsableLandAndActiveWaterfront) {
+  auto &s = study("xiangzhou");
+  auto p = planSettlements(s.config());
+  Request r{};
+  r.config = localStudy(s, p);
+  r.deferPavement = true;
+  auto x = generate(r);
+  ASSERT_TRUE(x.grid);
+  bool sea = false;
+  for (unsigned i = 0; i < x.grid->side() * x.grid->side(); ++i)
+    sea |= x.grid->at(i).water >= .5;
+  EXPECT_TRUE(sea);
+  EXPECT_TRUE(std::ranges::contains(x.zones, "waterfront greenway",
+                                    &LocalZone::subtype));
+  EXPECT_TRUE(
+      std::ranges::contains(x.zones, Land::Commercial, &LocalZone::use));
+  EXPECT_TRUE(
+      std::ranges::any_of(x.buildings, [](auto &b) { return b.floors >= 12; }));
+  EXPECT_TRUE(
+      std::ranges::any_of(x.buildings, [](auto &b) { return b.floors <= 4; }));
+  EXPECT_GT(x.residents, 0u);
+  EXPECT_EQ(x.residents + x.offsite, r.config.region->residents);
+}
+TEST(Studies, FactoryCommissioningOnRealServices) {
+  auto &s = study("manufacturing");
+  auto p = planSettlements(s.config());
+  Request r{};
+  r.config = localStudy(s, p);
+  r.deferPavement = true;
+  auto x = generate(r);
+  EXPECT_TRUE(std::ranges::any_of(x.plants, &Plant::operational));
+  for (auto &plant : x.plants) {
+    EXPECT_TRUE(
+        std::ranges::contains(x.buildings, plant.building, &Building::id));
+    EXPECT_TRUE(std::ranges::contains(x.zones, plant.zone, &LocalZone::id));
+    EXPECT_EQ(plant.operational, plant.reason.empty());
   }
 }
 } // namespace omg::city

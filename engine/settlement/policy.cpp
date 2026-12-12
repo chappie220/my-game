@@ -91,6 +91,15 @@ void builtForm(Policy &out, const RegionProfile &p) {
   const double yard = d.industry * (1. - ridge);
   const double shade =
       unit(p.climate[2] * .5 + f.humidity * .25 + d.green * .25);
+  a.shade = unit(shade + .32 * unit((f.temperature - 286.) / 12.));
+  a.coastal = unit(f.coast * 1.2 + .15 * unit(glm::length(f.wind) / 10.) +
+                   .25 * p.geography[3]);
+  a.insulation = unit(.7 * p.climate[0] + .6 * f.seasonality +
+                      .35 * unit((278. - f.temperature) / 15.));
+  a.balcony = unit(.18 + .42 * d.housing + .25 * a.shade - .42 * a.insulation -
+                   .18 * ridge);
+  a.courtyard =
+      unit(.15 + .36 * d.green + .7 * p.culture[2] + .12 * (1. - dense));
   a.pitched = unit(.72 * a.pitched + .16 * shade + .12 * (1. - dense));
   a.timber = unit(.75 * a.timber + .25 * f.vegetation * (1. - d.industry));
   a.lightness = unit(.8 * a.lightness + .2 * shade);

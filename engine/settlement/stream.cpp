@@ -67,18 +67,39 @@ Snapshot generate(const Request &r) {
         break;
       s.blocks = polygonize(l, s.graph);
       m.blocks += lap();
-      if (!s.blocks.blocks.empty())
-        break;
+      if (!s.blocks.blocks.empty()) {
+        planNeighborhoods(l, s.graph, s.blocks, sample);
+        if (r.config.region)
+          s.zones =
+              zoneBlocks(l, s.graph, s.blocks, sample, r.config.region->zoning);
+        m.blocks += lap();
+        if (r.config.region || (layers & (Lots | Buildings | Networks))) {
+          s.parcels = subdivide(l, s.graph, s.blocks, sample);
+          m.parcels += lap();
+          if (r.config.region || (layers & (Buildings | Networks))) {
+            s.buildings = construct(l, s.parcels, sample);
+            m.buildings += lap();
+          }
+        }
+        // Resolve before filtering, editing, or publishing any layer. A
+        // terrain-valid road loop can still leave no viable building site.
+        if (!r.config.region || !s.buildings.empty())
+          break;
+      }
     }
-    auto reason = s.graph.edges.empty() ? "no connected settlement road"
-                                        : "no developable block";
-    if (!r.config.region || failures.size() >= 5)
+    auto reason = s.graph.edges.empty()     ? "no connected settlement road"
+                  : s.blocks.blocks.empty() ? "no developable block"
+                                            : "no buildable lot";
+    if (!r.config.region || failures.size() >= 19)
       throw std::runtime_error(reason);
     failures.push_back({*s.site.chosen, reason});
     s.grid.reset();
     s.graph = {};
     s.pavement = {};
     s.blocks = {};
+    s.zones.clear();
+    s.parcels.clear();
+    s.buildings.clear();
   }
   if (r.config.region && r.config.region->landscape) {
     if (r.block)
@@ -88,25 +109,29 @@ Snapshot generate(const Request &r) {
   } else if ((layers & (Neighborhoods | Lots | Buildings | Networks)) ||
              (r.config.region && (layers & Districts))) {
     Survey sample = std::cref(*s.grid);
-    planNeighborhoods(l, s.graph, s.blocks, sample);
-    if (r.config.region)
-      s.zones =
-          zoneBlocks(l, s.graph, s.blocks, sample, r.config.region->zoning);
     if (r.block) {
       std::erase_if(s.zones, [&](auto &z) { return z.block != *r.block; });
       std::erase_if(s.blocks.blocks, [&](auto &b) { return b.id != *r.block; });
+      std::set<Id> included;
+      std::erase_if(s.parcels, [&](auto &p) {
+        if (p.block != *r.block)
+          return true;
+        included.insert(p.id);
+        return false;
+      });
+      std::erase_if(s.buildings,
+                    [&](auto &b) { return !included.contains(b.parcel); });
       if (s.blocks.blocks.empty())
         throw std::out_of_range("unknown block");
     }
     m.blocks += lap();
     if (layers & (Lots | Buildings | Networks)) {
-      s.parcels = subdivide(l, s.graph, s.blocks, sample);
-      m.parcels = lap();
+
       if ((layers & Lots) && !r.block && r.config.region)
         farms();
 
       if (layers & (Buildings | Networks)) {
-        s.buildings = construct(l, s.parcels, sample);
+
         std::erase_if(s.buildings, [&](Building &b) {
           auto it = r.edits.parcels.find(b.parcel);
           if (it == r.edits.parcels.end())
@@ -115,10 +140,24 @@ Snapshot generate(const Request &r) {
           b.facade = glm::vec3(rgb >> 16, (rgb >> 8) & 255, rgb & 255) / 255.f;
           return it->second.demolished;
         });
-        m.buildings = lap();
+        if (r.config.region) {
+          Id beds = 0;
+          for (auto &b : s.buildings)
+            if (b.use == Use::House || b.use == Use::Apartment) {
+              double area = glm::length(b.footprint[1] - b.footprint[0]) *
+                            glm::length(b.footprint[2] - b.footprint[1]);
+              beds += std::max<Id>(1, Id(area * .72 * b.floors / 32.));
+            }
+          s.residents = std::min<Id>(r.config.region->residents, beds);
+          s.offsite = r.config.region->residents - s.residents;
+        }
+        m.buildings += lap();
         if (layers & Networks) {
           s.utilities =
               infrastructure(l, s.graph, s.parcels, s.buildings, sample);
+          if (!s.zones.empty())
+            s.plants = commission(s.graph, s.zones, s.parcels, s.buildings,
+                                  s.utilities, l.wind);
           m.utilities = lap();
         }
       }
@@ -141,6 +180,7 @@ Snapshot generate(const Request &r) {
   check(s.irrigation.nodes);
   check(s.irrigation.links);
   check(s.buildings);
+  check(s.plants);
   for (auto &net : s.utilities.networks) {
     check(net.nodes);
     check(net.links);

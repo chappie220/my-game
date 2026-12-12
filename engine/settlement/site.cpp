@@ -202,7 +202,10 @@ Id Config::key() const {
                    d.green, d.protection, z.industry, z.green, z.commerce,
                    z.civic, z.energy, z.water, z.accessibility})
       fraction(v);
+    h = derive(h, 615, r.shorefront);
     auto &a = r.architecture;
+    for (double v : {a.shade, a.coastal, a.insulation, a.balcony, a.courtyard})
+      fraction(v);
     for (auto v :
          {a.timber, a.pitched, a.lightness, r.farming.share, r.farming.water})
       fraction(v);
@@ -249,13 +252,48 @@ Site selectSite(const Config &c, std::span<const SiteFailure> failures) {
   auto basis =
       planet::Tangent::at(planet::unitDirection(c.anchor) * c.world.radius);
   double width = c.rings * l.spacing, length = width * l.aspect;
-  auto survey = [&](double step) {
+  // Trace outwards from the regional anchor, bracket the nearest high-water
+  // line, then survey a dry headland just inland of it, within this same cell.
+  Point focus{};
+  if (c.region && c.region->shorefront) {
+    double best = -1.e9;
+    for (unsigned k = 0; k < 24; ++k) {
+      double t = k * std::numbers::pi / 12;
+      Point dir{std::cos(t), std::sin(t)};
+      auto water = [&](double r) {
+        auto up = glm::normalize(basis.planet(D(r * dir, 0.)));
+        return world.index(up) == home &&
+               planet::sample(c.world, up).water >= .5;
+      };
+      for (double r = 100; r < 32000.; r *= 1.35) {
+        if (!water(r))
+          continue;
+        double lo = 0., hi = r;
+        for (unsigned n = 0; n < 15; ++n) {
+          double m = (lo + hi) * .5;
+          (water(m) ? hi : lo) = m;
+        }
+        Point inland = dir * std::max(0., hi - 1.26 * width);
+        auto up = glm::normalize(basis.planet(D(inland, 0.)));
+        auto g = ground(planet::sample(c.world, up), up, 0.);
+        double rank = std::min(12., g.height) - 35. * g.slope - hi / 8000.;
+        if (rank > best) {
+          focus = inland;
+          best = rank;
+        }
+        break;
+      }
+    }
+  }
+  auto survey = [&](double step, double angle = 0.) {
     bool extended = !site.candidates.empty();
     for (int j = -2; j <= 2; ++j)
       for (int i = -2; i <= 2; ++i) {
         if (extended && !i && !j)
           continue;
-        Point p = Point(i, j) * step;
+        Point p =
+            focus + step * Point(i * std::cos(angle) - j * std::sin(angle),
+                                 j * std::cos(angle) + i * std::sin(angle));
         auto up = glm::normalize(basis.planet(D(p, 0.)));
         if (c.region && world.index(up) != home)
           continue;
@@ -264,7 +302,15 @@ Site selectSite(const Config &c, std::span<const SiteFailure> failures) {
           if (failure.candidate == site.candidates.size())
             a.rejected = failure.reason;
         auto rank = [&](const Candidate &value) {
-          return std::pair{c.region && value.continuous, value.score};
+          bool waterfront =
+              c.region && c.region->shorefront && glm::length(focus) > 0.;
+          double bonus =
+              waterfront ? -2. * glm::length(value.offset - focus) / width
+              : c.region ? -.9 * std::log1p(glm::length(value.offset) / 3500.)
+                         : 0.;
+          return std::pair{c.region && value.continuous && !waterfront &&
+                               glm::length(value.offset) < 10000.,
+                           value.score + bonus};
         };
         if (a.rejected.empty() &&
             (!site.chosen || rank(a) > rank(site.candidates[*site.chosen])))
@@ -295,9 +341,18 @@ Site selectSite(const Config &c, std::span<const SiteFailure> failures) {
                                150., 350., 800., 1800., 3600.};
     for (size_t i = 0; i < radii.size(); ++i) {
       if ((site.chosen && (site.candidates[*site.chosen].continuous ||
-                           i >= 4 + failures.size())) ||
+                           (c.region->shorefront && glm::length(focus) > 0.) ||
+                           i >= 4 + (failures.size() + 2) / 3)) ||
           step * radii[i] > std::sqrt(world.grid()[home].area))
         break;
+      // The first square lattice can miss narrow, oblique valleys.
+      // Exhaust a second fan of nearby sites before leaving the catchment.
+      if (i == 4) {
+        for (unsigned j = 0; j < 6; ++j)
+          survey(step * (2. + 3.75 * j), (.37 + .17 * j));
+        if (site.chosen && failures.size() < 6)
+          break;
+      }
       survey(step * radii[i]);
     }
   }
@@ -331,6 +386,23 @@ Site selectSite(const Config &c, std::span<const SiteFailure> failures) {
   auto district = [&](Zone z, Point p, double r) {
     l.districts.push_back({derive(l.id, 3, unsigned(z)), z, p, r * width});
   };
+  if (c.region) {
+    auto &z = c.region->zoning;
+    auto &d = z.demand;
+    district(Zone::Public, point(-.26, .44), .24 + .37 * d.green);
+    district(Zone::Commercial, point(.32, .18), .23 + .34 * d.commerce);
+    district(Zone::Residential, point(-.52, -.42), .4 + .32 * d.housing);
+    district(Zone::Mixed, point(.48, -.47), .28 + .26 * d.urban);
+    if (z.industry > 0)
+      district(Zone::Industrial, point(.91, 0), .15 + z.industry);
+    if (c.region->farming.share > 0)
+      district(Zone::Agricultural, point(-.92, .7), .26 + .38 * d.agriculture);
+    if (d.urban > .55 && l.rings >= 3)
+      l.districts.push_back({derive(l.id, 5), Zone::Commercial,
+                             point(-.52, .18),
+                             (.16 + .21 * d.commerce) * width});
+    return site;
+  }
   district(Zone::Public, point(-.35, .35), .38);
   district(Zone::Commercial, point(.38, .31), .43);
   district(Zone::Residential, point(-.5, -.48), .58);

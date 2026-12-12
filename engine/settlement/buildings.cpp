@@ -1,4 +1,4 @@
-#include "engine/settlement/model.hpp"
+#include "engine/settlement/envelope.hpp"
 #include <algorithm>
 #include <array>
 #include <cmath>
@@ -208,10 +208,13 @@ bool suitable(Ground g) {
   return std::isfinite(g.height) && g.slope < .16 && g.water < .5 &&
          g.river < .5 && g.flood < .8 && g.stability > .28;
 }
-double rise(Roof roof, double width, unsigned floors) {
+double rise(Roof roof, double width, unsigned floors,
+            const std::optional<Architecture> &style) {
   if (roof == Roof::Flat)
     return floors >= 12 ? 2.8 : floors >= 5 ? 1.6 : .95;
-  return std::clamp(.23 * width, 1.25, 3.15);
+  const double pitch =
+      style ? .23 + .13 * style->insulation - .06 * style->coastal : .23;
+  return std::clamp(pitch * width, 1.25, style ? 4.4 : 3.15);
 }
 // A positive gap on any rectangle normal certifies separation across the
 // entire face. North-south neighbors need more sky exposure, tall buildings
@@ -388,6 +391,10 @@ std::vector<Building> construct(const Layout &layout,
       double scale = 1. + .14 * band(style.footprint, 606);
       spec.width *= scale;
       spec.depth *= scale;
+      if (spec.use == Use::Factory)
+        spec.court = std::max(3.75, spec.court);
+      if (spec.use == Use::House || spec.use == Use::Apartment)
+        spec.court += style.courtyard * 1.6 + style.coastal * .65;
       if (spec.use == Use::House || spec.use == Use::Apartment) {
         int step = band(style.height, 607) * (spec.floors >= 12 ? 2 : 1);
         spec.floors = unsigned(std::max(1, int(spec.floors) + step));
@@ -402,6 +409,10 @@ std::vector<Building> construct(const Layout &layout,
     double side = std::max(p.setback, p.form == Form::Tower     ? 6.
                                       : p.form == Form::Housing ? 3.5
                                                                 : 0.);
+    if (layout.architecture &&
+        (spec.use == Use::House || spec.use == Use::Apartment))
+      side += .45 * layout.architecture->balcony +
+              .65 * layout.architecture->coastal;
     double width = std::min(spec.width, p.frontage - 2 * side - .65 * breeze);
     double court =
         std::max(p.setback + .15, spec.court) + .7 * std::max(v.y, 0.);
@@ -477,7 +488,8 @@ std::vector<Building> construct(const Layout &layout,
         floors = skyline(group, corners, floors);
       auto entrance = (corners[0] + corners[1]) * .5;
       double h = spec.storey * floors +
-                 rise(spec.roof, glm::distance(corners[0], corners[1]), floors);
+                 rise(spec.roof, glm::distance(corners[0], corners[1]), floors,
+                      layout.architecture);
       Building b{derive(p.id, 210),
                  p.id,
                  spec.use,
@@ -494,15 +506,17 @@ std::vector<Building> construct(const Layout &layout,
                  front};
       if (layout.architecture) {
         const auto &style = *layout.architecture;
+        b.style = style;
         auto finishColor = glm::mix(V{.75f, .69f, .56f}, V{.38f, .20f, .09f},
                                     float(style.timber));
         b.facade = glm::mix(b.facade, finishColor, .48f) *
                    float(.72 + .5 * style.lightness);
       }
-      if (p.form != Form::Standard && p.frontage >= 15.) {
+      bool freight = layout.architecture && spec.use == Use::Factory;
+      if (freight || (p.form != Form::Standard && p.frontage >= 15.)) {
         b.serviceBay = serviceBay(p, b, u, v, survey);
         if (b.serviceBay.empty() &&
-            (floors >= 12 ||
+            (freight || floors >= 12 ||
              (spec.use == Use::Office && p.frontage >= 21. && p.area > 400.)))
           continue;
       }
@@ -520,7 +534,10 @@ namespace {
 // Oriented faces with a metric tangent basis. Colors are linear reflectance.
 struct Shell {
   Mesh m;
+  Envelope *capture{};
   void face(D a, D b, D c, V color) {
+    if (capture)
+      return;
     V t = V(glm::normalize(b - a)),
       n = V(glm::normalize(glm::cross(b - a, c - a)));
     for (auto q : {a, b, c}) {
@@ -642,6 +659,28 @@ void equipment(Shell &shell, const Deck &p, double height, Id seed, V tint) {
 struct Wall {
   Shell &shell;
   D origin, u, out;
+  unsigned level, wall;
+  void opening(const Building &b, unsigned k, unsigned bayIndex,
+               const Deck &corners, bool door = false) const {
+    auto *env = shell.capture;
+    if (!env)
+      return;
+    const auto floor = level + k;
+    auto id = derive(env->floors[floor].id, 961 + wall, bayIndex);
+    bool operable = b.use != Use::Office && b.use != Use::Factory && floor < 12;
+    Opening object{id, floor, wall, corners, out, door || operable};
+    if (door)
+      env->entrance = object;
+    else
+      env->windows.push_back(object);
+  }
+  void glazing(const Building &b, unsigned k, unsigned bayIndex, double x,
+               double y, double width, double height, V color, double z) {
+    Deck corners{point(x, y, z), point(x + width, y, z),
+                 point(x + width, y + height, z), point(x, y + height, z)};
+    opening(b, k, bayIndex, corners);
+    shell.quad(corners[0], corners[1], corners[2], corners[3], color);
+  }
   D point(double x, double h, double z = 0) const {
     return origin + x * u + h * up + z * out;
   }
@@ -667,34 +706,48 @@ struct Wall {
     // On narrow row houses a masonry wall with punched openings replaces
     // the continuous glazing of the commercial and apartment slabs.
     bool masonry = !office && b.floors < 7 && (seed & 512);
+    if (b.style && !office &&
+        (b.style->insulation > .55 || b.style->timber > .5))
+      masonry = true;
     bool fins = !masonry && (seed & 1024) && (office || b.floors >= 5);
+    if (b.style && !masonry && b.style->shade > .64)
+      fins = true;
     V accent = glm::mix(b.facade, (seed & 64) ? wood : slate, .58f);
     V glazing = office ? V{.069, .19, .25} : glass;
     if (b.use == Use::Apartment && (seed & 4))
       glazing = V{.077, .169, .19};
     double spacing = office ? 2.7 : 2.6 + .4 * double((seed >> 3) % 5);
+    if (b.style)
+      spacing *= 1. + .24 * b.style->insulation - .14 * b.style->shade;
     int count = std::max(2, int(length / spacing));
     for (unsigned k = first; k < levels; ++k) {
       bool shops = ground && !k && (b.use == Use::Shop || office);
       double y = k * storey;
       double sill = shops ? .28 : office ? .54 : .78 + .16 * ((seed >> 4) % 4);
       double spandrel = shops ? .85 : office ? .41 : .67;
+      if (b.style && !shops)
+        sill += .22 * b.style->insulation;
       if (masonry && !shops) {
         double pitch = length / count;
         double opening = pitch * (out.y > .5 ? .38 : .57);
         panel(0, y, length, storey, b.facade);
         for (int j = 0; j < count; ++j) {
           double x = (j + .5) * pitch - opening * .5;
-          panel(x, y + sill, opening, storey - sill - spandrel, glazing, .025);
+          this->glazing(b, k, unsigned(j), x, y + sill, opening,
+                        storey - sill - spandrel, glazing, .025);
           if (detailed)
             relief(x - .08, y + sill - .12, opening + .16, .12, accent, .24);
         }
       } else {
         V band = fins && !shops ? accent : b.facade;
         panel(0, y, length, sill, band);
-        panel(0, y + sill, length, storey - sill - spandrel, glazing);
+        this->glazing(b, k, 0, 0, y + sill, length, storey - sill - spandrel,
+                      glazing, 0);
         panel(0, y + storey - spandrel, length, spandrel, band);
       }
+      if (b.style && b.style->shade > .3 && !balconies && detailed)
+        relief(.02, y + storey - spandrel, length - .04, .11, trim,
+               .55 * b.style->shade);
       if (balconies && (!ground || k)) {
         double offset = .05 * length;
         double span = (.26 + .033 * double((seed >> 7) % 4)) * length;
@@ -702,9 +755,13 @@ struct Wall {
           if ((seed & 8) && ((k + unsigned(x > length * .5)) % 2))
             continue;
           if (detailed) {
-            relief(x, y, span, .18, trim, .86);
-            panel(x, y + .18, span, .85, {.12, .27, .28}, .83);
-            relief(x, y + 1.03, span, .07, slate, .86);
+            const double ledge =
+                b.style ? .63 + .38 * b.style->balcony - .12 * b.style->coastal
+                        : .86;
+            relief(x, y, span, .18, trim, ledge);
+            panel(x, y + .18, span, .85, {.12, .27, .28},
+                  b.style ? ledge - .03 : .83);
+            relief(x, y + 1.03, span, .07, slate, ledge);
           } else {
             panel(x, y + .04, span, .24, trim, .24);
           }
@@ -743,10 +800,15 @@ struct Wall {
     }
   }
   void bay(double x, double y, double span, double h, bool door, V facade,
-           bool shop) {
+           bool shop, const Building &building, unsigned k, unsigned index) {
+    const auto &style = building.style;
     double w = door ? 1.42 : span * (shop ? .79 : .52);
     double sill = door ? 0. : shop ? .4 : 1.;
     double head = door ? 2.37 : h - .57;
+    if (style && !door && !shop) {
+      w *= 1. + .16 * style->shade - .28 * style->insulation;
+      sill += .18 * style->insulation;
+    }
     double margin = (span - w) * .5;
     panel(x, y, margin, h, facade);
     panel(x + span - margin, y, margin, h, facade);
@@ -757,14 +819,15 @@ struct Wall {
     // The glazing sits behind the wall plane, bounded by reveals.
     auto a = point(x, y + sill), b = a + u * w, c = point(x + w, y + head),
          d = c - u * w;
-    D t = out * .15;
+    D t = out * (style ? .15 + .12 * style->insulation : .15);
+    opening(building, k, index, {a - t, b - t, c - t, d - t}, door);
     shell.quad(a - t, b - t, c - t, d - t, door ? wood : glass);
     shell.quad(a, b, b - t, a - t, trim);
     shell.quad(b, c, c - t, b - t, trim);
     shell.quad(c, d, d - t, c - t, trim);
     shell.quad(d, a, a - t, d - t, trim);
     relief(x - .09, y + head, w + .18, .095, door ? slate : trim,
-           door ? .72 : .09);
+           door ? .72 : .09 + (style ? .55 * style->shade : 0.));
     if (!door) {
       panel(x + w * .5 - .034, y + sill, .068, head - sill, trim, -.10);
       relief(x - .08, y + sill - .09, w + .16, .09, trim, .12);
@@ -781,11 +844,16 @@ struct Wall {
     bool front = side == 0;
     bool balcony = b.use == Use::Apartment &&
                    (front || (side == 2 && (seed & 16)) || out.y < -.7);
+    if (b.style)
+      balcony = balcony && double(derive(b.id, 965, side) >> 11) * 0x1p-53 <
+                               b.style->balcony;
     bool retail = b.use == Use::Shop || b.use == Use::Office;
     bool row = b.roof == Roof::Flat && b.floors < 5;
     double bayWidth = retail ? 3.6
                       : row  ? 2.5 + .31 * double((seed >> 6) % 5)
                              : 3.2;
+    if (b.style)
+      bayWidth *= 1. + .28 * b.style->insulation - .12 * b.style->shade;
     int count = std::max(1, int(length / bayWidth));
     if (front && count % 2 == 0)
       ++count;
@@ -844,24 +912,25 @@ struct Wall {
     for (unsigned k = 0; k < closeFloors; ++k) {
       for (int j = 0; j < count; ++j)
         bay(span * j, k * storey, span, storey, front && !k && j == count / 2,
-            b.facade, retail && !k);
+            b.facade, retail && !k, b, k, unsigned(j));
       relief(0, (k + 1) * storey - .19, length, .19,
              k + 1 == b.floors ? slate : trim, .115);
     }
   }
 };
-} // namespace
-Mesh buildingMesh(const Building &b, bool detailed) {
+// Both outputs traverse the same profile. A capture skips mesh allocation.
+Mesh emit(const Building &b, bool detailed, Envelope *capture) {
   if (b.footprint.size() != 4 || !b.floors ||
       !(b.height > 0 && b.foundation > 0))
     throw std::invalid_argument("invalid building envelope");
   Shell shell;
+  shell.capture = capture;
   std::array<D, 4> p;
   for (unsigned i = 0; i < 4; ++i)
     p[i] = D(b.footprint[i], b.base);
   auto width = glm::distance(p[0], p[1]);
   auto depth = glm::distance(p[1], p[2]);
-  auto roofHeight = rise(b.roof, width, b.floors);
+  auto roofHeight = rise(b.roof, width, b.floors, b.style);
   if (b.roof == Roof::Flat && b.height - roofHeight < 3. * b.floors)
     roofHeight = 0;
   const double h = b.height - roofHeight, storey = h / b.floors;
@@ -874,14 +943,39 @@ Mesh buildingMesh(const Building &b, bool detailed) {
                              {.54, .56, .53},
                              {.28, .33, .28}};
   V covering = membranes[(profile.seed >> 11) % std::size(membranes)];
+  const bool court =
+      b.style && b.roof == Roof::Flat && b.floors <= 4 &&
+      (b.use == Use::Apartment || b.use == Use::House) && width >= 12 &&
+      depth >= 12 &&
+      double(derive(b.id, 966) >> 11) * 0x1p-53 < b.style->courtyard;
+  constexpr double wing = .33; // fraction of span between facade and court
   unsigned start = 0;
   for (unsigned part = 0; start < b.floors; ++part) {
     unsigned end =
         b.roof == Roof::Flat ? profile.split(b.floors, part) : b.floors;
+    if (capture) {
+      double dx = capture->wallThickness / glm::distance(p[0], p[1]);
+      double dy = capture->wallThickness / glm::distance(p[0], p[3]);
+      auto inside = inset(p, dx, dx, dy, dy);
+      for (unsigned k = start; k < end; ++k) {
+        double z = b.base + k * storey;
+        auto &floor = capture->floors.emplace_back();
+        floor.id = derive(b.id, 960, k);
+        floor.base = z;
+        floor.ceiling = z + storey - .20;
+        floor.boundary.assign(p.begin(), p.end());
+        floor.inside.assign(inside.begin(), inside.end());
+        if (court) {
+          auto voidWithWalls =
+              inset(p, wing - dx, wing - dx, wing - dy, wing - dy);
+          floor.courtyard.assign(voidWithWalls.rbegin(), voidWithWalls.rend());
+        }
+      }
+    }
     for (unsigned i = 0; i < 4; ++i) {
       auto edge = p[(i + 1) % 4] - p[i];
       auto u = glm::normalize(edge);
-      Wall wall{shell, p[i], u, glm::cross(u, up)};
+      Wall wall{shell, p[i], u, glm::cross(u, up), start, i};
       if (!part)
         wall.panel(0, -b.foundation, glm::length(edge), b.foundation, stone);
       wall.facade(b, glm::length(edge), storey, end - start, i, !part, detailed,
@@ -903,9 +997,20 @@ Mesh buildingMesh(const Building &b, bool detailed) {
   if (b.roof == Roof::Flat) {
     auto edge = inset(p, .031, .031, .031, .031);
     terrace(shell, p, edge, trim);
-    shell.quad(edge[0], edge[1], edge[2], edge[3], covering);
+    if (court) {
+      auto rim = inset(p, wing, wing, wing, wing);
+      terrace(shell, edge, rim, covering);
+      Deck ground = rim;
+      for (auto &q : ground)
+        q.z = b.base;
+      terrace(shell, rim, ground, b.facade);
+      shell.quad(ground[0], ground[1], ground[2], ground[3], stone);
+    } else {
+      shell.quad(edge[0], edge[1], edge[2], edge[3], covering);
+    }
     if (roofHeight > 0)
-      equipment(shell, p, roofHeight, profile.seed, b.facade);
+      equipment(shell, court ? inset(p, .03, .69, .08, .08) : p, roofHeight,
+                profile.seed, b.facade);
   } else {
     D axis = glm::normalize(p[3] - p[0]);
     double hip = b.roof == Roof::Hip ? std::min(depth * .32, width * .36) : 0.;
@@ -916,7 +1021,43 @@ Mesh buildingMesh(const Building &b, bool detailed) {
     shell.face(p[0], p[1], a, hip ? roofColor : b.facade);
     shell.face(p[2], p[3], b2, hip ? roofColor : b.facade);
   }
-  shell.m.finalize();
+  if (!capture)
+    shell.m.finalize();
   return std::move(shell.m);
+}
+} // namespace
+
+Mesh buildingMesh(const Building &b, bool detailed) {
+  return emit(b, detailed, nullptr);
+}
+
+Envelope envelope(const Building &b, const Utilities &utilities) {
+  Envelope out;
+  out.building = b.id;
+  out.parcel = b.parcel;
+  out.use = b.use;
+  out.footprint = b.footprint;
+  out.orientation = b.orientation;
+  out.height = b.height;
+  out.foundation = b.foundation;
+  out.finish = b.facade;
+  out.roof = b.roof;
+  const auto style = b.style.value_or(Architecture{});
+  out.structure = b.use == Use::Factory ? StructureType::Steel
+                  : b.floors >= 5 || b.use == Use::Office
+                      ? StructureType::ReinforcedConcrete
+                  : b.floors <= 2 && style.timber > .5 ? StructureType::Timber
+                                                       : StructureType::Masonry;
+  out.cladding = style.coastal > .55      ? Cladding::WeatherproofPanel
+                 : style.insulation > .55 ? Cladding::InsulatedPanel
+                 : out.structure == StructureType::Timber ? Cladding::Boards
+                                                          : Cladding::Render;
+  out.wallThickness = .21 + .15 * style.insulation + .04 * style.coastal;
+  emit(b, true, &out);
+  for (const auto &net : utilities.networks)
+    for (const auto &node : net.nodes)
+      if (node.building && node.building == b.id)
+        out.services.at(unsigned(net.kind)) = node;
+  return out;
 }
 } // namespace omg::city
