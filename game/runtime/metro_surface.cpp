@@ -6,21 +6,38 @@ namespace omg::city::metro {
 namespace {
 using D = glm::dvec3;
 using V = glm::vec3;
-V substrate(const Neighborhood &c) {
+// Vertex metadata shared by the regular and transition variants of mesh.frag.
+// Above the climate terrain tag (1), below-zero tags are facade profiles.
+constexpr float surveyTag = 2.f;
+float waterWeight(const planet::Surface &s) {
+  // At the coast planet::sample clamps the bed to sea level but keeps
+  // bathymetry in its water weight. Preserve the zero contour of that bed.
+  const float shore = 1.f - glm::smoothstep(-15.f, 8.f, 0.f);
+  float marine = .5f + 2.5f * (s.water - shore);
+  // Match routeGround's 50% river crossing threshold (incision 0.9625).
+  float inland = (s.incision - .925f) / .075f;
+  return std::clamp(std::max(marine, inland), 0.f, 1.f);
+}
+Vertex terrainVertex(Point xy, double z, V normal, V color, float water) {
+  normal = glm::normalize(glm::mix(normal, V(0, 0, 1), water));
+  auto tangent = glm::normalize(V(normal.z, 0.f, -normal.x));
+  return {V(xy, std::max(0., z)), normal,        color,
+          {water, surveyTag},     glm::vec2(xy), {tangent, 1}};
+}
+// Inland cover comes from the same planet as the horizon. Keep open water
+// out of the lowland palette so a coarse sample cannot tint a dry neighbor.
+V landCover(const planet::Surface &site) {
+  return glm::mix(V(.135, .193, .082), site.color,
+                  float(glm::smoothstep(0., 80., site.height)));
+}
+V substrate(const Neighborhood &c, V natural) {
   if (c.built()) {
     float density = float(c.density);
     return glm::mix(V(.13, .19, .09), V(.43, .40, .35), .28f + .64f * density);
   }
-  if (c.terrain == GroundType::Ocean)
-    return {.016, .105, .164};
-  if (c.terrain == GroundType::Wetland)
-    return {.09, .24, .144};
-  if (c.terrain == GroundType::Mountain)
-    return {.035, .108, .05};
   if (c.pattern == Pattern::Farmland)
     return {.085, .159, .051};
-  return glm::mix(V(.17, .194, .076), V(.031, .121, .063),
-                  float(std::clamp(c.soil + .22, 0., 1.)));
+  return natural;
 }
 
 template <class T>
@@ -34,6 +51,31 @@ std::array<unsigned, 4> indices(const Plan &p, unsigned i) {
 } // namespace
 SurveySurface::SurveySurface(const Plan &p)
     : patches_(p.cells.size()), corners_((p.side + 1) * (p.side + 1)) {
+  if (p.cells.empty())
+    return;
+  // Only the broad substrate varies on this coarse lattice. Sample the
+  // waterline below at full mesh resolution, including outside the city.
+  constexpr unsigned stride = 4;
+  const unsigned width = (p.side - 1) / stride + 2;
+  std::vector<V> cover(width * width);
+  for (unsigned y = 0; y < width; ++y)
+    for (unsigned x = 0; x < width; ++x) {
+      unsigned i = std::min(y * stride, p.side - 1) * p.side +
+                   std::min(x * stride, p.side - 1);
+      cover[y * width + x] =
+          landCover(planet::sample(p.world, p.up(p.cells[i].center)));
+    }
+  auto natural = [&](unsigned x, unsigned y) {
+    auto j = (y / stride) * width + x / stride;
+    std::array palette{cover[j], cover[j + 1], cover[j + width + 1],
+                       cover[j + width]};
+    auto fraction = [&](unsigned k) {
+      auto offset = k % stride;
+      auto span = std::min(stride, p.side - 1 - (k - offset));
+      return span ? double(offset) / span : 0.;
+    };
+    return interpolate(palette, fraction(x), fraction(y));
+  };
   for (unsigned i = 0; i < p.cells.size(); ++i) {
     const auto &c = p.cells[i];
     auto &patch = patches_[i];
@@ -47,6 +89,13 @@ SurveySurface::SurveySurface(const Plan &p)
     patch.watercourse = c.terrain == GroundType::River ||
                         c.terrain == GroundType::Wetland || shore;
     patch.cuts = patch.watercourse || c.built() || c.node != none ? 4 : 1;
+    // The outer survey stores channel incision at cell centers but has
+    // no river classification. Carry those channels into the horizon rings.
+    if (!patch.watercourse && c.pattern == Pattern::Outside &&
+        c.terrain != GroundType::Ocean && c.incision > .7) {
+      patch.watercourse = true;
+      patch.cuts = 2;
+    }
     if (c.terrain == GroundType::River)
       for (unsigned j = 0; j < 4; ++j) {
         auto neighbor = p.neighbor(i, j);
@@ -56,13 +105,25 @@ SurveySurface::SurveySurface(const Plan &p)
     if (i < p.side || i + p.side >= p.cells.size() || !(i % p.side) ||
         !((i + 1) % p.side))
       patch.cuts = 1;
-    for (auto k : indices(p, i)) {
-      corners_[k].color += substrate(c);
-      corners_[k].count += 1.f;
+    // Include all incident quads, even across separately submitted chunks.
+    auto at = indices(p, i);
+    V color = substrate(c, natural(i % p.side, i / p.side));
+    for (unsigned j = 0; j < 4; ++j) {
+      auto &corner = corners_[at[j]];
+      auto side = [&](unsigned k) {
+        return D(c.corners[k] - c.corners[j], c.heights[k] - c.heights[j]);
+      };
+      corner.normal += V(glm::cross(side((j + 1) % 4), side((j + 3) % 4)));
+      corner.color += color;
+      corner.count += 1.f;
+      if (patch.watercourse && corner.water < 0.f)
+        corner.water = waterWeight(planet::sample(p.world, p.up(c.corners[j])));
     }
   }
-  for (auto &c : corners_)
+  for (auto &c : corners_) {
     c.color /= c.count;
+    c.normal = glm::normalize(c.normal);
+  }
   for (unsigned i = 0; i < p.links.size(); ++i) {
     auto &l = p.links[i];
     if (l.crossing != Crossing::RiverBridge)
@@ -100,9 +161,18 @@ double SurveySurface::grade(const Plan &p, unsigned i, Point q, double u,
   }
   // Taper the cut to zero at each surveyed abutment and on the sides. Allow
   // for the whole 26 m carriageway and one tessellation interval either side.
-  auto axis = glm::normalize(Point(deck.back() - deck.front()));
-  double end = std::min(glm::dot(q - Point(deck.front()), axis),
-                        glm::dot(Point(deck.back()) - q, axis));
+  // In a skewed chart the abutment can be oblique to the deck. Measure
+  // distance from each actual bank edge so the entire landing keeps its
+  // shared elevation, including either shoulder of the road.
+  auto bankDistance = [&](unsigned cell, unsigned edge) {
+    auto &points = p.cells[cell].corners;
+    auto e = glm::normalize(points[(edge + 1) % 4] - points[edge]);
+    return glm::dot(q - points[edge], Point(e.y, -e.x));
+  };
+  auto &link = p.links[patch.bridge];
+  auto [a, b] = std::minmax(link.a, link.b);
+  unsigned side = a % p.side == b % p.side ? 2u : 1u;
+  double end = std::min(bankDistance(a, side), bankDistance(b, (side + 2) % 4));
   double clearance = glm::smoothstep(0., 58., end);
   double bank = 1. - glm::smoothstep(54., 110., nearest);
   return std::lerp(h, std::min(h, level - 3.4 * clearance),
@@ -125,29 +195,33 @@ Vertex SurveySurface::vertex(const Plan &p, unsigned i, double u,
   auto xy = interpolate(c.corners, u, v);
   double z = std::lerp(std::lerp(h[0], h[1], u), std::lerp(h[3], h[2], u), v);
   auto at = indices(p, i);
-  std::array<V, 4> palette;
-  for (int k = 0; k < 4; ++k)
+  std::array<V, 4> palette, normals;
+  for (int k = 0; k < 4; ++k) {
     palette[k] = corners_[at[k]].color;
-  V color = interpolate(palette, u, v);
-  float water = c.terrain == GroundType::Ocean ? 1.f : 0.f;
-  if (patches_[i].watercourse) {
-    auto s = planet::sample(p.world, p.up(xy));
-    z = grade(p, i, xy, u, v, z, s.height);
-    water = std::max(s.water, glm::smoothstep(.93f, .97f, s.incision));
-    color = glm::mix(color, V{.016, .136, .178}, water);
+    normals[k] = corners_[at[k]].normal;
   }
-  auto ix =
-      glm::mix(c.corners[1] - c.corners[0], c.corners[2] - c.corners[3], v);
-  auto iy =
-      glm::mix(c.corners[3] - c.corners[0], c.corners[2] - c.corners[1], u);
-  D dx{ix, std::lerp(h[1] - h[0], h[2] - h[3], v)};
-  D dy{iy, std::lerp(h[3] - h[0], h[2] - h[1], u)};
-  return {V(xy, std::max(0., z)),
-          V(glm::normalize(glm::cross(dx, dy))),
-          color,
-          {water, .78f},
-          {},
-          {V(glm::normalize(dx)), 1}};
+  float water = c.terrain == GroundType::Ocean ? 1.f : 0.f;
+  bool eastWest = u == 0. || u == 1., northSouth = v == 0. || v == 1.;
+  if (eastWest && northSouth) {
+    unsigned k = v == 0. ? unsigned(u) : 3u - unsigned(u);
+    float corner = corners_[at[k]].water;
+    if (corner >= 0.f)
+      water = corner;
+  } else {
+    bool sample = patches_[i].watercourse;
+    if (!sample && (eastWest || northSouth)) {
+      unsigned edge = v == 0. ? 0 : u == 1. ? 1 : v == 1. ? 2 : 3;
+      auto other = p.neighbor(i, edge);
+      sample = other != none && patches_[other].watercourse;
+    }
+    if (sample) {
+      auto s = planet::sample(p.world, p.up(xy));
+      z = grade(p, i, xy, u, v, z, s.height);
+      water = waterWeight(s);
+    }
+  }
+  return terrainVertex(xy, z, interpolate(normals, u, v),
+                       interpolate(palette, u, v), water);
 }
 
 // The coarser of two adjoining patches explicitly includes the finer edge
@@ -211,33 +285,68 @@ Mesh SurveySurface::surroundings(const Plan &p) const {
   for (unsigned i = 0; i < n; ++i)
     m.vertices.push_back(vertex(p, (n - 1 - i) * n, 0., 1.));
   auto count = unsigned(m.vertices.size());
-  unsigned last = 0;
+  // Four angular stations per interval. Coarse intervals alias the first
+  // station so adjacent rings can share a fan without a T-junction.
+  using Stations = std::array<unsigned, 4>;
+  std::vector<Stations> last(count), next(count);
+  for (unsigned i = 0; i < count; ++i)
+    last[i].fill(i);
+  std::vector<std::pair<Vertex, bool>> row(count);
+  // Preserve channels just beyond the chart before widening distant rings.
+  // Roughly one percent of chart radius, down to half a neighborhood.
+  const double radius = .5 * p.pitch * n;
+  const double spacing = std::max(.5 * p.pitch, .011 * radius);
   double distance = 0.;
-  for (double step = p.pitch; distance < 190000.; step *= 1.56) {
+  for (double step = spacing; distance < 190000.;) {
     distance += step;
-    auto start = unsigned(m.vertices.size());
-    for (unsigned i = 0; i < count; ++i) {
-      auto base = m.vertices[i];
-      auto q = Point(base.position);
-      // Shift the whole rim at a common scale to preserve star-shaped edges.
-      q *= 1. + distance / (.5 * p.pitch * n);
+    if (distance > 8000.)
+      step *= 1.5;
+    // Shift the whole rim at a common scale to preserve star-shaped edges.
+    double scale = 1. + distance / radius;
+    auto mix = float(glm::smoothstep(0., 3200., distance));
+    auto sample = [&](Point base, V tint) {
+      auto q = base * scale;
       auto site = planet::sample(p.world, p.up(q));
+      // finish() rotates the local up to the radial once for the whole chart.
+      auto tilt = q / p.world.radius;
       auto norm = glm::transpose(p.frame.axes) * site.normal;
-      auto mix = float(glm::smoothstep(0., 3200., distance));
-      auto color =
-          glm::mix(base.albedo,
-                   site.height > 0. ? site.color : V{.016, .105, .164}, mix);
-      m.vertices.push_back({V(q, std::max(0., site.height)),
-                            V(norm),
-                            color,
-                            {site.water, .78f},
-                            {},
-                            {1, 0, 0, 1}});
+      norm -= D(tilt * norm.z, -glm::dot(tilt, Point(norm)));
+      auto v = terrainVertex(q, site.height, V(glm::normalize(norm)),
+                             glm::mix(tint, landCover(site), mix),
+                             waterWeight(site));
+      return std::pair{v, site.incision > .4f && site.height > 0.};
+    };
+    for (unsigned i = 0; i < count; ++i)
+      row[i] = sample(Point(m.vertices[i].position), m.vertices[i].albedo);
+    for (unsigned i = 0; i < count; ++i) {
       unsigned j = (i + 1) % count;
-      m.indices.insert(m.indices.end(), {last + i, start + i, start + j,
-                                         last + i, start + j, last + j});
+      next[i].fill(unsigned(m.vertices.size()));
+      auto &[a, channel] = row[i];
+      auto &[b, nearby] = row[j];
+      m.vertices.push_back(a);
+      bool shore = (a.metalRough.x > .5f) != (b.metalRough.x > .5f);
+      if (!channel && !nearby && !shore)
+        continue;
+      auto p0 = m.vertices[i], p1 = m.vertices[j];
+      for (unsigned k = 1; k < next[i].size(); ++k) {
+        double t = double(k) / next[i].size();
+        auto q = glm::mix(Point(p0.position), Point(p1.position), t);
+        next[i][k] = unsigned(m.vertices.size());
+        m.vertices.push_back(
+            sample(q, glm::mix(p0.albedo, p1.albedo, t)).first);
+      }
     }
-    last = start;
+    for (unsigned i = 0; i < count; ++i)
+      for (unsigned k = 0; k < next[i].size(); ++k) {
+        auto j = k + 1 == next[i].size() ? (i + 1) % count : i;
+        auto l = (k + 1) % next[i].size();
+        auto a = last[i][k], b = next[i][k], c = next[j][l], d = last[j][l];
+        if (b != c)
+          m.indices.insert(m.indices.end(), {a, b, c});
+        if (a != d)
+          m.indices.insert(m.indices.end(), {a, c, d});
+      }
+    last.swap(next);
   }
   return m;
 }

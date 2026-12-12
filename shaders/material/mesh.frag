@@ -65,6 +65,29 @@ float grain(vec3 p, float frequency, float footprint) {
     return (mix(plane.x,plane.y,u.z) - .5)*weight;
 }
 
+// A frozen, wind-stretched height field. Differentiate the cubic inside
+// each cell so the normal is continuous even at the lattice boundary.
+vec2 slopeField(vec2 p, float footprint) {
+    float gain = 1. - smoothstep(.24, .9, footprint);
+    if (gain == 0.) return vec2(0.);
+    ivec3 cell = ivec3(floor(p), 37);
+    float a = hash3(cell);
+    float b = hash3(cell + ivec3(1,0,0));
+    float c = hash3(cell + ivec3(0,1,0));
+    float d = hash3(cell + ivec3(1,1,0));
+    vec2 r = fract(p), u = r*r*(3.-2.*r);
+    return gain*6.*r*(1.-r)*vec2(mix(b-a,d-c,u.y), mix(c-a,d-b,u.x));
+}
+
+vec2 ripple(vec2 q, float footprint) {
+    const mat2 axis = mat2(.8,.6,-.6,.8);
+    vec2 p = axis*q;
+    vec2 swell = vec2(.012,.033)*slopeField(p*vec2(.03125,.09375),footprint*.09375);
+    vec2 chop = vec2(.022,.056)*slopeField(p*vec2(.086,.24),footprint*.24);
+    vec2 riffle = vec2(.036,.047)*slopeField(q*vec2(.57,.89),footprint*.89);
+    return transpose(axis)*(swell + chop) + riffle;
+}
+
 void main() {
     vec3 geom = unitVector(n);
     vec3 T = unitVector(t.xyz - geom * dot(t.xyz, geom));
@@ -78,13 +101,39 @@ void main() {
     vec3 L = unitVector(scene.lightDirection.xyz);
     vec3 tint = mix(vec3(1.), texture(albedoMap, texCoord).rgb, drawData.factors.z);
     vec3 albedo = clamp(drawData.baseMetal.rgb * vertexColor * tint, 0., 1.);
-    if (scene.settings.w > 0. && surfaceData.y >= 0.) {
+    // SurveySurface uses its own weight and metric coordinates, including in
+    // orthographic views. Planet terrain reserves 1 for climate interpolation.
+    bool survey = surfaceData.y > 1.5;
+    float water = 0.;
+    // Evaluate derivatives before diverging into wet and dry footprints.
+    float footprint = max(length(dFdx(world)),length(dFdy(world)));
+    float width = min(.24,.012 + .55*fwidth(surfaceData.x));
+    if (survey && surfaceData.x > 0.) {
+        float shore = surfaceData.x;
+        water = smoothstep(.5-width, .5+width, shore);
+        float current = grain(vec3(texCoord,0.),.015625,footprint);
+        // Low plants give way to exposed riparian sediment. Vary only the
+        // substrate, keeping the projected waterline tied to the survey.
+        if (water < 1.) {
+            float gravel = grain(vec3(texCoord,0.),.125,footprint);
+            float sand = smoothstep(.36,.485,shore+.18*current+.09*gravel);
+            vec3 bank = mix(vec3(.042,.117,.035), vec3(.285,.249,.157), sand);
+            albedo = mix(albedo, bank*(1.+.6*current), smoothstep(.02,.28,shore));
+        }
+        if (water > 0.) {
+            vec3 shallow = vec3(.023,.165,.157), deep = vec3(.006,.067,.094);
+            vec3 column = mix(shallow,deep,smoothstep(.5,.95,shore));
+            albedo = mix(albedo, column*(1.+.21*current), water);
+            vec2 slope = ripple(texCoord,footprint);
+            N = unitVector(N + water*(T*slope.x + B*slope.y));
+        }
+    }
+    if (scene.settings.w > 0. && surfaceData.y >= 0. && water < 1.) {
         vec3 p = world + scene.eye.xyz;
-        float footprint = max(length(dFdx(world)),length(dFdy(world)));
         float detail = grain(p,16.,footprint)*.55 + grain(p,2.,footprint)*.34
                      + grain(p,.125,footprint)*.3 + grain(p,.015625,footprint)*.32
                      + grain(p,.001953125,footprint)*.22;
-        albedo *= 1. + (1.-surfaceData.x)*detail;
+        albedo *= 1. + (1.-(survey ? water : surfaceData.x))*detail;
         // Preserve a sharp land/water interface on the distant sphere.
         if(scene.sunColor.w > 100000.) {
             float ocean = smoothstep(.42,.63,surfaceData.x);
@@ -94,7 +143,7 @@ void main() {
     // Bilinear corner weights from the same spherical field on both sides of an edge.
     bool climate = scene.fog.w > 0.;
     float wet = 0.;
-    if (climate && surfaceData.y > .99) {
+    if (climate && surfaceData.y > .99 && !survey) {
         uvec4 c = drawData.climate;
         vec4 field = mix(mix(unpackUnorm4x8(c.x), unpackUnorm4x8(c.y), texCoord.x),
                          mix(unpackUnorm4x8(c.z), unpackUnorm4x8(c.w), texCoord.x), texCoord.y);
@@ -135,14 +184,29 @@ void main() {
     float metal = clamp(drawData.baseMetal.w, 0., 1.);
     Surface s = Surface(albedo, mix(vec3(.04), albedo, metal), metal, clamp(drawData.emissiveRough.w, .05, 1.));
     if (surfaceData.y < 0.) s.rough = mix(.69,.225,glazing);
-    else if (scene.settings.w > 0.)
+    else if (survey) {
+        s.rough = mix(.78, .19, water);
+        s.f0 = mix(s.f0, vec3(.0204), water);
+    } else if (scene.settings.w > 0.)
         s.rough = mix(s.rough, .24, max(wet,surfaceData.x));
     vec3 sun = scene.sunColor.rgb * scene.lightDirection.w;
     vec3 direct = sun * scatter(s, N, V, L) * visibility(lightSpace, max(dot(geom, L), 0.));
     int count = clamp(int(scene.settings.y), 0, 16);
     for (int i = 0; i < count; ++i)
         direct += localContribution(scene.lights[i], s, N, V);
-    vec3 hdr = direct + environment(s, N, V) * drawData.factors.x + drawData.emissiveRough.rgb;
+    vec3 indirect;
+    if (survey) {
+        // Use the actual radial surface, independent of which face of the
+        // planet the survey occupies. The wind perturbs only the light.
+        float elevation = clamp(dot(reflect(-V, N), geom), 0., 1.);
+        vec3 haze = climate ? scene.fog.rgb : vec3(.65,.82,1.03);
+        vec3 sky = mix(haze * vec3(.12,.27,.62), haze, exp(-4.6*elevation));
+        vec3 F = fresnel(s.f0, dot(N,V));
+        indirect = haze*.24*s.albedo*(1.-F) + sky*F*mix(.115,1.,water);
+    } else {
+        indirect = environment(s, N, V);
+    }
+    vec3 hdr = direct + indirect * drawData.factors.x + drawData.emissiveRough.rgb;
     if (climate) {
         hdr = mix(hdr,scene.fog.rgb,1.-exp(-length(world)*scene.fog.w));
     }

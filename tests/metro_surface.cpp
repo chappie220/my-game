@@ -62,43 +62,101 @@ TEST(MetroSurface, DeckClearsChannelAcrossSurveyPages) {
   }
 }
 TEST(MetroSurface, IndependentlyTessellatedEdgesHaveMatchingVertices) {
-  auto p = plan(study("xiangzhou"));
-  SurveySurface surface(p);
-  auto border = [&](unsigned cell, Point a, Point b) {
-    Mesh m;
-    surface.append(m, p, cell);
-    std::vector<glm::vec3> result;
-    auto u = glm::normalize(b - a);
-    for (auto &v : m.vertices) {
-      auto d = Point(v.position) - a;
-      if (std::abs(glm::dot(d, Point{-u.y, u.x})) < .01)
-        result.push_back(v.position);
+  unsigned pairs = 0, seas = 0, channels = 0, banks = 0;
+  for (auto key : {"xiangzhou", "guilin", "guangzhou", "shenzhen"}) {
+    SCOPED_TRACE(key);
+    auto p = plan(study(key));
+    SurveySurface surface(p);
+    std::map<unsigned, Mesh> meshes;
+    auto border = [&](unsigned cell, Point a, Point b) {
+      auto [it, inserted] = meshes.try_emplace(cell);
+      if (inserted)
+        surface.append(it->second, p, cell);
+      std::vector<Vertex> result;
+      auto u = glm::normalize(b - a);
+      for (auto &vertex : it->second.vertices) {
+        auto d = Point(vertex.position) - a;
+        if (std::abs(glm::dot(d, Point{-u.y, u.x})) < .01)
+          result.push_back(vertex);
+      }
+      std::ranges::sort(result, {}, [&](const Vertex &v) {
+        return glm::dot(Point(v.position) - a, u);
+      });
+      return result;
+    };
+    auto wet = [](const Neighborhood &cell) {
+      return cell.terrain == GroundType::River ||
+             cell.terrain == GroundType::Wetland ||
+             cell.terrain == GroundType::Ocean ||
+             (cell.pattern == Pattern::Outside && cell.incision >= .9625);
+    };
+    for (unsigned i = 0; i < p.cells.size(); ++i) {
+      auto &c = p.cells[i];
+      for (unsigned edge : {1u, 2u}) {
+        auto j = p.neighbor(i, edge);
+        if (j == none)
+          continue;
+        auto &other = p.cells[j];
+        if ((!wet(c) && !wet(other)) || (c.terrain == GroundType::Ocean &&
+                                         other.terrain == GroundType::Ocean))
+          continue;
+        auto a = c.corners[edge], b = c.corners[(edge + 1) % 4];
+        auto x = border(i, a, b), y = border(j, a, b);
+        SCOPED_TRACE(i);
+        SCOPED_TRACE(j);
+        ASSERT_GE(x.size(), 2u);
+        ASSERT_EQ(x.size(), y.size());
+        // Compare a shared corner with the source field, independent of
+        // which incident patch supplied its mesh or how finely it was cut.
+        auto site = planet::sample(p.world, p.up(a));
+        if (site.height == 0. || site.incision >= .9625f) {
+          ASSERT_GE(x.front().metalRough.x, .5f - 1.e-5f);
+        } else {
+          ASSERT_LE(x.front().metalRough.x, .5f + 1.e-5f);
+          ++banks;
+        }
+        for (unsigned k = 0; k < x.size(); ++k) {
+          ASSERT_FLOAT_EQ(x[k].metalRough.y, 2.f);
+          ASSERT_LT(glm::distance(x[k].position, y[k].position), .005f);
+          ASSERT_LT(glm::distance(x[k].normal, y[k].normal), 1.e-5f);
+          ASSERT_LT(glm::distance(x[k].tangent, y[k].tangent), 1.e-5f);
+          ASSERT_LT(glm::distance(x[k].albedo, y[k].albedo), 1.e-5f);
+          ASSERT_LT(glm::distance(x[k].metalRough, y[k].metalRough), 1.e-5f);
+          ASSERT_LT(glm::distance(x[k].uv, y[k].uv), .005f);
+          if (x[k].metalRough.x > .5f) {
+            if (x[k].position.z == 0.)
+              ++seas;
+            else
+              ++channels;
+          }
+        }
+        ++pairs;
+      }
     }
-    std::ranges::sort(result, {},
-                      [&](auto q) { return glm::dot(Point(q) - a, u); });
-    return result;
-  };
-  unsigned pairs = 0;
-  for (unsigned i = 0; i < p.cells.size(); ++i) {
-    auto &c = p.cells[i];
-    if (c.terrain != GroundType::River && c.terrain != GroundType::Wetland)
-      continue;
-    for (unsigned edge = 0; edge < 4; ++edge) {
-      auto j = p.neighbor(i, edge);
-      if (j == none)
-        continue;
-      auto a = c.corners[edge], b = c.corners[(edge + 1) % 4];
-      auto x = border(i, a, b), y = border(j, a, b);
-      ASSERT_GE(x.size(), 2u);
-      ASSERT_EQ(x.size(), y.size());
-      for (unsigned k = 0; k < x.size(); ++k)
-        ASSERT_LT(glm::distance(x[k], y[k]), .005f) << i << ' ' << j;
-      ++pairs;
-    }
+    auto horizon = surface.surroundings(p);
+    EXPECT_NO_THROW(horizon.finalize());
   }
-  EXPECT_GT(pairs, 10u);
-  auto horizon = surface.surroundings(p);
-  EXPECT_NO_THROW(horizon.finalize());
+  EXPECT_GT(pairs, 1000u);
+  EXPECT_GT(seas, 10u);
+  EXPECT_GT(channels, 10u);
+  EXPECT_GT(banks, 10u);
+}
+TEST(MetroSurface, HorizonRefinementKeepsOneAnnulus) {
+  auto p = plan(study("xiangzhou"));
+  auto mesh = SurveySurface(p).surroundings(p);
+  mesh.finalize();
+  std::map<std::pair<unsigned, unsigned>, unsigned> edges;
+  for (unsigned i = 0; i < mesh.indices.size(); i += 3) {
+    auto at = [&](unsigned j) { return mesh.indices[i + j % 3]; };
+    auto a = mesh.vertices[at(0)].position;
+    auto b = mesh.vertices[at(1)].position;
+    auto c = mesh.vertices[at(2)].position;
+    ASSERT_GT(glm::cross(b - a, c - a).z, 0.f);
+    for (unsigned k = 0; k < 3; ++k)
+      ASSERT_LE(++edges[std::minmax(at(k), at(k + 1))], 2u);
+  }
+  // A crack between coarse and fine radial strips opens an extra boundary.
+  EXPECT_EQ(mesh.vertices.size() + mesh.indices.size() / 3, edges.size());
 }
 } // namespace
 } // namespace omg::city::metro
