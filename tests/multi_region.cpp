@@ -77,7 +77,9 @@ TEST(MultiRegion, FullPlanetConservesPopulationAndSeparatesSettlementCaps) {
   EXPECT_GT(separate, 0u);
 }
 TEST(MultiRegion, ReplacingOneSurveyDoesNotBlendTheNeighborsTwice) {
-  auto plan = planSettlements({{}, 3});
+  GlobalConfig config;
+  config.world.seed = 42; // includes an inaccessible high-capacity coast
+  auto plan = planSettlements(config);
   auto raw = plan.regions;
   auto i = plan.centers.front().region;
   raw[i] = surveyRegion(*plan.climate, i, plan.survey[i]);
