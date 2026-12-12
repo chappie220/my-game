@@ -10,6 +10,7 @@
 #include "engine/rhi/device.hpp"
 #include "engine/scene/scene.hpp"
 #include "game/runtime/planet_session.hpp"
+#include "game/runtime/settlement_view.hpp"
 #include "game/runtime/profile.hpp"
 #include "game/runtime/window_check.hpp"
 
@@ -58,7 +59,7 @@ public:
             closing_ = true;
           if (event == WindowEvent::resize || event == WindowEvent::restore)
             services_->device.resize();
-          if (!planet_ && event == WindowEvent::toggleScene)
+          if (!planet_ && !city_ && event == WindowEvent::toggleScene)
             services_->frame.setTriangle(!services_->frame.triangle());
         }));
   }
@@ -66,7 +67,9 @@ public:
     auto &s = *services_;
     s.scenes.create();
     Scene &scene = *s.scenes.active();
-    if (config_.planet)
+    if (!config_.settlement.empty())
+      city_.emplace(config_,s.resources,scene);
+    else if (config_.planet)
       planet_.emplace(config_, s.resources, scene, s.workers);
     else {
       const auto center =
@@ -92,7 +95,7 @@ public:
       profile_.emplace(config_.profile);
     if (config_.checkWindow)
       check_.emplace();
-    if (!planet_ && !config_.capture.empty())
+    if (!planet_ && !city_ && !config_.capture.empty())
       s.device.captureNext(config_.capture);
     start_ = Clock::now();
   }
@@ -136,6 +139,12 @@ public:
 #ifdef OMG_TRACY
     ZoneScopedN("Simulation and visibility");
 #endif
+    if(city_){
+      city_->update(s.frame,scene,s.window,timing,aspect_);
+      if(city_->ready()&&!frames_&&!config_.capture.empty())
+        s.device.captureNext(config_.capture);
+      return;
+    }
     if (planet_) {
       planet_->update(s.frame, scene, s.window, timing, frames_);
       if (planet_->ready() && !frames_ && !config_.capture.empty())
@@ -171,6 +180,19 @@ public:
         if (!planet_->ready())
           return;
       }
+      if (city_ && !frames_) {
+        auto now = Clock::now();
+        using Ms = std::chrono::duration<double, std::milli>;
+        peakLoadMs_ = std::max(peakLoadMs_, Ms(now - beginUpdate_).count());
+        uploadMs_ += s.device.stats().uploadMs;
+        ++startupFrames_;
+        if (!city_->ready())
+          return;
+        log(LogLevel::info,
+            std::format("Settlement startup_ms={:.3f} peak_frame_ms={:.3f} "
+                        "upload_ms={:.3f} submissions={}",
+                        Ms(now - start_).count(), peakLoadMs_, uploadMs_, startupFrames_));
+      }
       ++frames_;
 #ifdef OMG_TRACY
       FrameMark;
@@ -184,6 +206,7 @@ public:
   }
   void shutdown() noexcept override {
     subscription_.reset();
+    city_.reset();
     planet_.reset();
     services_.reset();
   }
@@ -195,11 +218,13 @@ private:
   std::optional<WindowCheck> check_;
   std::optional<FrameProfile> profile_;
   std::optional<planet::Session> planet_;
+  std::optional<city::SettlementView> city_;
   ReferenceScene fixture_;
   Entity camera_{};
   Clock::time_point start_, beginUpdate_;
   float aspect_{1};
-  unsigned frames_{};
+  unsigned frames_{}, startupFrames_{};
+  double peakLoadMs_{}, uploadMs_{};
   bool closing_{};
 };
 } // namespace

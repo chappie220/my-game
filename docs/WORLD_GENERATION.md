@@ -43,3 +43,7 @@ build/release/omg_runtime --planet --route walk --frames 150 --planet-stats buil
 ## 动态环境
 
 [Phase 5 环境模拟](ENVIRONMENT.md)在固定分辨率上读取本页的可再生地表，耦合天气、流域、土壤、植物和室内。--planet 可继续运行静态地表对照，--environment 30 启用模拟。--environment-log 保存环境时钟和外部事件，与探测位置检查点分离。
+
+## 地表聚落
+
+[Phase 6 聚落](SETTLEMENT.md)可选择固定测试方向，也可使用[全球规划](CIVILIZATION.md)提供的聚落中心，局部东、北坐标按行星半径映射到球面采样方向。高度使用径向海拔，平面网格与行星 LOD 网格各自三角化。聚落视图使用局部渲染和测区碰撞。两个模式之间尚未实现玩家连续步行切换。

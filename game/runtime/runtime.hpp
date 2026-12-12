@@ -3,9 +3,16 @@
 #include <cstdint>
 #include <filesystem>
 #include <string>
+#include <optional>
 
 namespace omg {
 struct RuntimeConfig {
+    std::string settlement;
+    std::string cityView;
+    unsigned rings{1}, layers{};
+    std::optional<std::uint64_t> center, population;
+    std::optional<unsigned> regionLevel;
+    std::filesystem::path cityChanges;
     bool planet{}, tileDebug{}, environment{};
     unsigned weatherHours{30},weatherSpeed{1};
     std::filesystem::path environmentLog;

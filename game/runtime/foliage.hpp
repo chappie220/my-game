@@ -8,6 +8,7 @@ class Foliage {
 
   public:
     Foliage();
+    const Geometry &tree() const { return geometry_[0]; }
     void draw(Frame &, const World &, const planet::Definition &, std::span<const planet::Lease>, D eye);
 };
 } // namespace omg::env
