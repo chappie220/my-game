@@ -97,7 +97,7 @@ target_compile_options(omg_settlement PRIVATE -ffp-contract=off)
 add_library(omg_home engine/settlement/furnishing.cpp engine/persistence/home_save.cpp
     engine/physics/interior_motion.cpp game/gameplay/neighborhood.cpp
     game/gameplay/home_tour.cpp game/gameplay/ground_map.cpp game/runtime/home_mesh.cpp
-    game/runtime/home_scene.cpp game/runtime/home_hud.cpp)
+    game/runtime/home_scene.cpp game/runtime/home_hud.cpp game/runtime/home_garden.cpp)
 target_link_libraries(omg_home PUBLIC omg_settlement)
 find_package(Freetype QUIET)
 find_package(Fontconfig QUIET)
@@ -142,7 +142,7 @@ if(BUILD_TESTING)
   target_link_libraries(omg_settlement_tests PRIVATE omg_settlement GTest::gtest_main)
   gtest_discover_tests(omg_settlement_tests DISCOVERY_MODE PRE_TEST)
   add_executable(omg_home_tests tests/interior.cpp tests/interior_motion.cpp
-      tests/home_state.cpp tests/home_hud.cpp tests/furnishing.cpp)
+      tests/home_state.cpp tests/home_hud.cpp tests/furnishing.cpp tests/home_garden.cpp)
   target_link_libraries(omg_home_tests PRIVATE omg_home GTest::gtest_main)
   gtest_discover_tests(omg_home_tests DISCOVERY_MODE PRE_TEST)
   add_executable(omg_environment_tests tests/weather.cpp tests/hydrology.cpp tests/indoor.cpp tests/environment.cpp)
@@ -158,6 +158,9 @@ if(BUILD_TESTING)
   target_link_libraries(omg_graph_tests PRIVATE omg_options glm::glm GTest::gtest_main)
   gtest_discover_tests(omg_graph_tests DISCOVERY_MODE PRE_TEST)
   if(OMG_GRAPHICS_TESTS)
+    add_test(NAME runtime.interiors COMMAND "${Python3_EXECUTABLE}" "${PROJECT_SOURCE_DIR}/tests/home_graphics.py"
+        $<TARGET_FILE:omg_runtime> "${CMAKE_BINARY_DIR}/interior-captures")
+    set_tests_properties(runtime.interiors PROPERTIES TIMEOUT 420 LABELS gpu RUN_SERIAL ON)
     add_test(NAME runtime.metropolitan COMMAND "${Python3_EXECUTABLE}" "${PROJECT_SOURCE_DIR}/tests/metro_graphics.py"
         $<TARGET_FILE:omg_runtime> $<TARGET_FILE:omg_metropolitan> "${CMAKE_BINARY_DIR}/metropolitan-captures")
     set_tests_properties(runtime.metropolitan PROPERTIES TIMEOUT 900 LABELS gpu RUN_SERIAL ON)
@@ -181,7 +184,7 @@ if(BUILD_TESTING)
     add_test(NAME runtime.planet COMMAND "${Python3_EXECUTABLE}" "${PROJECT_SOURCE_DIR}/tests/planet_graphics.py" $<TARGET_FILE:omg_runtime> "${CMAKE_BINARY_DIR}/planet-captures")
     set_tests_properties(runtime.planet PROPERTIES TIMEOUT 240 LABELS gpu RUN_SERIAL ON)
     # Keep the suite isolated even if a new CLI case forgets --headless.
-    set_tests_properties(runtime.metropolitan runtime.civilization runtime.settlement runtime.input
+    set_tests_properties(runtime.interiors runtime.metropolitan runtime.civilization runtime.settlement runtime.input
         runtime.graphics runtime.environment runtime.planet PROPERTIES ENVIRONMENT_MODIFICATION
         "DISPLAY=unset:;WAYLAND_DISPLAY=unset:;WAYLAND_SOCKET=unset:;XAUTHORITY=unset:;SDL_VIDEO_DRIVER=set:dummy")
   endif()

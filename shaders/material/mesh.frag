@@ -22,6 +22,9 @@ layout(set = 0, binding = 3) uniform sampler2D normalMap;
 layout(location = 0) out vec4 outColor;
 
 vec3 localContribution(LocalLight lamp, Surface s, vec3 N, vec3 V) {
+    // A bounded room source only illuminates its fitted interior.
+    if (lamp.directionOuter.w < -2.5)
+        return vec3(0.);
     vec3 offset = lamp.positionRange.xyz - world;
     float d2 = dot(offset, offset), radius = lamp.positionRange.w;
     if (d2 >= radius * radius)
