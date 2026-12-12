@@ -1,12 +1,11 @@
 #!/usr/bin/env python3
-"""Measure seven fixed planetary camera paths in a 960x640 FIFO desktop session."""
+"""Measure seven fixed planetary camera paths in a 960x640 offscreen Vulkan run."""
 import argparse
 from collections import Counter, defaultdict
 import csv
 import hashlib
 import json
 import math
-import os
 from pathlib import Path
 import platform
 import statistics
@@ -100,12 +99,12 @@ def summarize(samples):
 def measure(binary, path, route, index):
     name = path / f"{route}-{index}"
     command = [str(binary), "--planet", "--route", route, "--seed", str(SEED),
-               "--frames", str(FRAMES), "--planet-stats", str(name.with_suffix(".csv"))]
+               "--headless", "--frames", str(FRAMES), "--planet-stats", str(name.with_suffix(".csv"))]
     log = name.with_suffix(".log")
     with log.open("w") as f:
         subprocess.run(command, stdout=f, stderr=subprocess.STDOUT, check=True, timeout=150)
     text = log.read_text()
-    if text.count("[Vulkan] swapchain setup") != 1 or "[Vulkan] swapchain 960x640," not in text:
+    if text.count("[Vulkan] offscreen setup") != 1 or "[Vulkan] offscreen 960x640 " not in text:
         raise RuntimeError(f"Unexpected resize or resolution in {log}")
     with name.with_suffix(".csv").open() as f:
         return split(list(csv.DictReader(f)))
@@ -121,7 +120,7 @@ def main():
     args.output.mkdir(parents=True, exist_ok=False)
     metadata = {"binary": digest(binary), "manifest": digest(manifest), "seed": SEED,
                 "frames": FRAMES, "rounds": ROUNDS, "host": platform.platform(),
-                "display": {k: os.environ.get(k) for k in ("SDL_VIDEO_DRIVER", "XDG_SESSION_TYPE")}}
+                "display": {"SDL_VIDEO_DRIVER": "dummy", "output": "offscreen"}}
     runs = defaultdict(list)
     for index in range(1, ROUNDS + 1):
         for route in ROUTES:

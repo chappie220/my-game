@@ -3,6 +3,8 @@
 #include "game/runtime/runtime.hpp"
 #include "engine/environment/paths.hpp"
 #include <charconv>
+#include <cmath>
+#include <set>
 #include <stdexcept>
 #include <string_view>
 
@@ -10,13 +12,26 @@ namespace {
 omg::RuntimeConfig parse(int argc, char **argv) {
     omg::RuntimeConfig config;
     bool explicitRings = false, explicitSeed = false;
+    std::set<std::string_view> metroOverrides;
+    std::set<std::string_view> sceneOptions;
+    bool repeatedSceneOption = false;
     for (int i = 1; i < argc; ++i) {
         std::string_view arg(argv[i]);
+        if (arg == "--settlement" || arg == "--city-view" || arg == "--route" ||
+            arg == "--center" || arg == "--district")
+            repeatedSceneOption |= !sceneOptions.insert(arg).second;
         if (arg == "--settlement" && i+1<argc)
             config.settlement=argv[++i];
+        else if (arg == "--district" && i + 1 < argc) {
+            std::string_view value(argv[++i]);
+            auto &id = config.district.emplace();
+            auto [end, error] = std::from_chars(value.begin(), value.end(), id);
+            if (error != std::errc{} || end != value.end() || !id)
+                throw std::invalid_argument("--district requires a positive uint64 ID");
+        }
         else if(arg=="--city-view" && i+1<argc){
             config.cityView=argv[++i];
-            if(config.cityView!="street" && config.cityView!="junction" && config.cityView!="skyline")
+            if(config.cityView!="street" && config.cityView!="junction" && config.cityView!="skyline" && config.cityView!="bridge")
                 throw std::invalid_argument("invalid city view");
         }
         else if(arg=="--city-plan" && i+1<argc)
@@ -31,6 +46,24 @@ omg::RuntimeConfig parse(int argc, char **argv) {
             if(err!=std::errc{}||end!=value.end()||(arg=="--rings"?(!n||n>4):n>4095))
                 throw std::invalid_argument("invalid settlement size or layer mask");
         }
+        else if ((arg == "--target" || arg == "--development" || arg == "--jurisdiction" ||
+                  arg == "--extra-centers") && i + 1 < argc) {
+            if (!metroOverrides.insert(arg).second)
+                throw std::invalid_argument("duplicate metropolitan option");
+            auto &o = config.metroOptions;
+            std::string_view value(argv[++i]);
+            if (arg == "--extra-centers") {
+                auto [end, err] = std::from_chars(value.begin(), value.end(), o.extraCenters);
+                if (err != std::errc{} || end != value.end() || o.extraCenters > 32)
+                    throw std::invalid_argument("expected 0..32 extra centers");
+            } else {
+                auto &area = arg == "--target" ? o.target :
+                             arg == "--development" ? o.development : o.jurisdiction;
+                auto [end, err] = std::from_chars(value.begin(), value.end(), area);
+                if (err != std::errc{} || end != value.end() || !std::isfinite(area) || area <= 0.)
+                    throw std::invalid_argument("expected a positive metropolitan area in km2");
+            }
+        }
         else if ((arg == "--center" || arg == "--population" || arg == "--region-level") && i+1<argc) {
             std::string_view value(argv[++i]);
             std::uint64_t n{};
@@ -41,6 +74,13 @@ omg::RuntimeConfig parse(int argc, char **argv) {
             else if (arg=="--population") config.population=n;
             else config.regionLevel=unsigned(n);
         }
+        else if (arg=="--world-layer" && i+1<argc) {
+            std::string_view s(argv[++i]);
+            auto [end,ec]=std::from_chars(s.begin(),s.end(),config.worldLayer);
+            if(ec!=std::errc{}||end!=s.end()||config.worldLayer>6)
+                throw std::invalid_argument("world layer requires 0..6");
+        } else if(arg=="--terrain-only")
+            config.terrainOnly=true;
         else if (arg == "--planet")
             config.planet = true;
         else if ((arg == "--environment" || arg == "--weather-speed") && i+1<argc) {
@@ -110,6 +150,20 @@ omg::RuntimeConfig parse(int argc, char **argv) {
             config.checkWindow = true;
         else if (arg == "--profile" && i + 1 < argc)
             config.profile = argv[++i];
+        else if (arg == "--headless" || arg == "--hidden")
+            config.headless = true;
+        else if (arg == "--size" && i + 1 < argc) {
+            std::string_view s(argv[++i]);
+            auto end = s.data() + s.size();
+            auto [next, ec] = std::from_chars(s.data(), end, config.width);
+            if (ec != std::errc{} || next == end || *next != 'x')
+                throw std::invalid_argument("expected window size WIDTHxHEIGHT");
+            auto [pos, error] = std::from_chars(next + 1, end, config.height);
+            if (error != std::errc{} || pos != end || config.width <= 0 || config.height <= 0)
+                throw std::invalid_argument("invalid window dimensions");
+        }
+        else if (arg == "--capture-sequence" && i + 1 < argc)
+            config.sequence=argv[++i];
         else if (arg == "--capture" && i + 1 < argc)
             config.capture = argv[++i];
         else if ((arg == "--frames" || arg == "--fps") && i + 1 < argc) {
@@ -121,30 +175,84 @@ omg::RuntimeConfig parse(int argc, char **argv) {
         } else
             throw std::invalid_argument("Unknown or incomplete option: " + std::string(arg));
     }
-    if (!config.cityPlan.empty() && (config.settlement!="global" || explicitSeed || config.population || config.regionLevel))
-        throw std::invalid_argument("use --city-plan with --settlement global and no plan overrides");
+    const bool global = config.settlement=="global" || config.settlement=="metro";
+    const bool metroStudy = config.settlement.starts_with("metro-");
+    if (!metroOverrides.empty() && config.settlement != "metro")
+        throw std::invalid_argument("area and center-count overrides require --settlement metro");
+    if (!config.cityPlan.empty() && ((!config.planet && !global) || explicitSeed || config.population || config.regionLevel))
+        throw std::invalid_argument("use --city-plan with --planet, --settlement global or --settlement metro without global overrides");
     if (config.settlement.starts_with("study-") && (explicitRings || config.seed!=74821))
         throw std::invalid_argument("study regions select their own density and seed");
-    if (config.settlement=="global" && explicitRings)
+    if ((global || metroStudy) && explicitRings)
         throw std::invalid_argument("global settlement size is selected by population");
-    if (config.settlement!="global" && (config.center || config.population || config.regionLevel))
+    const bool metroRoute = config.route == "metro" || config.route == "metro-descent" ||
+                            config.route == "metro-fringe";
+    if (config.district) {
+        if (!metroStudy && config.settlement != "metro")
+            throw std::invalid_argument("--district requires --settlement metro or metro-<study>");
+        if (repeatedSceneOption)
+            throw std::invalid_argument("duplicate scene option for --district");
+        if (config.route != "fixed" || config.cityView == "bridge" || config.moveCamera)
+            throw std::invalid_argument("--district conflicts with a route, bridge or moving camera");
+    }
+    if ((metroStudy || config.settlement=="metro") && config.route!="fixed" && !metroRoute)
+        throw std::invalid_argument("unknown metropolitan route");
+    if ((metroStudy || config.settlement=="metro") && repeatedSceneOption &&
+        sceneOptions.contains("--route"))
+        throw std::invalid_argument("duplicate metropolitan scene option");
+    if (metroRoute || config.cityView == "bridge") {
+        if (!metroStudy && config.settlement != "metro")
+            throw std::invalid_argument("metropolitan camera requires --settlement metro or metro-<study>");
+        if (metroRoute && (config.frames < 2 || !config.cityView.empty() ||
+                                         config.orthographic || config.moveCamera))
+            throw std::invalid_argument("metro route requires --frames >= 2 and selects its own camera");
+    }
+    if (config.headless && !config.frames && !config.checkWindow)
+        throw std::invalid_argument("--headless requires --frames or --window-check");
+    if (!config.sequence.empty()) {
+        if (!config.frames || !config.capture.empty())
+            throw std::invalid_argument("capture sequence requires a frame count and its own output directory");
+        if (std::filesystem::exists(config.sequence))
+            throw std::invalid_argument("capture sequence directory must be new");
+    }
+    if (metroStudy && explicitSeed)
+        throw std::invalid_argument("fixed metropolitan studies select their own seed");
+    if ((metroStudy || config.settlement=="metro") && config.layers)
+        throw std::invalid_argument("local survey layers do not apply to a metropolitan view");
+    if (!config.planet && !global && (config.center || config.population || config.regionLevel))
         throw std::invalid_argument("global options require --settlement global");
     if(!config.settlement.empty()){
         if(config.planet||config.triangle)throw std::invalid_argument("conflicting scene modes");
-        omg::env::distinctOutputs({config.cityPlan, config.cityChanges, config.capture, config.graph, config.profile});
         if(!config.cityView.empty()&&(config.moveCamera||config.orthographic))
             throw std::invalid_argument("conflicting settlement cameras");
     }else if(!config.cityView.empty()||!config.cityChanges.empty()||config.layers||config.rings!=1)
         throw std::invalid_argument("settlement options require --settlement");
-    if(config.environment){
-        std::vector<std::filesystem::path> paths{config.environmentLog,config.capture,config.planetStats,config.tileLog,config.graph,config.profile};
-        if(!config.tileLog.empty())paths.emplace_back(config.tileLog.string()+".events.csv");
-        if(!config.worldState.empty()){
-            paths.emplace_back(config.worldState.string()+".0");
-            paths.emplace_back(config.worldState.string()+".1");
-        }
-        omg::env::distinctOutputs(paths);
+    // The unqualified global entry opens the whole planet. Explicit local
+    // inspector options retain the existing fixed-survey CLI.
+    if (config.settlement=="global" && !config.center && config.cityChanges.empty()
+        && config.cityView.empty() && !config.layers && !config.moveCamera && !config.orthographic) {
+        config.settlement.clear();
+        config.planet=true;
     }
+    if ((config.terrainOnly || config.worldLayer) && !config.planet)
+        throw std::invalid_argument("planet layers require a planetary scene");
+    if (config.terrainOnly && (config.center || config.population || config.regionLevel ||
+        config.worldLayer || !config.cityPlan.empty() || config.route=="settlements"))
+        throw std::invalid_argument("conflicting civilization options");
+    if (config.planet && config.center && (config.route!="fixed" || !config.worldState.empty()))
+        throw std::invalid_argument("planetary center conflicts with route or checkpoint");
+    std::vector<std::filesystem::path> paths{config.cityPlan, config.cityChanges,
+                                            config.capture, config.graph, config.profile};
+    if (config.planet || !config.sequence.empty()) {
+        paths.insert(paths.end(), {config.environmentLog, config.planetStats, config.tileLog});
+        if (!config.tileLog.empty())
+            paths.emplace_back(config.tileLog.string() + ".events.csv");
+        if (!config.worldState.empty()) {
+            paths.emplace_back(config.worldState.string() + ".0");
+            paths.emplace_back(config.worldState.string() + ".1");
+        }
+    }
+    omg::env::distinctOutputs(paths, config.sequence);
     return config;
 }
 

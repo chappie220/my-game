@@ -133,7 +133,10 @@ TEST(GlobalSettlement, ReproducibleDemandAndSaturation) {
   ASSERT_GT(full.unallocated, 0u);
   Id sum = full.unallocated;
   for (auto &c : full.centers) {
-    EXPECT_EQ(c.population, full.regions[c.region].capacity);
+    auto physical = full.regions[c.region].capacity;
+    EXPECT_EQ(c.population, full.land[c.region].transport
+                                ? physical
+                                : std::min<Id>(physical, 999999));
     sum += c.population;
   }
   EXPECT_EQ(sum, config.population);
@@ -195,7 +198,7 @@ TEST(GlobalSettlement, ReloadAfterPlanDestructionRestoresFarmsAndParcelEdits) {
 TEST(GlobalSettlement, BlockFailureRetriesTheSameSiteAcrossLayers) {
   const auto plan = planSettlements();
   Request r{};
-  r.config = plan.local(1810868530398452754ULL);
+  r.config = plan.local(17135675148613900315ULL);
   r.layers = Lots | Buildings | Neighborhoods;
   auto full = generate(r);
   ASSERT_TRUE(full.site.chosen);
@@ -214,7 +217,7 @@ TEST(GlobalSettlement, BlockFailureRetriesTheSameSiteAcrossLayers) {
 TEST(GlobalSettlement, RegionalSurveyRecoversWithinOriginalCell) {
   auto plan = planSettlements();
   Request r{};
-  r.config = plan.local(5539008835207041882ULL);
+  r.config = plan.local(9379624469900299382ULL);
   r.layers = Neighborhoods | Buildings;
   auto result = generate(r);
   ASSERT_TRUE(result.site.chosen);

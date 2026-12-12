@@ -1,5 +1,6 @@
 #include "engine/rhi/vulkan/scene_gpu.hpp"
 #include "engine/rhi/vulkan/scene_pipeline.hpp"
+#include "mesh_upload.hpp"
 #include "scene_bindings.hpp"
 #include "transient_images.hpp"
 #include <algorithm>
@@ -63,8 +64,8 @@ struct MeshBuffers {
 
     static constexpr VkDeviceSize page = 26 * 1024;
     bool pooled{};
-    void write(VkPhysicalDevice adapter, VkDevice device, std::shared_ptr<const Mesh> mesh, Buffer &upload,
-               bool pool) {
+    void write(VkPhysicalDevice adapter, VkDevice device, VkCommandBuffer cmd,
+               std::shared_ptr<const Mesh> mesh, Buffer *upload, MeshUpload &transfers) {
         source = std::move(mesh);
         if (!source || source->vertices.empty() || source->indices.empty() ||
             source->indices.size() > std::numeric_limits<std::uint32_t>::max() ||
@@ -74,20 +75,26 @@ struct MeshBuffers {
         count = static_cast<std::uint32_t>(source->indices.size());
         indexOffset = source->vertices.size() * sizeof(Vertex);
         const auto bytes = indexOffset + count * sizeof(std::uint32_t);
-        if (pool && bytes > page)
+        if (upload && bytes > page)
             throw std::length_error("stream page exceeded");
-        pooled = pool;
+        pooled = upload != nullptr;
         const auto size = pooled ? page : bytes;
-        if (!upload.handle)
-            upload.create(adapter, device, size, VK_BUFFER_USAGE_TRANSFER_SRC_BIT);
-        std::memcpy(upload.mapped, source->vertices.data(), indexOffset);
-        std::memcpy(static_cast<std::byte *>(upload.mapped) + indexOffset, source->indices.data(),
-                    bytes - indexOffset);
         if (!geometry.handle)
             geometry.create(adapter, device, size,
                             VK_BUFFER_USAGE_TRANSFER_DST_BIT | VK_BUFFER_USAGE_VERTEX_BUFFER_BIT |
                                 VK_BUFFER_USAGE_INDEX_BUFFER_BIT,
                             nullptr, true);
+        if (!pooled) {
+            transfers.write(adapter, device, cmd, geometry.handle, *source);
+            return;
+        }
+        if (!upload->handle)
+            upload->create(adapter, device, size, VK_BUFFER_USAGE_TRANSFER_SRC_BIT);
+        std::memcpy(upload->mapped, source->vertices.data(), indexOffset);
+        std::memcpy(static_cast<std::byte *>(upload->mapped) + indexOffset, source->indices.data(),
+                    bytes - indexOffset);
+        const VkBufferCopy copy{0, 0, bytes};
+        vkCmdCopyBuffer(cmd, upload->handle, geometry.handle, 1, &copy);
     }
 };
 } // namespace
@@ -100,7 +107,7 @@ struct SceneGpu::Impl {
     Image albedo, normal;
     Buffer uniforms;
     std::unique_ptr<Buffer> staging;
-    std::vector<std::unique_ptr<Buffer>> transfers;
+    MeshUpload transfers;
     std::vector<std::unique_ptr<MeshBuffers>> freePages;
     std::vector<std::unique_ptr<Buffer>> uploadPages;
     std::unordered_map<const Mesh *, std::unique_ptr<MeshBuffers>> meshes;
@@ -213,16 +220,32 @@ struct SceneGpu::Impl {
             vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, bindings.layout, 0, 1,
                                     &bindings.descriptor, 0, nullptr);
         if (useDepth) {
+            auto bound = selected;
+            const auto transition = shadowPass ? pipelines.transitionShadow
+                : frame.reverseNear > 0 ? pipelines.transitionReverse : pipelines.transition;
             constexpr VkDeviceSize offset = 0;
             for (const auto &draw : frame.draws) {
                 if (shadowPass ? (!draw.castsShadow || !frame.shadows) : !draw.visible)
                     continue;
+                auto pipeline = draw.coverage.full() ? selected : transition;
+                if (bound != pipeline) {
+                    vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, pipeline);
+                    bound = pipeline;
+                }
+                auto packed = draw.debugLevel;
+                if (pipeline == transition) {
+                    // Two 11-bit cutoffs and a 2-bit region are exact in float.
+                    // Stay within Vulkan's minimum 128 push constant bytes.
+                    auto cutoff = [](float x) { return uint32_t(std::round(x * 2047.f)); };
+                    packed = -float((uint32_t(draw.coverage.region) << 22) |
+                                    (cutoff(draw.coverage.lower) << 11) | cutoff(draw.coverage.upper));
+                }
                 auto &mesh = *meshes.at(draw.mesh.get());
                 const auto &m = draw.material;
                 ObjectData data{draw.model,
                                 {m.baseColor, m.metallic},
                                 {m.emissive, m.roughness},
-                                {m.ao, m.normalScale, m.albedoWeight, draw.debugLevel}, draw.climate};
+                                {m.ao, m.normalScale, m.albedoWeight, packed}, draw.climate};
                 vkCmdPushConstants(cmd, bindings.layout, objectStages, 0, sizeof(data), &data);
                 vkCmdBindVertexBuffers(cmd, 0, 1, &mesh.geometry.handle, &offset);
                 vkCmdBindIndexBuffer(cmd, mesh.geometry.handle, mesh.indexOffset, VK_INDEX_TYPE_UINT32);
@@ -241,7 +264,7 @@ struct SceneGpu::Impl {
         using Clock = std::chrono::steady_clock;
         if (textureReady)
             staging.reset();
-        transfers.clear();
+        transfers.beginFrame();
         unsigned pagesUsed = 0;
         // The same fence protects reusable transfer sources and device-local pages.
         // Bound the number of expensive vkFreeMemory calls after a full cover switch.
@@ -266,11 +289,11 @@ struct SceneGpu::Impl {
             Uniforms u{
                 frame.viewProjection,
                 frame.light.shadowViewProjection,
-                {frame.reverseNear > 0 ? frame.materialOrigin : frame.eyeWorld, frame.shadows ? 1.f : 0.f},
+                {frame.reverseNear > 0 ? frame.materialOrigin : frame.eyeWorld, frame.shadows ? frame.shadowStrength : 0.f},
                 {frame.light.direction, frame.light.intensity},
                 {frame.light.color, frame.altitude},
                 {frame.exposure, float(frame.lights.size()), frame.orthographic ? 1.f : 0.f,
-                 frame.reverseNear},frame.fog,frame.sky,
+                 frame.reverseNear}, frame.fog, frame.sky, frame.blendSphere,
                 {}};
             std::ranges::copy(frame.lights, u.lights);
             std::memcpy(uniforms.mapped, &u, sizeof(u));
@@ -291,11 +314,8 @@ struct SceneGpu::Impl {
                         buffer = std::make_unique<MeshBuffers>();
                     if (pooled && pagesUsed == uploadPages.size())
                         uploadPages.push_back(std::make_unique<Buffer>());
-                    auto &upload = pooled ? *uploadPages[pagesUsed++]
-                                          : *transfers.emplace_back(std::make_unique<Buffer>());
-                    buffer->write(adapter, device, source, upload, pooled);
-                    VkBufferCopy copy{0, 0, buffer->indexOffset + buffer->count * sizeof(std::uint32_t)};
-                    vkCmdCopyBuffer(cmd, upload.handle, buffer->geometry.handle, 1, &copy);
+                    auto *upload = pooled ? uploadPages[pagesUsed++].get() : nullptr;
+                    buffer->write(adapter, device, cmd, source, upload, transfers);
                     ++stats.uploads;
                     stats.uploadMs +=
                         std::chrono::duration<double, std::milli>(Clock::now() - start).count();
@@ -308,6 +328,12 @@ struct SceneGpu::Impl {
             for (const auto &draw : frame.draws) {
                 if (!draw.visible && !(draw.castsShadow && frame.shadows))
                     continue;
+                if (!(draw.coverage.lower >= 0.f && draw.coverage.lower <= draw.coverage.upper &&
+                      draw.coverage.upper <= 1.f))
+                    throw std::invalid_argument("invalid draw coverage");
+                if (draw.coverage.region != Coverage::Region::Everywhere &&
+                    !(frame.blendSphere.w > 0.f && std::isfinite(glm::length(frame.blendSphere))))
+                    throw std::invalid_argument("invalid coverage sphere");
                 draw.material.validate();
                 const auto *mesh = &pin(draw.mesh);
                 if (!draw.count || draw.count % 3 || draw.first > mesh->count ||
@@ -348,11 +374,11 @@ struct SceneGpu::Impl {
             stats.meshBytes += mesh->geometry.allocated;
         for (const auto &mesh : freePages)
             stats.meshBytes += mesh->geometry.allocated;
+        stats.deviceLocalBytes = images.bytes() + albedo.allocated + normal.allocated + stats.meshBytes;
         for (const auto &upload : uploadPages)
             stats.meshBytes += upload->allocated;
-        stats.allocatedBytes += stats.meshBytes;
-        for (const auto &upload : transfers)
-            stats.allocatedBytes += upload->allocated;
+        // As with dedicated transfers, temporary staging is scene memory.
+        stats.allocatedBytes += stats.meshBytes + transfers.allocated();
     }
 };
 

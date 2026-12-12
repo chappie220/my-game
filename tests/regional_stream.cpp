@@ -165,6 +165,30 @@ TEST(RegionalStream, NearEditsAreScopedAndFarViewsHaveNoLocalGeometry) {
   EXPECT_TRUE(ice.local->buildings.empty());
   EXPECT_TRUE(ice.page->places.empty());
 }
+TEST(RegionalStream, ReservedPopulationNeverReusesThePageOfAnIdentityOverride) {
+  GlobalConfig a, b;
+  a.identities = {{885, Identity::Guangdong}, {886, Identity::Zhuhai}};
+  b.regionalPopulation = {{5, 10}};
+  auto normal = std::make_shared<const GlobalPlan>(planSettlements(a));
+  auto reserved = std::make_shared<const GlobalPlan>(planSettlements(b));
+  TaskSystem workers(2);
+  for (bool reverse : {false, true}) {
+    ResourceManager catalog(workers);
+    RegionalStream first(catalog, reverse ? reserved : normal);
+    RegionalStream second(catalog, reverse ? normal : reserved);
+    first.request(5, 5000.);
+    auto x = first.wait();
+    second.request(5, 5000.);
+    auto y = second.wait();
+    EXPECT_NE(x.page, y.page);
+    if (reverse)
+      std::swap(x, y);
+    ASSERT_FALSE(x.page->places.empty());
+    ASSERT_EQ(y.page->places.size(), 1u);
+    EXPECT_GT(x.page->places.front().residents, 10u);
+    EXPECT_EQ(y.page->places.front().residents, 10u);
+  }
+}
 TEST(RegionalStream, SimultaneousSurveysWithDifferentBridgeCountsAreIsolated) {
   GlobalConfig config;
   config.level = 2;

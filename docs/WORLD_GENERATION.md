@@ -10,9 +10,9 @@
 cmake --preset release
 cmake --build --preset release
 build/release/omg_runtime --planet --site mountain --world-state build/expedition
-build/release/omg_runtime --planet --site edge --validation --frames 4 --tile-log build/map.csv --capture build/edge.ppm
+build/release/omg_runtime --headless --planet --site edge --validation --frames 4 --tile-log build/map.csv --capture build/edge.ppm
 python3 tools/planet_map.py build/map.csv build/map.svg
-build/release/omg_runtime --planet --route walk --frames 150 --planet-stats build/walk.csv
+build/release/omg_runtime --headless --planet --route walk --frames 150 --planet-stats build/walk.csv
 ```
 
 使用 WASD 移动，按住左键水平拖动转向，上下键改变俯仰，滚轮改变离地高度。Tab 切换分级着色与边线。SVG 用鼠标悬浮查看块地址、缝合掩码、优先级、误差和校验值。map.csv 按激活代次保存整组地块，map.csv.events.csv 记录候选状态变化。首组为六个根，完整视图就绪后才开始计帧与截图。可加 --far-origin 检查平移十亿米量级的全局原点。
@@ -46,4 +46,4 @@ build/release/omg_runtime --planet --route walk --frames 150 --planet-stats buil
 
 ## 地表聚落
 
-[Phase 6 聚落](SETTLEMENT.md)可选择固定测试方向，也可使用[全球规划](CIVILIZATION.md)提供的聚落中心，局部东、北坐标按行星半径映射到球面采样方向。高度使用径向海拔，平面网格与行星 LOD 网格各自三角化。聚落视图使用局部渲染和测区碰撞。两个模式之间尚未实现玩家连续步行切换。
+[多区域行星场景](MULTI_REGION.md)默认显示聚落代理和区域道路，`--terrain-only` 可关闭。 [Phase 6 聚落](SETTLEMENT.md)可选择固定测试方向，也可使用[全球规划](CIVILIZATION.md)提供的聚落中心，局部东、北坐标按行星半径映射到球面采样方向。高度使用径向海拔，平面网格与行星 LOD 网格各自三角化。聚落视图使用局部渲染和测区碰撞。两个模式之间尚未实现玩家连续步行切换。

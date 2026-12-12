@@ -5,8 +5,12 @@
 TEST(Platform, KeyboardMouseFocusAndGamepadLifecycle) {
     // SDL's hardware focus and these injected focus events are independent.
     ASSERT_TRUE(SDL_SetHint(SDL_HINT_JOYSTICK_ALLOW_BACKGROUND_EVENTS, "1"));
-    omg::Window window;
+    omg::Window window(960, 640, true, true);
+    ASSERT_STREQ(SDL_GetCurrentVideoDriver(), "dummy");
+    ASSERT_EQ(SDL_WasInit(SDL_INIT_GAMEPAD), 0u);
+    ASSERT_TRUE(SDL_InitSubSystem(SDL_INIT_GAMEPAD)) << SDL_GetError();
     window.poll();
+    ASSERT_FALSE(window.input().gamepad().has_value());
     SDL_Event focus{};
     focus.type = SDL_EVENT_WINDOW_FOCUS_GAINED;
     ASSERT_TRUE(SDL_PushEvent(&focus));
@@ -40,7 +44,9 @@ TEST(Platform, KeyboardMouseFocusAndGamepadLifecycle) {
     desc.name = "OMG test controller";
     const auto id = SDL_AttachVirtualJoystick(&desc);
     ASSERT_NE(id, 0u) << SDL_GetError();
+    ASSERT_TRUE(SDL_IsJoystickVirtual(id));
     window.poll();
+    EXPECT_EQ(window.input().gamepad(), id);
     auto *stick = SDL_OpenJoystick(id);
     ASSERT_NE(stick, nullptr);
     ASSERT_TRUE(SDL_SetJoystickVirtualAxis(stick, SDL_GAMEPAD_AXIS_LEFTX, 16384));

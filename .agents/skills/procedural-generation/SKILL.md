@@ -7,7 +7,9 @@ description: 设计和验证由种子驱动的 OMG 内容生成，处理随机�
 
 ## 使用场景和约束
 
-生成器重跑不一致、不同请求顺序出现接缝、实例重复，或生成结果需要满足可达性与玩法约束时使用。调度加载交给 [world-streaming](../world-streaming/SKILL.md)，表面网格接缝交给 [terrain-surface](../terrain-surface/SKILL.md)。以 C++23 值类型实现可脱离窗口的生成阶段。世界契约见 [项目设计](../../../docs/WORLD_GENERATION.md)，现有 [分区坐标](../../../engine/world/coordinates.hpp) 提供米制坐标分解。
+适用于复现失败、换序接缝、重复实体及版本管理。先确定地址域。行星使用 [Definition 和 Tile](../../../engine/planet/types.hpp)，区域聚落使用 [GlobalConfig 和 Place](../../../engine/settlement/global.hpp)，都市圈以 [Plan](../../../engine/settlement/metro/plan.hpp) 的 id 定位规划，以 revision 和 [pageKey](../../../engine/settlement/metro/stream.hpp) 隔离细化缓存。调度加载交给 [world-streaming](../world-streaming/SKILL.md)，三角网接缝交给 [terrain-surface](../terrain-surface/SKILL.md)。
+
+版本变化沿 [配方重放](../../../engine/settlement/replay.cpp) 和 [修改日志](../../../engine/settlement/edits.cpp) 检查新输入是否参与身份、序列化与拒绝旧数据。复现失败时保留精确输入、规范排序后的稳定 ID 和首个差异字段。排除计时、RSS、线程池尺寸等运行态指标，再比较 [多区域](../../../tests/multi_region.cpp) 与 [分页重建](../../../tests/metro_stream.cpp) 的输出。
 
 ## 工作流程和实现
 

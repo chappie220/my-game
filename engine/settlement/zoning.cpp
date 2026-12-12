@@ -280,7 +280,11 @@ std::vector<LocalZone> zoneBlocks(const Layout &layout, const Graph &graph,
     }
   // Allocate services by access and a municipal area target, always retaining
   // housing. Separate centres arise from arterial/collector accessibility.
-  const double residentialFloor = total * (.11 + .30 * d.demand.housing);
+  // Flood and channel exclusions are not potential housing. Applying
+  // the housing floor to inundated blocks starves waterfront commerce.
+  const double developable = total - amount(Land::Water) -
+                             amount(Land::Protected) - amount(Land::Green);
+  const double residentialFloor = developable * (.11 + .30 * d.demand.housing);
   auto allocate = [&](Land land, double ratio, auto score, auto assign) {
     while (amount(land) < ratio * total && homes() > 2) {
       SiteInfo *best = nullptr;

@@ -148,7 +148,7 @@ struct Parcel {
 enum class Use { House, Apartment, Shop, Office, Factory, Civic };
 enum class Roof { Gable, Flat, Hip };
 struct Building {
-  Id id, parcel;
+  Id id{}, parcel{};
   Use use;
   Polygon footprint;
   Point entrance;
@@ -161,6 +161,10 @@ struct Building {
   double apron{};       // clear depth to the frontage, m
   Polygon serviceBay{}; // off-street loading or short-stay parking
   std::optional<Architecture> style{};
+  // Metro frontage patterns can survive subdivision. Other buildings
+  // derive their appearance from the current identity, including copies.
+  std::optional<Id> designSeed{};
+  Id designKey() const { return designSeed.value_or(id); }
 };
 Blocks polygonize(const Layout &, const Graph &);
 void planNeighborhoods(const Layout &, const Graph &, Blocks &, const Survey &);
@@ -169,4 +173,7 @@ std::vector<Parcel> subdivide(const Layout &, const Graph &, const Blocks &,
 std::vector<Building> construct(const Layout &, std::span<const Parcel>,
                                 const Survey &);
 Mesh buildingMesh(const Building &, bool detailed);
+// Append an unfinalized reduced mesh with the original terrace and roof
+// profile. Material coordinates preserve bay and floor counts at all ranges.
+void appendBuildingProxy(Mesh &,const Building &,bool roofEquipment);
 } // namespace omg::city

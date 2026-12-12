@@ -4,7 +4,7 @@ set(CMAKE_CXX_STANDARD 23)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(CMAKE_CXX_EXTENSIONS OFF)
 include(CTest)
-option(OMG_GRAPHICS_TESTS "Run tests requiring a desktop and Vulkan validation" OFF)
+option(OMG_GRAPHICS_TESTS "Run headless Vulkan and virtual SDL integration tests" OFF)
 set(OMG_SANITIZER "" CACHE STRING "address or thread")
 add_library(omg_options INTERFACE)
 target_include_directories(omg_options INTERFACE "${PROJECT_SOURCE_DIR}")
@@ -35,11 +35,11 @@ if(NOT OMG_PCF_RADIUS MATCHES "^[01]$")
   message(FATAL_ERROR "OMG_PCF_RADIUS must be 0 or 1")
 endif()
 set(shader_sources debug/triangle.vert debug/triangle.frag material/mesh.vert
-    material/mesh.frag shadow/shadow.vert postprocess/tone.vert postprocess/tone.frag)
-set(shader_dependencies ${shader_sources} common/scene.glsl common/draw.glsl
+    material/mesh.frag shadow/shadow.vert shadow/coverage.frag postprocess/tone.vert postprocess/tone.frag)
+set(shader_dependencies ${shader_sources} common/scene.glsl common/draw.glsl common/coverage.glsl
     lighting/brdf.glsl shadow/filter.glsl)
 list(TRANSFORM shader_dependencies PREPEND "shaders/")
-set(shader_outputs "${OMG_SHADER_DIR}/manifest.json")
+set(shader_outputs "${OMG_SHADER_DIR}/manifest.json" "${OMG_SHADER_DIR}/transition.frag.spv")
 foreach(shader IN LISTS shader_sources)
   get_filename_component(name "${shader}" NAME)
   list(APPEND shader_outputs "${OMG_SHADER_DIR}/${name}.spv")
@@ -79,19 +79,31 @@ add_library(omg_settlement engine/settlement/site.cpp engine/settlement/roads.cp
     engine/settlement/pavement.cpp engine/settlement/neighborhoods.cpp engine/settlement/lots.cpp engine/settlement/buildings.cpp
     engine/settlement/utilities.cpp engine/settlement/edits.cpp engine/settlement/stream.cpp
     engine/settlement/contact.cpp engine/settlement/region.cpp engine/settlement/corridors.cpp
-    engine/settlement/fields.cpp engine/settlement/global.cpp engine/settlement/policy.cpp engine/settlement/land.cpp engine/settlement/zoning.cpp engine/settlement/population.cpp
+    engine/settlement/fields.cpp engine/settlement/global.cpp engine/settlement/generation_queue.cpp engine/settlement/survey.cpp engine/settlement/policy.cpp engine/settlement/land.cpp engine/settlement/zoning.cpp engine/settlement/population.cpp
     engine/settlement/access.cpp engine/settlement/highway.cpp engine/settlement/traversal.cpp engine/settlement/scenarios.cpp
     engine/settlement/agronomy.cpp engine/settlement/irrigation.cpp engine/settlement/industry.cpp
-    engine/settlement/regional_stream.cpp engine/settlement/replay.cpp)
+    engine/settlement/regional_stream.cpp engine/settlement/replay.cpp
+    engine/settlement/metro/plan.cpp engine/settlement/metro/survey.cpp
+    engine/settlement/metro/growth.cpp engine/settlement/metro/districts.cpp
+    engine/settlement/metro/network.cpp engine/settlement/metro/land_use.cpp
+    engine/settlement/metro/detail.cpp engine/settlement/metro/analysis.cpp
+    engine/settlement/metro/stream.cpp engine/settlement/metro/transition.cpp
+    engine/settlement/metro/courtyard.cpp engine/settlement/metro/farming.cpp
+    engine/settlement/metro/woodland.cpp)
 target_link_libraries(omg_settlement PUBLIC omg_environment_core)
 target_compile_options(omg_settlement PRIVATE -ffp-contract=off)
-add_executable(omg_civilization tools/civilization.cpp tools/civilization_map.cpp tools/civilization_audit.cpp tools/inspector.cpp tools/study.cpp tools/study_maps.cpp)
+add_executable(omg_civilization tools/civilization.cpp tools/world_atlas.cpp tools/civilization_map.cpp tools/civilization_audit.cpp tools/inspector.cpp tools/study.cpp tools/study_maps.cpp)
 target_link_libraries(omg_civilization PRIVATE omg_settlement)
+add_executable(omg_metropolitan tools/metropolitan.cpp tools/metropolitan_export.cpp tools/metropolitan_route.cpp)
+target_link_libraries(omg_metropolitan PRIVATE omg_settlement)
 add_executable(omg_settlement_bench tools/settlement_bench.cpp)
 target_link_libraries(omg_settlement_bench PRIVATE omg_settlement)
 add_executable(omg_settlement_audit tools/settlement_audit.cpp)
 target_link_libraries(omg_settlement_audit PRIVATE omg_settlement)
-add_executable(omg_runtime game/runtime/crossing.cpp game/runtime/cultivation.cpp game/runtime/settlement_landscape.cpp game/runtime/settlement_pages.cpp game/runtime/settlement_view.cpp game/runtime/environment_view.cpp game/runtime/foliage.cpp game/runtime/planet_session.cpp game/runtime/main.cpp game/runtime/runtime.cpp game/runtime/window_check.cpp)
+add_executable(omg_runtime game/runtime/metro_geometry.cpp game/runtime/metro_surface.cpp game/runtime/metro_camera.cpp game/runtime/metro_view.cpp
+    game/runtime/metro_display.cpp game/runtime/metro_streetscape.cpp game/runtime/metro_yards.cpp game/runtime/metro_world.cpp
+    game/runtime/metro_groves.cpp
+    game/runtime/civilization_overlay.cpp game/runtime/civilization_session.cpp game/runtime/crossing.cpp game/runtime/cultivation.cpp game/runtime/settlement_landscape.cpp game/runtime/settlement_pages.cpp game/runtime/settlement_view.cpp game/runtime/environment_view.cpp game/runtime/foliage.cpp game/runtime/planet_session.cpp game/runtime/main.cpp game/runtime/runtime.cpp game/runtime/window_check.cpp)
 target_link_libraries(omg_runtime PRIVATE omg_platform omg_rhi omg_settlement glm::glm)
 option(OMG_TRACY "Enable CPU frame tracing with a system Tracy client" OFF)
 if(OMG_TRACY)
@@ -100,11 +112,19 @@ if(OMG_TRACY)
   target_compile_definitions(omg_runtime PRIVATE OMG_TRACY TRACY_ENABLE)
 endif()
 if(BUILD_TESTING)
+  add_test(NAME metropolitan.export COMMAND "${Python3_EXECUTABLE}" "${PROJECT_SOURCE_DIR}/tests/metropolitan.py" $<TARGET_FILE:omg_metropolitan>)
+  add_test(NAME metropolitan.catalog COMMAND "${Python3_EXECUTABLE}" -B "${PROJECT_SOURCE_DIR}/tests/metro_catalog.py" $<TARGET_FILE:omg_metropolitan>)
+  add_test(NAME civilization.atlas COMMAND "${Python3_EXECUTABLE}" "${PROJECT_SOURCE_DIR}/tests/world_atlas.py" $<TARGET_FILE:omg_civilization>)
   add_test(NAME civilization.export COMMAND "${Python3_EXECUTABLE}" "${PROJECT_SOURCE_DIR}/tests/civilization.py" $<TARGET_FILE:omg_civilization>)
   add_test(NAME civilization.inspect COMMAND "${Python3_EXECUTABLE}" "${PROJECT_SOURCE_DIR}/tests/inspector.py" $<TARGET_FILE:omg_civilization>)
   add_test(NAME civilization.study COMMAND "${Python3_EXECUTABLE}" "${PROJECT_SOURCE_DIR}/tests/study_maps.py" $<TARGET_FILE:omg_civilization>)
   add_executable(omg_settlement_tests tests/settlement.cpp tests/city_roads.cpp tests/city_utilities.cpp tests/city_lots.cpp tests/city_morphology.cpp
-      tests/region.cpp tests/fields.cpp tests/corridors.cpp tests/global.cpp tests/studies.cpp tests/policy.cpp tests/land.cpp tests/zoning.cpp tests/population.cpp tests/access.cpp tests/highway.cpp tests/irrigation.cpp tests/agronomy.cpp tests/industry.cpp tests/envelope.cpp tests/replay.cpp tests/regional_stream.cpp tools/inspector.cpp)
+      tests/metro_network.cpp tests/metro_planning.cpp tests/metro_stream.cpp tests/metro_access.cpp
+      tests/metro_camera.cpp game/runtime/metro_camera.cpp tests/planet_flight.cpp
+      tests/metro_surface.cpp game/runtime/metro_surface.cpp
+      tests/metro_yards.cpp game/runtime/metro_yards.cpp game/runtime/metro_groves.cpp
+      tests/metro_edits.cpp game/runtime/metro_geometry.cpp game/runtime/metro_streetscape.cpp
+      tests/region.cpp tests/multi_region.cpp tests/survey.cpp tests/fields.cpp tests/corridors.cpp tests/global.cpp tests/studies.cpp tests/policy.cpp tests/land.cpp tests/zoning.cpp tests/population.cpp tests/access.cpp tests/highway.cpp tests/irrigation.cpp tests/agronomy.cpp tests/industry.cpp tests/envelope.cpp tests/replay.cpp tests/regional_stream.cpp tools/inspector.cpp)
   target_link_libraries(omg_settlement_tests PRIVATE omg_settlement GTest::gtest_main)
   gtest_discover_tests(omg_settlement_tests DISCOVERY_MODE PRE_TEST)
   add_executable(omg_environment_tests tests/weather.cpp tests/hydrology.cpp tests/indoor.cpp tests/environment.cpp)
@@ -120,6 +140,16 @@ if(BUILD_TESTING)
   target_link_libraries(omg_graph_tests PRIVATE omg_options glm::glm GTest::gtest_main)
   gtest_discover_tests(omg_graph_tests DISCOVERY_MODE PRE_TEST)
   if(OMG_GRAPHICS_TESTS)
+    add_test(NAME runtime.metropolitan COMMAND "${Python3_EXECUTABLE}" "${PROJECT_SOURCE_DIR}/tests/metro_graphics.py"
+        $<TARGET_FILE:omg_runtime> $<TARGET_FILE:omg_metropolitan> "${CMAKE_BINARY_DIR}/metropolitan-captures")
+    set_tests_properties(runtime.metropolitan PROPERTIES TIMEOUT 900 LABELS gpu RUN_SERIAL ON)
+    if(CMAKE_BUILD_TYPE STREQUAL "Debug")
+      # Unoptimized, low-priority surveys can take two minutes per camera.
+      # Preserve the per-process watchdog in metro_graphics.py.
+      set_tests_properties(runtime.metropolitan PROPERTIES TIMEOUT 2100)
+    endif()
+    add_test(NAME runtime.civilization COMMAND "${Python3_EXECUTABLE}" "${PROJECT_SOURCE_DIR}/tests/planet_civilization.py" $<TARGET_FILE:omg_runtime> "${CMAKE_BINARY_DIR}/civilization-captures")
+    set_tests_properties(runtime.civilization PROPERTIES TIMEOUT 360 LABELS gpu RUN_SERIAL ON)
     add_test(NAME runtime.settlement COMMAND "${Python3_EXECUTABLE}" "${PROJECT_SOURCE_DIR}/tests/settlement_graphics.py" $<TARGET_FILE:omg_runtime> "${CMAKE_BINARY_DIR}/settlement-captures")
     set_tests_properties(runtime.settlement PROPERTIES TIMEOUT 310 LABELS gpu RUN_SERIAL ON)
     add_executable(omg_platform_tests tests/platform.cpp)
@@ -132,5 +162,9 @@ if(BUILD_TESTING)
     set_tests_properties(runtime.environment PROPERTIES TIMEOUT 240 LABELS gpu RUN_SERIAL ON)
     add_test(NAME runtime.planet COMMAND "${Python3_EXECUTABLE}" "${PROJECT_SOURCE_DIR}/tests/planet_graphics.py" $<TARGET_FILE:omg_runtime> "${CMAKE_BINARY_DIR}/planet-captures")
     set_tests_properties(runtime.planet PROPERTIES TIMEOUT 240 LABELS gpu RUN_SERIAL ON)
+    # Keep the suite isolated even if a new CLI case forgets --headless.
+    set_tests_properties(runtime.metropolitan runtime.civilization runtime.settlement runtime.input
+        runtime.graphics runtime.environment runtime.planet PROPERTIES ENVIRONMENT_MODIFICATION
+        "DISPLAY=unset:;WAYLAND_DISPLAY=unset:;WAYLAND_SOCKET=unset:;XAUTHORITY=unset:;SDL_VIDEO_DRIVER=set:dummy")
   endif()
 endif()

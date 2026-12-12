@@ -8,10 +8,14 @@ struct SDL_Window;
 
 namespace omg {
 struct Frame;
+enum class Presentation { Window, Offscreen };
 struct RenderStats {
     double gpuMs{-1}, shadowMs{-1}, opaqueMs{-1}, submitMs{}, uploadMs{};
     std::uint64_t allocatedBytes{};
     std::uint64_t meshBytes{};
+    // Explicit device-local scene allocations, excluding swapchain,
+    // host staging buffers, and opaque allocations inside the driver.
+    std::uint64_t deviceLocalBytes{};
     unsigned uploads{};
     double transferMs{-1};
     unsigned draws{}, visible{}, culled{};
@@ -20,7 +24,7 @@ struct RenderStats {
 // Main-thread owner. The window must outlive the device.
 class Device {
   public:
-    Device(SDL_Window *window, bool validation);
+    Device(SDL_Window *window, bool validation, Presentation = Presentation::Window);
     ~Device();
     Device(const Device &) = delete;
     Device &operator=(const Device &) = delete;

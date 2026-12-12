@@ -14,7 +14,7 @@ class FrameProfile {
         if (!output_)
             throw std::runtime_error("Cannot open profile: " + path.string());
         output_ << "frame,update_ms,draw_wall_ms,previous_gpu_ms,previous_shadow_ms,previous_pbr_ms,submit_"
-                   "ms,mesh_upload_ms,scene_bytes,draws,visible,culled,frame_ms\n";
+                   "ms,mesh_upload_ms,scene_bytes,draws,visible,culled,frame_ms,device_local_bytes,uploads\n";
     }
 
     void record(unsigned frame, Clock::time_point start, Clock::time_point submitted, Clock::time_point end,
@@ -24,7 +24,7 @@ class FrameProfile {
                 << ',' << stats.gpuMs << ',' << stats.shadowMs << ',' << stats.opaqueMs << ','
                 << stats.submitMs << ',' << stats.uploadMs << ',' << stats.allocatedBytes << ','
                 << stats.draws << ',' << stats.visible << ',' << stats.culled << ','
-                << Ms(end - start).count() << '\n';
+                << Ms(end - start).count() << ',' << stats.deviceLocalBytes << ',' << stats.uploads << '\n';
     }
     void finish() {
         output_.close();

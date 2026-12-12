@@ -1,6 +1,6 @@
-#include "engine/settlement/region.hpp"
 #include "engine/environment/world.hpp"
 #include "engine/planet/coordinates.hpp"
+#include "engine/settlement/survey.hpp"
 #include <algorithm>
 #include <bit>
 #include <cmath>
@@ -206,28 +206,54 @@ PlanningClimate::PlanningClimate(const planet::Definition &def,
         return state;
       }()) {}
 
-std::vector<RegionProfile> classifyRegions(const PlanningClimate &climate) {
+RegionProfile observedCenter(const PlanningClimate &climate, unsigned i) {
   const auto &world = *climate.snapshot;
   const auto &def = climate.definition;
-  unsigned level = climate.level;
+  const auto &c = world.grid().at(i);
   Id key = derive(def.id, 0x524547, def.seed);
   key = derive(key, def.topology, std::bit_cast<Id>(def.radius));
   key = derive(key, def.generator, regionalAddressVersion);
+  RegionProfile p;
+  p.worldKey = key;
+  p.id = derive(key, climate.level, i);
+  p.tile = c.tile;
+  p.up = c.up;
+  p.adjacent = c.adjacent;
+  p.features = observe(def, world, i);
+  return p;
+}
+
+void classifySurvey(RegionProfile &p, const LandSurvey &s) {
+  p.blended = false;
+  p.excluded = {};
+  p.capacity = 0;
+  p.crops = {};
+  p.suitability = p.agriculture = 0.;
+  if (s.recovered) {
+    if (!s.usable)
+      p.excluded = "no buildable dry site";
+    else if (p.features.water < minimumRecoveredWater)
+      p.excluded = "insufficient freshwater";
+  }
+  classify(p);
+  if (s.recovered && p.excluded.empty()) {
+    // Freshwater recharge is uncertain off the climate-grid land mask.
+    // The subcell survey cannot borrow ocean area or ocean groundwater.
+    auto &f = p.features;
+    p.capacity = Id(s.buildableArea * 1.e-6 * (90. + 150. * f.water) *
+                    p.suitability * p.suitability * f.water);
+  } else if (!s.recovered && p.capacity) {
+    p.capacity =
+        Id(p.capacity * std::min(1., s.buildableArea / p.features.area));
+  }
+}
+
+namespace {
+void blendRegions(std::span<RegionProfile> profiles) {
   std::unordered_set<Id> ids;
-  std::vector<RegionProfile> profiles(world.grid().size());
-  for (unsigned i = 0; i < profiles.size(); ++i) {
-    const auto &c = world.grid()[i];
-    auto &p = profiles[i];
-    p.worldKey = key;
-    p.id = derive(key, level, i);
+  for (auto &p : profiles)
     if (!ids.insert(p.id).second)
       throw std::runtime_error("region ID collision");
-    p.tile = c.tile;
-    p.up = c.up;
-    p.adjacent = c.adjacent;
-    p.features = observe(def, world, i);
-    classify(p);
-  }
   // One Jacobi step across all faces. Keep the hard masks and measured
   // features intact, staging just one four-component field at a time.
   std::vector<Blend> raw(profiles.size());
@@ -248,8 +274,43 @@ std::vector<RegionProfile> classifyRegions(const PlanningClimate &climate) {
             blend[k] += .1 * (raw[j][k] - raw[i][k]);
     }
   }
-  for (auto &p : profiles)
+  for (auto &p : profiles) {
     design(p);
+    p.blended = true;
+  }
+}
+} // namespace
+
+std::vector<RegionProfile> classifyRegions(const PlanningClimate &climate) {
+  std::vector<RegionProfile> profiles(climate.snapshot->grid().size());
+  for (unsigned i = 0; i < profiles.size(); ++i) {
+    profiles[i] = observedCenter(climate, i);
+    classify(profiles[i]);
+  }
+  blendRegions(profiles);
   return profiles;
+}
+
+void finishSurvey(const PlanningClimate &climate,
+                  std::span<RegionProfile> profiles,
+                  std::span<LandSurvey> survey) {
+  const auto &cells = climate.snapshot->grid();
+  if (profiles.size() != cells.size() || survey.size() != cells.size())
+    throw std::invalid_argument("incomplete global survey");
+  for (unsigned i = 0; i < profiles.size(); ++i)
+    if (profiles[i].tile != cells[i].tile ||
+        profiles[i].adjacent != cells[i].adjacent)
+      throw std::invalid_argument("misaddressed survey");
+  // A single replacement may arrive alongside already blended neighbors.
+  // Reconstruct raw weights from observations, never smooth a second time.
+  for (unsigned i = 0; i < profiles.size(); ++i)
+    if (profiles[i].blended) {
+      bool missing = profiles[i].excluded == "unclassified";
+      classifySurvey(profiles[i], survey[i]);
+      if (missing)
+        profiles[i].excluded = "unclassified";
+    }
+  detail::labelLandmasses(climate, profiles, survey);
+  blendRegions(profiles);
 }
 } // namespace omg::city

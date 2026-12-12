@@ -1,5 +1,9 @@
 # 验收记录与后续工作
 
+## Phase 6 大都市规划
+
+[都市圈](METROPOLITAN.md)已将区域预算细化为连续主城、多中心街廓、卫星城与农业腹地。具名统计样区覆盖广东与广西。另有五个地形和功能场景。已接入行星相机、单城巡览、可重放的跨区和城乡路线、分层地图与独立修改日志。运行开销见[性能测量](PERFORMANCE.md)。尚未逐人模拟通勤、实际轨道运营或城市拆迁后的岗位重排。
+
 ## 本机环境
 
 2026-12-11，CachyOS rolling，内核 7.3.8-1-cachyos-deckify，x86_64。Intel i7-6800K，6 核 12 线程，支持 SSE4.2、AVX、AVX2、FMA、BMI2。SDL 报告系统内存 31904 MiB。主桌面为 Wayland，同时提供 XWayland。构建不启用特定厂商 CPU 指令选项。
@@ -81,7 +85,11 @@ Debug 桌面配置的 6 项 CTest 全部通过，其中基础系统测试程序�
 
 [区域分类](REGIONAL_CLASSIFICATION.md)和[四级画像](REGIONAL_PROFILE.md)决定偏好。[用地](LAND_USE_PLANNING.md)先保留公园、保护地、城镇与农业预算，再依据交通结果结算路权。[人口](GLOBAL_SETTLEMENT.md)按区域中心与子聚落核算。[区域道路](ROAD_NETWORK.md)与[桥隧](HIGHWAY_TUNNEL.md)支持图上寻路、局部三维勘测和分段加载。[农业](AGRICULTURE.md)、[城市肌理](URBAN_MORPHOLOGY.md)和[工业](INDUSTRY.md)在局部精查地形后生成。[流送](REGIONAL_STREAM.md)和[重建](REPLAY.md)使用同一个规划身份。
 
-以[验收记录](../.agent-team/reports/phase6.md)区分已经运行的功能和模型限制。接下来需要逐段连接跨区路线、把区域边界投影到连续施工网格、进一步细化聚落群落位、实测相机跨区流送、统一流域水量与市政动态容量。现有 [14 个样区](STUDY_INDEX.md)用生成行星做回归，现实行政边界未导入。
+以[验收记录](../.agent-team/reports/phase6.md)区分已经运行的功能和模型限制。接下来需要逐段连接跨区路线、把区域边界投影到连续施工网格、进一步细化聚落群落位、统一流域水量与市政动态容量。现有 [14 个样区](STUDY_INDEX.md)用生成行星做回归，现实行政边界未导入。
+
+### 多区域行星场景
+
+[全球勘测](MULTI_REGION.md)加入格内陆地探针、连通陆块、聚落间距、独立生产区和区域任务队列。行星场景可在不同陆块之间切换，显示全球代理、跨区道路和局部实测几何。见[复验记录](../.agent-team/reports/multi-region.md)。仍需细化未采到的小岛、长距离走廊铺设、近景地面拼接与旧版增量迁移。
 
 ## Phase 7 — Building Interiors
 

@@ -23,7 +23,7 @@ def export(build, root, key):
     site = root / key
     site.mkdir(exist_ok=True)
     run([build / 'omg_civilization', 'study', key, site], site / 'planner.log')
-    args = [build / 'omg_runtime', '--settlement', 'study-' + key]
+    args = [build / 'omg_runtime', '--headless', '--settlement', 'study-' + key]
     with TemporaryDirectory() as tmp:
         ppm = Path(tmp) / 'capture.ppm'
         run(args + ['--validation', '--frames', '4', '--capture', ppm],
@@ -35,7 +35,7 @@ def export(build, root, key):
     log = (site / 'runtime.log').read_text()
     if not (f"study={key} plan={plan['plan']} region={plan['region']} " in log
             and f"Settlement {plan['layout']} center=" in log
-            and 'Presented=4 ' in log and 'synchronization validation requested' in log):
+            and 'Rendered=4 ' in log and 'synchronization validation requested' in log):
         raise RuntimeError(f'{key} runtime did not reproduce the survey')
     print(key, 'verified plan', plan['plan'], 'layout', plan['layout'], flush=True)
 
@@ -43,7 +43,7 @@ def export(build, root, key):
 def measure(build, root, key):
     site = root / key
     frames = site / 'frames.csv'
-    run([build / 'omg_runtime', '--settlement', 'study-' + key,
+    run([build / 'omg_runtime', '--headless', '--settlement', 'study-' + key,
          '--frames', '64', '--profile', frames], site / 'profile.log')
     with frames.open() as f:
         data = list(csv.DictReader(f))

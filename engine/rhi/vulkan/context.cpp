@@ -46,7 +46,7 @@ std::optional<Candidate> inspect(VkPhysicalDevice adapter, VkSurfaceKHR surface)
         [&](auto* count, VkExtensionProperties* out) {
             return vkEnumerateDeviceExtensionProperties(adapter, nullptr, count, out);
         }, "enumerate device extensions");
-    if (std::ranges::none_of(extensions, [](const auto& e) {
+    if (surface && std::ranges::none_of(extensions, [](const auto& e) {
             return std::string_view(e.extensionName) == VK_KHR_SWAPCHAIN_EXTENSION_NAME;
         })) return reject("VK_KHR_swapchain unavailable");
     VkPhysicalDeviceVulkan13Features features{};
@@ -73,46 +73,60 @@ std::optional<Candidate> inspect(VkPhysicalDevice adapter, VkSurfaceKHR surface)
     if ((albedo.optimalTilingFeatures & requiredAlbedo) != requiredAlbedo) return reject("filterable RGBA8 transfer destination unavailable");
     vkGetPhysicalDeviceFormatProperties(adapter, VK_FORMAT_R8G8B8A8_SRGB, &albedo);
     if ((albedo.optimalTilingFeatures & requiredAlbedo) != requiredAlbedo) return reject("sRGB texture unavailable");
-    VkSurfaceCapabilitiesKHR caps{};
-    check(vkGetPhysicalDeviceSurfaceCapabilitiesKHR(adapter, surface, &caps), "surface caps");
-    if (!(caps.supportedUsageFlags & VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT)) return reject("surface cannot bind color attachments");
-    const auto formats = enumerate<VkSurfaceFormatKHR>(
-        [&](auto* count, VkSurfaceFormatKHR* out) {
-            return vkGetPhysicalDeviceSurfaceFormatsKHR(adapter, surface, count, out);
-        }, "surface formats");
-    if (std::ranges::none_of(formats, [](auto f) {
-            return (f.format == VK_FORMAT_R8G8B8A8_SRGB || f.format == VK_FORMAT_B8G8R8A8_SRGB ||
-                    f.format == VK_FORMAT_UNDEFINED) && f.colorSpace == VK_COLOR_SPACE_SRGB_NONLINEAR_KHR;
-        })) return reject("sRGB swapchain format unavailable");
+    if (surface) {
+        VkSurfaceCapabilitiesKHR caps{};
+        check(vkGetPhysicalDeviceSurfaceCapabilitiesKHR(adapter, surface, &caps), "surface caps");
+        if (!(caps.supportedUsageFlags & VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT)) return reject("surface cannot bind color attachments");
+        const auto formats = enumerate<VkSurfaceFormatKHR>(
+            [&](auto* count, VkSurfaceFormatKHR* out) {
+                return vkGetPhysicalDeviceSurfaceFormatsKHR(adapter, surface, count, out);
+            }, "surface formats");
+        if (std::ranges::none_of(formats, [](auto f) {
+                return (f.format == VK_FORMAT_R8G8B8A8_SRGB || f.format == VK_FORMAT_B8G8R8A8_SRGB ||
+                        f.format == VK_FORMAT_UNDEFINED) && f.colorSpace == VK_COLOR_SPACE_SRGB_NONLINEAR_KHR;
+            })) return reject("sRGB swapchain format unavailable");
+    } else {
+        constexpr VkFormatFeatureFlags target = VK_FORMAT_FEATURE_COLOR_ATTACHMENT_BIT |
+                                                VK_FORMAT_FEATURE_TRANSFER_SRC_BIT;
+        if ((albedo.optimalTilingFeatures & target) != target)
+            return reject("readable offscreen sRGB color attachment unavailable");
+    }
     uint32_t count{};
     vkGetPhysicalDeviceQueueFamilyProperties(adapter, &count, nullptr);
     std::vector<VkQueueFamilyProperties> families(count);
     vkGetPhysicalDeviceQueueFamilyProperties(adapter, &count, families.data());
     std::optional<uint32_t> graphics, present;
     for (uint32_t i = 0; i < count; ++i) {
+        const bool draws = families[i].queueFlags & VK_QUEUE_GRAPHICS_BIT;
+        if (!surface) {
+            if (draws) { graphics = present = i; break; }
+            continue;
+        }
         VkBool32 supported{};
         check(vkGetPhysicalDeviceSurfaceSupportKHR(adapter, i, surface, &supported), "queue present support");
-        const bool draws = families[i].queueFlags & VK_QUEUE_GRAPHICS_BIT;
         if (draws && supported) { graphics = present = i; break; }
         if (draws && !graphics) graphics = i;
         if (supported && !present) present = i;
     }
-    if (!graphics || !present) return reject("graphics and present queues required");
+    if (!graphics || !present) return reject("required graphics or presentation queue unavailable");
     int score = props.deviceType == VK_PHYSICAL_DEVICE_TYPE_DISCRETE_GPU ? 100 :
                 props.deviceType == VK_PHYSICAL_DEVICE_TYPE_INTEGRATED_GPU ? 50 : 1;
     return Candidate{adapter, *graphics, *present, families[*graphics].timestampValidBits, score};
 }
 }
 
-void Context::initialize(SDL_Window* target, bool validation) {
+void Context::initialize(SDL_Window* target, bool validation, bool windowSurface) {
     window = target;
     uint32_t version{};
     check(vkEnumerateInstanceVersion(&version), "instance version");
     if (version < VK_API_VERSION_1_3) throw std::runtime_error("Vulkan 1.3 loader required");
-    uint32_t count{};
-    auto names = SDL_Vulkan_GetInstanceExtensions(&count);
-    if (!names) throw std::runtime_error(SDL_GetError());
-    std::vector<const char*> extensions(names, names + count);
+    std::vector<const char*> extensions;
+    if (windowSurface) {
+        uint32_t count{};
+        auto names = SDL_Vulkan_GetInstanceExtensions(&count);
+        if (!names) throw std::runtime_error(SDL_GetError());
+        extensions.assign(names, names + count);
+    }
     VkApplicationInfo app{};
     app.sType = VK_STRUCTURE_TYPE_APPLICATION_INFO;
     app.pEngineName = "Oh My Game";
@@ -163,7 +177,8 @@ void Context::initialize(SDL_Window* target, bool validation) {
         if (!create) throw std::runtime_error("VK_EXT_debug_utils entry point unavailable");
         check(create(instance, &debugInfo, nullptr, &debug), "create debug messenger");
     }
-    if (!SDL_Vulkan_CreateSurface(window, instance, nullptr, &surface)) throw std::runtime_error(SDL_GetError());
+    if (windowSurface && !SDL_Vulkan_CreateSurface(window, instance, nullptr, &surface))
+        throw std::runtime_error(SDL_GetError());
     const auto adapters = enumerate<VkPhysicalDevice>([&](auto* n, VkPhysicalDevice* out) {
         return vkEnumeratePhysicalDevices(instance, n, out);
     }, "physical devices");
@@ -172,7 +187,7 @@ void Context::initialize(SDL_Window* target, bool validation) {
         auto candidate = inspect(adapter, surface);
         if (candidate && (!best || best->score < candidate->score)) best = candidate;
     }
-    if (!best) throw std::runtime_error("No suitable Vulkan 1.3 device with dynamic rendering, sampled D32, graphics and sRGB presentation");
+    if (!best) throw std::runtime_error("No suitable Vulkan 1.3 device with dynamic rendering, sampled D32, graphics and sRGB output");
     physical = best->adapter;
     graphicsFamily = best->graphics;
     presentFamily = best->present;
@@ -208,11 +223,13 @@ void Context::initialize(SDL_Window* target, bool validation) {
     request.pNext = &features;
     request.queueCreateInfoCount = graphicsFamily == presentFamily ? 1u : 2u;
     request.pQueueCreateInfos = queues;
-    request.enabledExtensionCount = 1;
-    request.ppEnabledExtensionNames = &required;
+    if (surface) {
+        request.enabledExtensionCount = 1;
+        request.ppEnabledExtensionNames = &required;
+    }
     check(vkCreateDevice(physical, &request, nullptr, &device), "create device");
     vkGetDeviceQueue(device, graphicsFamily, 0, &graphics);
-    vkGetDeviceQueue(device, presentFamily, 0, &present);
+    if (surface) vkGetDeviceQueue(device, presentFamily, 0, &present);
     std::clog << "[Vulkan] selected " << properties.deviceName << ", queue families " << graphicsFamily
               << '/' << presentFamily << ", timestamp bits " << timestampBits << '\n';
 }

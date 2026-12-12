@@ -1,12 +1,15 @@
 # Phase 6 地表聚落
 
+本页主要说明局部街区、固定场址与工程测区。要查看全城边界、城区和多中心道路，请使用[大都市视图](METROPOLITAN.md)。两个入口共享全球规划，检查尺度和玩家日志基础键各自独立。
+
 [全球规划](CIVILIZATION.md) 决定区域画像、聚落位置、人口、土地额度和交通走廊。[局部生成](../engine/settlement/stream.cpp) 对选中的测区勘测地形，按顺序构建街网、[功能区和街区](URBAN_MORPHOLOGY.md)、[地块](PARCEL_GENERATION.md)、[建筑](ENVELOPE.md)、[田块](AGRICULTURE.md)与[市政网络](INFRASTRUCTURE.md)。同一配置可用于无窗口检查和 Vulkan 场景。
 
 ## 选择输入
 
 | 入口 | 来源与尺度 |
 |---|---|
-| `--settlement global` | 以 `--seed`、`--region-level` 和 `--population` 建立规划。默认 L4，目标人口 3 亿，未传 `--center` 时选人口最大的中心。指定 ID 可调用 `GlobalPlan::local` 加载中心或下属聚落。 |
+| `--settlement global` | 以 `--seed`、`--region-level` 和 `--population` 建立规划。默认 L4，目标人口 3 亿，默认打开[整球相机](MULTI_REGION.md)。指定 ID 时，无旧图层和修改的独立城市进入都市视图，其他地点加载局部测区。 |
+| `--settlement metro`、`metro-名称` | 按聚落 ID 或具名样区生成整座城市、城镇或乡村。按 Page Up 或 Page Down 切换城区。 |
 | `--settlement study-名称` | [14 个对照样区](../engine/settlement/scenarios.hpp) 采用种子 74821，各自选定区域、画像和人口预算。桥隧样区读取局部选线，极寒样区保留无聚落地表。 |
 | `--settlement plain` 等固定场址 | 不带区域配置，用于局部生成器对照。只有此类入口接受 `--rings`。 |
 
@@ -14,7 +17,7 @@
 build/release/omg_civilization summary
 build/release/omg_runtime --settlement global --seed 74821 --region-level 4 --population 300000000
 build/release/omg_civilization study gx-mixed build/gx-mixed
-build/release/omg_runtime --settlement study-gx-mixed --validation --frames 5 --capture build/gx-mixed.ppm
+build/release/omg_runtime --headless --settlement study-gx-mixed --validation --frames 5 --capture build/gx-mixed.ppm
 ```
 
 将样区 `study.csv` 中的 `plan`、`region` 和 `layout` 与运行日志核对。图层查看方法见[全球调试视图](INSPECTOR.md)。下列固定场址图片保留为局部生成器第 2 版的历史对照。
@@ -50,7 +53,7 @@ build/release/omg_settlement_audit plain
 build/release/omg_runtime --settlement plain --move-camera
 build/release/omg_runtime --settlement valley --orthographic --layers 249
 build/release/omg_runtime --settlement plain --rings 4 --layers 2048
-build/release/omg_runtime --settlement hills --validation --frames 5 --capture build/hills.ppm
+build/release/omg_runtime --headless --settlement hills --validation --frames 5 --capture build/hills.ppm
 build/release/omg_settlement_bench coast >build/coast.csv 2>build/coast-sites.csv
 ```
 

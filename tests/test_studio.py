@@ -7,7 +7,7 @@ import unittest
 
 sys.dont_write_bytecode = True
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "tools"))
-from validate_studio import GATES, ROOT, check_board, repository, skill_description
+from validate_studio import GATES, ROOT, check_board, check_routes, local_links, repository, skill_description
 
 
 def card(number, status, path, dependencies=()):
@@ -117,6 +117,41 @@ class StudioCatalogTests(unittest.TestCase):
         skills, roles, _, _ = repository(ROOT)
         self.assertIn("omg-skill-router", skills)
         self.assertIn("independent-code-reviewer", roles)
+
+    def test_route_names_are_resolved_in_their_column(self):
+        routes = ("| 触发条件 | 主角色 | 首读技能 | 按条件加入 |\n| --- | --- | --- | --- |\n"
+                  "| test | `qa-owner` | `test-kit` | `test-kit` or `qa-owner` |\n")
+        def validate(table):
+            check_routes(table, {"test-kit"}, {"qa-owner"})
+        validate(routes)
+        example = "media | `qa-owner` | `video-kit` | none"
+        validate(routes + "\n```md\n" + example + "\n```")
+        with self.assertRaisesRegex(ValueError, "omitted"):
+            check_routes(routes + "\n```md\n" + example + "\n```",
+                         {"test-kit", "video-kit"}, {"qa-owner"})
+        validate(routes + "duplicate | `qa-owner` | `test-kit` | none\n")
+        for change, reason in (
+            (routes + "duplicate | `obsolete-owner` | `test-kit` | none |", "unknown route role"),
+            (routes.replace("| --- |", "| bad |", 1), "invalid route table"),
+            (routes.replace("`qa-owner`", "`test-kit`", 1), "unknown route role"),
+            (routes.replace("`test-kit`", "`qa-owner`", 1), "unknown route skill"),
+            (routes.replace("or `qa-owner`", "or `old-name`"), "optional reference"),
+            (routes.replace("`qa-owner`", "old-name", 1), "unmarked"),
+            (routes.replace("`test-kit`", "test-kit`", 1), "unpaired"),
+            (routes.replace("`test-kit`", "see prose", 1) + "`test-kit`", "omitted"),
+        ):
+            with self.subTest(table=change), self.assertRaisesRegex(ValueError, reason):
+                validate(change)
+
+    def test_commands_and_code_formatted_link_labels(self):
+        with TemporaryDirectory() as tmp:
+            root = Path(tmp).resolve()
+            page = root / "SKILL.md"
+            page.write_text("`ctest -R 'a[.](b|c)'` [`Example`](source.cpp)", encoding="utf-8")
+            with self.assertRaisesRegex(ValueError, "source.cpp"):
+                local_links(root, page)
+            (root / "source.cpp").touch()
+            local_links(root, page)
 
     def test_wrong_skill_name_rejected(self):
         with TemporaryDirectory() as temporary:

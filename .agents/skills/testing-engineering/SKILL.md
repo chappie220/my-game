@@ -9,6 +9,8 @@ description: 为 OMG 独立设计和执行单元、运行时、确定性及回�
 
 从公开入口验证基础系统、图形运行时和生成系统的行为。性能预算与图像目视分别由对应负责人验证。评估技能时，分别记录结构、客户端识别、路由判断和实作结果。
 
+查看 [目标与标签](../../../CMakeLists.txt) 以及 [基础目标](../../../engine/foundation.cmake)。先构建再以 `ctest --preset release -N` 核对发现结果。过滤用例附加 `--no-tests=error`。使用无头测试，Vulkan 设备与验证层可用时显式配置 `cmake --preset release -DOMG_GRAPHICS_TESTS=ON`，执行 `cmake --build --preset release` 与 `ctest --preset release -L gpu --no-tests=error`。普通配置默认关闭图形测试，记录缓存开关。聚落验收分别测 [跨区域运行](../../../tests/planet_civilization.py)、[都市圈导出](../../../tests/metropolitan.py)、[球面与连续性](../../../tests/metro_planning.cpp) 和 [分页](../../../tests/metro_stream.cpp)。
+
 ## 约束
 
 复用 C++23 和 GoogleTest，用 CMake + Ninja 的原生 CachyOS 预设，渲染集成走 SDL3 / Vulkan 1.3。固定随机种子、模拟时间步和输入事件。用受控调度和显式信号覆盖并发路径，避免以固定睡眠作为正确性的前提。
@@ -18,17 +20,17 @@ description: 为 OMG 独立设计和执行单元、运行时、确定性及回�
 1. 读用户目标、接口契约和相关现有测试。写明输入、判据、失败应答和运行前置条件。先让回归用例能在旧行为下失败，再执行修复版。
 2. 从已有的 [基础测试](../../../tests/foundation_tests.cpp)、[渲染图测试](../../../tests/test_render_graph.cpp) 或 [窗口图形运行测试](../../../tests/graphics.py) 选择最小层级，并至少通过一个正常调用入口复测。优先测试输出、状态和所有权，用可观测注入点控制异常、取消和分配失败。
 3. 对序列敏感的系统用正序、逆序、并行、卸载重载四条路径校验稳定 ID、边界与业务不变量。先规定逐位一致的范围和浮点容差。对有限资源验证失败后对象仍可销毁，重试只发布一次。
-4. 从仓库根目录运行以下命令。变更内存生命周期或并发时，分别用 [ASan 与 TSan 预设](../../../CMakePresets.json) 重复相关命令。需要窗口和 Vulkan 驱动的用例按 [环境说明](../../../README.md) 运行。
+4. 从仓库根目录运行以下命令。变更内存生命周期或并发时，分别用 [ASan 与 TSan 预设](../../../CMakePresets.json) 重复相关命令。图形回归使用 `--headless`，不要反复在用户桌面启动窗口。验证层与 Vulkan 设备按 [环境说明](../../../README.md) 运行。
 
     cmake --preset debug
     cmake --build --preset debug
-    ctest --preset debug --output-on-failure
+    ctest --preset debug --no-tests=error --output-on-failure
 
 5. 验收者对准候选提交或固定文件摘要，保存命令、设备、预设、退出码、实际执行数、错误样本和缺测原因。图形回读语义及目视另作记录。
 
 ## 质量检查与验收
 
-首次失败易于局部重现，日志有种子、用例名或资源 ID。至少有正常、边界和失败回滚用例，改变异步路径时验证取消后的回调。当前范围内的 CTest 通过，缺少 GPU 或显示服务时明确对应缺测与影响。
+首次失败易于局部重现，日志有种子、用例名或资源 ID。至少有正常、边界和失败回滚用例，改变异步路径时验证取消后的回调。当前范围内的 CTest 通过，缺少兼容的 Vulkan 设备或验证层时明确对应缺测与影响。
 
 ## 常见错误
 

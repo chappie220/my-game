@@ -7,7 +7,7 @@ namespace omg::env {
 class World;
 }
 namespace omg::city {
-inline constexpr unsigned regionalVersion = 2;
+inline constexpr unsigned regionalVersion = 3;
 inline constexpr unsigned regionalAddressVersion = 1;
 enum class Crop {
   Wheat,
@@ -71,6 +71,7 @@ struct RegionProfile {
   glm::dvec3 up{};
   std::array<unsigned, 4> adjacent{};
   Features features;
+  bool blended{};
   Blend climate{}, geography{}, agroEcology{}, settlement{}, morphology{},
       culture{}, geological{}, industrial{}, ecological{};
   // Additive contributions to suitability before clamping and exclusions.

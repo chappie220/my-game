@@ -13,7 +13,7 @@ folder.mkdir(parents=True, exist_ok=True)
 def capture(name, hours, *options, frames=4):
     target = folder / (name + '.ppm')
     target.unlink(missing_ok=True)
-    args = [str(runtime), '--validation', '--environment', str(hours), '--site', 'walk',
+    args = [str(runtime), '--headless', '--validation', '--environment', str(hours), '--site', 'walk',
             '--capture', str(target), '--frames', str(frames), *options]
     result = subprocess.run(args, capture_output=True, text=True, timeout=120)
     print(result.stderr, file=sys.stderr)
@@ -43,6 +43,6 @@ with tempfile.TemporaryDirectory() as temp:
     _, t = capture('advancing', 30, '--weather-speed', '24', '--fps', '30', frames=12)
     assert t > 31
     before = log.read_bytes()
-    failed = subprocess.run([runtime, '--environment-log', log, '--planet-stats', log,
+    failed = subprocess.run([runtime, '--headless', '--environment-log', log, '--planet-stats', log,
                              '--frames', '1'], capture_output=True, timeout=30)
     assert failed.returncode and before == log.read_bytes()

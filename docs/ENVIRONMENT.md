@@ -7,7 +7,7 @@ cmake --preset release
 cmake --build --preset release
 ctest --preset release --output-on-failure
 build/release/omg_runtime --environment 30 --site walk --weather-speed 1
-build/release/omg_runtime --environment 42 --site walk --paused --validation --frames 5 --capture build/night.ppm
+build/release/omg_runtime --headless --environment 42 --site walk --paused --validation --frames 5 --capture build/night.ppm
 build/release/omg_environment 8766 build/year.csv 3 1
 python3 tools/environment_map.py build/year.csv build/year.html
 build/release/omg_environment_bench >build/samples.csv 2>build/summary.csv

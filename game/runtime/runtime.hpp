@@ -1,5 +1,6 @@
 #pragma once
 
+#include "engine/settlement/metro/options.hpp"
 #include <cstdint>
 #include <filesystem>
 #include <string>
@@ -9,21 +10,25 @@ namespace omg {
 struct RuntimeConfig {
     std::string settlement;
     std::string cityView;
+    city::metro::Options metroOptions;
     unsigned rings{1}, layers{};
-    std::optional<std::uint64_t> center, population;
+    std::optional<std::uint64_t> center, population, district;
     std::optional<unsigned> regionLevel;
     std::filesystem::path cityChanges, cityPlan;
-    bool planet{}, tileDebug{}, environment{};
+    bool planet{}, tileDebug{}, environment{}, terrainOnly{};
+    unsigned worldLayer{};
     unsigned weatherHours{30},weatherSpeed{1};
     std::filesystem::path environmentLog;
     std::string site{"globe"}, route{"fixed"};
     std::uint64_t seed{74821};
     std::filesystem::path worldState, tileLog, planetStats;
+    int width{960}, height{640};
+    bool headless{};
     unsigned frames{}, fps{}, objects{12}, lights{2};
     bool visibilityTest{}, materialTest{}, farOrigin{}, moveCamera{}, stressResources{};
     double timeScale{1.0};
     bool paused{}, orthographic{}, triangle{}, validation{}, checkWindow{}, shadows{true};
-    std::filesystem::path capture, profile, graph;
+    std::filesystem::path capture, sequence, profile, graph;
 };
 void runRuntime(const RuntimeConfig &config);
 } // namespace omg

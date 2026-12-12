@@ -156,11 +156,29 @@ bool clear(const Snapshot &s, Point p) {
   return true;
 }
 } // namespace
+std::shared_ptr<Mesh> surveySurface(const Snapshot &s) {
+  auto mesh = terrain(*s.grid, 0);
+  surfaceLots(*mesh, s, false, false);
+  // The planet and survey sample at different pitches. Blend the edge back
+  // under the planet surface while keeping the 2 m colour layer visible.
+  for (auto &v : mesh->vertices) {
+    auto d = std::max(std::abs(v.position.x), std::abs(v.position.y));
+    v.position.z +=
+        float(.065 - .32 * glm::smoothstep(s.grid->extent() - 10.,
+                                           s.grid->extent(), double(d)));
+  }
+  mesh->finalize();
+  return mesh;
+}
 SettlementView::SettlementView(const RuntimeConfig &c, ResourceManager &catalog,
                                Scene &scene)
     : stream_(catalog), pages_(catalog),
       camera_(scene.createCamera({1, -1, 1}, {})), layers_(c.layers),
       view_(c.cityView) {
+  if (c.settlement.starts_with("metro-")) {
+    metro_.emplace(c, catalog, camera_);
+    return;
+  }
   Request r{};
   unsigned region{};
   if (c.settlement.starts_with("study-")) {
@@ -173,7 +191,7 @@ SettlementView::SettlementView(const RuntimeConfig &c, ResourceManager &catalog,
     region = s.region;
     regional_.emplace(catalog,
                       std::make_shared<const GlobalPlan>(std::move(plan)));
-  } else if (c.settlement == "global") {
+  } else if (c.settlement == "global" || c.settlement == "metro") {
     GlobalConfig spec;
     spec.world.seed = c.seed;
     spec.level = c.regionLevel.value_or(spec.level);
@@ -182,13 +200,22 @@ SettlementView::SettlementView(const RuntimeConfig &c, ResourceManager &catalog,
     if (plan.centers.empty())
       throw std::runtime_error(
           "no global settlement fits the population and terrain");
-    Id id = c.center.value_or(plan.centers.front().id);
+    auto primary = std::ranges::max_element(plan.places, {}, [](auto &place) {
+      return std::pair{!place.parent,place.residents};
+    });
+    Id id = c.center.value_or(c.settlement == "metro" ? primary->id : plan.centers.front().id);
     r.config = plan.local(id);
     std::cout << "Global plan=" << plan.id << " regions=" << plan.regions.size()
               << " centers=" << plan.centers.size()
               << " corridors=" << plan.transport.corridors.size()
               << " center=" << id << '\n';
-    region = std::ranges::find(plan.places, id, &Place::id)->region;
+    auto place=std::ranges::find(plan.places, id, &Place::id);
+    if(c.settlement=="metro" || (!c.layers && c.cityChanges.empty() &&
+         !place->parent && place->type<=SettlementType::SmallCity)){
+      metro_.emplace(c,catalog,camera_,std::make_shared<const GlobalPlan>(std::move(plan)),id);
+      return;
+    }
+    region = place->region;
     regional_.emplace(catalog,
                       std::make_shared<const GlobalPlan>(std::move(plan)));
   } else {
@@ -476,7 +503,11 @@ void SettlementView::debug() {
   std::cout << "Settlement layers=" << layers_ << "\n";
 }
 void SettlementView::update(Frame &frame, Scene &scene, const Window &window,
-                            const FrameTiming &timing, float aspect) {
+                            const FrameTiming &timing, float aspect, unsigned index) {
+  if(metro_){
+    ready_=metro_->update(frame,scene,window,timing,aspect,index);
+    return;
+  }
   if (!data_) {
     if (!(regional_ ? regional_->poll() : stream_.poll()))
       return;

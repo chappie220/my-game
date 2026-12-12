@@ -31,6 +31,8 @@ const std::map<std::string, Site> sites{
     {"edge", {{1, 0, 1}, 2300}},
     {"corner", {{1, 1, 1}, 120000}}};
 Site startingSite(const RuntimeConfig &c) {
+  if (c.route == "settlements")
+    return sites.at("globe");
   if (c.route == "walk")
     return sites.at("walk");
   if (c.route == "cross")
@@ -71,7 +73,11 @@ void logFile(std::ofstream &out, const std::filesystem::path &path,
 }
 } // namespace
 Session::Session(const RuntimeConfig &c, ResourceManager &catalog, Scene &scene, TaskSystem &workers)
-    : config_(c), def_{1, c.seed}, stream_(catalog, def_, 16, 48, 960),
+     : config_(c),
+      civilization_(c.terrainOnly ? std::nullopt :
+        std::optional<city::CivilizationSession>(std::in_place,c,catalog)),
+      def_(civilization_ ? civilization_->world() : Definition{1,c.seed}),
+      stream_(catalog, def_, 16, 48, 960),
       debug_(c.tileDebug) {
   const auto site = startingSite(c);
   if(c.environment) environment_.emplace(workers,def_,c);
@@ -111,9 +117,31 @@ void Session::navigate(const Window &window, const FrameTiming &time,
   double step = time.fixedSteps * time.fixedDelta;
   double forward = input.forward, side = input.sideways;
   if (route == "fixed") {
+    const auto wheel = window.input().mouseWheel().y;
+    if (civilization_ && civilization_->travelling()) {
+      desiredHeight_.reset();
+      if (!input.drag && !wheel && !forward && !side &&
+          !window.input().button(Key::down).down &&
+          !window.input().button(Key::up).down) {
+        speed_ = 0.;
+        return;
+      }
+      civilization_->cancelTravel();
+    }
     state_.heading -= input.drag * .004;
-    altitude = std::clamp(
-        altitude * std::exp(-.25 * window.input().mouseWheel().y), 1.75, 3.e7);
+    if (wheel)
+      desiredHeight_ =
+          std::clamp(desiredHeight_.value_or(altitude) * std::exp(-.25 * wheel),
+                     1.75, 3.e7);
+    if (desiredHeight_) {
+      double remaining = std::log(*desiredHeight_ / altitude);
+      double amount = 1. - std::exp(-12. * std::min(.05, time.elapsed));
+      altitude *= std::exp(std::clamp(remaining * amount, -.16, .16));
+      if (std::abs(remaining) < .0001) {
+        altitude = *desiredHeight_;
+        desiredHeight_.reset();
+      }
+    }
     pitch_ =
         glm::clamp(pitch_ + step * (int(window.input().button(Key::down).down) -
                                     int(window.input().button(Key::up).down)),
@@ -169,6 +197,20 @@ void Session::update(Frame &frame, Scene &scene, const Window &window,
   const bool wasGrounded = state_.altitude <= 2.;
   if (ready_)
     navigate(window, time, index);
+  FlightPose camera{state_.up, east_, state_.altitude, state_.heading, pitch_};
+  bool published = !civilization_ ||
+                   civilization_->update(camera, window, index, time.elapsed);
+  state_.up = camera.up;
+  state_.altitude = camera.altitude;
+  state_.heading = camera.heading;
+  east_ = camera.east;
+  pitch_ = camera.pitch;
+  bool jump = civilization_ && civilization_->jumped();
+  if (jump) {
+    east_ = Tangent::at(state_.up).axes[0];
+    pitch_ = state_.altitude < 5000 ? 1.04 : 0.;
+    ready_ = false;
+  }
   if (window.input().button(Key::tab).pressed)
     debug_ = !debug_;
   const auto [w, h] = window.pixels();
@@ -193,9 +235,9 @@ void Session::update(Frame &frame, Scene &scene, const Window &window,
   }
   target_ = select(def_, view);
   stream_.update(target_,
-                 (!wasGrounded && altitude <= 2.) ||
+                 jump || (!wasGrounded && altitude <= 2.) ||
                      (config_.route == "churn" && index && index % 30 == 0));
-  if (stream_.settled() && !stream_.active().empty() && view.budget > 6)
+  if (published && stream_.settled() && !stream_.active().empty() && view.budget > 6)
     ready_ = true;
   footing_ = support(stream_.active(), up);
   if (footing_) {
@@ -213,6 +255,14 @@ void Session::update(Frame &frame, Scene &scene, const Window &window,
         ++state_.visits[cell];
         previous_ = cell;
       }
+    }
+  }
+  if (civilization_ && !debug_) {
+    double original = glm::length(eye) - def_.radius - altitude;
+    auto survey = civilization_->elevation(up, original);
+    if (survey != original) {
+      eye = up * (def_.radius + survey + altitude);
+      scene.transform(player_).position = eye - up * altitude;
     }
   }
   auto &pose = scene.transform(camera_);
@@ -234,14 +284,16 @@ void Session::draw(Frame &frame, D eye, D forward) {
   frame.eyeWorld = {};
   frame.materialOrigin = glm::vec3(glm::mod(eye, D{65536.}));
   frame.altitude = float(state_.altitude);
-  frame.clear = state_.altitude > 2e5 ? glm::vec3(.002f, .004f, .009f)
-                                      : glm::vec3(.4f, .7f, 1.2f);
+  frame.clear =
+      glm::mix(glm::vec3(.4f, .7f, 1.2f), glm::vec3(.002f, .004f, .009f),
+               float(glm::smoothstep(1.e5, 3.e5, state_.altitude)));
   const D up = state_.up;
   auto north = glm::cross(up, east_);
   frame.light.intensity=5.2f;
   const auto sun = environment_?environment_->light(frame,up):glm::normalize(up * .47 + north * .28 - east_ * .92);
   const float width = float(std::clamp(state_.altitude * 3., 70., 50000.));
   frame.shadows = config_.shadows && state_.altitude < 20000;
+  frame.shadowStrength = 1.f - glm::smoothstep(13000.f,20000.f,float(state_.altitude));
   auto center =
       glm::vec3(forward * std::min<double>(width * .45, state_.altitude * 1.5));
   auto projection =
@@ -266,16 +318,21 @@ void Session::draw(Frame &frame, D eye, D forward) {
       for (auto i = first; i < frame.draws.size(); ++i)
         frame.draws[i].debugLevel = 1 + tile->patch.tile.level;
   }
+  terrainVisible_ = frame.visible;
   if(environment_&&!debug_)environment_->plants(frame,def_,stream_.active(),eye);
+  if (civilization_ && !civilization_->draw(frame,eye,state_.altitude,debug_)
+      && (config_.route=="settlements" || !presented_))
+    ready_=false;
 }
-void Session::submitted(const RenderStats &gpu, const Frame &frame,
+void Session::submitted(const RenderStats &gpu, const Frame &,
                         unsigned index, double ms) {
   const auto &s = stream_.stats();
+  if (ready_) presented_=true;
   if (stats_.is_open()) {
     stats_ << (ready_ ? "run" : "loading") << ',' << index << ',' << s.epoch
            << ',' << ms << ',' << gpu.gpuMs << ',' << gpu.uploadMs << ','
            << gpu.transferMs << ',' << gpu.uploads << ',' << gpu.meshBytes
-           << ',' << s.cacheBytes << ',' << frame.visible << ','
+           << ',' << s.cacheBytes << ',' << terrainVisible_ << ','
            << stream_.active().size() << ',' << s.generated << ','
            << s.generationMs << ',' << s.meshMs << ',' << s.collisionMs << ','
            << s.latencyMs << ',' << s.cancelled << ',' << s.evicted << ','
