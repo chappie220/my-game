@@ -198,7 +198,7 @@ void HomeScene::building(Frame &frame, Neighborhood &game, const Address &lot,
       auto press = game.bellPress(b.id);
       Material button = mat;
       button.emissive = V(.302f, .154f, .043f) * float(press);
-      submit(frame, share(asset->bell), translated({0., press * .006, 0.}),
+      submit(frame, share(asset->bell), translated({0., press * bellTravel, 0.}),
              button, coverage);
     }
     if (cut < 0)

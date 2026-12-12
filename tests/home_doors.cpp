@@ -3,6 +3,7 @@
 #include "game/runtime/home_door.hpp"
 #include "game/runtime/home_scene.hpp"
 #include <algorithm>
+#include <cmath>
 #include <cstdlib>
 #include <glm/gtc/matrix_transform.hpp>
 #include <gtest/gtest.h>
@@ -83,6 +84,41 @@ TEST(HomeDoors, FixedHingeAndMechanicalTimingAgreeWithEveryPhysicalHand) {
     EXPECT_THROW(doorPose(d, NAN), std::invalid_argument);
   }
   EXPECT_EQ(hands.size(), 4u);
+}
+
+TEST(HomeDoors, MirroredVeneerUsesTheSameMetricAxesOnBothFaces) {
+  auto req = survey();
+  auto s = generate(req);
+  Neighborhood game(s, req.config, {}, req.key());
+  auto &d = game.residence(game.start()).plan.doors.front();
+  // Same three-panel design and stain. Only the cut along the grain varies.
+  auto one = buildDoor(d, 0, Use::House);
+  auto two = buildDoor(d, 3u << 15, Use::House);
+  auto &mesh = one.panel;
+  ASSERT_EQ(mesh.indices, two.panel.indices);
+  ASSERT_EQ(mesh.vertices.size(), two.panel.vertices.size());
+  unsigned mirrored = 0, front = 0, back = 0;
+  for (size_t i = 0; i < mesh.indices.size(); ++i) {
+    auto j = mesh.indices[i];
+    auto &v = mesh.vertices[j], &other = two.panel.vertices[j];
+    ASSERT_EQ(v.position, other.position);
+    if (v.metalRough.x != finish(Finish::Walnut, 1.f).x)
+      continue;
+    ASSERT_EQ(v.uv.x, other.uv.x);
+    ASSERT_NEAR(other.uv.y - v.uv.y, .024f, 1.e-6f);
+    auto &next = mesh.vertices[mesh.indices[3 * (i / 3) + (i + 1) % 3]];
+    auto t = glm::vec3(v.tangent);
+    auto b = glm::cross(v.normal, t) * v.tangent.w;
+    auto edge = next.position - v.position;
+    ASSERT_NEAR(glm::dot(t, edge), next.uv.x - v.uv.x, 2.e-6f);
+    ASSERT_NEAR(glm::dot(b, edge), next.uv.y - v.uv.y, 2.e-6f);
+    mirrored += v.tangent.w < 0.;
+    front += v.normal.y < -.99f;
+    back += v.normal.y > .99f;
+  }
+  EXPECT_GT(mirrored, 0u);
+  EXPECT_GT(front, 0u);
+  EXPECT_GT(back, 0u);
 }
 
 TEST(HomeDoors, EveryLeverRemainsWithinItsPhysicalEnvelopeWhenDepressed) {

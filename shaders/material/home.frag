@@ -38,7 +38,7 @@ float resolve(float freq,float width) { return 1.-smoothstep(.27,.88,width*freq)
 float grain(vec2 p, float freq, float width) {
     return resolve(freq,width) * noise2(p*freq);
 }
-void finish(int type, vec2 p, float width, inout vec3 color, inout float rough, out vec2 slope) {
+void finish(int type, vec2 p, float width, vec2 footprint, inout vec3 color, inout float rough, out vec2 slope) {
     slope = vec2(0.);
     if (type == 1 || type == 13) {
         if (type == 13) {
@@ -68,26 +68,45 @@ void finish(int type, vec2 p, float width, inout vec3 color, inout float rough, 
     } else if (type == 15 || type == 18) {
         // Quarter-sawn stiles and continuous book-matched panel veneer.
         // The rails have their grain basis turned by 90 degrees in the mesh.
-        vec2 wood = p + vec2(3.516,2.179);
-        float slow = noise2(wood*vec2(6.,1.36));
-        float bend = noise2(wood*vec2(23.,4.35));
-        float contour = wood.x + slow*.062 + bend*.009;
-        // The plane of the board cuts nested growth rings at an angle.
-        // Radial position varies slowly along the tree and comes to a
-        // point where successive rings reach the surface.
-        float radial = mod(contour+.11,.243)-.1215;
-        float depth = .065+.086*noise2(wood*vec2(3.,2.75))+.008*bend;
-        float radius = length(vec2(radial,depth));
-        float ring = sin(radius*655.+.7*sin(radius*127.))*resolve(125.,width);
-        float vessel = grain(vec2(contour,wood.y*.036),304.,width);
-        float fiber = grain(vec2(contour,wood.y*.085),159.,width);
-        float grainLine = grain(vec2(radius,wood.y*.026),70.,width);
-        float strength = type==15 ? 1. : .23;
-        color *= 1.+strength*(.36*slow+.44*grainLine+.101*ring+.31*fiber+.49*vessel);
-        color *= 1.+strength*vec3(.08,.18,.25)*bend;
-        rough += .042*grainLine+.085*strength*fiber;
-        slope.x = (.029*ring+.092*fiber+.076*vessel)*strength;
-        slope.y = .015*bend;
+        float across=max(footprint.x,.155*footprint.y);
+        float along=footprint.y;
+        // The saw cuts through the tree at a shallow angle. Circles in
+        // cross-section become arcs on a face and long streaks on a stile.
+        vec2 wood=p+vec2(3.516,2.179);
+        float slow=noise2(wood*vec2(6.,1.36));
+        float bend=noise2(wood*vec2(23.,4.35));
+        float contour=wood.x+slow*.062+bend*.009;
+        float fine=grain(vec2(contour,wood.y*.27),61.,width);
+        float grainLine=grain(vec2(contour,wood.y*.076),93.,across);
+        contour+=.0017*fine;
+        float radial=mod(contour+.11,.243)-.1215;
+        float depth=.065+.086*noise2(wood*vec2(3.,2.75))+.008*bend;
+        float radius=length(vec2(radial,depth));
+        float radialWidth=across*(abs(radial)/radius+.16)+along*.16;
+        // As the cut gets closer to the tangent the apparent spacing
+        // rises. A dark band marks the end of each season's growth.
+        float stain=grain(vec2(radius,wood.y*.026),64.,radialWidth);
+        float phase=radius*127.+stain*.76+.16*sin(radius*218.)+.36*fine+.17*grainLine;
+        float stripe=.5+.5*cos(2.*pi*phase);
+        float ring=(.27-stripe*stripe*stripe*stripe)*resolve(167.,radialWidth);
+        float fiber=grain(vec2(contour,wood.y*.076),177.,across);
+        float streak=0., vessel=0., pores=0., speck=0.;
+        // The pore, streak and fine surface bands all fade to zero
+        // by this footprint. Avoid evaluating their noise beyond it.
+        if (across*332.<.88) {
+            streak=grain(vec2(contour,wood.y*.041),332.,across);
+            vessel=grain(vec2(contour,wood.y*.155),496.,across);
+            pores=smoothstep(.082,.44,-vessel);
+            speck=grain(wood,349.,width);
+        }
+        float strength=type==15?1.:.18;
+        float tone=.37*slow+.32*stain+.18*ring+.315*fiber+.26*streak+.29*grainLine;
+        tone+=.27*speck+.185*vessel-.36*pores;
+        color*=1.+strength*tone;
+        color*=1.+strength*(vec3(.09,.14,.22)*bend+vec3(-.078,.019,.13));
+        rough+=.035*stain+strength*(.082*fiber+.146*vessel+.062*pores);
+        slope.x=(.045*ring+.061*fiber+.077*streak+.07*vessel)*strength;
+        slope.y=.013*bend+.041*speck;
     } else if (type == 17) {
         float brush = grain(p*vec2(.033,1.),430.,width);
         float age = grain(p,21.,width);
@@ -256,7 +275,9 @@ void main() {
     vec3 c=vertexColor*drawData.baseMetal.rgb;
     int type = int(round(-2.-surfaceData.x));
     vec2 metric = type==21 || type<0 ? world.xy : uv;
-    float width=max(length(dFdx(metric)),length(dFdy(metric)));
+    vec2 dx=dFdx(metric), dy=dFdy(metric);
+    float width=max(length(dx),length(dy));
+    vec2 footprint=max(abs(dx),abs(dy));
     float rough=surfaceData.y;
     vec2 slope;
     bool moulding = type==19 || type==20;
@@ -268,7 +289,7 @@ void main() {
         c *= 1.+.27*chips+.46*sand+.105*grain(metric,3.4,width);
         slope = vec2(chips,sand)*.16;
     } else
-        finish(moulding?(type==19?15:18):type,metric,width,c,rough,slope);
+        finish(moulding?(type==19?15:18):type,metric,width,footprint,c,rough,slope);
     vec3 N=unitVector(G+T*slope.x+B*slope.y);
     float metal = type==17?.92:type==4?.89:type==5?.78:.0;
     c=clamp(c,0.,1.);

@@ -56,9 +56,11 @@ void panel(const Maker &m, const Joinery &j, double x0, double x1, double z0,
   for (unsigned i = 0; i < 4; ++i) {
     auto &v = m.fit.mesh.vertices[first + i];
     v.uv = {x1 <= 0. ? -last[i].x : last[i].x, last[i].z};
-    if (x1 <= 0.) {
+    if (x1 <= 0.)
       v.tangent = -v.tangent;
-    }
+    // Reversing the face flips N x T, but the grain still runs upward.
+    if (side > 0.)
+      v.tangent.w = -v.tangent.w;
   }
 }
 
@@ -75,12 +77,20 @@ void join(const Maker &m, const Joinery &j, bool six) {
         tint(wood, .54f));
   // Stiles span both faces. Rails run horizontally between the stiles.
   for (double s : {-1., 1.}) {
+    auto start = m.start();
     m.box({s * (w - stile) * .5, 0., (h + .012) * .5},
           {stile, thickness, h - .012}, tint(wood, s < 0 ? .99f : 1.02f));
+    // The two stiles are separate cuts, unlike the matched veneer.
+    if (s > 0.)
+      for (auto n = start; n < m.start(); ++n)
+        m.fit.mesh.vertices[n].uv.y += 2.41f;
   }
   auto rail = [&](double lo, double hi) {
     auto horizontal = m.at({0., 0., (lo + hi) * .5}, Z, -X);
+    auto start = m.start();
     horizontal.box({}, {hi - lo, thickness, 2. * a}, tint(wood, .92f));
+    for (auto n = start; n < m.start(); ++n)
+      m.fit.mesh.vertices[n].uv.y += float(lo);
   };
   rail(.012, bottom);
   rail(lower, upper);
@@ -146,8 +156,15 @@ void boards(const Maker &m, const Joinery &j, Id design) {
       auto grain = tint(wood, .82f + .05f * float((design >> (3 * i)) & 7));
       auto first = m.start();
       block.box({}, {pitch - .004, .0065, length}, grain);
-      for (auto n = first; n < m.start(); ++n)
-        m.fit.mesh.vertices[n].uv.y += float(i) * .79f;
+      for (auto n = first; n < m.start(); ++n) {
+        auto &v = m.fit.mesh.vertices[n];
+        v.uv.y += float(i) * .79f;
+        // Rough end grain in the rebate receives little skylight.
+        if (std::abs(v.normal.z) > .9f) {
+          v.metalRough = finish(Finish::WalnutMoulding, .63f);
+          v.albedo *= .31f;
+        }
+      }
     }
     auto eye = m.at({0., side * j.half, Door::viewerHeight}, X, side * Y);
     eye.turn({}, {{.017, 0.}, {.016, .005}, {.011, .006}}, bronze, 16);
@@ -236,6 +253,11 @@ DoorLeaf buildDoor(const Door &d, Id design, Use use) {
       j.timber = sixPanelFinish(design);
     join(m, j, six);
   }
+  // Cut successive doors from separate lengths of the same timber.
+  auto shift = float((design >> 15) & 1023u) * .008f;
+  for (auto &v : panel.mesh.vertices)
+    if (v.metalRough.x == finish(Finish::Walnut, 1.f).x)
+      v.uv.y += shift;
   hardware(j, m, j.make(handles), j.make(latch));
   if (!d.from)
     privacyBolt(j, m, j.make(thumbturn), j.make(deadbolt));

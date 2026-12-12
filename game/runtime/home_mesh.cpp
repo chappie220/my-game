@@ -195,39 +195,6 @@ void aperture(Shell &part, const Window &w) {
     sash(frame, clear, -1.);
 }
 } // namespace
-namespace {
-using namespace detail;
-void intercom(Shell &part, Vec button, bool powered) {
-  Builder m{part.fittings}, cap{part.bell};
-  auto frame = button + Y * .039 + Z * .034;
-  m.trim(frame, {.149, .044, .246}, black);
-  m.trim(frame - Y * .025, {.142, .009, .235},
-         {V{.074, .083, .085}, Finish::Steel, .39f});
-  // Chamfered bezel with a light pipe around the spring-loaded button.
-  auto face = button + Y * .009;
-  Paint rim{{.62, .367, .142}, Finish::Brushed, .22f};
-  Paint ring{
-      {.77, .522, .29}, powered ? Finish::Luminous : Finish::Ceramic, .34f};
-  m.tube(face, face - Y * .005, .037, .034, rim, 28);
-  m.tube(face - Y * .005, face - Y * .0055, .034, .029, ring, 28);
-  m.tube(face - Y * .0055, face - Y * .005, .029, .0001, black, 28);
-  for (int i = 0; i < 6; ++i) {
-    auto q = face + Z * (.071 + i * .009);
-    m.trim(q, {.087, .002, .004}, {{.009, .007, .006}});
-    m.trim(q + Z * .002 - Y * .001, {.086, .002, .001}, brass);
-  }
-  for (double sign : {-1., 1.}) {
-    auto q = face + X * (.054 * sign) - Z * .064;
-    m.tube(q, q - .002 * Y, .0038, .0001, brass, 10);
-    m.trim(q - Y * .002, {.005, .001, .001}, black);
-  }
-  cap.tube(button + Y * .004, button - Y * .003, .026, .025, black, 28);
-  cap.tube(button - Y * .003, button - Y * .005, .025, .022, rim, 28);
-  cap.tube(button - Y * .005, button - Y * .006, .022, .0001,
-           {{.113, .121, .115}, Finish::Steel, .34f}, 28);
-}
-
-} // namespace
 
 void detail::exteriorWalls(Shell &part, const Plan &plan,
                            const Building &building, unsigned k,
@@ -343,7 +310,7 @@ void partitions(Shell &part, const Plan &plan, const Building &building,
                  plan.powered ? Finish::Luminous : Finish::Ceramic,
                  .31f};
       joinery.tube(bulb, bulb - .003 * Z, .068, .0001, lens, 32);
-      intercom(part, d.bellPosition(), plan.powered);
+      craft::intercom(part, d.bellPosition(), plan.powered);
     }
   }
 }

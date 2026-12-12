@@ -19,6 +19,13 @@ struct Shell {
   std::vector<LightFixture> lamps;
   std::optional<Vec> sconce;
 };
+inline constexpr double bellTravel = .006;
+namespace craft {
+struct Maker;
+void plaque(const Maker &, Id number, unsigned digits, double pitch);
+void intercom(Shell &, Vec button, bool powered);
+} // namespace craft
+
 inline Vec porchBulb(const Plan &p) {
   const auto &cut = p.doors.front().closed;
   return {cut.center().x, -.554, cut.hi.z + .113};

@@ -1,6 +1,9 @@
+#include "engine/settlement/furnishing_items.hpp"
 #include "engine/settlement/stream.hpp"
 #include "game/runtime/home_mesh.hpp"
 #include <algorithm>
+#include <array>
+#include <cmath>
 #include <gtest/gtest.h>
 
 namespace omg::city::home {
@@ -65,6 +68,71 @@ TEST(HomeDetails, StreetNumberAndPowerComeFromTheAddress) {
   EXPECT_FALSE(contains(dark, Finish::Luminous));
   EXPECT_EQ(different.indices, dark.indices);
   EXPECT_TRUE(architecturalDetails(p, b, 1).indices.empty());
+}
+
+TEST(HomeDetails, NumeralsStayInsideTheirCellsAndFaceTheVisitor) {
+  constexpr double pitch = .068;
+  std::array<std::vector<glm::vec3>, 10> samples;
+  for (unsigned digit = 0; digit < samples.size(); ++digit) {
+    SCOPED_TRACE(digit);
+    Fitout out;
+    craft::plaque(craft::Maker{out}, 1111 * digit, 4, pitch);
+    auto &m = out.mesh;
+    m.finalize();
+    std::array<unsigned, 4> cells{};
+    for (auto &v : m.vertices) {
+      if (v.albedo != craft::china.color)
+        continue;
+      auto q = Vec(v.position) / pitch;
+      auto cell = int(std::floor(q.x + 2.));
+      ASSERT_GE(cell, 0);
+      ASSERT_LT(cell, 4);
+      EXPECT_LT(std::abs(q.x - (cell - 1.5)), .48);
+      EXPECT_LT(std::abs(q.z), .75);
+      EXPECT_LT(q.y, 0.);
+      EXPECT_LT(v.normal.y, -.999f);
+      ++cells[cell];
+      if (cell == 0)
+        samples[digit].push_back(v.position);
+    }
+    EXPECT_GT(cells[0], 0u);
+    EXPECT_TRUE(
+        std::ranges::all_of(cells, [&](auto n) { return n == cells[0]; }));
+    for (unsigned j = 0; j < digit; ++j)
+      EXPECT_NE(samples[digit], samples[j]);
+    for (size_t i = 0; i < m.indices.size(); i += 3) {
+      auto &a = m.vertices.at(m.indices[i]);
+      auto &b = m.vertices.at(m.indices[i + 1]);
+      auto &c = m.vertices.at(m.indices[i + 2]);
+      auto n = glm::cross(b.position - a.position, c.position - a.position);
+      ASSERT_GT(glm::dot(n, a.normal + b.normal + c.normal), 1.e-12f);
+    }
+  }
+}
+
+TEST(HomeDetails, ButtonMovesInsideTheFixedPoweredRing) {
+  Shell lit, unpowered;
+  craft::intercom(lit, {}, true);
+  craft::intercom(unpowered, {}, false);
+  ASSERT_EQ(lit.fittings.indices, unpowered.fittings.indices);
+  EXPECT_EQ(lit.bell.indices, unpowered.bell.indices);
+  EXPECT_TRUE(contains(lit.fittings, Finish::Luminous));
+  EXPECT_FALSE(contains(unpowered.fittings, Finish::Luminous));
+  EXPECT_FALSE(contains(lit.bell, Finish::Luminous));
+  double radius = 1.;
+  for (auto &v : lit.fittings.vertices) {
+    if (v.metalRough.x == finish(Finish::Luminous, 1.f).x)
+      radius = std::min(radius,
+                        std::hypot(double(v.position.x), double(v.position.z)));
+  }
+  auto &key = lit.bell;
+  key.finalize();
+  for (auto &v : key.vertices)
+    ASSERT_LT(std::hypot(v.position.x, v.position.z), radius - .001);
+  // Even with the full stroke applied, the marked face stands above the
+  // dark recess. The plunger stays engaged at either end of the travel.
+  EXPECT_LT(key.bounds.minimum.y + bellTravel, .0018);
+  EXPECT_GT(key.bounds.maximum.y, .0018);
 }
 
 TEST(HomeDetails, TheLampAndAddressStayOnTheGroundFloorFittings) {
