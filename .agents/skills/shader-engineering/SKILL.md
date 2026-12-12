@@ -11,6 +11,8 @@ description: "实现与验证 OMG GLSL/SPIR-V 的管线输入、坐标、PBR 材
 
 先检查 [变体构建与接口验证](../../../tools/shader_build.py)、[帧与 Draw](../../../engine/renderer/frame.hpp) 以及 [GPU 打包](../../../engine/rhi/vulkan/scene_gpu.cpp)。修改覆盖编码时同步 [公共覆盖函数](../../../shaders/common/coverage.glsl)、材质与 [阴影片元](../../../shaders/shadow/coverage.frag)。半开区间要覆盖全域且交集为空，过渡折返也要检查。核对 blendSphere 和 position 的相机相对原点与单位。普通管线、地表调试和过渡管线分别回读。
 
+都市圈的 [建筑外壳](../../../engine/settlement/buildings.cpp) 和 [材质片元](../../../shaders/material/mesh.frag) 共用窗格编码。surfaceData.y 为负时，x 为负表示实物玻璃，非负表示代理墙面。先按 [Envelope 回归](../../../tests/envelope.cpp) 复核各退台层的窗台、窗顶、色号和宽度，再看亚像素覆盖积分、反射方向和转向过程。室外光照用 scene.sky 的局地竖直，普通材质检视保留工作室照明。读取都市地表的水面权重时不要把玻璃标记当作水深。
+
 ## 工作流程和实现指导
 
 1. 从 [顶点](../../../shaders/material/mesh.vert)、[片元](../../../shaders/material/mesh.frag) 与 [管线](../../../engine/rhi/vulkan/scene_pipeline.hpp) 核对 location、set、binding、Vulkan format、矩阵布局、结构偏移和阶段可见性。C++ 对应缓冲用明确步幅、对齐和偏移断言；SPIR-V 通过结构验证后仍要验证接口与宿主数据一致。
