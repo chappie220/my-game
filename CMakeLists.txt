@@ -100,7 +100,7 @@ add_library(omg_home engine/settlement/furnishing.cpp engine/persistence/home_sa
     game/gameplay/home_tour.cpp game/gameplay/door_controls.cpp
     game/gameplay/ground_map.cpp game/runtime/home_mesh.cpp game/runtime/home_street.cpp
     game/runtime/home_door.cpp game/runtime/home_door_frame.cpp
-    game/runtime/home_door_glazing.cpp game/runtime/home_details.cpp
+    game/runtime/home_door_glazing.cpp game/runtime/home_details.cpp game/runtime/home_fixtures.cpp
     game/runtime/home_scene.cpp game/runtime/home_hud.cpp game/runtime/home_garden.cpp game/runtime/home_view.cpp
     game/runtime/door_audio.cpp game/runtime/door_recording.cpp)
 target_link_libraries(omg_home PUBLIC omg_settlement PRIVATE omg_platform)

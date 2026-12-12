@@ -93,38 +93,6 @@ void dress(const Maker &base, const Window &w, const Room &room) {
   }
 }
 
-// Enamel numerals on a single backed plate. The width includes the
-// sidebearings and leading zeroes are retained, as on the address overlay.
-void plaque(const Maker &m, Id number, unsigned digits, double pitch) {
-  constexpr unsigned mask[]{0x3f, 6,    0x5b, 0x4f, 0x66,
-                            0x6d, 0x7d, 7,    0x7f, 0x6f};
-  const double width = (digits + .84) * pitch;
-  m.box({0, -.005, 0}, {width, .010, pitch * 2.27}, brass);
-  m.box({0, -.012, 0}, {width - .013, .009, pitch * 2.27 - .013}, ink);
-  for (double side : {-1., 1.})
-    m.at({side * (width * .5 - .017), -.0165, 0}, X, -Y)
-        .turn({}, {{.0055, -.001}, {.0048, .002}}, brass, 6);
-  for (unsigned i = 0; i < digits; ++i) {
-    const auto d = number % 10;
-    number /= 10;
-    const auto center = Vec{(.5 * (digits - 1) - i) * pitch, -.0175, 0};
-    auto stroke = [&](int bit, double x, double z, double dx, double dz) {
-      if (mask[d] & (1 << bit))
-        m.panel(center + Vec{x, 0, z} * pitch, X * (pitch * dx),
-                Z * (pitch * dz), china);
-    };
-    const double gap = mask[d] & 0x40 ? .0685 : 0.;
-    double vertical = (.5615 + gap) * .5;
-    stroke(0, 0, .63, .66, .137);
-    stroke(1, d == 1 ? 0. : .26, vertical, .14, .5615 - gap);
-    stroke(2, d == 1 ? 0. : .26, -vertical, .14, .5615 - gap);
-    stroke(3, 0, -.63, .66, .137);
-    stroke(4, -.26, -vertical, .14, .5615 - gap);
-    stroke(5, -.26, vertical, .14, .5615 - gap);
-    stroke(6, 0, 0, .66, .137);
-  }
-}
-
 // Clad only the clear pier between door trim and the nearest window.
 // Returns the material-dependent outer surface for the light and plaque.
 double pier(const Maker &m, const Building &building, double side, double span,
