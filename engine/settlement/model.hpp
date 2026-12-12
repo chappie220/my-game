@@ -161,8 +161,10 @@ struct Building {
   double apron{};       // clear depth to the frontage, m
   Polygon serviceBay{}; // off-street loading or short-stay parking
   std::optional<Architecture> style{};
-  // Metro frontage patterns may survive subdivision. Persistent IDs cannot.
-  Id designSeed{id};
+  // Metro frontage patterns can survive subdivision. Other buildings
+  // derive their appearance from the current identity, including copies.
+  std::optional<Id> designSeed{};
+  Id designKey() const { return designSeed.value_or(id); }
 };
 Blocks polygonize(const Layout &, const Graph &);
 void planNeighborhoods(const Layout &, const Graph &, Blocks &, const Survey &);
