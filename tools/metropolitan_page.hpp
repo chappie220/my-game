@@ -169,6 +169,7 @@ const S=data.summary,A=S.area_km2,N=S.counts,C=S.continuity;
 const {nodes,blocks,cells,districts,roads,centers}=data;
 const studies={guangzhou:'广州级沿江都市',river:'沿江多中心城市',coast:'沿海大型城市',
   mountain:'山地边缘城市',satellites:'都市与卫星城',farms:'都市与农业腹地',xiangzhou:'香洲式滨海城区',shenzhen:'深圳级滨海都市',
+  zhuhai:'珠海全市尺度',jinwan:'金湾式滨海城区',doumen:'斗门式河网城区',
   guilin:'桂林式山水城区',liuzhou:'柳州式沿江工业城市',nanning:'南宁式河谷城市'};
 const roles=['中央商务区','历史城区','高密住宅','中密住宅','低密住宅','商业区','工业区','物流区',
   '教育区','医疗区','行政服务区','滨水区','生态区','交通枢纽','卫星城','乡村聚落','农业区'];
@@ -204,7 +205,14 @@ el('areas').innerHTML='<b>模型建成区</b><div class="hero">'+fmt(A.built,2)+
     '<tr><td>'+title+'<br><small>'+sources[S.budget_source[key]]+'</small></td><td>'+fmt(S.budget_km2[key],2)+'</td><td>'+fmt(A[key],2)+'</td></tr>').join('')+'</table>'+
   '<div class="facts">'+[['城区',N.districts],['次中心',N.secondary_centers],['街廓',N.blocks]].map(
     ([title,n])=>'<div><small>'+title+'</small><strong>'+fmt(n)+'</strong></div>').join('')+'</div>';
-if(S.study==='xiangzhou')el('areas').insertAdjacentHTML('beforeend','<p class="muted">香洲全区土地面积 539.76 km²。这里的开发和建成面积由模型估算。</p>');
+if(S.reference_urban_percent!=null)el('areas').insertAdjacentHTML('beforeend',
+  '<p class="muted">2025 年末常住人口 '+fmt(S.reference_population/1e4,2)+' 万，城镇化率 '+fmt(S.reference_urban_percent,2)+'%。'+
+  (S.study==='shenzhen'?'土地和建成区范围不含深汕。面积与人口各自取自独立来源。':
+   S.study==='guangzhou'?'建成区基准截至 2025 年 10 月 31 日。':
+   (S.study==='zhuhai'?'全市含三区，开发边界取自总体规划。':'与珠海全市分别生成，开发面积由模型推算。')+
+   '建成面积由模型推算。')+'城镇化率反映人口构成。</p>');
+else if(S.reference_population)el('areas').insertAdjacentHTML('beforeend',
+  '<p class="muted">2024 年市区口径，按城建统计人口和建成区校准。不含辖县和县级市，开发面积由模型推算。</p>');
 el('network').innerHTML='<b>连续性分析</b>'+
   pair('含桥连通主城',fmt(A.main,2)+' km²')+pair('最大陆地连片',fmt(A.largest_dry,2)+' km²')+
   pair('陆地连片数',fmt(C.dry_components))+pair('接桥后连片数',fmt(C.main_components))+

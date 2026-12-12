@@ -147,13 +147,14 @@ std::optional<Mass> mass(const Plan &p, const Plot &lot) {
     // Large floor plates on accessible core lots support a small number of
     // much taller office towers. Keep the distribution continuous across CBD
     // edges instead of handing every lot the same height bonus.
-    if (p.scale >= Scale::MediumCity) {
+    if (p.budget.target > 5.) {
       double premium = std::pow(rand01(lot.id, 970), 6.);
       double floorDemand =
           std::clamp(std::sqrt(double(p.place.jobs) / 3500000.), .35, 1.35);
-      levels += f.core * (3. + 5. * step) + f.skyline * (3. + premium * 79.) *
-                                                floorDemand *
-                                                (.67 + .33 * c.access);
+      levels += f.core * glm::smoothstep(5., 50., p.budget.target) *
+                    (3. + 5. * step) +
+                f.skyline * (3. + premium * 79.) * floorDemand *
+                    (.67 + .33 * c.access);
     }
     levels = std::lerp(levels, 3. + 4. * step, f.historic);
     depth = 26. + step * 9.;

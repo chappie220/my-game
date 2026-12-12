@@ -638,6 +638,49 @@ TEST(MetroPlanning, Shenzhen) {
   EXPECT_NEAR(p.continuity.built / km2, 987.31, .3);
   verify(p);
 }
+TEST(MetroPlanning, ZhuhaiAndItsThreeDistrictsUseSeparateCatchments) {
+  auto &all = study("zhuhai");
+  Id residents = 0;
+  double land = 0., urban = 0.;
+  std::set<Id> revisions;
+  for (auto key : {"xiangzhou", "doumen", "jinwan", "zhuhai"}) {
+    SCOPED_TRACE(key);
+    auto &ref = study(key);
+    ASSERT_TRUE(ref.referenceUrbanPercent);
+    EXPECT_EQ(ref.options.target, 0.);
+    if (&ref != &all) {
+      residents += ref.catchment;
+      land += ref.options.jurisdiction;
+      urban += ref.catchment * *ref.referenceUrbanPercent / 100.;
+      EXPECT_EQ(ref.options.development, 0.);
+    }
+    auto p = plan(ref);
+    EXPECT_TRUE(revisions.insert(p.revision).second);
+    EXPECT_NEAR(p.continuity.jurisdiction / km2, ref.options.jurisdiction, .3);
+    EXPECT_EQ(p.place.residents, ref.catchment);
+    EXPECT_EQ(p.totals.assigned.residents, ref.catchment);
+    EXPECT_EQ(p.totals.assigned.employment(), p.place.jobs);
+    ASSERT_NO_FATAL_FAILURE(transport(p));
+    ASSERT_NO_FATAL_FAILURE(fabric(p));
+    if (ref.key == "zhuhai") {
+      EXPECT_NEAR(p.continuity.development / km2, 525.16, .3);
+      EXPECT_GT(p.continuity.bridges, 0u);
+    }
+    if (ref.key == "doumen") {
+      EXPECT_GT(p.continuity.farmland, .35 * p.continuity.jurisdiction);
+      EXPECT_GT(p.continuity.bridges, 0u);
+    }
+    if (ref.key == "jinwan")
+      EXPECT_GT(p.continuity.water, .10 * p.continuity.jurisdiction);
+  }
+  EXPECT_EQ(residents, 2543100u);
+  EXPECT_EQ(residents, all.catchment);
+  EXPECT_NEAR(land, 1725.07, 1.e-6);
+  EXPECT_NEAR(land, all.options.jurisdiction, 1.e-6);
+  // The district-level rates are published rounded to hundredths.
+  EXPECT_NEAR(urban, 2313300., 150.);
+}
+
 TEST(MetroPlanning, Guangxi) {
   for (auto key : {"guilin", "liuzhou", "nanning"}) {
     SCOPED_TRACE(key);

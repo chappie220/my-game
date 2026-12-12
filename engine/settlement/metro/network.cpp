@@ -129,7 +129,7 @@ struct Backbone {
                   c.role == Function::HighDensity;
       route(p.core, c.cell,
             {rural ? Secondary : Primary, !rural && !cargo,
-             rail && p.scale >= Scale::MediumCity, cargo || rural},
+             rail && p.scale >= Scale::SmallCity, cargo || rural},
             false);
       if (p.cells[c.cell].urban() && !rural)
         ring.emplace_back(std::atan2(delta.y, delta.x), c.cell);

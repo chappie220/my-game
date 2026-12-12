@@ -167,6 +167,13 @@ void summary(Output &out, const Report &report) {
   out << R"(,"budget_source":{"built":")" << method(r.target)
       << R"(","development":")" << method(r.development)
       << R"(","jurisdiction":")" << method(r.jurisdiction) << R"("})";
+  if (report.scenario != "global") {
+    const auto &ref = study(report.scenario);
+    if (ref.catchment)
+      out << R"(,"reference_population":)" << ref.catchment;
+    if (ref.referenceUrbanPercent)
+      out << R"(,"reference_urban_percent":)" << *ref.referenceUrbanPercent;
+  }
   auto &route = report.journey;
   out << R"(,"external_route":)";
   if (route.legs.empty())
