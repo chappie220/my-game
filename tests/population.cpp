@@ -52,3 +52,42 @@ TEST(Population, IceStaysUninhabitedThroughAllLayers) {
   EXPECT_EQ(s.site.layout.population, 0u);
 }
 } // namespace omg::city
+namespace omg::city {
+TEST(Population, StandaloneFarmConservesRechargeAndKeepsItsMargins) {
+  auto p = planSettlements();
+  auto i = study("tropical").region;
+  Request r{};
+  r.config = p.landscape(i);
+  r.layers = Streets | Lots;
+  auto s = generate(r);
+  ASSERT_TRUE(s.graph.edges.empty());
+  ASSERT_FALSE(s.fields.empty());
+  std::set<Id> ids;
+  double delivered = 0;
+  bool contour = false;
+  for (auto &f : s.fields) {
+    EXPECT_NE(f.farm, 0u);
+    EXPECT_TRUE(ids.insert(f.id).second);
+    EXPECT_GE(f.boundary.size(), 3u);
+    contour |= f.boundary.size() > 4;
+    double area = 0.;
+    auto prev = f.boundary.back();
+    for (auto q : f.boundary) {
+      area += (prev.x * q.y - prev.y * q.x) * .5;
+      auto g = (*s.grid)(q);
+      EXPECT_LT(g.river, .5);
+      EXPECT_LE(g.slope, .12);
+      prev = q;
+    }
+    EXPECT_NEAR(area, f.area, 1.e-6);
+    delivered += f.irrigation;
+  }
+  EXPECT_TRUE(contour);
+  EXPECT_NEAR(delivered, s.irrigation.delivered, 1.e-6);
+  EXPECT_LE(delivered, r.config.region->farming.supply);
+  auto key = r.key();
+  r.config.region->farming.supply = 0;
+  EXPECT_NE(key, r.key());
+  EXPECT_EQ(generate(r).irrigation.delivered, 0.);
+}
+} // namespace omg::city

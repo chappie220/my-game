@@ -31,6 +31,13 @@ Snapshot generate(const Request &r) {
   auto &m = s.ms;
   const unsigned layers = r.layers;
   auto &l = s.site.layout;
+  auto farms = [&] {
+    auto &farm = r.config.region->farming;
+    s.fields = cultivate(l, *s.grid, s.graph, s.parcels, farm, s.blocks.blocks);
+    m.farms = lap();
+    s.irrigation = irrigate(l, *s.grid, s.fields, farm.supply);
+    m.irrigation = lap();
+  };
   // Resolve the same anchor for every layer, including block-only requests.
   // Regional summaries are available directly from the plan without a survey.
   std::vector<SiteFailure> failures;
@@ -77,7 +84,7 @@ Snapshot generate(const Request &r) {
     if (r.block)
       throw std::out_of_range("unknown landscape block");
     if (layers & Lots)
-      s.fields = cultivate(l, *s.grid, s.graph, {}, r.config.region->farming);
+      farms();
   } else if ((layers & (Neighborhoods | Lots | Buildings | Networks)) ||
              (r.config.region && (layers & Districts))) {
     Survey sample = std::cref(*s.grid);
@@ -94,10 +101,10 @@ Snapshot generate(const Request &r) {
     m.blocks += lap();
     if (layers & (Lots | Buildings | Networks)) {
       s.parcels = subdivide(l, s.graph, s.blocks, sample);
-      if ((layers & Lots) && !r.block && r.config.region)
-        s.fields =
-            cultivate(l, *s.grid, s.graph, s.parcels, r.config.region->farming);
       m.parcels = lap();
+      if ((layers & Lots) && !r.block && r.config.region)
+        farms();
+
       if (layers & (Buildings | Networks)) {
         s.buildings = construct(l, s.parcels, sample);
         std::erase_if(s.buildings, [&](Building &b) {
@@ -131,6 +138,8 @@ Snapshot generate(const Request &r) {
   check(s.zones);
   check(s.parcels);
   check(s.fields);
+  check(s.irrigation.nodes);
+  check(s.irrigation.links);
   check(s.buildings);
   for (auto &net : s.utilities.networks) {
     check(net.nodes);

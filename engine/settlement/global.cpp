@@ -140,7 +140,9 @@ void allocateLand(GlobalPlan &plan) {
       for (auto j : p.adjacent)
         if (residents[j])
           demand = std::max(demand, .42);
-      l.farmland = (available - l.urban - l.rural) * demand * p.agriculture *
+      const double potential = std::ranges::max(plan.agriculture[i].scores);
+      l.farmland = (available - l.urban - l.rural) * demand *
+                   std::min(p.agriculture, potential) *
                    (.55 + .45 * plan.policies[i].demand.agriculture);
     }
     l.reserve =
@@ -182,6 +184,11 @@ GlobalPlan planSettlements(const GlobalConfig &config) {
   plan.regions = classifyRegions(*plan.climate);
   plan.policies = policies(plan.regions, config.identities);
   plan.ms.classification = lap();
+  plan.agriculture.reserve(plan.regions.size());
+  for (auto &r : plan.regions)
+    plan.agriculture.push_back(r.excluded.empty() ? agronomy(r.features)
+                                                  : Agronomy{});
+  plan.ms.agronomy = lap();
   distribute(plan);
   plan.ms.population = lap();
   // Reserve land before routing. The second pass reconciles actual right of
@@ -288,9 +295,7 @@ Config GlobalPlan::local(Id center) const {
   design.drainage = p.drainage;
   design.spacing = 72. - 12. * p.morphology[0] + 9. * p.morphology[2];
   design.aspect = 1.05 + .42 * p.morphology[1] + .18 * p.geography[2];
-  double open = l.reserve + l.farmland;
-  design.farming = {open > 0 ? l.farmland / open : 0., p.features.water,
-                    p.crops};
+  design.farming = allocation(i, false);
   c.weights.transport += p.roads[0] + p.roads[1];
   c.weights.resources += p.settlement[2] + p.agriculture;
   c.weights.ecology += 2. * p.features.protection;

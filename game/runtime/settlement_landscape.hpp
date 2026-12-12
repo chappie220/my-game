@@ -5,6 +5,13 @@
 namespace omg::city {
 glm::vec3 landColor(const Ground &g);
 glm::vec3 districtTint(Form);
+struct CropRows {
+  Point axis;
+  double pitch;
+  glm::vec3 tint;
+};
+CropRows cropRows(const Grid &, const Field &);
+std::shared_ptr<Mesh> farmMesh(const Snapshot &);
 bool onField(const Snapshot &, Point);
 void surfaceLots(Mesh &, const Snapshot &, bool parcels, bool footprints);
 struct Planting {

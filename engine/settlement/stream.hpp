@@ -2,6 +2,7 @@
 #include "engine/resources/resource_manager.hpp"
 #include "engine/settlement/edits.hpp"
 #include "engine/settlement/fields.hpp"
+#include "engine/settlement/irrigation.hpp"
 #include "engine/settlement/utilities.hpp"
 #include "engine/settlement/zoning.hpp"
 #include <deque>
@@ -26,7 +27,7 @@ struct Request {
 };
 struct Costs {
   double site{}, survey{}, roads{}, junctions{}, blocks{}, parcels{},
-      buildings{}, utilities{};
+      buildings{}, utilities{}, farms{}, irrigation{};
 };
 struct Snapshot {
   Site site;
@@ -41,6 +42,7 @@ struct Snapshot {
   std::vector<Field> fields; // whole-settlement Lots only
   std::vector<Building> buildings;
   Utilities utilities;
+  Irrigation irrigation;
   Costs ms;
 };
 Snapshot generate(const Request &);

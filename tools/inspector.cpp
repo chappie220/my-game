@@ -91,7 +91,7 @@ void boundary(std::ostream &out, const RegionProfile &p) {
 }
 
 void region(std::ostream &out, const RegionProfile &p, const Policy &a,
-            const LandUse &l, const Center *center) {
+            const LandUse &l, const Center *center,const Agronomy &ag) {
   const auto &f = p.features;
   const auto &b = a.architecture;
   auto xy = project(p.up, f.longitude);
@@ -175,7 +175,7 @@ void region(std::ostream &out, const RegionProfile &p, const Policy &a,
     array(out, v);
   }
   out << "],\"crops\":";
-  array(out, p.crops);
+  array(out, ag.scores);
   out << ",\"admins\":[";
   comma = false;
   for (auto &level : a.levels) {
@@ -231,7 +231,7 @@ void payload(std::ostream &out, const GlobalPlan &plan) {
   for (unsigned i = 0; i < count; ++i) {
     if (i)
       out << ",\n";
-    region(out, plan.regions[i], plan.policies[i], plan.land[i], centers[i]);
+    region(out, plan.regions[i], plan.policies[i], plan.land[i], centers[i],plan.agriculture[i]);
   }
   out << "],\"places\":[";
   for (size_t i = 0; i < plan.places.size(); ++i) {
@@ -327,7 +327,7 @@ const demand='城市化 农业 工业 商业 住宅 绿地 保护'.split(' ')
 const groups=['气候 寒冷 温和 炎热 干旱','地理 平原 高地 河谷 海岸','地质 基岩 沉积 沙地 冰成','农业生态 牧草 雨养 灌溉 边际',
  '聚落 农业 商贸 工业 稀疏','城市形态 紧凑 带状 分散 台地','产业 制造 物流 加工 低活动','风格 木构 砌体 院落 架高',
  '生态 林地 水系 旱地 保护','道路 干线 主干 集散 支路','楼高 低 中 高','基底 小 中 大','街区 小 中 大','密度 低 中 高','材料与屋顶 坡屋面 木材 明度'].map(s=>s.split(' '))
-const crops='小麦 水稻 玉米 大麦'.split(' ')
+const crops='小麦 水稻 玉米 大麦 甘蔗 果树 蔬菜 茶 牧草 林木'.split(' ')
 const types='超大城市 大城市 中等城市 小城市 城镇 小镇 村庄 小聚落 农庄'.split(' ')
 const roles='住宅 工业 港口 资源 农业'.split(' ')
 const reasons=['中心区可达性与服务需求','住宅服务范围','核心容量与可开发面积','密度逐级降低','公园配额与用地隔离','货运、水源、能源与地基安全','区域交通路权','低密度住户','土壤、气候、水源与邻近市场','栖息地与流域缓冲','地表覆盖']
@@ -343,6 +343,7 @@ for(const r of R){
  for(const z of r.zones)r.sums[z[1]]+=z[2]
  for(const k of [3,4,8,9,13])peak[k]=Math.max(peak[k],value(r,k))
 }
+const cropColors=['#f1cd6c','#92d9db','#e68c52','#d7b781','#85b927','#eb8275','#6cd384','#117657','#cac688','#275e40']
 const palette=['#6896b9','#70ae8c','#cba267','#b77d6a'], ramp=['#29434b','#365b5b','#38766b','#57a681','#a6ce86','#ebd87b']
 const base=k=>k!==3 && (k<10 || k>12)
 function paint(r,k){
@@ -351,13 +352,13 @@ function paint(r,k){
  if(r.cover===0)return colors[15]
  if(r.cover===1)return colors[14]
  if(k===0 || k===14)return palette[index(r.groups[k===0?0:7])]
- if(k===7)return r.sums[7]?palette[index(r.crops)]:'#324d54'
+ if(k===7)return r.sums[7]?cropColors[index(r.crops)]:'#324d54'
  const ratio=value(r,k)/(peak[k]||1)
  return ramp[Math.min(5,Math.floor(Math.sqrt(ratio)*6))]
 }
 function swatch(c,t){return '<span><i style="background:'+c+'"></i>'+t+'</span>'}
 function legend(k){
- if(k===0 || k===14 || k===7)return palette.map((c,i)=>swatch(c,(k===7?crops:groups[k===0?0:7].slice(1))[i])).join('')
+ if(k===0 || k===14 || k===7)return (k===7?cropColors:palette).map((c,i)=>swatch(c,(k===7?crops:groups[k===0?0:7].slice(1))[i])).join('')
  if(k===1)return '同一省级身份同色'
  if(k===5)return land.map((t,i)=>swatch(colors[i],t)).join('')
  if(k===3)return swatch('#fff0b7','聚落 · 人/km²')

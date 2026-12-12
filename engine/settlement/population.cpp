@@ -83,6 +83,20 @@ void populate(GlobalPlan &plan) {
     center.type = sizeFor(count);
   }
 }
+Farming GlobalPlan::allocation(unsigned i, bool independent) const {
+  auto &p = regions.at(i);
+  auto &l = land.at(i);
+  auto &a = agriculture.at(i);
+  auto &f = p.features;
+  double share = l.farmland > 0 ? l.farmland / (l.farmland + l.reserve) : 0.;
+  // Only the representative farm catchment can support this survey. Reserve
+  // part of the available daily recharge for ecological flow and residents.
+  double catchment = std::min(200000., l.farmland);
+  double recharge = .8 * f.moisture + .6 * f.water + 1.4 * f.river +
+                    .35 * std::min(a.rainfall, 4.);
+  double supply = catchment * recharge * (1. - f.protection);
+  return {share, f.water, p.crops, a.scores, supply, independent, a.rainfall};
+}
 Config GlobalPlan::landscape(unsigned i) const {
   auto &p = regions.at(i);
   auto &l = land.at(i);
@@ -101,7 +115,7 @@ Config GlobalPlan::landscape(unsigned i) const {
   d.spacing = 75;
   d.aspect = 1.;
   d.zoning = designation(policies[i], p, l);
-  d.farming = {l.farmland > 0 ? p.agriculture : 0., p.features.water, p.crops};
+  d.farming = allocation(i, true);
   return c;
 }
 } // namespace omg::city
