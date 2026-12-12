@@ -5,6 +5,7 @@
 #include "engine/settlement/regional_stream.hpp"
 #include "game/runtime/foliage.hpp"
 #include "game/runtime/runtime.hpp"
+#include "game/runtime/metro_view.hpp"
 #include "game/runtime/settlement_landscape.hpp"
 #include "game/runtime/settlement_pages.hpp"
 namespace omg::city {
@@ -13,6 +14,7 @@ class SettlementView {
   Stream stream_;
   std::optional<RegionalStream> regional_;
   Pages pages_;
+  std::optional<metro::View> metro_;
   std::string key_;
   bool ready_{};
   Entity camera_;
