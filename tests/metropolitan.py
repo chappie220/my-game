@@ -288,6 +288,17 @@ with TemporaryDirectory() as tmp:
     assert changed == journal.read_bytes()
     assert 'journal_revision=2' in run(*write, '--demolish')
     assert journal.read_bytes().startswith(changed)
+    # A change of planning scale keeps the same urban identity, but moves
+    # the street grid. A log for the original grid must never be redirected.
+    grid = Path(tmp) / 'small'
+    archive = Path(tmp) / 'small.city'
+    run('global', grid, '--target', '49')
+    old = rows(grid / 'core_lots.csv')[0]['parcel_id']
+    run('global', '--target', '49', '--city-edits', archive, '--parcel', old, '--demolish')
+    recorded = archive.read_bytes()
+    run('global', '--target', '50', '--city-edits', archive, valid=False)
+    assert recorded == archive.read_bytes()
+    assert 'edited_parcels=1' in run('global', '--target', '49', '--city-edits', archive)
     first = (out / 'summary.json').read_bytes()
     run('guangzhou', out, valid=False)
     assert (out / 'summary.json').read_bytes() == first

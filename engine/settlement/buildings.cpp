@@ -816,8 +816,9 @@ struct Wall {
     bool balcony = b.use == Use::Apartment &&
                    (front || (side == 2 && (seed & 16)) || out.y < -.7);
     if (b.style)
-      balcony = balcony && double(derive(b.id, 965, side) >> 11) * 0x1p-53 <
-                               b.style->balcony;
+      balcony =
+          balcony && double(derive(b.designSeed, 965, side) >> 11) * 0x1p-53 <
+                         b.style->balcony;
     bool retail = b.use == Use::Shop || b.use == Use::Office;
     bool row = b.roof == Roof::Flat && b.floors < 5;
     double bayWidth = retail ? 3.6
@@ -930,7 +931,7 @@ void emit(const Building &b,bool detailed,Envelope *capture,Mesh &mesh,bool prox
   const double h = b.height - roofHeight, storey = h / b.floors;
   if (!(width >= 5. - 1.e-6 && depth >= 5. - 1.e-6 && storey >= 3.))
     throw std::invalid_argument("invalid building dimensions");
-  BuildingProfile profile(b.id, b.floors, b.roof, b.use, width, depth,
+  BuildingProfile profile(b.designSeed, b.floors, b.roof, b.use, width, depth,
                           p[3].y > p[0].y, b.style ? b.style->courtyard : 0.);
   constexpr V membranes[] = {{.36, .35, .32},
                              {.48, .44, .38},
