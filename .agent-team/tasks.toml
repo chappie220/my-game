@@ -508,3 +508,17 @@ depends = ["OMG-CIV-001"]
 paths = ["engine/settlement/global.cpp", "engine/settlement/corridors.cpp", "engine/settlement/fields.cpp", "tests/global.cpp"]
 acceptance = ["验证跨格大城市身份与路网接续，桥位经过局部勘测", "无中心耕地能反序重建，灌溉与供水核账"]
 status = "Backlog"
+
+[[task]]
+id = "OMG-CIV-003"
+title = "分层区域规划、用地和跨区基础设施集成"
+team = "Director"
+owner = "studio-cto"
+input = "origin/main 565e398 与本地 c48f25e。旧版为单级画像、面积账和候选桥位"
+output = "四级画像、功能区、多级中心、路线、农田、地方建成区、按需查看与独立验收"
+depends = ["OMG-CIV-001"]
+paths = ["engine/settlement", "game/runtime", "tests", "tools", "CMakeLists.txt", "docs", ".agent-team"]
+acceptance = ["用同一数据重现十四场景、解释用地、人口和区域风格", "验证跨区交通、灌溉、建筑接口、流送和实际画面，保留性能与缺测"]
+status = "In Progress"
+branch = "codex/phase6-global-civilization"
+implementer = "studio-cto"
