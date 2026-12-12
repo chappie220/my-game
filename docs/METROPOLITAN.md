@@ -95,7 +95,7 @@ build/release/omg_runtime --settlement metro --region-level 2 --population 75000
 
 [连续性分析](../engine/settlement/metro/analysis.cpp)独立检查道路图和连续街廓。图幅角点归一化为地心方向，以球面超额乘行星半径平方求 m²。行政范围包括内陆阻隔，开发边界按勘测格选取，建成区累加实际使用的街廓与规划公共空间。整格或整街坊纳入使面积略有取整差异。道路跨越的外部农田、桥下水面和孤立保护地不增加建成面积。
 
-连续街廓只沿同一段地面街道两侧的真实临街边合并。另报纯陆地最大分量和加上有效桥梁后的主城。通往独立卫星城的长道路可连接交通图，但不能填平两地之间的空隙。建筑占地、总楼面、密度场和人口城镇化率分别记录。
+连续街廓只沿同一段地面街道两侧的真实临街边合并。另报纯陆地最大分量和加上有效桥梁后的主城。通往独立卫星城的长道路可连接交通图，但不能填平两地之间的空隙。建筑占地、总楼面、密度场和人口城镇化率分别记录。显式指定开发上限时，若最后一个完整街坊会突破上限，规划器拒绝该配置并报告原因。
 
 | 样区 | 建成区 km² | 连续主城 km² | 公共空间 km² | 建筑数 | 分配人口 | 分配岗位 |
 |---|---:|---:|---:|---:|---:|---:|
@@ -132,11 +132,13 @@ build/release/omg_runtime --settlement metro-guangzhou --hidden --size 1280x720 
   --route metro-descent --frames 420 --capture-sequence build/descent --profile build/descent.csv --validation
 ```
 
-`--route metro` 从空中穿越共享街道的相邻城区，`metro-descent` 从全貌降至街面，`metro-fringe` 从有路可达的田地经市场进入城区。序列写入新目录，逐帧 PPM 回读会增加耗时。独立测性能时去掉回读和验证，仅保留 `--profile`。单张 `--capture` 取首个就绪帧。通过 [Vulkan 测试](../tests/metro_graphics.py)可复核路线、几何、修改与连续帧。
+`--route metro` 从空中穿越共享街道的相邻城区，`metro-descent` 从全貌降至街面，`metro-fringe` 从有路可达的田地经市场进入城区。序列独占一个新目录，日志、存档和性能文件放在目录外。单张 `--capture` 取首个就绪帧。通过 [Vulkan 测试](../tests/metro_graphics.py)可复核路线、几何、修改与连续帧。
+
+录制降落时每个采样步最多发起 18 个细页请求，等这一批完成后按 30 Hz 推进渐变。极短序列若只够取起终点，最后一帧会先完成余下的细化，日志以 `Metro endpoint extra_steps` 报告额外步数。完整降落建议至少 181 帧。等待时间计入 `update_ms`，逐帧 PPM 回读也会增加耗时。交互模式始终异步加载。独立测性能时去掉回读和验证，仅保留 `--profile`。
 
 ## 独立重建与玩家修改
 
-[都市 ID](../engine/settlement/metro/plan.hpp)由聚落、画像及生成器版本派生。街坊使用相对锚点的有符号地址，地块按街廓、临街面和槽位派生。城区可按其街坊集合独立调用 `generate`。扩边或增设次中心会重新求解全城的网络与容量。细页按需重建，不承诺所有地块在改线后继续存在。
+[都市 ID](../engine/settlement/metro/plan.hpp)由聚落、画像及生成器版本派生。街坊使用相对锚点的有符号地址。街廓、临街面和槽位提供建筑设计种子。[地块 ID](../engine/settlement/metro/detail.cpp)还包含四个角点的行星坐标，按毫米取整。城区可按其街坊集合独立调用 `generate`。扩边或增设次中心会重新求解全城的网络与容量。仅改变页号、栅格偏移时，原地块上的修改继续生效。街坊尺度、道路红线或分割方式改变地块边界时，旧修改不会应用到新地块上。
 
 ```sh
 parcel=$(awk -F, 'NR==2 {print $1}' build/gz/core_lots.csv)
@@ -145,4 +147,4 @@ build/release/omg_metropolitan guangzhou --city-edits build/gz.city
 build/release/omg_runtime --settlement metro-guangzhou --city-edits build/gz.city --city-view street
 ```
 
-用 `--demolish` 代替上色可记录拆除。日志独立于[全球配方](REPLAY.md)，不要复用其他世界的日志。读入或追加前校验整份日志，若原地块已消失则报告冲突并保留文件。远景也解析被改动的街廓，避免拆除的建筑再次出现。导出统计描述基础规划。当前不自动计算拆除后的搬迁、企业变动与税收。
+用 `--demolish` 代替上色可记录拆除。日志使用独立的普通文件，勿与[全球配方](REPLAY.md)混用。读入或追加前校验整份日志。原地块消失、重复或使用旧试验版槽位编号时，报告冲突并保留文件。远景也解析被改动的街廓，避免拆除的建筑再次出现。导出统计描述基础规划。当前不自动计算拆除后的搬迁、企业变动与税收。
