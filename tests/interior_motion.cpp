@@ -56,19 +56,82 @@ TEST(InteriorMotion, RoundedFurnitureCornerAndLowObstacles) {
   EXPECT_EQ(walk(c, invalid, {3, 0}), invalid);
 }
 
+Door entry() {
+  return {1, 0, 2, {{-.5, -.028, 0}, {.5, .028, 2.17}}, {-.494, .036}};
+}
+
 TEST(InteriorMotion, DoorChecksEntireSweepIncludingBetweenEndpoints) {
-  Door door{1, 2, 3, {{0, -.02, 0}, {1, .02, 2.1}}, {2, 0}};
-  EXPECT_FALSE(doorClear(door, 0, 1, {1.5, 0, 0}));
-  EXPECT_FALSE(doorClear(door, 1, 0, {1.5, 0, 0}));
-  EXPECT_TRUE(doorClear(door, 0, .1, {1.5, 0, 0}));
-  EXPECT_FALSE(doorClear(door, 0, .1, {1.3, 0, 0}));
-  EXPECT_TRUE(doorClear(door, 0, 1, {1.5, .02 + bodyRadius, 0}));
-  EXPECT_TRUE(doorClear(door, 0, 1, {1.5, 0, 3}));
-  EXPECT_FALSE(doorClear(door, -.1, 1, {1.5, 0, 0}));
-  EXPECT_FALSE(doorClear(door, 0, 1, {1.5, 0, -.5}));
-  door.slide = {-2, 2};
-  EXPECT_TRUE(doorClear(door, 0, 1, {.8, 1.8, 0}));
-  EXPECT_FALSE(doorClear(door, 0, 1, {-.5, 1, 0}));
+  Door door = entry();
+  for (double side : {-1., 1.}) {
+    door.sweep = side * std::numbers::pi / 2.;
+    Vec inside{door.hinge + Point(.58, side * .55), 0.};
+    EXPECT_TRUE(doorClear(door, 0, 0, inside));
+    EXPECT_TRUE(doorClear(door, 1, 1, inside));
+    EXPECT_TRUE(doorClear(door, 0, .11, inside)); // lever release only
+    EXPECT_FALSE(doorClear(door, 0, 1, inside));
+    EXPECT_FALSE(doorClear(door, 1, 0, inside));
+    EXPECT_TRUE(doorClear(door, 0, 1, inside + Vec{0., 0., 3.}));
+    EXPECT_FALSE(doorClear(door, -.1, 1, inside));
+    EXPECT_FALSE(doorClear(door, 0, 1.1, inside));
+    EXPECT_FALSE(doorClear(door, 0, 1, inside - Vec{0., 0., .5}));
+
+    // An almost tangent pass at a non-grid angle only touches a corner
+    // between the endpoints. Both directions must give the same decision.
+    const double radius = std::hypot(.988, .064) + bodyRadius;
+    Point ray{std::cos(.717283), side * std::sin(.717283)};
+    Vec tangent{door.hinge + radius * ray, 0.};
+    EXPECT_TRUE(doorClear(door, 0, 1, tangent));
+    auto clipped = tangent - Vec(ray * 1.e-8, 0.);
+    EXPECT_FALSE(doorClear(door, 0, 1, clipped));
+    EXPECT_FALSE(doorClear(door, 1, 0, clipped));
+    EXPECT_TRUE(doorClear(door, .9, 1, clipped));
+  }
+}
+
+TEST(InteriorMotion, HandleStopsTheBodyButDoesNotThickenTheWholePanel) {
+  auto plan = flat();
+  auto &door = plan.doors.emplace_back(entry());
+  std::array<double, 1> doors{};
+  Collision c{plan, {}, doors, {}};
+  auto x = door.spindle().x;
+  auto y = door.bodies()[1].lo.y - bodyRadius;
+  auto touch = walk(c, {x, -4., 0.}, {0., 50.});
+  EXPECT_NEAR(touch.y, y, 1.e-9);
+  EXPECT_TRUE(canStand(c, touch));
+  EXPECT_TRUE(doorClear(door, 0, 1, touch));
+  auto embedded = touch + Vec(0., .02, 0.);
+  EXPECT_FALSE(canStand(c, embedded));
+  EXPECT_FALSE(doorClear(door, 0, .1, embedded));
+  EXPECT_EQ(walk(c, embedded, {1., 0.}), embedded);
+  EXPECT_NEAR(walk(c, {0., -4., 0.}, {0., 50.}).y,
+              door.panel().lo.y - bodyRadius, 1.e-9);
+  EXPECT_TRUE(doorClear(door, 0, .1, embedded + Vec(0., 0., 1.15)));
+}
+
+TEST(InteriorMotion, ObliqueDoorUsesItsOwnNormalForSlidingAndHighSpeedCasts) {
+  auto plan = flat();
+  auto &door = plan.doors.emplace_back(entry());
+  std::array<double, 1> doors{};
+  Collision c{plan, {}, doors, {}};
+  for (double f : {0., .11, .25, .4625, .6, .95, 1.}) {
+    SCOPED_TRACE(f);
+    doors[0] = f;
+    auto place = [&](double x, double y) {
+      return Vec(door.rotate({x, y}, f), 0.);
+    };
+    auto delta = [&](double x, double y) {
+      return Point(place(x, y) - place(0., 0.));
+    };
+    auto p = walk(c, place(-.31, -3.), delta(.22, 65.));
+    EXPECT_TRUE(canStand(c, p));
+    EXPECT_LT(glm::distance(p, place(-.09, -.028 - bodyRadius)), 1.e-8);
+    p = walk(c, p, delta(-.2, 0.));
+    EXPECT_LT(glm::distance(p, place(-.29, -.028 - bodyRadius)), 1.e-8);
+    auto handle = walk(c, place(door.spindle().x, 3.), delta(0., -55.));
+    EXPECT_LT(glm::distance(handle, place(door.spindle().x, .094 + bodyRadius)),
+              1.e-8);
+    EXPECT_TRUE(canStand(c, handle));
+  }
 }
 
 TEST(InteriorMotion, ParallelMotionOnSeamsAndTouchingDoorFaces) {
@@ -77,21 +140,24 @@ TEST(InteriorMotion, ParallelMotionOnSeamsAndTouchingDoorFaces) {
   Collision c{plan, {}, {}, {}};
   EXPECT_NEAR(walk(c, {1, 1, 0}, {1.e-16, 6}).y, 7., 1.e-9);
   for (double y : {-11., -4., -.1, 0., 5., 7., 14.}) {
-    Door door{1, 2, 3, {{0, y, 0}, {1, y + .025, 2}}, {1.1, 0}};
-    EXPECT_TRUE(doorClear(door, 0, 1, {.4, y - bodyRadius, 0}));
-    EXPECT_FALSE(doorClear(door, 0, 1, {.4, y - bodyRadius + .001, 0}));
+    auto door = entry();
+    door.closed = door.closed.translated({0., y, 0.});
+    door.hinge.y += y;
+    EXPECT_TRUE(doorClear(door, 0, 1, {0., door.closed.lo.y - bodyRadius, 0}));
+    EXPECT_FALSE(
+        doorClear(door, 0, 1, {0., door.closed.lo.y - bodyRadius + .001, 0}));
   }
 }
 
 TEST(InteriorMotion, OpensOnlyWhenJambClearanceAllows) {
   auto plan = flat();
   plan.barriers = {{{-10, -.1, 0}, {-.5, .1, 3}}, {{.5, -.1, 0}, {10, .1, 3}}};
-  plan.doors.push_back({1, 0, 2, {{-.5, -.02, 0}, {.5, .02, 2.1}}, {1, 0}});
+  plan.doors.push_back(entry());
   std::array<double, 1> doors{};
   Collision c{plan, {}, doors, {}};
-  EXPECT_NEAR(walk(c, {0, -5, 0}, {0, 10}).y, -.02 - bodyRadius, 1.e-9);
+  EXPECT_NEAR(walk(c, {0, -5, 0}, {0, 10}).y, -.028 - bodyRadius, 1.e-9);
   doors[0] = .5;
-  EXPECT_LT(walk(c, {-.25, -5, 0}, {0, 10}).y, 0);
+  EXPECT_LT(walk(c, {-.25, -5, 0}, {0, 10}).y, 1.);
   doors[0] = 1.;
   EXPECT_NEAR(walk(c, {0, -5, 0}, {0, 10}).y, 5, 1.e-9);
   doors[0] = std::numeric_limits<double>::quiet_NaN();
@@ -251,6 +317,12 @@ TEST(InteriorMotion, SurveyedHillsidePorchesToSecondFloorAndBack) {
     ASSERT_EQ(roomAt(*plan, feet), door.to);
     if (!plan->stairs.empty()) {
       ++tall;
+      // The fully open entrance parks to the right. Move out of its arc
+      // and close it before turning right onto the lower flight.
+      to(x - .42, 1.15);
+      ASSERT_TRUE(doorClear(door, 1., 0., feet));
+      doors.front() = 0.;
+      to(x, .8);
       auto &stair = plan->stairs.front();
       const double mid = stair.well.center().x;
       const double offset = stair.well.size().x * .25;
@@ -266,6 +338,10 @@ TEST(InteriorMotion, SurveyedHillsidePorchesToSecondFloorAndBack) {
       to(mid + offset, lobby);
       ASSERT_EQ(roomAt(*plan, feet), stair.lower);
       to(x, lobby);
+      to(x - .42, 1.15);
+      ASSERT_TRUE(doorClear(door, 0., 1., feet));
+      doors.front() = 1.;
+      to(x, .8);
     }
     to(x, -3.);
     EXPECT_LT(glm::distance(feet, street), 1.e-8);
