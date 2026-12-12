@@ -159,6 +159,11 @@ with TemporaryDirectory(dir=outputs) as staging:
                   '--capture-sequence', sequence, arg,
                   sequence / 'unused' / '..' / '00000.ppm', valid=False)
         assert 'conflicting capture sequence path' in log and not sequence.exists()
+    alias = tmp / 'link'
+    alias.symlink_to(sequence.name, target_is_directory=True)
+    log = run(runtime, '--settlement', 'metro', '--frames', '2',
+              '--capture-sequence', sequence, '--graph', alias / '00000.ppm', valid=False)
+    assert 'dangling output directory symlink' in log and not sequence.exists()
     for arg in ('--tile-log', '--world-state'):
         log = run(runtime, '--planet', '--frames', '2', '--capture-sequence', sequence,
                   arg, sequence / 'output', valid=False)
