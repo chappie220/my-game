@@ -43,3 +43,8 @@ assert all(int(row[3]) and int(row[4]) for row in stops if row[1] != '0')
 assert any(int(row[5]) and row[4] == '0' for row in stops)
 text, distant = capture('peer', '--planet', '--center', stops[1][1])
 assert f'layout={stops[1][2]} ' in text and distant != local
+# A shorter tour must capture its actual final destination, not the same
+# initial local page published on the first frame of both runs.
+text, fields = capture('fields', '--planet', '--route', 'settlements', frames=64)
+assert re.findall(r'Published region=(\d+) place=(\d+)', text)[-1] == stops[-2][:2]
+assert fields != local and fields != distant
