@@ -18,6 +18,7 @@ class HomeScene {
   std::vector<Draw> glass_;
   struct Source {
     LocalLight light;
+    LightVolume volume;
     double distance;
   };
   std::vector<Source> lamps_;

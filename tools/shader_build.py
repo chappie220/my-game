@@ -49,7 +49,14 @@ def reflect(name, assembly):
         require(op[0] == "OpTypeVector" and ops[op[1]] == ["OpTypeFloat", "32"], f"float vector {t}")
         return int(op[2])
 
-    def block(t, offsets, matrices=0, array=False, packed=False):
+    def fixed_array(t, length, stride):
+        a = ops[t]
+        require(a[0] == "OpTypeArray" and ops[a[2]][-1] == str(length)
+                and decorations[t].get("ArrayStride") == [str(stride)],
+                f"{length} elements, stride {stride}")
+        return a[1]
+
+    def block(t, offsets, matrices=0, scene=False, packed=False, volume=False):
         op = ops[t]
         require(op[0] == "OpTypeStruct" and len(op) == len(offsets) + 1, f"block {t}")
         for i, (member, offset) in enumerate(zip(op[1:], offsets)):
@@ -63,11 +70,13 @@ def reflect(name, assembly):
                 v = ops[member]
                 require(v[0] == "OpTypeVector" and v[2] == "4" and
                         ops[v[1]] == ["OpTypeInt", "32", "0"], "packed environment samples")
-            elif array and i == len(offsets) - 1:
-                lights = ops[member]
-                require(lights[0] == "OpTypeArray" and ops[lights[2]][-1] == "16"
-                        and decorations[member].get("ArrayStride") == ["64"], "16 lights, stride 64")
-                block(lights[1], [0, 16, 32, 48])
+            elif scene and i == len(offsets) - 2:
+                block(fixed_array(member, 16, 64), [0, 16, 32, 48])
+            elif scene and i == len(offsets) - 1:
+                block(fixed_array(member, 16, 144), [0, 16, 112], volume=True)
+            elif volume and i > 0:
+                item = fixed_array(member, 6 if i == 1 else 2, 16)
+                require(vector(item) == 4, "rectangle and height vectors")
             else:
                 require(vector(member) == 4, f"vec4 field {i}")
 
@@ -92,7 +101,8 @@ def reflect(name, assembly):
             bindings.append(binding)
             if binding == 0:
                 require(storage == "Uniform", "scene uniform")
-                block(t, [0, 64, 128, 144, 160, 176, 192, 208, 224, 240], matrices=2, array=True)
+                block(t, [0, 64, 128, 144, 160, 176, 192, 208, 224, 240, 1264],
+                      matrices=2, scene=True)
             elif binding == 5:
                 block_type = ops[t]
                 require(storage == "StorageBuffer" and block_type[0] == "OpTypeStruct" and
@@ -120,7 +130,7 @@ def build(output, compiler, validator, disassembler, radius, *sources):
     out.mkdir(exist_ok=True)
     target = "--target-env=vulkan1.3"
     version = subprocess.check_output([compiler, "--version"], text=True).strip()
-    manifest = {"abi": 3, "compiler": version, "target": target, "modules": {}}
+    manifest = {"abi": 4, "compiler": version, "target": target, "modules": {}}
     with TemporaryDirectory(dir=out) as temp:
         for source in (*sources, "material/transition.frag"):
             name = Path(source).name
@@ -132,7 +142,7 @@ def build(output, compiler, validator, disassembler, radius, *sources):
             if name in ("mesh.frag", "transition.frag", "home.frag"):
                 flags.append(f"-DPCF_RADIUS={radius}")
             expanded = subprocess.check_output([compiler, *flags, "-E", source])
-            key = sha256(json.dumps([3, version, source, flags]).encode() + expanded).hexdigest()
+            key = sha256(json.dumps([manifest["abi"], version, source, flags]).encode() + expanded).hexdigest()
             cached = cache / (key + ".spv")
             staged = Path(temp) / (name + ".spv")
             if cached.exists():

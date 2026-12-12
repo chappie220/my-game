@@ -4,6 +4,7 @@
 #include "engine/renderer/mesh.hpp"
 #include "engine/renderer/overlay.hpp"
 #include "engine/renderer/render_graph.hpp"
+#include <array>
 #include <glm/ext/matrix_clip_space.hpp>
 #include <glm/ext/matrix_transform.hpp>
 #include <glm/geometric.hpp>
@@ -30,6 +31,13 @@ struct DirectionalLight {
 
 struct LocalLight {
     glm::vec4 positionRange, colorIntensity, directionOuter, params;
+};
+// Optional oriented room bounds and horizontal occluders. XY is relative
+// to the emitter, Z is above the finished floor. No graphics API handles.
+struct LightVolume {
+    glm::vec4 offsetCountWeight{};
+    std::array<glm::vec4, 6> rectangles{}; // center, half size
+    std::array<glm::vec4, 2> heights{};
 };
 // Complementary windows refer to the same ordered pixel mask in the color
 // and depth passes. The default interval keeps the ordinary opaque path.
@@ -76,6 +84,7 @@ struct Frame {
     glm::vec3 clear{.033f,.054f,.075f};
     unsigned visible{}, culled{};
     std::vector<LocalLight> lights;
+    std::vector<LightVolume> volumes; // absent, or one per light
     float exposure{1};
     bool orthographic{};
     DirectionalLight light = DirectionalLight::referenceLight();

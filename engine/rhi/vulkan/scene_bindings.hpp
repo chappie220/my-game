@@ -7,13 +7,16 @@ struct Uniforms {
     glm::mat4 camera, lightProjection;
     glm::vec4 eye, lightDirection, sunColor, settings, fog, sky, blendSphere;
     LocalLight lights[16];
+    LightVolume volumes[16];
 };
 struct ObjectData {
     glm::mat4 model;
     glm::vec4 baseMetal, emissiveRough, factors;
     glm::uvec4 climate;
 };
-static_assert(sizeof(Uniforms) == 1264 && offsetof(Uniforms, lights) == 240 && sizeof(LocalLight) == 64);
+static_assert(offsetof(Uniforms, lights) == 240 && sizeof(LocalLight) == 64);
+static_assert(offsetof(Uniforms, volumes) == 1264 && sizeof(LightVolume) == 144 &&
+              offsetof(LightVolume, heights) == 112 && sizeof(Uniforms) == 3568);
 static_assert(sizeof(ObjectData) == 128 && offsetof(ObjectData, climate) == 112);
 constexpr auto objectStages = VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT;
 

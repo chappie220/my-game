@@ -15,6 +15,27 @@ M model(const Plan &p) {
   m[3] = {p.origin, 1.};
   return m;
 }
+// Project the upper silhouettes of solid furnishings onto the receiving
+// floor. Both contact and lighting use the same fitted, local envelopes.
+LightVolume volume(const Residence &house, const Room &room, Vec bulb,
+                   float detail) {
+  auto &d = room.clear;
+  LightVolume result;
+  size_t count{};
+  if (detail > 0.)
+    for (auto &box : house.furniture) {
+      auto mid = box.center();
+      if (glm::any(glm::lessThan(mid, d.lo)) ||
+          glm::any(glm::greaterThan(mid, d.hi)) || box.hi.z >= bulb.z)
+        continue;
+      result.rectangles[count] = {Point(mid - bulb), Point(box.size()) * .5};
+      result.heights[count / 4][count % 4] = float(box.hi.z - d.lo.z);
+      if (++count == result.rectangles.size())
+        break;
+    }
+  result.offsetCountWeight = {Point(d.center() - bulb), float(count), detail};
+  return result;
+}
 void submit(Frame &f, const std::shared_ptr<const Mesh> &m, const M &matrix,
             Material material, Coverage coverage = {}, bool shadow = true) {
   // Cull sub-quantum slivers before entering the dedicated shader. An
@@ -72,6 +93,22 @@ void HomeScene::building(Frame &frame, Neighborhood &game, const Address &lot,
   if (detail > 0.)
     house.fit();
   auto e = p.local(Vec(frame.eyeWorld));
+  if (cut < 0 && p.powered) {
+    // Porch light responds to the same local solar position as the sky.
+    float dusk = 1.f - glm::smoothstep(-.08f, .21f, frame.light.direction.z);
+    if (dusk > 0.f) {
+      Vec sconce{p.doors.front().closed.lo.x - .33, -.19, 2.13};
+      auto center = p.world(sconce);
+      LightVolume porch;
+      porch.offsetCountWeight = {0.f, -1.38f, 0.f, 0.f};
+      lamps_.push_back({{{V(center), 3.95f},
+                         {1.f, .64f, .33f, dusk * weight * 4.6f},
+                         {p.x, 0., -3.},
+                         {2.3f, 1.59f, b.base - .45, b.base + 2.46}},
+                        porch,
+                        glm::distance(e, sconce)});
+    }
+  }
   for (unsigned k = 0; k < p.levels.size(); ++k) {
     if (cut >= 0 && int(k) != cut)
       continue;
@@ -85,14 +122,14 @@ void HomeScene::building(Frame &frame, Neighborhood &game, const Address &lot,
     submit(frame, share(asset->fittings), transform, mat, coverage);
     if (cut < 0)
       submit(frame, share(asset->ceiling), transform, mat, coverage);
-    if (detail > 0.) {
+    const auto &bounds = p.levels[k].inside;
+    double dz = std::abs(e.z - std::clamp(e.z, bounds.lo.z, bounds.hi.z));
+    float levelWeight =
+        cut >= 0 ? detail
+                 : detail * (1.f - glm::smoothstep(5.f, 8.f, float(dz)));
+    if (levelWeight > 0.) {
       for (size_t i = 0; i < p.rooms.size(); ++i)
         if (p.rooms[i].floor == k) {
-          auto &bounds = p.rooms[i].clear;
-          double dz = std::abs(e.z - std::clamp(e.z, bounds.lo.z, bounds.hi.z));
-          float levelWeight =
-              cut >= 0 ? detail
-                       : detail * (1.f - glm::smoothstep(5.f, 8.f, float(dz)));
           submit(frame, house.rooms[i], transform, mat,
                  {0.f, weight * levelWeight});
         }
@@ -113,15 +150,16 @@ void HomeScene::building(Frame &frame, Neighborhood &game, const Address &lot,
       auto &d = room->clear;
       // The light and fragment positions are in survey metres. Local XY axes
       // describe the room section, vertical limits include the foundation.
-      auto half =
-          glm::min(Point(l.bulb) - Point(d.lo), Point(d.hi) - Point(l.bulb));
-      auto rank = glm::distance(Vec(frame.eyeWorld), center);
-      if (game.nearby() == b.id && game.room() == l.room)
-        rank -= 6.;
+      auto half = Point(d.size()) * .5;
+      // Measure to the room first, then the emitter. Walking through a
+      // doorway should not reorder the light budget in one frame.
+      auto rank = glm::distance(e, glm::clamp(e, d.lo, d.hi)) +
+                  .18 * glm::distance(e, l.bulb) + 4. * (1. - weight);
       lamps_.push_back({{{V(center), l.radius},
                          {1.f, .758f, .528f, l.intensity * weight},
                          {p.x, 0., -3.},
                          {half, p.origin.z + d.lo.z, p.origin.z + d.hi.z}},
+                        volume(house, *room, l.bulb, levelWeight),
                         rank});
     }
     auto pane = [&](const Mesh &mesh, const M &matrix) {
@@ -191,10 +229,15 @@ void HomeScene::draw(Frame &frame, Neighborhood &game, double seconds,
   }
   std::ranges::sort(lamps_, {}, &Source::distance);
   frame.lights.clear();
+  frame.volumes.clear();
   for (auto &l : lamps_) {
     if (frame.lights.size() >= 16)
       break;
+    if (lamps_.size() > 16)
+      l.light.colorIntensity.w *=
+          float(glm::smoothstep(0., 1.65, lamps_[16].distance - l.distance));
     frame.lights.push_back(l.light);
+    frame.volumes.push_back(l.volume);
   }
   std::stable_sort(glass_.begin(), glass_.end(), [&](auto &a, auto &b) {
     auto depth = [&](const Draw &d) {

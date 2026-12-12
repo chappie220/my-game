@@ -89,19 +89,48 @@ void finish(int type, vec2 p, float width, inout vec3 color, inout float rough, 
     }
 }
 
-vec3 lampContribution(LocalLight lamp, Surface s, vec3 N, vec3 V) {
+// A horizontal section at each furnishing's measured top casts onto the
+// floor below. The projected emitter radius widens the penumbra with
+// separation. Restrict the approximation to low receivers, never the sofa
+// cushions themselves. This is independent of what fits in the depth image.
+float floorShadow(int index, vec2 local, float distanceZ, float above) {
+    vec4 info = scene.volumes[index].offsetCountWeight;
+    if (above>.16 || above<-.01 || info.z<1. || distanceZ<.1 || scene.eye.w<=0.) return 1.;
+    float blocked = 0.;
+    for (int j=0;j<min(int(info.z),6);++j) {
+        vec4 rect = scene.volumes[index].rectangles[j];
+        float h = scene.volumes[index].heights[j/4][j%4];
+        float u = clamp((h-above)/distanceZ,0.,1.);
+        vec2 q = abs(local*(1.-u)-rect.xy) - max(rect.zw-.014,vec2(.01));
+        float d = length(max(q,vec2(0.))) + min(max(q.x,q.y),0.);
+        float width = .024+.228*u;
+        blocked = max(blocked,1.-smoothstep(-width,width,d));
+    }
+    return 1.-.88*blocked*info.w*scene.eye.w*(1.-smoothstep(.035,.16,above));
+}
+vec3 lampContribution(int index, Surface s, vec3 N, vec3 V, inout float occlusion) {
+    LocalLight lamp = scene.lights[index];
     vec3 delta = lamp.positionRange.xyz-world;
     float d2 = dot(delta,delta), r = lamp.positionRange.w;
     if (d2>=r*r) return vec3(0);
     vec2 x = lamp.directionOuter.xy;
-    vec2 q = abs(vec2(dot(x,delta.xy),dot(vec2(-x.y,x.x),delta.xy)))-lamp.params.xy;
+    vec2 local = -vec2(dot(x,delta.xy),dot(vec2(-x.y,x.x),delta.xy));
+    vec2 q = abs(local-scene.volumes[index].offsetCountWeight.xy)-lamp.params.xy;
     // Room bounds in the luminaire's oriented frame. A narrow falloff
     // at the jamb avoids lighting a different flat through a solid wall.
     float outside = max(max(q.x,q.y),max(lamp.params.z-world.z,world.z-lamp.params.w));
-    float fade = (1.-smoothstep(.021,.125,outside))*(1.-d2/(r*r));
+    if (outside>=.12) return vec3(0.);
+    float fade = (1.-smoothstep(.021,.12,outside))*(1.-d2/(r*r));
     float base = lamp.colorIntensity.w*fade*fade/max(.32,d2);
+    float shadow = floorShadow(index,local,delta.z,world.z-lamp.params.z);
+    occlusion = min(occlusion, 1.-.38*(1.-shadow)*min(1.,lamp.colorIntensity.w*.2));
     vec3 L = unitVector(delta);
-    return lamp.colorIntensity.rgb * base * scatter(s,N,V,L);
+    // Approximate a single diffuse return, limited by room area. Keep
+    // specular and directional lighting separate from this low-frequency term.
+    float area = 4.*lamp.params.x*lamp.params.y;
+    float bounce = .09*lamp.colorIntensity.w*fade/(4.+area);
+    return lamp.colorIntensity.rgb*(base*shadow*scatter(s,N,V,L)
+           + bounce*s.albedo*(1.-s.metal)*(.5+.5*shadow));
 }
 void main() {
     vec3 G=unitVector(n), V=unitVector(scene.eye.xyz-world);
@@ -132,10 +161,15 @@ void main() {
     } else {
         vec3 light=sun*scatter(s,N,V,L)*visibility(lightSpace,max(dot(G,L),0.));
         int count=clamp(int(scene.settings.y),0,16);
-        for(int i=0;i<count;i++) light+=lampContribution(scene.lights[i],s,N,V);
+        float occlusion=1.;
+        for(int i=0;i<count;i++) light+=lampContribution(i,s,N,V,occlusion);
         vec3 indirect=outdoorEnvironment(s,N,V,vec3(0,0,1),f);
-        hdr=light+indirect*drawData.factors.x+drawData.emissiveRough.rgb;
-        if(type==12) hdr+=c*1.85;
+        float daylight = smoothstep(-.13,.34,L.z);
+        // The ground in the outdoor model is a daytime reference. At
+        // night the room should retain the cool skylight through the panes.
+        indirect = mix(indirect*vec3(.18,.27,.48)+f*s.albedo*.22,indirect,daylight);
+        hdr=light+indirect*drawData.factors.x*occlusion+drawData.emissiveRough.rgb;
+        if(type==12) hdr+=c*1.85*(1.-smoothstep(-.08,.21,L.z));
     }
     if (drawData.factors.w<0. && !covered(world)) terminateInvocation;
     outColor=vec4(clamp(hdr,0.,65504.),alpha);
