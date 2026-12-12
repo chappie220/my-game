@@ -21,8 +21,8 @@ description: "实现和排查 OMG Vulkan 1.3 后端的设备能力、命令与�
 
 ## 质量检查和验收
 
-- 运行 `cmake --preset debug -DOMG_GRAPHICS_TESTS=ON`、`cmake --build --preset debug` 和 `ctest --preset debug --no-tests=error -R '^runtime[.](graphics|civilization)$'`，需要支持呈现的桌面、Python 3 及验证层。
-- 证据包含 Vulkan 核心与同步验证、成功帧数与设备/驱动，以及与任务对应的 resize、最小化/恢复、退出或读取场景。软件驱动、独立 GPU 和各窗口系统分别记录。
+- 运行 `cmake --preset debug -DOMG_GRAPHICS_TESTS=ON`、`cmake --build --preset debug` 和 `ctest --preset debug --no-tests=error -R '^runtime[.](graphics|civilization)$'`，需要 Vulkan 1.3 设备、Python 3 及验证层。自动测试统一使用 `--headless`。确认日志有 `offscreen` 和 `Rendered`，不需要 X11 或 Wayland。
+- 证据包含 Vulkan 核心与同步验证、成功帧数与设备/驱动，以及与任务对应的 resize、最小化/恢复、退出或读取场景。软件驱动、独立 GPU 和各窗口系统分别记录。无头模式复用一张由 fence 保护的颜色附件，跳过交换链。区分 SDL 注入的恢复事件和原生桌面呈现。
 - 常见错误包括把提交 fence 当作呈现完成信号、忽视子资源范围、用全设备空闲掩盖每帧同步设计、即使特性查询失败也直接调用可选功能，以及只在捕获工具下复现时就认定竞态已解决。
 
 ## 参考资料

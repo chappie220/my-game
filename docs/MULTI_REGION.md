@@ -9,7 +9,7 @@ cmake --preset release
 cmake --build --preset release
 build/release/omg_runtime --settlement global
 build/release/omg_runtime --planet --world-layer 5
-build/release/omg_runtime --planet --route settlements --frames 74 --validation --capture build/journey.ppm
+build/release/omg_runtime --headless --planet --route settlements --frames 74 --validation --capture build/journey.ppm
 build/release/omg_runtime --planet --center 13079924674791186456
 build/release/omg_civilization atlas build/world
 build/release/omg_civilization atlas build/paused --defer-region 1394

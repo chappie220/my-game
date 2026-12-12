@@ -26,7 +26,7 @@ Linux 上在同目录独占创建临时文件，写完并同步文件后以 `ren
 build/release/omg_civilization summary --study gx-mixed --save build/example.omg
 build/release/omg_civilization inspect --replay build/example.omg > build/example.html
 build/release/omg_civilization regions --replay build/example.omg > build/example.csv
-build/release/omg_runtime --settlement global --city-plan build/example.omg --frames 60
+build/release/omg_runtime --headless --settlement global --city-plan build/example.omg --frames 60
 ```
 
 运行时默认显示整球规划。定位固定样区时，取 CSV 对应行的 center 列传给 `--center`。无中心的极寒样区与桥隧剖面用 `--settlement study-polar`、`study-crossing`、`study-pass` 直接查看。存档参数和种子、人口、分辨率覆盖互斥。

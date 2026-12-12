@@ -31,7 +31,7 @@ build/release/omg_runtime --settlement global --center 13079924674791186456 --or
 
 ```bash
 build/release/omg_civilization study gx-mixed build/gx-mixed
-build/release/omg_runtime --settlement study-gx-mixed --validation --frames 4 --capture build/gx-mixed/runtime.ppm
+build/release/omg_runtime --headless --settlement study-gx-mixed --validation --frames 4 --capture build/gx-mixed/runtime.ppm
 ```
 
 两条命令使用同一份[样区定义](../engine/settlement/scenarios.hpp)。样区共享行星种子，人口预算与地方先验可不同。它们用于对照游戏参数，未导入现实城市地图。

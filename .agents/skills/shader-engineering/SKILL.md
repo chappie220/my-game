@@ -23,7 +23,7 @@ description: "实现与验证 OMG GLSL/SPIR-V 的管线输入、坐标、PBR 材
 
 ## 质量检查和验收
 
-- 构建并运行图形回归，检查 SPIR-V 验证、Vulkan 验证与可呈现回读。具备桌面与验证层时，可运行 `./build/debug/omg_runtime --validation --frames 6 --capture build/debug/shader-check.ppm`；先确认正常构建完成。
+- 构建并运行图形回归，检查 SPIR-V 验证、Vulkan 验证与离屏回读。装有验证层时，运行 `./build/debug/omg_runtime --headless --validation --frames 6 --capture build/debug/shader-check.ppm`。先确认正常构建完成。
 - 保留阴影开关或材质变更的基线截图，目视检查正确性，再用像素差异定位回归。变化涉及数值边界时以极端材质数据和输入角度另设场景。
 - 常见错误包括把线性数据当 sRGB、误用 GLSL 与 CPU 的布局、把法线作为位置变换、交换链再次输出 gamma 编码，以及用平均图片差异掩盖局部严重缺陷。
 

@@ -58,7 +58,7 @@ build/release/omg_runtime --settlement metro --region-level 2 --population 75000
 
 原[全球规划](GLOBAL_SETTLEMENT.md)已分配区域人口、行业、土地和交通走廊。原来的局部生成器每次只调查聚落锚点附近最多四圈街廓。该视图用来检查道路、剖面和建筑，既没有主城与腹地共有的边界，也没有把全城需求落实到所有街坊的容量。扩大镜头或并列加载五个区域都不会在这些局部图之间补齐街道。
 
-种子 74821 的聚落 `14891676709917541022` 仍归属区域 1108。对照命令为 `build/release/omg_runtime --planet --center 14891676709917541022 --size 960x640 --frames 16 --capture build/world.ppm`。下表给出同一入口的首个就绪帧。实际落点和取景跟随各自的规划，不能据像素直接比较面积。
+种子 74821 的聚落 `14891676709917541022` 仍归属区域 1108。对照命令为 `build/release/omg_runtime --headless --planet --center 14891676709917541022 --size 960x640 --frames 16 --capture build/world.ppm`。下表给出同一入口的首个就绪帧。实际落点和取景跟随各自的规划，不能据像素直接比较面积。
 
 | 基准 `0eb21be` 的局部测区 | 当前整座城市的近地视图 |
 |---|---|
@@ -128,7 +128,7 @@ build/release/omg_runtime --settlement metro --region-level 2 --population 75000
 ```sh
 cmake --build --preset release
 ctest --preset release --no-tests=error -R '^(Metro[^.]*|metropolitan|PlanetFlight)[.]|^runtime[.]metropolitan$' --output-on-failure
-build/release/omg_runtime --settlement metro-guangzhou --hidden --size 1280x720 \
+build/release/omg_runtime --headless --settlement metro-guangzhou --size 1280x720 \
   --route metro-descent --frames 420 --capture-sequence build/descent --profile build/descent.csv --validation
 ```
 
