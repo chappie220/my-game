@@ -1,0 +1,89 @@
+#pragma once
+#include "engine/settlement/agronomy.hpp"
+#include "engine/settlement/land.hpp"
+#include "engine/settlement/site.hpp"
+#include <map>
+
+namespace omg::city {
+enum class Tier { Village, Town, SmallCity, MediumCity, LargeCity, Megacity };
+struct Center {
+  Id id{};
+  unsigned region{};
+  Id population{};
+  Tier tier{};
+};
+enum class SettlementType {
+  Megacity,
+  LargeCity,
+  MediumCity,
+  SmallCity,
+  Town,
+  SmallTown,
+  Village,
+  Hamlet,
+  Farmstead
+};
+enum class Function { Residential, Industrial, Port, Resource, Agricultural };
+struct Place {
+  Id id{}, parent{};
+  unsigned region{};
+  glm::dvec3 up{};
+  SettlementType type{};
+  Function role{};
+  Id residents{}, jobs{},
+      homes{}; // disjoint residents, employment and dwelling proxies
+};
+struct PlanningTimes {
+  double climate{}, classification{}, population{}, placement{}, land{},
+      routing{}, structures{}, agronomy{};
+};
+struct Corridor {
+  Id id{};
+  unsigned a{}, b{}; // canonical region indices
+  Road road{};
+  double meters{}, cost{};
+  bool bridge{};
+  unsigned bridges{}, tunnels{};
+};
+struct TransportNetwork {
+  std::vector<Corridor> corridors;
+  unsigned components{}, expanded{}; // components with centers
+};
+TransportNetwork connectRegions(const planet::Definition &,
+                                std::span<const RegionProfile>,
+                                std::span<const Center>,
+                                std::span<const LandUse> = {});
+struct GlobalConfig {
+  planet::Definition world;
+  unsigned level{4};
+  Id population{300000000};
+  // Optional regional style references, keyed by canonical tile index.
+  std::map<unsigned, Identity> identities{};
+};
+struct RegionalBlend {
+  Architecture architecture;
+  Preferences demand;
+  Blend climate{}, geography{}, agroEcology{}, settlement{}, morphology{},
+      culture{}, geological{}, industrial{}, ecological{};
+};
+struct GlobalPlan {
+  GlobalConfig config;
+  Id id{}, unallocated{};
+  std::shared_ptr<const PlanningClimate> climate;
+  std::vector<RegionProfile> regions;
+  std::vector<Policy> policies;
+  std::vector<Agronomy> agriculture;
+  std::vector<Center> centers; // aggregate catchment totals
+  std::vector<Place> places;   // non-overlapping local populations
+  PlanningTimes ms;
+  Config landscape(unsigned region) const;
+  Farming allocation(unsigned region, bool independent) const;
+  TransportNetwork transport;
+  std::vector<LandUse> land;
+  RegionalBlend sample(glm::dvec3 up) const;
+  Config local(Id center) const;
+};
+Id planId(const GlobalConfig &);
+void populate(GlobalPlan &);
+GlobalPlan planSettlements(const GlobalConfig & = {});
+} // namespace omg::city

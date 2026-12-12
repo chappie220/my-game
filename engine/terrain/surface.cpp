@@ -133,6 +133,7 @@ Surface evaluate(const Definition &world, D d, const Plates &plates) {
     auto land = relief(world, d, plates);
     Surface s;
     s.height = std::max(0., land.bed);
+    s.incision = static_cast<float>(land.incision);
     s.normal = d;
     if (land.bed > 0) {
         // A fixed metric stencil samples the same continuous field across tile and face boundaries.

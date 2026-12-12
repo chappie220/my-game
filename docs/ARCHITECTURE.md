@@ -35,3 +35,19 @@ omg_planet 提供球面坐标、拓扑与选择、地形采样、碰撞、流送
 ## Phase 5 环境数据流
 
 omg_environment_core 依赖 omg_planet，持有稳定的区域数组、群落、建筑和环境时钟。World.advance 按小时调用 weather、hydrology、ecology 与 indoorStep。omg_environment 为无窗口模拟与 CSV 入口，omg_environment_bench 独立测量任务和子系统。omg_runtime 的 EnvironmentView 持有已发布世界及最多一个后台副本。GPU 只读帧内的雾、太阳和角点字段，模拟不读回 GPU 状态。静态地形生成、物理接触与地形流送保持原有所有权。参见[模型、持久化与运行说明](ENVIRONMENT.md)。
+
+## Phase 6 地表聚落
+
+`omg_settlement` 依赖 `omg_environment_core`。选址从相同的行星定义实例化区域环境，并通过 `planet::sample` 读取原始细地貌与切蚀权重。施工网格独立于镜头、活动地形块和天气播放速度。逻辑顺序为选址与布局、道路图与公共路口、街区、临街地块、建筑、用户修改、容量与室内空间。任何步骤抛错均在候选对象上终止。
+
+聚落生成器第 2 版将路口净空保存在 `Intersection::exclusion`，无需依赖渲染网格。`planNeighborhoods` 在分块筛选前决定街区形态、外侧用地和强度。外围地块有一条真实道路引用，其余边界仅约束用地。建筑在同一街区内按固定次序协商净空，保留入口、车位和重试序号。调试图、室内环境、市政和持久化读取同一快照。布局身份与旧版分离，详见[地块](PARCEL_GENERATION.md)和[建筑](BUILDING_SYSTEM.md)。
+
+Runtime 在 `--settlement` 模式创建 SettlementView。其 Scene 相机、输入、ResourceManager、帧图、GPU 上传及回读均复用原运行时。Stream 在所有者线程发布不可变 Snapshot，Pages 对中大型场景按空间归属拆分几何。任务只捕获输入值或快照租约，窗口和资源目录不进入工作线程。Frame 的共享网格别名使快照或页存活至 GPU 使用结束。关闭时先清理 View 请求，再退出 Services。生成器、持久化和碰撞均可脱离窗口运行。详见[聚落设计与运行](SETTLEMENT.md)。
+
+### 区域规划与局部生成的边界
+
+1. [GlobalPlan](GLOBAL_SETTLEMENT.md) 冻结气候、九组分类与四层行政规划，在球面分配容量、用地和交通。常驻层只持有统计、空间身份及交通拓扑。
+2. [RegionalStream](REGIONAL_STREAM.md) 在资源管理器中按格发布区域页。共享道路通过同一个接点 ID 缝合。把具体场址交给局部作业之前可为候选桥隧生成勘测剖面。
+3. [局部生成](URBAN_MORPHOLOGY.md) 以 2 m 地表确定可建设性。用地先于地块确定，农田、道路、建筑和公共空间共享测区。业主增量最后叠加。[存档配方](REPLAY.md)和建筑修改日志用不同文件保存。
+
+工程入口为 [CLI 与查看器](CIVILIZATION.md)。跨区服务目前通过规划图计算路径，连续导航几何只覆盖已测局部路段。临近细节由请求目标和局部相机决定。
