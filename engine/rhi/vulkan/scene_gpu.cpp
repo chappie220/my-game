@@ -2,6 +2,7 @@
 #include "engine/rhi/vulkan/scene_pipeline.hpp"
 #include "mesh_upload.hpp"
 #include "scene_bindings.hpp"
+#include "overlay_gpu.hpp"
 #include "transient_images.hpp"
 #include <algorithm>
 #include <chrono>
@@ -106,6 +107,7 @@ struct SceneGpu::Impl {
     TransientImages images;
     Image albedo, normal;
     Buffer uniforms;
+    OverlayGpu overlay;
     std::unique_ptr<Buffer> staging;
     MeshUpload transfers;
     std::vector<std::unique_ptr<MeshBuffers>> freePages;
@@ -228,12 +230,14 @@ struct SceneGpu::Impl {
                 if (shadowPass ? (!draw.castsShadow || !frame.shadows) : !draw.visible)
                     continue;
                 auto pipeline = draw.coverage.full() ? selected : transition;
+                if (!shadowPass && draw.material.model != Material::Model::Standard)
+                    pipeline = draw.material.model == Material::Model::Glass ? pipelines.glazing : pipelines.interior;
                 if (bound != pipeline) {
                     vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, pipeline);
                     bound = pipeline;
                 }
                 auto packed = draw.debugLevel;
-                if (pipeline == transition) {
+                if (!draw.coverage.full()) {
                     // Two 11-bit cutoffs and a 2-bit region are exact in float.
                     // Stay within Vulkan's minimum 128 push constant bytes.
                     auto cutoff = [](float x) { return uint32_t(std::round(x * 2047.f)); };
@@ -255,6 +259,8 @@ struct SceneGpu::Impl {
         } else {
             vkCmdDraw(cmd, 3, 1, 0, 0);
             ++stats.draws;
+            if (pass == PassId::Tone && frame.overlay && !frame.overlay->patches.empty())
+                overlay.record(cmd, pipelines.overlay, bindings.layout, size, stats);
         }
         vkCmdEndRendering(cmd);
     }
@@ -279,6 +285,18 @@ struct SceneGpu::Impl {
         for (auto &[key, mesh] : meshes)
             mesh->used = false;
         if (!frame.triangle()) {
+            auto blend = [&](VkFormat target) {
+                VkFormatProperties caps{};
+                vkGetPhysicalDeviceFormatProperties(adapter, target, &caps);
+                if (!(caps.optimalTilingFeatures & VK_FORMAT_FEATURE_COLOR_ATTACHMENT_BLEND_BIT))
+                    throw std::runtime_error("color blending unavailable for this attachment");
+            };
+            if (frame.overlay && !frame.overlay->patches.empty()) {
+                if (!pipelines.overlay)
+                    blend(format);
+                pipelines.ensure(bindings.layout, format, Variant::Overlay);
+                overlay.prepare(adapter, bindings, frame.overlay);
+            }
             if (frame.lights.size() > 16)
                 throw std::invalid_argument("local light capacity");
             if (!textureReady) {
@@ -335,6 +353,14 @@ struct SceneGpu::Impl {
                     !(frame.blendSphere.w > 0.f && std::isfinite(glm::length(frame.blendSphere))))
                     throw std::invalid_argument("invalid coverage sphere");
                 draw.material.validate();
+                if (draw.material.model != Material::Model::Standard) {
+                    const bool glass = draw.material.model == Material::Model::Glass;
+                    if (frame.reverseNear > 0 || (glass && draw.castsShadow))
+                        throw std::invalid_argument("unsupported interior draw");
+                    if (glass && !pipelines.glazing)
+                        blend(hdrFormat);
+                    pipelines.ensure(bindings.layout, format, glass ? Variant::Glass : Variant::Interior);
+                }
                 const auto *mesh = &pin(draw.mesh);
                 if (!draw.count || draw.count % 3 || draw.first > mesh->count ||
                     draw.count > mesh->count - draw.first)
@@ -368,7 +394,7 @@ struct SceneGpu::Impl {
             }
             it = meshes.erase(it);
         }
-        stats.allocatedBytes = images.bytes() + albedo.allocated + normal.allocated + uniforms.allocated +
+        stats.allocatedBytes = overlay.bytes() + images.bytes() + albedo.allocated + normal.allocated + uniforms.allocated +
                                (staging ? staging->allocated : 0);
         for (auto &[key, mesh] : meshes)
             stats.meshBytes += mesh->geometry.allocated;

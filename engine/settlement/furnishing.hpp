@@ -17,7 +17,9 @@ enum class Finish {
   Leather,
   Tile,
   Rug,
-  Luminous
+  Luminous,
+  Parquet,
+  Glass
 };
 inline glm::vec2 finish(Finish kind, float roughness) {
   return {-2.f - float(kind), roughness};

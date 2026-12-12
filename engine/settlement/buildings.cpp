@@ -915,7 +915,7 @@ struct Wall {
   }
 };
 // Every output traverses the same profile. A capture skips mesh allocation.
-void emit(const Building &b,bool detailed,Envelope *capture,Mesh &mesh,bool proxy=false) {
+void emit(const Building &b,bool detailed,Envelope *capture,Mesh &mesh,bool proxy=false,bool cap=false) {
   if (b.footprint.size() != 4 || !b.floors ||
       !(b.height > 0 && b.foundation > 0))
     throw std::invalid_argument("invalid building envelope");
@@ -969,8 +969,9 @@ void emit(const Building &b,bool detailed,Envelope *capture,Mesh &mesh,bool prox
       Wall wall{shell, p[i], u, glm::cross(u, up), start, i};
       if (!part && !proxy)
         wall.panel(0, -b.foundation, glm::length(edge), b.foundation, stone);
-      wall.facade(b, glm::length(edge), storey, end - start, i, !part, detailed,
-                  profile.seed);
+      if (!cap)
+        wall.facade(b, glm::length(edge), storey, end - start, i, !part, detailed,
+                    profile.seed);
     }
     for (auto &q : p)
       q += up * (storey * (end - start));
@@ -1020,6 +1021,12 @@ void emit(const Building &b,bool detailed,Envelope *capture,Mesh &mesh,bool prox
 Mesh buildingMesh(const Building &b, bool detailed) {
   Mesh mesh;
   emit(b,detailed,nullptr,mesh);
+  mesh.finalize();
+  return mesh;
+}
+Mesh buildingCover(const Building &b) {
+  Mesh mesh;
+  emit(b,true,nullptr,mesh,false,true);
   mesh.finalize();
   return mesh;
 }

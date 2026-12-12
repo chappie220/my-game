@@ -35,7 +35,8 @@ if(NOT OMG_PCF_RADIUS MATCHES "^[01]$")
   message(FATAL_ERROR "OMG_PCF_RADIUS must be 0 or 1")
 endif()
 set(shader_sources debug/triangle.vert debug/triangle.frag material/mesh.vert
-    material/mesh.frag shadow/shadow.vert shadow/coverage.frag postprocess/tone.vert postprocess/tone.frag)
+    material/mesh.frag material/home.frag postprocess/overlay.vert postprocess/overlay.frag
+    shadow/shadow.vert shadow/coverage.frag postprocess/tone.vert postprocess/tone.frag)
 set(shader_dependencies ${shader_sources} common/scene.glsl common/draw.glsl common/coverage.glsl
     lighting/brdf.glsl shadow/filter.glsl)
 list(TRANSFORM shader_dependencies PREPEND "shaders/")
@@ -92,6 +93,11 @@ add_library(omg_settlement engine/settlement/site.cpp engine/settlement/roads.cp
     engine/settlement/metro/woodland.cpp)
 target_link_libraries(omg_settlement PUBLIC omg_environment_core)
 target_compile_options(omg_settlement PRIVATE -ffp-contract=off)
+add_library(omg_home engine/settlement/furnishing.cpp engine/persistence/home_save.cpp
+    engine/physics/interior_motion.cpp game/gameplay/neighborhood.cpp
+    game/gameplay/home_tour.cpp game/gameplay/ground_map.cpp game/runtime/home_mesh.cpp)
+target_link_libraries(omg_home PUBLIC omg_settlement)
+target_compile_options(omg_home PRIVATE -ffp-contract=off)
 add_executable(omg_civilization tools/civilization.cpp tools/world_atlas.cpp tools/civilization_map.cpp tools/civilization_audit.cpp tools/inspector.cpp tools/study.cpp tools/study_maps.cpp)
 target_link_libraries(omg_civilization PRIVATE omg_settlement)
 add_executable(omg_metropolitan tools/metropolitan.cpp tools/metropolitan_export.cpp tools/metropolitan_route.cpp)
@@ -104,7 +110,7 @@ add_executable(omg_runtime game/runtime/metro_geometry.cpp game/runtime/metro_su
     game/runtime/metro_display.cpp game/runtime/metro_streetscape.cpp game/runtime/metro_yards.cpp game/runtime/metro_world.cpp
     game/runtime/metro_groves.cpp
     game/runtime/civilization_overlay.cpp game/runtime/civilization_session.cpp game/runtime/crossing.cpp game/runtime/cultivation.cpp game/runtime/settlement_landscape.cpp game/runtime/settlement_pages.cpp game/runtime/settlement_view.cpp game/runtime/environment_view.cpp game/runtime/foliage.cpp game/runtime/planet_session.cpp game/runtime/main.cpp game/runtime/runtime.cpp game/runtime/window_check.cpp)
-target_link_libraries(omg_runtime PRIVATE omg_platform omg_rhi omg_settlement glm::glm)
+target_link_libraries(omg_runtime PRIVATE omg_platform omg_rhi omg_home glm::glm)
 option(OMG_TRACY "Enable CPU frame tracing with a system Tracy client" OFF)
 if(OMG_TRACY)
   find_package(Tracy CONFIG REQUIRED)
@@ -127,6 +133,10 @@ if(BUILD_TESTING)
       tests/region.cpp tests/multi_region.cpp tests/survey.cpp tests/fields.cpp tests/corridors.cpp tests/global.cpp tests/studies.cpp tests/policy.cpp tests/land.cpp tests/zoning.cpp tests/population.cpp tests/access.cpp tests/highway.cpp tests/irrigation.cpp tests/agronomy.cpp tests/industry.cpp tests/envelope.cpp tests/replay.cpp tests/regional_stream.cpp tools/inspector.cpp)
   target_link_libraries(omg_settlement_tests PRIVATE omg_settlement GTest::gtest_main)
   gtest_discover_tests(omg_settlement_tests DISCOVERY_MODE PRE_TEST)
+  add_executable(omg_home_tests tests/interior.cpp tests/interior_motion.cpp
+      tests/home_state.cpp tests/furnishing.cpp)
+  target_link_libraries(omg_home_tests PRIVATE omg_home GTest::gtest_main)
+  gtest_discover_tests(omg_home_tests DISCOVERY_MODE PRE_TEST)
   add_executable(omg_environment_tests tests/weather.cpp tests/hydrology.cpp tests/indoor.cpp tests/environment.cpp)
   target_link_libraries(omg_environment_tests PRIVATE omg_environment_core GTest::gtest_main)
   gtest_discover_tests(omg_environment_tests DISCOVERY_MODE PRE_TEST)
