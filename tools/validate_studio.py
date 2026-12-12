@@ -56,7 +56,10 @@ def skill_description(path):
 
 
 def local_links(root, path):
-    for reference in LINK.findall(path.read_text(encoding="utf-8")):
+    # A CTest pattern such as `runtime[.](a|b)` in an inline code span is
+    # not a link. Keep the brackets around code-formatted link labels.
+    prose = re.sub(r"`[^`\n]+`", "", path.read_text(encoding="utf-8"))
+    for reference in LINK.findall(prose):
         url = urlsplit(reference)
         if url.scheme or not url.path:
             continue
@@ -146,9 +149,25 @@ def check_board(cards, roles):
 
 def check_routes(markdown, skills, roles):
     """Only the primary skill column counts as coverage, never examples or prose."""
-    rows = [line.strip().strip("|").split("|") for line in markdown.splitlines()
-            if line.strip().startswith("|")]
-    require(len(rows) > 2, "missing route table")
+    # Read the contiguous routing table only. Its outside pipes are optional.
+    rows, fence = [], ""
+    for line in markdown.splitlines():
+        line = line.strip()
+        if fence:
+            if line.startswith(fence) and not line[len(fence):].strip(fence[0]):
+                fence = ""
+            continue
+        if rows and "|" not in line:
+            break
+        if marker := re.match(r"^(`{3,}|~{3,})", line):
+            fence = marker[0]
+            continue
+        cells = [cell.strip() for cell in line.removeprefix("|").removesuffix("|").split("|")]
+        if rows or cells == ["触发条件", "主角色", "首读技能", "按条件加入"]:
+            rows.append(cells)
+    require(len(rows) > 2 and len(rows[1]) == 4
+            and all(re.fullmatch(r":?-{3,}:?", cell.strip()) for cell in rows[1]),
+            "missing or invalid route table")
     primary = set()
     for row in rows[2:]:
         require(len(row) == 4 and all(cell.strip() for cell in row), "invalid route row")

@@ -9,7 +9,7 @@ description: "实现和排查 OMG Vulkan 1.3 后端的设备能力、命令与�
 
 用于 Vk 对象的生命周期及 CPU、GPU、呈现系统之间的同步。通道逻辑依赖由 Render Graph 技能负责，材质方程由 Shader Engineering 负责。沿用 SDL3 窗口和 Vulkan 1.3 后端，RHI 上层通过 `Device` 与 `Frame` 交接。检测物理设备特性、队列、格式、内存与表面能力。
 
-[读回](../../../engine/rhi/vulkan/readback.cpp) 验证缓冲的 memoryTypeBits、HOST_VISIBLE、HOST_COHERENT 和缓存属性。非一致内存读前执行适用范围的 invalidate。用同一画面比对输出和 CPU 耗时。沿 [网格驻留](../../../engine/rhi/vulkan/scene_gpu.cpp) 检查取消、驱逐和提交完成的先后关系。通过 [图形测试](../../../tests/graphics.py) 验证同步、窗口重建及末帧读回，区分缓冲分配量和整卡占用。
+[读回](../../../engine/rhi/vulkan/readback.cpp) 验证缓冲的 memoryTypeBits、HOST_VISIBLE、HOST_COHERENT 和缓存属性。非一致内存读前执行适用范围的 invalidate。用同一画面比对输出和 CPU 耗时。沿 [网格驻留](../../../engine/rhi/vulkan/scene_gpu.cpp) 检查取消、驱逐和提交完成的先后关系。用 [图形测试](../../../tests/graphics.py) 验证同步、窗口重建与普通回读。单张 `--capture` 通常抓取首个就绪帧，限帧 `--planet --route settlements` 抓取最后一站，见 [跨区域运行测试](../../../tests/planet_civilization.py) 和 [回读时机](../../../game/runtime/runtime.cpp)。
 
 ## 工作流程和实现指导
 
@@ -21,7 +21,7 @@ description: "实现和排查 OMG Vulkan 1.3 后端的设备能力、命令与�
 
 ## 质量检查和验收
 
-- 运行 `cmake --preset debug -DOMG_GRAPHICS_TESTS=ON`、`cmake --build --preset debug` 和 `ctest --preset debug -R '^runtime[.]graphics$'`，需要支持呈现的桌面、Python 3 及验证层。
+- 运行 `cmake --preset debug -DOMG_GRAPHICS_TESTS=ON`、`cmake --build --preset debug` 和 `ctest --preset debug --no-tests=error -R '^runtime[.](graphics|civilization)$'`，需要支持呈现的桌面、Python 3 及验证层。
 - 证据包含 Vulkan 核心与同步验证、成功帧数与设备/驱动，以及与任务对应的 resize、最小化/恢复、退出或读取场景。软件驱动、独立 GPU 和各窗口系统分别记录。
 - 常见错误包括把提交 fence 当作呈现完成信号、忽视子资源范围、用全设备空闲掩盖每帧同步设计、即使特性查询失败也直接调用可选功能，以及只在捕获工具下复现时就认定竞态已解决。
 
