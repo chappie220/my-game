@@ -29,6 +29,7 @@ class Session {
     Entity camera_, player_;
     Lease footing_;
     std::optional<Tile> previous_;
+    std::optional<double> desiredHeight_;
     std::ofstream stats_, tiles_, events_;
     std::map<Patch, std::string> lastState_;
     std::vector<Request> target_;

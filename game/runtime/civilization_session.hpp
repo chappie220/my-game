@@ -1,5 +1,4 @@
 #pragma once
-#include "engine/persistence/planet_state.hpp"
 #include "engine/platform/window.hpp"
 #include "engine/settlement/regional_stream.hpp"
 #include "game/runtime/civilization_overlay.hpp"
@@ -15,13 +14,15 @@ class CivilizationSession {
 public:
   CivilizationSession(const RuntimeConfig &, ResourceManager &);
   const planet::Definition &world() const { return plan_->config.world; }
-  bool update(planet::Expedition &, const Window &, unsigned frame,
+  bool update(planet::FlightPose &, const Window &, unsigned frame,
               double seconds);
   double elevation(glm::dvec3 up, double fallback) const {
     return metropolis_.elevation(up, fallback);
   }
   bool draw(Frame &, glm::dvec3 eye, double altitude, bool debug);
   bool jumped() const { return jumped_; }
+  bool travelling() const { return flight_.has_value(); }
+  void cancelTravel();
 
 private:
   struct Destination {
@@ -34,6 +35,7 @@ private:
     Lease local;
     std::shared_ptr<const Mesh> farm, ground;
     Planting planting;
+    double warmth{};
     explicit Resident(ResourceManager &catalog) : pages(catalog) {}
   };
   ResourceManager &catalog_;
@@ -45,11 +47,14 @@ private:
   std::vector<Destination> tour_;
   std::map<unsigned, Resident> residents_;
   std::optional<Destination> focus_;
+  std::optional<planet::Flight> flight_;
   std::optional<Request> request_;
   std::optional<unsigned> visit_;
   std::optional<unsigned> current_;
-  unsigned layer_{}, cursor_{};
+  unsigned layer_{};
+  bool startAtCenter_{};
   bool touring_{}, jumped_{}, landing_{}, interactive_{};
-  void visit(Destination, planet::Expedition &);
+  void visit(Destination, planet::FlightPose &, bool animate = false);
+  void land(planet::FlightPose &, glm::dvec3, double);
 };
 } // namespace omg::city

@@ -51,23 +51,21 @@ void feather(Draw &draw, glm::vec4 sphere, bool interior, float opacity) {
 }
 } // namespace
 WorldLayer::WorldLayer(ResourceManager &catalog,
-                       std::shared_ptr<const GlobalPlan> world)
-    : catalog_(catalog), world_(std::move(world)) {
+                       std::shared_ptr<const GlobalPlan> world,
+                       bool interactive)
+    : catalog_(catalog), world_(std::move(world)), interactive_(interactive) {
   for (auto &p : world_->places)
     if (!p.parent && p.type <= SettlementType::SmallCity)
       sites_.push_back(&p);
 }
-double WorldLayer::reach(const Place &p) const {
-  if (site_ == &p && city_)
-    return reach_;
-  return std::clamp(2.2 * std::sqrt(world_->land.at(p.region).urban) + 6000.,
-                    22000., 110000.);
+Catchment WorldLayer::catchment(const Place &p) const {
+  return Catchment(world_->land.at(p.region).urban);
 }
-const Place *WorldLayer::select(const planet::Expedition &state,
+const Place *WorldLayer::select(const planet::FlightPose &state,
                                 std::optional<Id> landing) const {
   const Place *candidate = nullptr;
   double best = 1.;
-  if (!landing && state.altitude >= 72000.)
+  if (!landing && state.altitude >= 80000.)
     return nullptr;
   for (auto site : sites_) {
     if (landing) {
@@ -76,9 +74,7 @@ const Place *WorldLayer::select(const planet::Expedition &state,
       continue;
     }
     double d = glm::distance(state.up, site->up) * world_->config.world.radius;
-    double a = d / reach(*site);
-    if (site == site_)
-      a *= .91;
+    double a = catchment(*site).priority(d, state.altitude, site == site_);
     if (a < best) {
       best = a;
       candidate = site;
@@ -86,11 +82,23 @@ const Place *WorldLayer::select(const planet::Expedition &state,
   }
   return candidate;
 }
-bool WorldLayer::update(const Place *next, planet::Expedition &state,
-                        double seconds, bool landing, size_t regionalPages) {
+bool WorldLayer::update(const Place *next, const planet::FlightPose &state,
+                        double seconds, bool immediate, size_t regionalPages) {
   seconds_ = seconds;
-  if (next != site_) {
-    city_ = nullptr;
+  double step = std::min(seconds, .05) / .56;
+  departing_ = next != site_;
+  if (departing_) {
+    // A competing destination can win while the current survey still covers
+    // the eye. Return its pixels to the planet before replacing the layer.
+    if (!immediate && opacity_ > 0. && warmth_ > step) {
+      warmth_ -= step;
+      visibility(state);
+      return false;
+    }
+    cover_.clear();
+    staged_ = 0;
+    departing_ = false;
+    city_.reset();
     display_.reset();
     warmth_ = opacity_ = 0.;
     site_ = next;
@@ -102,33 +110,68 @@ bool WorldLayer::update(const Place *next, planet::Expedition &state,
           std::filesystem::path{}, false);
     }
   }
-  if (!site_)
+  if (!display_)
     return true;
   if (!city_) {
-    city_ = display_->poll();
-    if (!city_)
-      return false;
+    try {
+      if (!display_->poll())
+        return false;
+    } catch (const std::runtime_error &error) {
+      if (!interactive_)
+        throw;
+      std::cerr << "Metropolitan survey failed place=" << site_->id
+                << " error=" << error.what() << '\n';
+      // Do not retry a failed site every frame while the eye is stationary.
+      display_.reset();
+      return true;
+    }
+    city_ = display_->snapshot();
     auto &p = city_->plan;
     radius_ = inscribed(p);
-    reach_ = std::max({radius_ * 1.35, 22000.,
-                       glm::length(p.cells[p.core].center) * 1.5 + 1000.});
+    if (interactive_ && state.altitude > 5000.) {
+      for (unsigned i = 0; i < city_->overview.size(); ++i) {
+        const auto &mesh = city_->overview[i].mesh;
+        const auto &bounds = mesh.bounds;
+        auto center = (bounds.maximum + bounds.minimum) * .5f;
+        if (!mesh.indices.empty() &&
+            glm::length(center) - glm::distance(center, bounds.minimum) <
+                radius_)
+          cover_.push_back(i);
+      }
+    }
+    reach_ =
+        std::min(catchment(*site_).radius,
+                 std::max({radius_ * 1.35, 22000.,
+                           glm::length(p.cells[p.core].center) * 1.5 + 1000.}));
     std::cout << "Published region=" << site_->region << " place=" << site_->id
               << " layout=" << p.revision << " roads=" << p.streets.size()
               << " buildings=" << p.totals.buildings
               << " fields=" << city_->farms
               << " regional_pages=" << regionalPages << '\n';
   }
-  auto &p = city_->plan;
-  if (landing) {
-    state.up = p.up(p.cells[p.core].center);
-    state.altitude = std::clamp(65. * std::sqrt(p.budget.target), 900., 3800.);
-  }
-  warmth_ = std::min(1., warmth_ + std::min(seconds, .05) / .56);
-  double d = glm::distance(state.up, site_->up) * p.world.radius;
+  // Allow the camera to travel while the GPU warms up, but leave the
+  // planetary ground fully visible until the initial cover is complete.
+  if (warmth_ || staged_ == cover_.size())
+    warmth_ = std::min(1., warmth_ + step);
+  visibility(state);
+  return true;
+}
+void WorldLayer::retry(Id place) {
+  if (site_ && !display_ && site_->id == place)
+    site_ = nullptr;
+}
+std::optional<std::pair<D, double>> WorldLayer::destination() const {
+  if (!city_)
+    return std::nullopt;
+  const auto &p = city_->plan;
+  return std::pair{p.up(p.cells[p.core].center),
+                   std::clamp(65. * std::sqrt(p.budget.target), 900., 3800.)};
+}
+void WorldLayer::visibility(const planet::FlightPose &state) {
+  double d = glm::distance(state.up, site_->up) * world_->config.world.radius;
   opacity_ = float(glm::smoothstep(0., 1., warmth_) *
                    (1. - glm::smoothstep(.79, 1., d / reach_)) *
-                   (1. - glm::smoothstep(42000., 70000., state.altitude)));
-  return true;
+                   planet::altitudeCoverage(state.altitude, 14000., 70000.));
 }
 double WorldLayer::elevation(D up, double fallback) const {
   if (!city_ || !opacity_)
@@ -141,9 +184,35 @@ double WorldLayer::elevation(D up, double fallback) const {
   auto weight = 1. - glm::smoothstep(.8, 1., glm::length(q) / radius_);
   return std::lerp(fallback, city_->surface.height(p, i, q), opacity_ * weight);
 }
+void WorldLayer::warmup(Frame &frame, double altitude) {
+  // Keep each prefix alive through submission, including initially culled
+  // casters which the shadow pass sees only later in the descent. Drain it
+  // gradually after arrival. Visible meshes then live on via ordinary draws.
+  constexpr size_t limit = 12, budget = 4 * 1024 * 1024;
+  if (departing_ || (warmth_ >= 1. && altitude < 4800.)) {
+    staged_ -= std::min(limit, staged_);
+    if (!staged_ && !departing_)
+      cover_.clear(); // Arrival is complete. Do not prefetch again on ascent.
+  } else {
+    size_t bytes = 0;
+    auto start = staged_;
+    while (staged_ < cover_.size() && staged_ - start < limit) {
+      auto size = meshBytes(city_->overview[cover_[staged_]].mesh);
+      if (bytes && bytes + size > budget)
+        break;
+      bytes += size;
+      ++staged_;
+    }
+  }
+  for (size_t i = 0; i < staged_; ++i)
+    frame.residentMeshes.emplace_back(city_, &city_->overview[cover_[i]].mesh);
+}
+
 bool WorldLayer::draw(Frame &frame, D eye, double altitude) {
+  if (city_ && !cover_.empty())
+    warmup(frame, altitude);
   if (!city_ || !opacity_)
-    return !site_ || (city_ && warmth_ == 1.);
+    return !display_ || (city_ && warmth_ == 1.);
   auto &p = city_->plan;
   glm::mat4 model{glm::mat3(p.frame.axes)};
   model[3] = glm::vec4(planet::relativeFloat(p.frame.origin, eye), 1);

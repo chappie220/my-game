@@ -117,7 +117,7 @@ if(BUILD_TESTING)
   add_test(NAME civilization.study COMMAND "${Python3_EXECUTABLE}" "${PROJECT_SOURCE_DIR}/tests/study_maps.py" $<TARGET_FILE:omg_civilization>)
   add_executable(omg_settlement_tests tests/settlement.cpp tests/city_roads.cpp tests/city_utilities.cpp tests/city_lots.cpp tests/city_morphology.cpp
       tests/metro_network.cpp tests/metro_planning.cpp tests/metro_stream.cpp tests/metro_access.cpp
-      tests/metro_camera.cpp game/runtime/metro_camera.cpp
+      tests/metro_camera.cpp game/runtime/metro_camera.cpp tests/planet_flight.cpp
       tests/metro_surface.cpp game/runtime/metro_surface.cpp
       tests/metro_yards.cpp game/runtime/metro_yards.cpp
       tests/metro_edits.cpp game/runtime/metro_geometry.cpp game/runtime/metro_streetscape.cpp
