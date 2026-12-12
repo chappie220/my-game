@@ -6,7 +6,7 @@
 |---|---|---|
 | 顶点和索引缓冲 | SceneGpu 按不可变网格身份缓存，持有 CPU 强引用，检查索引与子集范围 | 前次 fence 已完成且本次提交不再引用。强引用防止键地址被提前复用 |
 | 材质纹理和上传缓冲 | 一张 sRGB 基色图、一张线性法线图，共用 staging，转入片元只读 | 上传后的下一次 fence 释放 staging，纹理保留至场景 GPU 对象销毁 |
-| uniform、描述符与采样器 | 一个集合含 1 个 UBO 和 4 个图像绑定。每帧覆盖 uniform，推送常量随命令记录 | 覆写前等 fence。改变窗口尺寸后重写绑定，录制期间不更新 |
+| uniform、描述符与采样器 | [布局](../engine/rhi/vulkan/scene_bindings.hpp)含 UBO、5 个图像采样绑定和 1 个 HUD 存储缓冲绑定。每帧覆盖 uniform，推送常量随命令记录 | 覆写前等 fence。改变窗口尺寸后重写绑定，录制期间不更新 |
 | 临时附件 | TransientImages 按编译槽位创建图像、内存与视图。阴影与主深度为 D32，HDR 为 RGBA16F | 复用前等待上一帧。重建等 device idle，保留固定阴影，更换主深度和 HDR |
 | 着色器与管线 | 模块只需存活至管线创建结束。含行星反向深度变体的管线独立于对象数 | 开发模式等 fence 后整组重建，全部成功才交换。异常时临时对象由 RAII 回收 |
 | 离屏颜色附件 | 设备持有单张 sRGB 图像及视图，可作为回读源。独立记录 `target_bytes` | 等待单帧围栏后复用。尺寸变化时重建，随设备释放 |
@@ -16,9 +16,18 @@
 
 ## 分配库决策
 
-评估了 GPUOpen 的 [Vulkan Memory Allocator](https://github.com/GPUOpen-LibrariesAndSDKs/VulkanMemoryAllocator) 和 [3.3.0 版本](https://github.com/GPUOpen-LibrariesAndSDKs/VulkanMemoryAllocator/releases/tag/v3.3.0)。MIT 许可，适合 Vulkan 1.3，支持内存类型选择、子分配与统计。Phase 3 参考场景仅少量唯一网格，实例重复利用已有缓冲。本轮沿用已有独立分配，没有增加自研子分配器，也没有引入 VMA 或测量其性能。大量独立资产会受分配数量和开销限制。
+评估了 GPUOpen 的 [Vulkan Memory Allocator](https://github.com/GPUOpen-LibrariesAndSDKs/VulkanMemoryAllocator) 和 [3.3.0 版本](https://github.com/GPUOpen-LibrariesAndSDKs/VulkanMemoryAllocator/releases/tag/v3.3.0)。MIT 许可，适合 Vulkan 1.3，支持内存类型选择、子分配与统计。Phase 3 参考场景仅少量唯一网格，实例重复利用已有缓冲。普通场景仍用独立分配。步行与行星分别复用下述几何页。当前没有引入 VMA，也未测量其性能。大量独立资产仍受设备分配数量和开销限制。
 
 流送阶段若引入 VMA，固定版本和许可，在一个后端编译单元定义 VMA_IMPLEMENTATION，Context 在设备之后创建 allocator 并指定 1.3。Buffer 与 Image 持有分配句柄，用对应销毁函数成对释放，在所有资源回收后、销毁设备之前释放 allocator。仍由 OMG 决定帧引用、布局与 fence，测量碎片、峰值和上传尾延迟后决定默认路径。
+
+## 步行网格的显存复用
+
+临街门的门板、玻璃、把手、锁舌等需要分别变换。沿街转身时，邻近建筑的开口、窗和家具也会在同一帧进入视野。[WalkingGeometry](../engine/rhi/vulkan/mesh_buffers.hpp) 保留每个网格的独立身份和绘制范围，仅合并设备本地缓冲分配。
+
+- 新上传时，启用步行深度后处理且不超过 256 KiB 的网格可以共用 512 KiB 的缓冲。最多同时持有 128 页，逻辑容量 64 MiB。达到页数上限时继续使用已有空隙，容纳不下的网格和大网格独立分配。这个上限只约束共享页。实际分配量另含设备的对齐要求。
+- [MeshRanges](../engine/rhi/vulkan/mesh_ranges.hpp) 按偏移维护占用区间，取第一个足够的连续空隙。顶点和 32 位索引依次写入，从 4 字节对齐的起点开始。偏移相对于同一个大缓冲，每页只绑定一次设备内存。跨越暂存块时继续递增目标偏移。阴影、实体和玻璃绘制使用相同的子区起点，索引绑定再加上顶点数据长度。
+- 受上一提交的围栏保护，[SceneGpu](../engine/rhi/vulkan/scene_gpu.cpp) 先遍历预上传租约、可见绘制和投影物，再移除不再使用的网格。释放区间不会移动存活对象。最终整页空闲才释放缓冲，活跃页按设备要求的大小计费一次。一个已常驻的网格切换视图后继续沿用原来的缓冲，直到被驱逐。
+- `uploads` 表示上传网格数。共用一页的多个物件仍各计一次。[沿街折返实测](PERFORMANCE.md#沿街折返时的显存分配)列出时间与页内空闲带来的额外开销。[范围测试](../tests/mesh_ranges.cpp)检查碎片和合并空隙。[离屏测试](../tests/mesh_residency.cpp)使用相同网格比较独立和共享缓冲，删去部分物件后逆序补回，核对画面与最终回收。
 
 ## 行星上传与回收
 
