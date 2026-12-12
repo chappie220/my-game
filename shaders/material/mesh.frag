@@ -78,7 +78,7 @@ void main() {
     vec3 L = unitVector(scene.lightDirection.xyz);
     vec3 tint = mix(vec3(1.), texture(albedoMap, texCoord).rgb, drawData.factors.z);
     vec3 albedo = clamp(drawData.baseMetal.rgb * vertexColor * tint, 0., 1.);
-    if (scene.settings.w > 0.) {
+    if (scene.settings.w > 0. && surfaceData.y >= 0.) {
         vec3 p = world + scene.eye.xyz;
         float footprint = max(length(dFdx(world)),length(dFdy(world)));
         float detail = grain(p,16.,footprint)*.55 + grain(p,2.,footprint)*.34
@@ -106,9 +106,36 @@ void main() {
         albedo = mix(albedo,substrate*relief,land*.75)*(1.-.34*wet);
         albedo = mix(albedo,vec3(.81,.88,.96),field.y*land);
     }
+    // Analytically filter window openings on reduced facade tiers. At long
+    // range the footprint converges to the average glass fraction instead
+    // of alternating whole rows as the camera crosses a subpixel boundary.
+    float glazing = 0.;
+    if (surfaceData.y < 0.) {
+        bool retail = surfaceData.y == -2.;
+        bool factory = surfaceData.y == -3.;
+        bool balconies = surfaceData.y == -4.;
+        vec2 halfPane = retail ? vec2(.435, .391) :
+                        factory ? vec2(.365,.153) : vec2(.306,.31);
+        vec2 bay = fract(texCoord);
+        vec2 delta = abs(bay - vec2(.5, factory ? .73 : .52));
+        vec2 filterWidth = max(fwidth(texCoord), vec2(.0001));
+        vec2 pane = 1. - smoothstep(halfPane - filterWidth*.48, halfPane + filterWidth*.48, delta);
+        pane = mix(pane, 2.*halfPane, smoothstep(vec2(.45),vec2(1.),filterWidth));
+        glazing = pane.x * pane.y * step(0.,texCoord.y);
+        float resolved = 1. - smoothstep(.32, 1., max(filterWidth.x,filterWidth.y));
+        float room = hash3(ivec3(floor(texCoord), surfaceData.x*255.));
+        vec3 tint = mix(vec3(.053,.111,.16),vec3(.102,.19,.255),surfaceData.x);
+        tint *= 1.+(room-.5)*.72*resolved;
+        float band = 1. - smoothstep(.03, .065+filterWidth.y*.1, min(bay.y,1.-bay.y));
+        albedo *= 1.-.24*band*resolved;
+        albedo = mix(albedo,tint,glazing);
+        if (balconies) albedo = mix(albedo, vec3(.82,.77,.67), band*.85*resolved);
+        if (texCoord.y<0.) albedo = vec3(.21,.19,.17);
+    }
     float metal = clamp(drawData.baseMetal.w, 0., 1.);
     Surface s = Surface(albedo, mix(vec3(.04), albedo, metal), metal, clamp(drawData.emissiveRough.w, .05, 1.));
-    if (scene.settings.w > 0.)
+    if (surfaceData.y < 0.) s.rough = mix(.69,.225,glazing);
+    else if (scene.settings.w > 0.)
         s.rough = mix(s.rough, .24, max(wet,surfaceData.x));
     vec3 sun = scene.sunColor.rgb * scene.lightDirection.w;
     vec3 direct = sun * scatter(s, N, V, L) * visibility(lightSpace, max(dot(geom, L), 0.));

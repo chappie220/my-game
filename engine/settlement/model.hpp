@@ -169,4 +169,7 @@ std::vector<Parcel> subdivide(const Layout &, const Graph &, const Blocks &,
 std::vector<Building> construct(const Layout &, std::span<const Parcel>,
                                 const Survey &);
 Mesh buildingMesh(const Building &, bool detailed);
+// Append an unfinalized reduced mesh with the original terrace and roof
+// profile. Material coordinates preserve bay and floor counts at all ranges.
+void appendBuildingProxy(Mesh &,const Building &,bool roofEquipment);
 } // namespace omg::city
