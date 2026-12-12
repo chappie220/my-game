@@ -1,0 +1,118 @@
+"""Replay actual walk inputs on an isolated Vulkan target. Keep last-run captures."""
+from pathlib import Path
+import os
+import re
+import subprocess
+import sys
+import tempfile
+
+
+runtime, root = map(Path, sys.argv[1:])
+root.mkdir(parents=True, exist_ok=True)
+env = os.environ.copy()
+for key in ('DISPLAY', 'WAYLAND_DISPLAY', 'WAYLAND_SOCKET', 'XAUTHORITY'):
+    env.pop(key, None)
+env['SDL_VIDEO_DRIVER'] = 'dummy'
+size = '401x269'  # exercise partial quads in the post process
+house = '16419026036488439445'  # same facade at both times of day
+options = ['--play', '--building', house, '--no-hud']
+
+
+def run(name, *args, ok=True, frames=1):
+    command = [runtime, '--headless', '--validation', '--size', size, '--frames',
+               str(frames), *args]
+    result = subprocess.run(command, env=env, timeout=120, text=True,
+                            stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
+    log = result.stdout
+    (root / f'{name}.log').write_text(log)
+    if ok:
+        assert result.returncode == 0 and f'Rendered={frames} ' in log, log
+        assert 'offscreen ' + size in log and 'Walk finish' in log, log
+    else:
+        assert result.returncode > 0 and '[ERROR]' in log, log
+    assert not any(key in log for key in ('Validation Error', 'VUID-', 'SYNC-HAZARD')), log
+    return log
+
+
+def pixels(path):
+    with path.open('rb') as f:
+        assert f.readline().strip() == b'P6'
+        w, h = map(int, f.readline().split())
+        assert f'{w}x{h}' == size and f.readline().strip() == b'255'
+        data = f.read()
+    assert len(data) == w * h * 3 and len(set(data)) > 40, path
+    return data
+
+
+def shot(name, *args, frames=1):
+    path = root / f'{name}.ppm'
+    path.unlink(missing_ok=True)
+    log = run(name, *options, *args, '--capture', path, frames=frames)
+    assert f'Walk building={house} ' in log
+    return pixels(path), log
+
+
+def change(a, b, tolerance=15):
+    return sum(abs(i-j) > tolerance for i, j in zip(a, b)) / len(a)
+
+
+def pose(log):
+    return re.search(r'Walk finish (x=.+? room=\d+) ', log)[1]
+
+
+day, living = shot('living', '--route', 'living')
+night, after = shot('night', '--route', 'living', '--hour', '21')
+off, dark = shot('lights-out', '--route', 'lights-out', '--hour', '21')
+assert pose(living) == pose(after) == pose(dark)
+assert change(day, night) > .35 and change(night, off) > .2
+assert sum(day) > sum(night) > sum(off)
+upper, upstairs = shot('upstairs', '--route', 'upstairs')
+assert 'room=0 ' not in upstairs and pose(upstairs) != pose(living)
+assert change(day, upper) > .2
+floor1, _ = shot('section-1', '--cutaway', '1')
+floor2, _ = shot('section-2', '--cutaway', '2')
+assert change(floor1, floor2) > .02
+
+with tempfile.TemporaryDirectory(dir=root) as work:
+    slot = Path(work) / 'progress'
+    previous = Path(str(slot) + '.prev')
+    flags = ['--home-state', slot]
+    window, saved = shot('window', '--route', 'window', *flags, frames=6)
+    assert 'revision=1' in saved and 'room=0 ' not in saved
+    restart, loaded = shot('loaded', *flags, '--paused')
+    assert pose(saved) == pose(loaded) and 'loaded=1 recovered=false' in loaded
+    assert change(window, restart, 4) < .01
+    assert previous.is_file()
+    original = previous.read_bytes()
+    slot.write_bytes(slot.read_bytes()[:14])
+    recovered, backup = shot('recovered', *flags, '--paused')
+    assert pose(saved) == pose(backup) and 'loaded=1 recovered=true' in backup
+    assert change(window, recovered, 4) < .01
+    assert previous.read_bytes() == original and len(slot.read_bytes()) > 14
+    current = slot.read_bytes()
+    for name, args in [('slot-alias', ['--capture', previous]),
+                       ('primary-alias', ['--profile', slot]),
+                       ('wrong-world', ['--hour', '7']),
+                       ('tour-restart', ['--route', 'home'])]:
+        run(name, *options, *flags, *args, ok=False)
+        assert slot.read_bytes() == current and previous.read_bytes() == original
+
+    seq = Path(work) / 'tour'
+    log = run('tour', *options, '--route', 'home', '--capture-sequence', seq, frames=15)
+    front, street = shot('front', '--paused')
+    assert pose(log) == pose(street) and 'room=0 ' in log and 'visited=1 ' in log
+    frames = list(map(pixels, sorted(seq.glob('*.ppm'))))
+    assert len(frames) == 15 and change(front, frames[0], 4) < .005
+    assert min(change(a, b) for a, b in zip(frames, frames[1:])) > .03
+    assert change(front, frames[-1], 12) < .12
+    (root / 'steps.ppm').write_bytes((seq / '00008.ppm').read_bytes())
+
+for name, args in [('unknown-address', ['--play', '--building', '1']),
+                   ('bad-floor', [*options, '--cutaway', '999']),
+                   ('invalid-hour', ['--play', '--hour', 'nan']),
+                   ('camera-clash', ['--play', '--city-view', 'street']),
+                   ('inconsistent-tour', [*options, '--route', 'living', '--paused']),
+                   ('conflicting-slot', [*options, '--world-state', root / 'other']),
+                   ('wrong-view', ['--settlement', 'plain', '--route', 'home'])]:
+    run(name, *args, ok=False)
+print('Walk, lighting, two sections, stairs and checkpoint recovery verified.')

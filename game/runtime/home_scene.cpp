@@ -63,8 +63,10 @@ void HomeScene::building(Frame &frame, Neighborhood &game, const Address &lot,
   Material clear = mat;
   clear.model = Model::Glass;
   Coverage coverage{0, weight};
-  if (cut < 0)
+  if (cut < 0) {
     submit(frame, cache.roof, M(1), {}, coverage);
+    submit(frame, game.frontage(b.id), transform, mat, coverage);
+  }
   auto detail =
       cut >= 0 ? 1.f : 1.f - glm::smoothstep(8.f, 14.f, float(distance));
   if (detail > 0.)

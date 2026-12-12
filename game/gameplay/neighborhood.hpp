@@ -31,6 +31,7 @@ struct Address {
 struct Residence {
   Plan plan;
   std::vector<Box> furniture;
+  std::shared_ptr<const Mesh> yard;
   std::vector<std::shared_ptr<const Mesh>> rooms;
   void fit();
 };
@@ -78,6 +79,7 @@ public:
                std::filesystem::path slot = {}, double hour = 15.75);
   const auto &lots() const { return lots_; }
   Residence &residence(Id);
+  const std::shared_ptr<const Mesh> &frontage(Id);
   void release(Id);
   Id nearest(Point) const;
   Id start() const { return start_; }

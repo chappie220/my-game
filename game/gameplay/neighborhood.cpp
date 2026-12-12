@@ -1,6 +1,7 @@
 #include "game/gameplay/neighborhood.hpp"
 #include "engine/environment/world.hpp"
 #include "engine/planet/coordinates.hpp"
+#include "game/runtime/home_garden.hpp"
 #include <algorithm>
 #include <cmath>
 #include <format>
@@ -130,12 +131,28 @@ Residence &Neighborhood::residence(Id id) {
   }
   return it->second;
 }
+const std::shared_ptr<const Mesh> &Neighborhood::frontage(Id id) {
+  auto &r = residence(id);
+  if (!r.yard && !r.plan.levels.empty()) {
+    auto &b = *lots_.at(id).building;
+    auto parcel = std::ranges::find(s_.parcels, b.parcel, &Parcel::id);
+    if (parcel == s_.parcels.end())
+      throw std::logic_error("missing frontage parcel");
+    auto yard = garden(r.plan, b, *parcel, *s_.grid, weather_.outside.kelvin,
+                       s_.site.wetness);
+    r.yard = std::make_shared<Mesh>(std::move(yard.mesh));
+    r.furniture.insert(r.furniture.end(), yard.obstacles.begin(),
+                       yard.obstacles.end());
+  }
+  return r.yard;
+}
 void Neighborhood::release(Id id) {
   if (id != nearby_ && !session_.homes.contains(id))
     residents_.erase(id);
   else if (id != nearby_) {
     auto &r = residents_.at(id);
     r.furniture.clear();
+    r.yard.reset();
     r.rooms.clear();
   }
 }
@@ -169,6 +186,7 @@ void Neighborhood::locate() {
     return;
   if (!session_.homes.contains(id))
     session_.homes.emplace(id, initial(p, weather_.outside));
+  frontage(id);
   r.fit();
 }
 
@@ -246,7 +264,6 @@ bool Neighborhood::light() {
 void Neighborhood::environment(double dt) {
   if (dt <= 0.)
     return;
-  climate();
   for (auto &[id, state] : session_.homes) {
     auto &p = residence(id).plan;
     ventilate(p, state, weather_.outside, dt, id == nearby_ ? room_ : 0);
@@ -293,6 +310,9 @@ void Neighborhood::step(Intent in, double dt) {
   eyeHeight_ +=
       (session_.feet.z + 1.62 - eyeHeight_) * (-std::expm1(-dt * 14.));
   session_.seconds += dt;
+  // Sun position is continuous at every pose, including fractional seconds
+  // restored from disk. The air solver can still run at its slower cadence.
+  climate();
   pendingAir_ += dt;
   if (pendingAir_ >= 1. - 1.e-9) {
     environment(pendingAir_);
