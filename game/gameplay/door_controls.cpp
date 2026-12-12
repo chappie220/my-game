@@ -5,6 +5,7 @@
 namespace omg::city::home {
 namespace {
 using Kind = DoorEvent::Kind;
+constexpr double chime = 1.15;
 
 // Test the segment all the way to the selected point. Exclude the last
 // millimetre so that a control fitted flush with a wall remains reachable.
@@ -119,10 +120,18 @@ bool Neighborhood::use(int notches) {
     auto &door = p.doors.front();
     events_.push_back(
         {Kind::Bell, door.id, true, p.world(door.bellPosition())});
-    bellReady_ = session_.seconds + 1.15;
+    lastBell_ = nearby_;
+    bellReady_ = session_.seconds + chime;
   } else
     s.windows[a.index] = !s.windows[a.index];
   return true;
+}
+
+double Neighborhood::bellPress(Id building) const {
+  if (!building || lastBell_ != building)
+    return 0.;
+  double t = session_.seconds - (bellReady_ - chime);
+  return Door::ease(t / .085) * Door::ease((.34 - t) / .135);
 }
 
 void Neighborhood::doors(double dt) {

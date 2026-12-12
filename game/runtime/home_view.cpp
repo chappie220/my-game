@@ -21,6 +21,8 @@ View::View(const RuntimeConfig &cfg, const Snapshot &s, const Config &config,
     if (session.revision)
       throw std::invalid_argument("a walking itinerary requires a fresh slot");
     route_.emplace(game_, cfg.route);
+    if (!cfg.captureAudio.empty())
+      track_.emplace(cfg.captureAudio);
   }
   if (!cfg.headless && !route_)
     audio_ = std::make_unique<DoorAudio>();
@@ -191,9 +193,12 @@ void View::camera(Frame &frame, Scene &scene, Entity camera,
                   float aspect, unsigned index) {
   double before = game_.session().seconds;
   notification_ -= time.elapsed;
-  if (route_)
-    route_->advance(game_, index, frames_);
-  else
+  if (route_) {
+    Tour::Observer capture;
+    if (track_)
+      capture = [this](const Neighborhood &g) { track_->tick(g); };
+    route_->advance(game_, index, frames_, capture);
+  } else
     controls(window, time);
   elapsed_ = game_.session().seconds - before;
   auto &pose = scene.transform(camera);
@@ -261,6 +266,8 @@ void View::draw(Frame &frame) {
   renderer_.draw(frame, game_, elapsed_, inspect_, floor_);
 }
 void View::finish() {
+  if (track_)
+    track_->write();
   game_.save();
   auto &s = game_.session();
   std::cout << std::format("Walk finish x={:.6f} y={:.6f} z={:.6f} room={} "

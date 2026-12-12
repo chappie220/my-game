@@ -13,7 +13,7 @@ struct Sash {
   Vec travel;
 };
 struct Shell {
-  Mesh structure, fittings, panes, ceiling;
+  Mesh structure, fittings, panes, ceiling, bell;
   std::vector<Sash> sliders;
   std::vector<LightFixture> lamps;
 };

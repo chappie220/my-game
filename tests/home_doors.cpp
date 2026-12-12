@@ -181,11 +181,14 @@ TEST(HomeDoors, PoweredDoorbellOnlyRespondsToTheExteriorButton) {
   EXPECT_EQ(game.events()[0].kind, Kind::Bell);
   EXPECT_EQ(game.events()[0].id, d.id);
   EXPECT_EQ(game.events()[0].location, p.world(d.bellPosition()));
+  EXPECT_GT(game.bellPress(p.building), 0.);
+  EXPECT_EQ(game.bellPress(0), 0.);
   for (int i = 0; i < 66; ++i) {
     game.step({.use = true}, tick);
     EXPECT_TRUE(game.events().empty());
   }
   EXPECT_EQ(game.session().homes.at(p.building).doors.front(), 0.);
+  EXPECT_EQ(game.bellPress(p.building), 0.);
   for (int i = 0; i < 8; ++i)
     game.step({}, tick);
   game.step({.use = true}, tick);

@@ -12,6 +12,7 @@ struct RuntimeConfig {
     std::string cityView;
     std::optional<std::uint64_t> building;
     std::filesystem::path homeState;
+    std::filesystem::path captureAudio;
     unsigned cutaway{};
     double hour{15.75};
     bool hideHud{};
