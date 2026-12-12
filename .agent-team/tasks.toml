@@ -601,9 +601,36 @@ output = "区域画像驱动的分级都市、跨块多中心交通与腹地、�
 depends = ["OMG-CIV-004"]
 paths = ["engine/settlement", "engine/environment/paths.hpp", "engine/renderer/frame.hpp", "engine/rhi", "engine/platform", "shaders", "game/runtime", "tests/platform.cpp", "tests/graphics.py", "tests/planet_graphics.py", "tests/planet_civilization.py", "tests/settlement_graphics.py", "tests/environment_graphics.py", "tests/planet_flight.cpp", "tests/environment.cpp", "tests/regional_stream.cpp", "tests/envelope.cpp", "tests/metro_edits.cpp", "tests/metro_access.cpp", "tests/metro_camera.cpp", "tests/metro_network.cpp", "tests/metro_planning.cpp", "tests/metro_surface.cpp", "tests/metro_stream.cpp", "tests/metro_yards.cpp", "tests/metro_graphics.py", "tests/metro_catalog.py", "tests/metropolitan.py", "tests/replay.cpp", "tools/metropolitan.cpp", "tools/metropolitan_route.cpp", "tools/metropolitan_export.cpp", "tools/metropolitan_export.hpp", "tools/metropolitan_page.hpp", "tools/metro_catalog.py", "tools/shader_build.py", "tools/render_bench.py", "tools/planet_bench.py", "tools/capture_studies.py", "CMakeLists.txt", "README.md", "docs", ".agent-team", ".agents/skills/omg-skill-router", ".agents/skills/performance-analysis", ".agents/skills/vulkan-rhi", ".agents/skills/testing-engineering", ".agents/skills/procedural-city", ".agents/skills/shader-engineering", ".agents/skills/world-streaming"]
 acceptance = ["广州级球面实算约 1432 km²，主要建成区连续，人口就业有依据，行政和开发口径分开", "六类地理、跨块逆序、修改和预算测试，真实俯视与街景，执行性能对照与独立验收", "跨城区密度、风貌和几何细节平滑切换，连续移动回读与阴影验证", "图形测试和批量回读使用无头 Vulkan，移除桌面连接并复核虚拟输入"]
-status = "In Progress"
+status = "Completed"
+candidate = "e4a398f9b8a09e124d6b715e77c68a42e9bb96c6c6e67e810d03b009d50846dc"
 branch = "codex/phase6-metropolitan"
 implementer = "studio-cto"
+
+[task.gate.build]
+result = "passed"
+evidence = ".agent-team/reports/metropolitan.md，Debug、Release、ASan + UBSan 与 TSan 构建。两个预设的 18 份 SPIR-V 通过 Vulkan 1.3 验证"
+
+[task.gate.test]
+result = "passed"
+by = "test-engineer"
+evidence = ".agent-team/reports/metropolitan.md，独立复算球面面积、道路、跨区和容量，修订与修改反例、Vulkan 实录及 e4a398f 独立无头浏览器复验"
+
+[task.gate.static]
+result = "passed"
+evidence = ".agent-team/reports/metropolitan.md，编译诊断、核心翻译单元 clang-tidy、Git 空白与本地链接检查、Vulkan 核心与同步验证"
+
+[task.gate.interface]
+result = "passed"
+evidence = ".agent-team/reports/metropolitan.md，原聚落、全球规划、修改层及修订兼容，离屏附件、虚拟输入与回读。真实窗口路径未在最终候选复测"
+
+[task.gate.review]
+result = "passed"
+by = "independent-code-reviewer"
+evidence = ".agent-team/reports/metropolitan.md，地块身份、输出、资源、时序问题修复与增量签核，e4a398f 无新增阻塞"
+
+[task.gate.performance]
+result = "passed"
+evidence = "docs/PERFORMANCE.md，规划、地块编辑和阴影基准，双城各三次 270 帧无头计时、网格与流送成本及 42 张实机回读前后对照"
 
 [[task]]
 id = "OMG-STUDIO-002"
