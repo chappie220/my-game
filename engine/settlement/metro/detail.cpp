@@ -3,6 +3,7 @@
 #include "engine/settlement/metro/farming.hpp"
 #include "engine/settlement/metro/stages.hpp"
 #include <algorithm>
+#include <bitset>
 #include <chrono>
 #include <cmath>
 #include <format>
@@ -47,6 +48,13 @@ void validateBase(const Plan &p, const Changes &edits) {
     throw std::invalid_argument("metropolitan edits belong to another plan");
 }
 
+// Reserve one byte from the block hash as a cheap rejection test. Even a
+// matching prefix still requires the complete, surveyed parcel key below.
+constexpr unsigned prefixBits = 8;
+constexpr unsigned surveyBits = 64 - prefixBits;
+constexpr Id surveyMask = (Id{1} << surveyBits) - 1;
+constexpr unsigned prefix(Id id) { return unsigned(id >> surveyBits); }
+
 struct Plot {
   Id seed;
   unsigned block, side;
@@ -62,7 +70,7 @@ struct Plot {
       for (double x : {v.x, v.y, v.z})
         key = derive(key, 3182, Id(std::llround(x * 1000.)));
     }
-    return key;
+    return (p.blocks[block].id & ~surveyMask) | (key & surveyMask);
   }
 };
 struct Address {
@@ -749,17 +757,21 @@ std::vector<unsigned> affectedBlocks(const Plan &p, const Changes &edits) {
     return {};
 
   // A revision may have changed the subdivision without changing Plan::id.
-  // Keep state only for edited parcels. Scan the entire plan to detect an
-  // ambiguous address even when all requested IDs were seen in earlier cells.
+  // Scan all block prefixes, including those after the last match, so that
+  // duplicate addresses remain detectable. Only subdivide candidates.
+  std::bitset<1u << prefixBits> targets;
   std::map<Id, bool> matched;
   for (auto &[id, edit] : edits.parcels) {
     if (edit.rgb > 0xffffff)
       throw std::invalid_argument(
           std::format("invalid metropolitan facade color for parcel {}", id));
+    targets.set(prefix(id));
     matched.emplace(id, false);
   }
   std::vector<unsigned> blocks;
   for (unsigned k = 0; k < p.blocks.size(); ++k) {
+    if (!targets[prefix(p.blocks[k].id)])
+      continue;
     parcels(p, k, [&](const Plot &plot) {
       auto parcel = plot.parcel(p);
       auto it = matched.find(parcel);
