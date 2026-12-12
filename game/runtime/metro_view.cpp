@@ -296,7 +296,10 @@ bool View::update(Frame &frame, Scene &scene, const Window &window,
   if (descentFrames_) {
     if (!initialized_) {
       frameSite(*city, aspect);
-      current_ = pose(*city);
+      // Frame the full survey, then hold the same lens used for liftoff.
+      // Switching projection on the first moving frame shifts tall roofs.
+      current_ = pose(*city).perspective();
+      ortho_ = false;
     }
     double t = double(frameIndex) / (descentFrames_ - 1);
     if (t > .04) {
