@@ -53,6 +53,7 @@ struct District {
 };
 struct Architecture {
   double pitched{}, timber{}, lightness{}; // [0,1]
+  double shade{}, coastal{}, insulation{}, balcony{}, courtyard{};
   std::array<double,3> height{}, footprint{}; // probabilities, low/mid/high, small/medium/large
 };
 struct Layout {
