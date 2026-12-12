@@ -175,7 +175,7 @@ void Session::update(Frame &frame, Scene &scene, const Window &window,
   const bool wasGrounded = state_.altitude <= 2.;
   if (ready_)
     navigate(window, time, index);
-  bool published = !civilization_ || civilization_->update(state_,window,index);
+  bool published = !civilization_ || civilization_->update(state_,window,index,time.elapsed);
   bool jump = civilization_ && civilization_->jumped();
   if (jump) {
     east_ = Tangent::at(state_.up).axes[0];
@@ -226,6 +226,14 @@ void Session::update(Frame &frame, Scene &scene, const Window &window,
         ++state_.visits[cell];
         previous_ = cell;
       }
+    }
+  }
+  if (civilization_ && !debug_) {
+    double original = glm::length(eye) - def_.radius - altitude;
+    auto survey = civilization_->elevation(up, original);
+    if (survey != original) {
+      eye = up * (def_.radius + survey + altitude);
+      scene.transform(player_).position = eye - up * altitude;
     }
   }
   auto &pose = scene.transform(camera_);

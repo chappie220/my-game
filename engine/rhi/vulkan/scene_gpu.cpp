@@ -227,10 +227,11 @@ struct SceneGpu::Impl {
                 }
                 auto packed = draw.debugLevel;
                 if (pipeline == transition) {
-                    // Two exact 12-bit cutoffs in the debug lane. Retain the
-                    // minimum Vulkan push constant size of 128 bytes.
-                    auto cutoff = [](float x) { return uint32_t(std::round(x * 4095.f)); };
-                    packed = -float((cutoff(draw.coverage.lower) << 12) | cutoff(draw.coverage.upper));
+                    // Two 11-bit cutoffs and a 2-bit region are exact in float.
+                    // Stay within Vulkan's minimum 128 push constant bytes.
+                    auto cutoff = [](float x) { return uint32_t(std::round(x * 2047.f)); };
+                    packed = -float((uint32_t(draw.coverage.region) << 22) |
+                                    (cutoff(draw.coverage.lower) << 11) | cutoff(draw.coverage.upper));
                 }
                 auto &mesh = *meshes.at(draw.mesh.get());
                 const auto &m = draw.material;
@@ -285,7 +286,7 @@ struct SceneGpu::Impl {
                 {frame.light.direction, frame.light.intensity},
                 {frame.light.color, frame.altitude},
                 {frame.exposure, float(frame.lights.size()), frame.orthographic ? 1.f : 0.f,
-                 frame.reverseNear},frame.fog,frame.sky,
+                 frame.reverseNear}, frame.fog, frame.sky, frame.blendSphere,
                 {}};
             std::ranges::copy(frame.lights, u.lights);
             std::memcpy(uniforms.mapped, &u, sizeof(u));
@@ -326,6 +327,9 @@ struct SceneGpu::Impl {
                 if (!(draw.coverage.lower >= 0.f && draw.coverage.lower <= draw.coverage.upper &&
                       draw.coverage.upper <= 1.f))
                     throw std::invalid_argument("invalid draw coverage");
+                if (draw.coverage.region != Coverage::Region::Everywhere &&
+                    !(frame.blendSphere.w > 0.f && std::isfinite(glm::length(frame.blendSphere))))
+                    throw std::invalid_argument("invalid coverage sphere");
                 draw.material.validate();
                 const auto *mesh = &pin(draw.mesh);
                 if (!draw.count || draw.count % 3 || draw.first > mesh->count ||

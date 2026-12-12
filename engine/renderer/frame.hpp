@@ -33,9 +33,11 @@ struct LocalLight {
 // Complementary windows refer to the same ordered pixel mask in the color
 // and depth passes. The default interval keeps the ordinary opaque path.
 struct Coverage {
+    enum class Region { Everywhere, Interior, Exterior };
     float lower{}, upper{1.f};
-    bool full() const { return lower == 0.f && upper == 1.f; }
-    bool empty() const { return lower >= upper; }
+    Region region{};
+    bool full() const { return region == Region::Everywhere && lower == 0.f && upper == 1.f; }
+    bool empty() const { return lower >= upper && region != Region::Exterior; }
 };
 struct Draw {
     std::shared_ptr<const Mesh> mesh;
@@ -63,6 +65,9 @@ struct Frame {
     float reverseNear{}, altitude{};
     glm::vec3 materialOrigin{};
     glm::vec4 fog{}, sky{};
+    // Camera-relative center and radius in metres. Inside and outside draw
+    // intervals feather into each other across the outer part of the sphere.
+    glm::vec4 blendSphere{};
     glm::vec3 clear{.033f,.054f,.075f};
     unsigned visible{}, culled{};
     std::vector<LocalLight> lights;

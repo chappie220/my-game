@@ -153,7 +153,7 @@ void main() {
                   smoothstep(.25,1.2,min(edge.x,edge.y)));
     }
 #ifdef OMG_TRANSITION
-    if (!covered()) terminateInvocation;
+    if (!covered(world)) terminateInvocation;
 #endif
     outColor = vec4(clamp(hdr, 0., 65504.), 1.);
 }

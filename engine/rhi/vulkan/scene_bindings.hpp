@@ -5,7 +5,7 @@
 namespace omg::scene_detail {
 struct Uniforms {
     glm::mat4 camera, lightProjection;
-    glm::vec4 eye, lightDirection, sunColor, settings, fog, sky;
+    glm::vec4 eye, lightDirection, sunColor, settings, fog, sky, blendSphere;
     LocalLight lights[16];
 };
 struct ObjectData {
@@ -13,7 +13,7 @@ struct ObjectData {
     glm::vec4 baseMetal, emissiveRough, factors;
     glm::uvec4 climate;
 };
-static_assert(sizeof(Uniforms) == 1248 && offsetof(Uniforms, lights) == 224 && sizeof(LocalLight) == 64);
+static_assert(sizeof(Uniforms) == 1264 && offsetof(Uniforms, lights) == 240 && sizeof(LocalLight) == 64);
 static_assert(sizeof(ObjectData) == 128 && offsetof(ObjectData, climate) == 112);
 constexpr auto objectStages = VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT;
 

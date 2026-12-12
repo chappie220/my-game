@@ -3,6 +3,7 @@
 #include "engine/platform/window.hpp"
 #include "engine/settlement/regional_stream.hpp"
 #include "game/runtime/civilization_overlay.hpp"
+#include "game/runtime/metro_world.hpp"
 #include "game/runtime/runtime.hpp"
 #include "game/runtime/settlement_landscape.hpp"
 #include "game/runtime/settlement_pages.hpp"
@@ -14,7 +15,11 @@ class CivilizationSession {
 public:
   CivilizationSession(const RuntimeConfig &, ResourceManager &);
   const planet::Definition &world() const { return plan_->config.world; }
-  bool update(planet::Expedition &, const Window &, unsigned frame);
+  bool update(planet::Expedition &, const Window &, unsigned frame,
+              double seconds);
+  double elevation(glm::dvec3 up, double fallback) const {
+    return metropolis_.elevation(up, fallback);
+  }
   bool draw(Frame &, glm::dvec3 eye, double altitude, bool debug);
   bool jumped() const { return jumped_; }
 
@@ -35,6 +40,7 @@ private:
   std::shared_ptr<const GlobalPlan> plan_;
   RegionalSet stream_;
   CivilizationOverlay overlay_;
+  metro::WorldLayer metropolis_;
   std::vector<std::vector<Destination>> locations_;
   std::vector<Destination> tour_;
   std::map<unsigned, Resident> residents_;

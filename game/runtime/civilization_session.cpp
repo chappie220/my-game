@@ -23,8 +23,9 @@ CivilizationSession::CivilizationSession(const RuntimeConfig &c,
                                          ResourceManager &catalog)
     : catalog_(catalog), plan_(std::make_shared<const GlobalPlan>(load(c))),
       stream_(catalog, plan_), overlay_(*plan_, stream_.network()),
-      locations_(plan_->regions.size()), layer_(c.worldLayer),
-      touring_(c.route == "settlements"), interactive_(c.frames == 0) {
+      metropolis_(catalog, plan_), locations_(plan_->regions.size()),
+      layer_(c.worldLayer), touring_(c.route == "settlements"),
+      interactive_(c.frames == 0) {
   for (auto &p : plan_->places)
     locations_[p.region].push_back({p.region, p.id, p.up});
   // An itinerary is selected from the generated world, never from fixture
@@ -63,6 +64,14 @@ CivilizationSession::CivilizationSession(const RuntimeConfig &c,
     if (best && score > .01)
       add(*best);
   }
+  if (interactive_ && !touring_) {
+    auto largest =
+        std::ranges::max_element(plan_->places, {}, &Place::residents);
+    if (largest != plan_->places.end() &&
+        largest->type == SettlementType::Megacity &&
+        !std::ranges::contains(tour_, largest->id, &Destination::place))
+      add(*largest);
+  }
   if (!plan_->places.empty() && tour_.empty())
     add(plan_->places.front());
   if (!plan_->centers.empty()) {
@@ -100,7 +109,8 @@ void CivilizationSession::visit(Destination d, planet::Expedition &state) {
   jumped_ = landing_ = true;
 }
 bool CivilizationSession::update(planet::Expedition &state,
-                                 const Window &window, unsigned frame) {
+                                 const Window &window, unsigned frame,
+                                 double seconds) {
   jumped_ = false;
   auto &keys = window.input();
   auto pressed = [&](Key key) {
@@ -175,7 +185,19 @@ bool CivilizationSession::update(planet::Expedition &state,
       }
     }
   }
-  if (focus_) {
+  // A directly visited farm retains its own survey inside the catchment
+  // until its local focus expires. Never replace it on the next frame.
+  bool local = focus_ && request_ &&
+               (!focus_->place || focus_->place == request_->config.settlement);
+  const auto *site =
+      metropolis_.select(state, (landing_ || touring_ || local) && focus_
+                                    ? std::optional{focus_->place}
+                                    : std::nullopt);
+  if (site) {
+    focus_ = Destination{site->region, site->id, site->up};
+    targets.push_back({site->region, 100, {}});
+    request_.reset();
+  } else if (focus_) {
     auto &d = *focus_;
     auto id = d.place ? d.place : derive(plan_->regions[d.region].id, 719);
     if (!request_ || request_->config.settlement != id) {
@@ -192,6 +214,15 @@ bool CivilizationSession::update(planet::Expedition &state,
   std::erase_if(residents_, [&](auto &pair) {
     return stream_.view(pair.first).local != pair.second.local;
   });
+  auto available =
+      metropolis_.update(site, state, seconds, landing_, stream_.size());
+  if (site) {
+    if (available && landing_) {
+      landing_ = false;
+      jumped_ = true;
+    }
+    return ready && available;
+  }
   if (focus_) {
     auto &d = *focus_;
     auto &status = stream_.status()[d.region];
@@ -245,8 +276,14 @@ bool CivilizationSession::draw(Frame &frame, D eye, double altitude,
                                bool debug) {
   if (debug)
     return true;
-  overlay_.draw(frame, eye, altitude, layer_, stream_.status());
-  bool ready = true;
+  bool ready = metropolis_.draw(frame, eye, altitude);
+  auto alpha = layer_ == 0 ? metropolis_.opacity() : 0.f;
+  if (alpha < 1.f) {
+    auto first = frame.draws.size();
+    overlay_.draw(frame, eye, altitude, layer_, stream_.status());
+    for (auto i = first; i < frame.draws.size(); ++i)
+      frame.draws[i].coverage.lower = alpha;
+  }
   for (auto &[i, r] : residents_) {
     auto &s = *r.local;
     auto axis = s.site.candidates.at(*s.site.chosen).up;

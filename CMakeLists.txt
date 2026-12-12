@@ -99,7 +99,7 @@ target_link_libraries(omg_settlement_bench PRIVATE omg_settlement)
 add_executable(omg_settlement_audit tools/settlement_audit.cpp)
 target_link_libraries(omg_settlement_audit PRIVATE omg_settlement)
 add_executable(omg_runtime game/runtime/metro_geometry.cpp game/runtime/metro_view.cpp
-    game/runtime/metro_display.cpp game/runtime/metro_streetscape.cpp
+    game/runtime/metro_display.cpp game/runtime/metro_streetscape.cpp game/runtime/metro_world.cpp
     game/runtime/civilization_overlay.cpp game/runtime/civilization_session.cpp game/runtime/crossing.cpp game/runtime/cultivation.cpp game/runtime/settlement_landscape.cpp game/runtime/settlement_pages.cpp game/runtime/settlement_view.cpp game/runtime/environment_view.cpp game/runtime/foliage.cpp game/runtime/planet_session.cpp game/runtime/main.cpp game/runtime/runtime.cpp game/runtime/window_check.cpp)
 target_link_libraries(omg_runtime PRIVATE omg_platform omg_rhi omg_settlement glm::glm)
 option(OMG_TRACY "Enable CPU frame tracing with a system Tracy client" OFF)
