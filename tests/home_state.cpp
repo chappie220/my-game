@@ -1,4 +1,7 @@
-#include "engine/settlement/home_state.hpp"
+#include "engine/persistence/home_save.hpp"
+#include <cstdlib>
+#include <fstream>
+#include <future>
 #include <gtest/gtest.h>
 
 namespace omg::city::home {
@@ -109,6 +112,186 @@ TEST(HomeAir, InvalidTopologyAndDeferredFailuresLeaveAirUnchanged) {
   p = samplePlan();
   p.rooms[1].id = p.rooms[0].id;
   EXPECT_THROW(initial(p, {}), std::invalid_argument);
+}
+
+namespace fs = std::filesystem;
+class HomeSlot : public testing::Test {
+protected:
+  const std::string world = "city/74821/街区";
+  fs::path dir, path, prev;
+  Plan a = samplePlan(123), b = samplePlan(456);
+  FindPlan find = [&](Id id) {
+    return id == a.building ? &a : id == b.building ? &b : nullptr;
+  };
+  void SetUp() override {
+    auto temp = (fs::temp_directory_path() / "omg-home-test-XXXXXX").string();
+    ASSERT_NE(mkdtemp(temp.data()), nullptr);
+    dir = temp;
+    path = dir / "住所 1";
+    prev = path.string() + ".prev";
+    b.origin = {-90, -34, 128};
+  }
+  void TearDown() override {
+    if (!dir.empty())
+      fs::remove_all(dir);
+  }
+  static std::string contents(const fs::path &file) {
+    std::ifstream in(file, std::ios::binary);
+    return {std::istreambuf_iterator<char>{in}, {}};
+  }
+  static void writeFile(const fs::path &file, const std::string &bytes) {
+    std::ofstream out(file, std::ios::binary);
+    out << bytes;
+    ASSERT_TRUE(out);
+  }
+};
+
+TEST_F(HomeSlot, MultiHomeRestartAndClimateReplayAreExact) {
+  EXPECT_FALSE(loadHome(path, world, find));
+  HomeSave save;
+  save.feet = a.world({3.55, 2.01, 0});
+  save.yaw = 4.987654321;
+  save.pitch = -.63;
+  save.seconds = 12345.6789;
+  auto &first = save.homes[a.building] = initial(a, {});
+  auto &second = save.homes[b.building] = initial(b, {.kelvin = 284.5});
+  first.opening[0] = true;
+  first.doors[0] = .2718;
+  second.windows[0] = true;
+  env::Outdoor weather{.kelvin = 292., .humidity = .78, .solar = 275.};
+  ventilate(a, first, weather, 600, 4);
+  ventilate(b, second, weather, 60, 0);
+  second.lights[2] = false;
+  saveHome(path, world, find, save);
+  EXPECT_EQ(save.revision, 1u);
+  auto read = loadHome(path, world, find);
+  ASSERT_TRUE(read);
+  EXPECT_FALSE(read->recovered);
+  EXPECT_EQ(read->feet, save.feet);
+  EXPECT_EQ(read->yaw, save.yaw);
+  EXPECT_EQ(read->pitch, save.pitch);
+  EXPECT_EQ(read->seconds, save.seconds);
+  ASSERT_EQ(read->homes, save.homes);
+  for (HomeSave *step : {&save, &*read}) {
+    ventilate(a, step->homes.at(a.building), weather, 42, 3);
+    ventilate(b, step->homes.at(b.building), weather, 42, 0);
+  }
+  EXPECT_EQ(read->homes, save.homes);
+}
+
+TEST_F(HomeSlot, RecoveryPreservesIntactGenerationAndAllItsHomes) {
+  HomeSave s;
+  s.homes[a.building] = initial(a, {});
+  saveHome(path, world, find, s);
+  auto first = contents(path);
+  s.seconds = 100;
+  s.homes[b.building] = initial(b, {});
+  saveHome(path, world, find, s);
+  EXPECT_EQ(contents(prev), first);
+  auto broken = contents(path);
+  broken[broken.size() - 9] ^= 1;
+  writeFile(path, broken);
+  auto restored = loadHome(path, world, find);
+  ASSERT_TRUE(restored);
+  EXPECT_TRUE(restored->recovered);
+  EXPECT_EQ(restored->revision, 1u);
+  EXPECT_EQ(restored->seconds, 0);
+  EXPECT_EQ(restored->homes.size(), 1u);
+  restored->seconds = 99;
+  saveHome(path, world, find, *restored);
+  EXPECT_FALSE(restored->recovered);
+  EXPECT_EQ(contents(prev), first);
+  EXPECT_EQ(loadHome(path, world, find).value().seconds, 99);
+  fs::resize_file(path, 14);
+  EXPECT_TRUE(loadHome(path, world, find).value().recovered);
+  fs::remove(path);
+  EXPECT_TRUE(loadHome(path, world, find).value().recovered);
+  fs::resize_file(prev, 2);
+  EXPECT_THROW(loadHome(path, world, find), std::runtime_error);
+}
+
+TEST_F(HomeSlot, RejectChangedWorldMissingPlanAndIncompatibleGeometry) {
+  HomeSave s;
+  saveHome(path, world, find, s);
+  s.homes[a.building] = initial(a, {});
+  saveHome(path, world, find, s);
+  auto original = contents(path);
+  EXPECT_THROW(loadHome(path, "wrong", find), std::runtime_error);
+  EXPECT_THROW(saveHome(path, "wrong", find, s), std::runtime_error);
+  EXPECT_THROW(loadHome(prev, world, find), std::runtime_error);
+  auto id = a.building;
+  a.building = 999;
+  EXPECT_THROW(loadHome(path, world, find), std::runtime_error);
+  a.building = id;
+  a.rooms[1].id = 1234;
+  EXPECT_THROW(loadHome(path, world, find), std::runtime_error);
+  a = samplePlan(id);
+  a.doors[0].slide.x -= .1;
+  EXPECT_THROW(loadHome(path, world, find), std::runtime_error);
+  EXPECT_THROW(saveHome(path, world, find, s), std::runtime_error);
+  EXPECT_EQ(contents(path), original);
+  writeFile(path, "OMG-HOME-2\n");
+  EXPECT_THROW(loadHome(path, world, find), std::runtime_error);
+  EXPECT_THROW(saveHome(path, world, find, s), std::runtime_error);
+  EXPECT_EQ(contents(path), "OMG-HOME-2\n");
+}
+
+TEST_F(HomeSlot, InvalidStateCannotPublish) {
+  HomeSave s;
+  s.homes[a.building] = initial(a, {});
+  saveHome(path, world, find, s);
+  auto bytes = contents(path);
+  auto invalid = [&](auto change) {
+    auto copy = s;
+    change(copy, copy.homes.at(a.building));
+    EXPECT_ANY_THROW(saveHome(path, world, find, copy));
+    EXPECT_EQ(copy.revision, s.revision);
+    EXPECT_EQ(contents(path), bytes);
+    EXPECT_FALSE(fs::exists(prev));
+  };
+  invalid([](auto &v, auto &) { v.seconds = -1; });
+  invalid([](auto &v, auto &) { v.feet.x = NAN; });
+  invalid([](auto &, auto &v) { v.air.pop_back(); });
+  invalid([](auto &, auto &v) { v.air[0].co2 = -1; });
+  invalid([](auto &, auto &v) { v.air[0].volume *= 2.; });
+  invalid([](auto &, auto &v) { v.doors[0] = 1.2; });
+}
+
+TEST_F(HomeSlot, DoesNotReplaceUnrelatedPrimaryBackupOrSymlink) {
+  HomeSave s;
+  writeFile(path, "private data");
+  EXPECT_THROW(saveHome(path, world, find, s), std::runtime_error);
+  EXPECT_EQ(contents(path), "private data");
+  fs::remove(path);
+  saveHome(path, world, find, s);
+  auto original = contents(path);
+  writeFile(prev, "unrelated");
+  EXPECT_THROW(saveHome(path, world, find, s), std::runtime_error);
+  EXPECT_EQ(contents(prev), "unrelated");
+  EXPECT_EQ(contents(path), original);
+  fs::remove(prev);
+  fs::create_symlink(path, prev);
+  EXPECT_THROW(saveHome(path, world, find, s), std::runtime_error);
+  EXPECT_TRUE(fs::is_symlink(prev));
+  EXPECT_EQ(contents(path), original);
+}
+
+TEST_F(HomeSlot, ConcurrentWritersCannotBothPublishTheSameRevision) {
+  HomeSave s;
+  saveHome(path, world, find, s);
+  auto write = [&](HomeSave copy) {
+    try {
+      saveHome(path, world, find, copy);
+      return true;
+    } catch (const std::runtime_error &) {
+      return false;
+    }
+  };
+  auto one = std::async(std::launch::async, write, s);
+  auto two = std::async(std::launch::async, write, s);
+  EXPECT_NE(one.get(), two.get());
+  EXPECT_EQ(loadHome(path, world, find).value().revision, 2u);
+  EXPECT_THROW(saveHome(path, world, find, s), std::runtime_error);
 }
 } // namespace
 } // namespace omg::city::home
