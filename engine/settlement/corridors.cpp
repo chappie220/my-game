@@ -202,8 +202,11 @@ void assignRoads(std::span<const RegionProfile> regions,
 } // namespace
 
 TransportNetwork connectRegions(const planet::Definition &world,
-                       std::span<const RegionProfile> regions,
-                       std::span<const Center> centers) {
+                                std::span<const RegionProfile> regions,
+                                std::span<const Center> centers,
+                                std::span<const LandUse> land) {
+  if (!land.empty() && land.size() != regions.size())
+    throw std::invalid_argument("missing land use");
   world.validate();
   if (regions.size() > 6u * 64 * 64)
     throw std::invalid_argument("regional graph exceeds level 6");
@@ -242,6 +245,18 @@ TransportNetwork connectRegions(const planet::Definition &world,
       if (i >= j || blocked(a) || blocked(regions[j]))
         continue;
       if (auto link = surveyLink(world, a, regions[j])) {
+        if (!land.empty())
+          for (auto k : {i, j}) {
+            auto &l = land[k];
+            auto &f = regions[k].features;
+            double acquisition =
+                (l.urban + .55 * l.rural + .35 * l.farmland) / f.area;
+            double ecology = l.area(Land::Protected) / f.area;
+            double freight = l.area(Land::Industrial) / f.area;
+            link->edge.cost +=
+                link->edge.meters * (.35 * f.geologicalRisk + .18 * ecology +
+                                     std::max(0., acquisition - .5 * freight));
+          }
         link->edge.a = i;
         link->edge.b = j;
         vertices[i].incident.push_back(links.size());

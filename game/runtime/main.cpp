@@ -118,6 +118,8 @@ omg::RuntimeConfig parse(int argc, char **argv) {
         } else
             throw std::invalid_argument("Unknown or incomplete option: " + std::string(arg));
     }
+    if (config.settlement.starts_with("study-") && (explicitRings || config.seed!=74821))
+        throw std::invalid_argument("study regions select their own density and seed");
     if (config.settlement=="global" && explicitRings)
         throw std::invalid_argument("global settlement size is selected by population");
     if (config.settlement!="global" && (config.center || config.population || config.regionLevel))
