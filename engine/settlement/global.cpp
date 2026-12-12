@@ -183,6 +183,33 @@ void allocateLand(GlobalPlan &plan, GenerationQueue &queue, bool reconcile) {
   for (auto &c : plan.centers)
     residents[c.region] = c.population;
   const Id population = plan.config.population - plan.unallocated;
+  // Reserve one service district per center before funding external ones.
+  // A single new market must not activate every fertile cell on the planet.
+  const Id districts = population / 500;
+  const Id extra = districts - std::min<Id>(districts, plan.centers.size());
+  std::vector<unsigned char> external(plan.land.size(),
+                                      extra >= plan.land.size());
+  if (extra && extra < external.size()) {
+    std::vector<std::pair<double, unsigned>> ranked;
+    for (unsigned i = 0; i < plan.land.size(); ++i) {
+      const auto &p = plan.regions[i];
+      if (residents[i] || !p.excluded.empty() || !plan.survey[i].usable)
+        continue;
+      bool nearby = std::ranges::any_of(p.adjacent, [&](unsigned j) {
+        return residents[j] &&
+               plan.survey[j].landmass == plan.survey[i].landmass;
+      });
+      double fit =
+          std::min(p.agriculture, std::ranges::max(plan.agriculture[i].scores));
+      if (fit > 0. &&
+          (nearby || (p.agriculture > .13 && p.features.water > .25)))
+        ranked.emplace_back(
+            -(nearby + fit * (.5 + .5 * p.features.accessibility)), i);
+    }
+    std::ranges::sort(ranked);
+    for (size_t j = 0; j < std::min<Id>(extra, ranked.size()); ++j)
+      external[ranked[j].second] = 1;
+  }
   queue.run(
       reconcile ? Stage::Reconcile : Stage::Land,
       dependency(reconcile ? Stage::Roads : Stage::Candidate), [&](unsigned i) {
@@ -214,10 +241,8 @@ void allocateLand(GlobalPlan &plan, GenerationQueue &queue, bool reconcile) {
           for (auto j : p.adjacent)
             if (residents[j])
               demand = std::max(demand, .42);
-          // A tiny settlement cannot supply an outlying production area.
           // After routing, keep only reachable external markets.
-          if (!residents[i] &&
-              (population < 500 || (reconcile && !l.transport)))
+          if (!residents[i] && (!external[i] || (reconcile && !l.transport)))
             demand = 0.;
           const double potential = std::ranges::max(plan.agriculture[i].scores);
           l.farmland = (available - l.urban - l.rural) * demand *
