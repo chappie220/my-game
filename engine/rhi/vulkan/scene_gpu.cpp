@@ -1,5 +1,6 @@
 #include "engine/rhi/vulkan/scene_gpu.hpp"
 #include "engine/rhi/vulkan/scene_pipeline.hpp"
+#include "mesh_upload.hpp"
 #include "scene_bindings.hpp"
 #include "transient_images.hpp"
 #include <algorithm>
@@ -63,8 +64,8 @@ struct MeshBuffers {
 
     static constexpr VkDeviceSize page = 26 * 1024;
     bool pooled{};
-    void write(VkPhysicalDevice adapter, VkDevice device, std::shared_ptr<const Mesh> mesh, Buffer &upload,
-               bool pool) {
+    void write(VkPhysicalDevice adapter, VkDevice device, VkCommandBuffer cmd,
+               std::shared_ptr<const Mesh> mesh, Buffer *upload, MeshUpload &transfers) {
         source = std::move(mesh);
         if (!source || source->vertices.empty() || source->indices.empty() ||
             source->indices.size() > std::numeric_limits<std::uint32_t>::max() ||
@@ -74,20 +75,26 @@ struct MeshBuffers {
         count = static_cast<std::uint32_t>(source->indices.size());
         indexOffset = source->vertices.size() * sizeof(Vertex);
         const auto bytes = indexOffset + count * sizeof(std::uint32_t);
-        if (pool && bytes > page)
+        if (upload && bytes > page)
             throw std::length_error("stream page exceeded");
-        pooled = pool;
+        pooled = upload != nullptr;
         const auto size = pooled ? page : bytes;
-        if (!upload.handle)
-            upload.create(adapter, device, size, VK_BUFFER_USAGE_TRANSFER_SRC_BIT);
-        std::memcpy(upload.mapped, source->vertices.data(), indexOffset);
-        std::memcpy(static_cast<std::byte *>(upload.mapped) + indexOffset, source->indices.data(),
-                    bytes - indexOffset);
         if (!geometry.handle)
             geometry.create(adapter, device, size,
                             VK_BUFFER_USAGE_TRANSFER_DST_BIT | VK_BUFFER_USAGE_VERTEX_BUFFER_BIT |
                                 VK_BUFFER_USAGE_INDEX_BUFFER_BIT,
                             nullptr, true);
+        if (!pooled) {
+            transfers.write(adapter, device, cmd, geometry.handle, *source);
+            return;
+        }
+        if (!upload->handle)
+            upload->create(adapter, device, size, VK_BUFFER_USAGE_TRANSFER_SRC_BIT);
+        std::memcpy(upload->mapped, source->vertices.data(), indexOffset);
+        std::memcpy(static_cast<std::byte *>(upload->mapped) + indexOffset, source->indices.data(),
+                    bytes - indexOffset);
+        const VkBufferCopy copy{0, 0, bytes};
+        vkCmdCopyBuffer(cmd, upload->handle, geometry.handle, 1, &copy);
     }
 };
 } // namespace
@@ -100,7 +107,7 @@ struct SceneGpu::Impl {
     Image albedo, normal;
     Buffer uniforms;
     std::unique_ptr<Buffer> staging;
-    std::vector<std::unique_ptr<Buffer>> transfers;
+    MeshUpload transfers;
     std::vector<std::unique_ptr<MeshBuffers>> freePages;
     std::vector<std::unique_ptr<Buffer>> uploadPages;
     std::unordered_map<const Mesh *, std::unique_ptr<MeshBuffers>> meshes;
@@ -257,7 +264,7 @@ struct SceneGpu::Impl {
         using Clock = std::chrono::steady_clock;
         if (textureReady)
             staging.reset();
-        transfers.clear();
+        transfers.beginFrame();
         unsigned pagesUsed = 0;
         // The same fence protects reusable transfer sources and device-local pages.
         // Bound the number of expensive vkFreeMemory calls after a full cover switch.
@@ -307,11 +314,8 @@ struct SceneGpu::Impl {
                         buffer = std::make_unique<MeshBuffers>();
                     if (pooled && pagesUsed == uploadPages.size())
                         uploadPages.push_back(std::make_unique<Buffer>());
-                    auto &upload = pooled ? *uploadPages[pagesUsed++]
-                                          : *transfers.emplace_back(std::make_unique<Buffer>());
-                    buffer->write(adapter, device, source, upload, pooled);
-                    VkBufferCopy copy{0, 0, buffer->indexOffset + buffer->count * sizeof(std::uint32_t)};
-                    vkCmdCopyBuffer(cmd, upload.handle, buffer->geometry.handle, 1, &copy);
+                    auto *upload = pooled ? uploadPages[pagesUsed++].get() : nullptr;
+                    buffer->write(adapter, device, cmd, source, upload, transfers);
                     ++stats.uploads;
                     stats.uploadMs +=
                         std::chrono::duration<double, std::milli>(Clock::now() - start).count();
@@ -373,9 +377,8 @@ struct SceneGpu::Impl {
         stats.deviceLocalBytes = images.bytes() + albedo.allocated + normal.allocated + stats.meshBytes;
         for (const auto &upload : uploadPages)
             stats.meshBytes += upload->allocated;
-        stats.allocatedBytes += stats.meshBytes;
-        for (const auto &upload : transfers)
-            stats.allocatedBytes += upload->allocated;
+        // As with dedicated transfers, temporary staging is scene memory.
+        stats.allocatedBytes += stats.meshBytes + transfers.allocated();
     }
 };
 
