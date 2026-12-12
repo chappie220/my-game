@@ -1,0 +1,104 @@
+"""Read the public CLI and verify the same plan reaches all offline layers."""
+import csv
+import json
+import math
+from pathlib import Path
+import subprocess
+import sys
+from tempfile import TemporaryDirectory
+
+exe = Path(sys.argv[1]).resolve()
+
+
+def run(*args, valid=True):
+    result = subprocess.run([exe, *args], capture_output=True, text=True, timeout=240)
+    if valid:
+        assert result.returncode == 0, result.stderr
+    else:
+        assert result.returncode > 0 and result.stderr, args
+    return result.stdout
+
+
+def rows(path):
+    with path.open(encoding='utf-8', newline='') as stream:
+        table = list(csv.DictReader(stream))
+    assert table and all(None not in row and None not in row.values() for row in table)
+    return table
+
+
+def check(folder):
+    stdout = run('guangzhou', folder)
+    stats = json.loads((folder / 'summary.json').read_text(encoding='utf-8'))
+    assert stats['study'] == 'guangzhou' and stats['schema'] == 1
+    for field in ('metro_id', 'revision', 'seed', 'place_id', 'source_plan', 'profile_id'):
+        assert isinstance(stats[field], str) and stats[field].isdecimal()
+    assert f"metro_id={stats['metro_id']} " in stdout
+    assert stats['budget_km2'] == {'built': 1431.83, 'development': 2135, 'jurisdiction': 7434.4}
+    area, counts = stats['area_km2'], stats['counts']
+    assert 0 < area['largest_dry'] <= area['main'] <= area['built'] + 1e-6
+    assert 1431.8 < area['built'] < area['development'] < area['jurisdiction']
+    assert counts['secondary_centers'] > 1 and counts['bridges'] > 0
+    assert sum(stats['street_segments'].values()) == counts['streets']
+    assert math.isclose(sum(stats['public_space_km2'].values()), area['public_space'])
+    assert stats['continuity']['road_components'] == 1
+    assert stats['continuity']['cross_tile_edges'] > 0
+    assert all(math.isfinite(t) and t >= 0 for t in stats['timing_ms'].values())
+    districts, centers = rows(folder / 'districts.csv'), rows(folder / 'centers.csv')
+    district_ids = {d['district_id'] for d in districts}
+    center_ids = {c['center_id'] for c in centers}
+    assert len(district_ids) == len(districts) == counts['districts']
+    assert len(center_ids) == len(centers) == counts['centers']
+    assert sum(int(c['secondary']) for c in centers) == counts['secondary_centers']
+    assert all(c['district_id'] in district_ids and -90 <= float(c['latitude_deg']) <= 90
+               and -180 <= float(c['longitude_deg']) <= 180 for c in centers)
+    assert all(d['center_id'] in center_ids and float(d['area_km2']) > 0 for d in districts)
+    totals = stats['totals']
+    for field in ('residents', 'resident_capacity', 'jobs', 'job_capacity', 'buildings', 'services'):
+        assert sum(int(d[field]) for d in districts) == totals[field], field
+    for field in ('public_space_m2', 'footprint_m2', 'floor_area_m2'):
+        assert math.isclose(sum(float(d[field]) for d in districts), totals[field]), field
+    for sector in totals['sectors']:
+        assert sum(int(d[sector['sector'] + '_jobs']) for d in districts) == sector['assigned']
+        assert sum(int(d[sector['sector'] + '_capacity']) for d in districts) == sector['capacity']
+    assert sum(s['assigned'] for s in totals['sectors']) == totals['jobs']
+    edges = rows(folder / 'boundaries.csv')
+    assert {e['layer'] for e in edges} == {'jurisdiction', 'development', 'district'}
+    assert {e['id'] for e in edges if e['layer'] == 'district'} == district_ids
+    html = (folder / 'index.html').read_text(encoding='utf-8')
+    assert 'https://' not in html and 'http://' not in html
+    assert all(label in html for label in ('城区分区', '建筑密度', '道路层级', '人口', '就业', '公共空间', '城乡腹地'))
+    data = json.loads(html.split('<script id="plan" type="application/json">', 1)[1].split('</script>', 1)[0])
+    assert data['summary'] == stats
+    assert {d['id'] for d in data['districts']} == district_ids
+    assert sum(len(d['edge']) for d in data['districts']) == sum(e['layer'] == 'district' for e in edges)
+    assert len(data['centers']) == counts['centers']
+    assert len(data['nodes']) == counts['nodes']
+    assert len(data['roads']) == counts['streets']
+    assert len(data['blocks']) == counts['blocks']
+    assert sum(c[10] >= 3 for c in data['cells']) == counts['built_neighborhoods']
+    assert sum(b[5] for b in data['blocks']) == totals['buildings']
+    assert sum(c[15] for c in data['cells']) == totals['residents']
+    assert sum(c[16] for c in data['cells']) == totals['jobs']
+    # Each map block was rounded to the nearest square metre for serialization.
+    occupied = [b[4] for b in data['blocks'] if b[5] or b[7]]
+    assert abs(sum(occupied) - area['built'] * 1e6) <= 0.5 * len(occupied)
+    assert all(0 <= j < counts['nodes'] for b in data['blocks'] for j in b[:4])
+    assert all(0 <= a < counts['nodes'] and 0 <= b < counts['nodes'] and a != b
+               for a, b, kind, flags in data['roads'])
+    assert {r[2] for r in data['roads']} == set(range(8))
+    assert sum(bool(r[3] & 4) for r in data['roads']) == counts['rail_reservations'] > 0
+
+
+with TemporaryDirectory() as tmp:
+    out = Path(tmp) / 'atlas'
+    check(out)
+    first = (out / 'summary.json').read_bytes()
+    run('guangzhou', out, valid=False)
+    assert (out / 'summary.json').read_bytes() == first
+    for cmd in ((), ('invalid-study',), ('guangzhou', '--seed', '1'), ('global', '--seed'),
+                ('global', '--seed', '3', '--seed', '4'), ('global', '--region-level', '7'),
+                ('global', '--target', 'nan'), ('global', '--development', '1234x'),
+                ('global', '--jurisdiction', '-1'), ('global', '--extra-centers', '3.5'),
+                ('global', '--center', '18446744073709551616'),
+                ('global', '--population', '0')):
+        run(*cmd, valid=False)

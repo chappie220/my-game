@@ -68,6 +68,7 @@ void survey(Plan &p, Point approach) {
   int n =
       int(std::ceil(.84 * std::sqrt(p.budget.jurisdiction * 1.e6) / p.pitch)) +
       3;
+  n = std::max(n, 9);
   if (n > 220)
     throw std::invalid_argument(
         "jurisdiction too large for neighborhood scale");
@@ -88,6 +89,9 @@ void survey(Plan &p, Point approach) {
       auto &s = probes[i];
       s = probe(p, c.center);
       c.elevation = s.height;
+      c.soil = s.soil;
+      c.slope = s.slope;
+      c.incision = s.channel;
       c.area = p.area(c.corners);
       c.heights.fill(s.height);
       if (s.height <= 0. || s.water >= .5) {
@@ -97,6 +101,11 @@ void survey(Plan &p, Point approach) {
       // Administrative catchments include mountains and inland channels. Marine
       // area never uses the land quota, even in the island/coast studies.
       double radial = glm::length(c.center);
+      if (p.scale <= Scale::Town)
+        radial += p.pitch * (s.ice > .2 || s.height < 6. || s.channel > .91 ||
+                                     s.slope > .07
+                                 ? 8.
+                                 : 0.);
       ranked.emplace_back(
           .68 * radial + .32 * p.pitch * std::hypot(.86 * x, 1.14 * y) +
               .35 * std::abs(s.height - p.region.features.elevation),
@@ -117,9 +126,7 @@ void survey(Plan &p, Point approach) {
     c.pattern = Pattern::Natural;
     assigned += c.area;
     auto s = probes[i];
-    c.soil = s.soil;
-    c.slope = s.slope;
-    c.incision = s.channel;
+
     double minZ = s.height, maxZ = s.height, ice = s.ice, grade = 0.;
     unsigned corner = i + i / p.side;
     unsigned indices[] = {corner, corner + 1, corner + p.side + 2,
@@ -155,6 +162,37 @@ void survey(Plan &p, Point approach) {
     else if (c.slope > .092 || grade > .055 || maxZ - minZ > .073 * p.pitch)
       c.terrain = GroundType::Mountain;
   }
+  for (auto &other : p.reserves) {
+    auto center = Point(p.frame.local(other.up * p.world.radius));
+    double radius = std::max(700., other.radius) + p.pitch * .84;
+    for (auto &c : p.cells)
+      if (c.pattern != Pattern::Outside && c.terrain == GroundType::Land &&
+          glm::distance(center, c.center) < radius)
+        c.terrain = GroundType::Preserve;
+  }
+  // Continue shared survey vertices across the outer, unsurveyed apron.
+  // Use adjacent center samples only where no precise survey exists.
+  for (unsigned y = 0; y <= p.side; ++y)
+    for (unsigned x = 0; x <= p.side; ++x) {
+      auto &v = samples[y * (p.side + 1) + x];
+      if (v.loaded)
+        continue;
+      unsigned count = 0;
+      for (unsigned j = y ? y - 1 : 0; j <= std::min(p.side - 1, y); ++j)
+        for (unsigned i = x ? x - 1 : 0; i <= std::min(p.side - 1, x); ++i) {
+          v.value.height += std::max(0., p.cells[j * p.side + i].elevation);
+          ++count;
+        }
+      v.value.height /= count;
+    }
+  for (unsigned i = 0; i < p.cells.size(); ++i)
+    if (p.cells[i].pattern == Pattern::Outside) {
+      auto j = i + i / p.side;
+      p.cells[i].heights = {samples[j].value.height,
+                            samples[j + 1].value.height,
+                            samples[j + p.side + 2].value.height,
+                            samples[j + p.side + 1].value.height};
+    }
   if (assigned < .5 * quota)
     throw std::runtime_error("insufficient terrestrial area in survey");
   double best = std::numeric_limits<double>::infinity();

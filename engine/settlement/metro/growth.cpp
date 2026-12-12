@@ -264,7 +264,9 @@ void grow(Plan &p) {
       housing += p.cells[i].area;
     }
   };
-  extend(target - fringe);
+  // Each outlying settlement must use whole neighborhoods. Keep enough
+  // slack for rounding, then return the balance to the compact urban edge.
+  extend(target - fringe - (large ? p.pitch * p.pitch * 9. : 0.));
   if (large) {
     unsigned satellites = p.scale == Scale::Metropolis ? 3 : 1;
     for (unsigned i = 0; i < satellites; i++)
@@ -292,7 +294,7 @@ void grow(Plan &p) {
     auto &c = p.cells[i];
     if (c.development)
       continue;
-    if (development + c.area * .5 > p.budget.development * 1.e6)
+    if (development + c.area > p.budget.development * 1.e6)
       break;
     c.development = true;
     development += c.area;

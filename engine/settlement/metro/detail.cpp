@@ -116,7 +116,7 @@ std::optional<Mass> mass(const Plan &p, const Plot &lot) {
       levels = 3. + 3. * step;
     if (role == Function::Waterfront)
       levels *= .8;
-    if (p.scale <= Scale::Town)
+    if (p.place.type >= SettlementType::Town)
       levels = 2. + step * 2.;
     depth = 17. + 9. * intensity + step * 4.;
     front = 4. + 2. * step;
@@ -154,6 +154,16 @@ std::optional<Mass> mass(const Plan &p, const Plot &lot) {
     gap = 4.5;
     break;
   }
+  // Apply the citywide vacancy correction to actual floor plates. Retain
+  // the skyline hierarchy by taking more floors off ordinary property.
+  bool home = use == Use::House || use == Use::Apartment;
+  double scale = home ? p.housingScale : p.workplaceScale;
+  double vertical = use == Use::Factory ? .32 : use == Use::House ? .5 : .78;
+  if (role == Function::Core)
+    vertical *= .69;
+  levels *= std::pow(scale, vertical);
+  double horizontal = std::pow(std::min(scale, 1.), (1. - vertical) * .5);
+  depth = std::max(8., depth * horizontal);
   if (c.slope > .052)
     levels = std::min(levels, 6.);
   if (c.waterfront)
@@ -182,7 +192,7 @@ std::optional<Mass> mass(const Plan &p, const Plot &lot) {
   double width = (hi - lo) * (.83 + .16 * rand01(lot.id, 971));
   if (use == Use::House)
     width = std::min(width, 14. + 10. * step);
-  width = std::max(width, 5.);
+  width = std::max(width * horizontal, 5.);
   double shift = lo + (hi - lo - width) * rand01(lot.id, 972);
   if (width < 12. || back - front < 12.)
     levels = std::min(levels, 5.);
@@ -313,8 +323,13 @@ double ground(const Neighborhood &c, Point point) {
   return std::lerp(std::lerp(h[0], h[1], t.x), std::lerp(h[3], h[2], t.x), t.y);
 }
 
-void balance(Plan &p) {
-  auto start = Clock::now();
+static Capacity measure(Plan &p) {
+  Capacity result;
+  for (auto &c : p.cells) {
+    auto space = c.totals.publicSpace;
+    c.totals = {};
+    c.totals.publicSpace = space;
+  }
   for (unsigned k = 0; k < p.blocks.size(); ++k) {
     auto &b = p.blocks[k];
     auto &c = p.cells[b.cell];
@@ -336,6 +351,7 @@ void balance(Plan &p) {
       });
       if (failed == none) {
         c.totals += trial;
+        result += trial.capacity;
         b.buildings = unsigned(trial.buildings);
         b.meanHeight = b.buildings ? height / b.buildings : 0.;
         b.coverage = trial.footprint / b.area;
@@ -345,6 +361,48 @@ void balance(Plan &p) {
         throw std::runtime_error("no feasible frontage in metropolitan block");
       --b.lots[failed];
     }
+  }
+  return result;
+}
+
+void balance(Plan &p) {
+  auto start = Clock::now();
+  // Calibrate with the measured mix of parcels. Retain room for vacancy and
+  // relocations without assigning more residents than the upstream market.
+  auto estimate = measure(p);
+  auto factor = [](Id demand, Id capacity) {
+    return std::clamp(1.23 * double(demand) / std::max(1., double(capacity)),
+                      .10, 2.);
+  };
+  p.housingScale = factor(p.place.residents, estimate.residents);
+  p.workplaceScale = factor(p.place.jobs, estimate.employment());
+  auto supplied = measure(p);
+  // After rounding floors and clipping sloped sites, allow taller buildings
+  // on the remaining suitable city lots, within a bounded number of passes.
+  for (unsigned pass = 0; pass < 3 && p.place.type < SettlementType::Town;
+       ++pass) {
+    auto homes = p.housingScale, work = p.workplaceScale;
+    if (supplied.residents < p.place.residents)
+      p.housingScale =
+          std::min(4., homes * factor(p.place.residents, supplied.residents));
+    if (supplied.employment() < p.place.jobs)
+      p.workplaceScale =
+          std::min(3., work * factor(p.place.jobs, supplied.employment()));
+    if (homes == p.housingScale && work == p.workplaceScale)
+      break;
+    supplied = measure(p);
+  }
+  if (p.scale == Scale::Village && p.farmBudget > 0. &&
+      std::ranges::max(p.agriculture.scores) > 0.) {
+    // Family farming and market gardens are employment even without a shop.
+    // Debit only the local share of the regional farmland allowance.
+    Id workers = Id(p.farmBudget / 42000.);
+    for (auto &c : p.cells)
+      if (c.built() && workers) {
+        auto slots = std::min(workers, 2 * c.totals.buildings);
+        c.totals.capacity.jobs[unsigned(Sector::Agriculture)] = slots;
+        workers -= slots;
+      }
   }
   // Crop area belongs to the rural service center, never to a second city.
   double farmland = 0.;
@@ -415,7 +473,9 @@ Page generate(const Plan &p, unsigned i, const Changes &edits) {
       // Leave a median crossing clear where a farm approach crosses the tile.
       for (unsigned k = 0; k < 8; ++k) {
         double x = (k % 4) * .25, y = (k / 4) * .5;
-        auto q = patch(c.corners, x + .025, y + .025, x + .225, y + .475);
+        double gap = c.node == none ? .025 : std::min(.09, 20. / p.pitch);
+        auto q =
+            patch(c.corners, x + gap, y + gap, x + .25 - gap, y + .5 - gap);
         double area = p.area(q),
                demand = std::max(0., dailyWater(crop) - p.agriculture.rainfall);
         auto kind = crop == Crop::Rice    ? Practice::Paddy

@@ -183,7 +183,9 @@ void resolve(Plan &p, const LandUse &land) {
   auto [low, high] = band(p.scale);
   if (specified && (o.target < low || o.target > high))
     throw std::invalid_argument("unsupported metropolitan scale");
-  o.target = std::clamp(o.target, low, high);
+  // The scale bands are design targets. A constrained site cannot borrow
+  // land from a separate account just to reach the floor of a band.
+  o.target = std::min(available, std::clamp(o.target, low, high));
   if (!o.development)
     o.development = o.target * (1.24 + .24 * d.urban);
   if (!o.jurisdiction)
@@ -192,7 +194,7 @@ void resolve(Plan &p, const LandUse &land) {
   if (o.development < o.target || o.jurisdiction < o.development ||
       o.jurisdiction > 12000. || o.development > 4500.)
     throw std::invalid_argument("invalid jurisdiction or development limit");
-  p.pitch = p.scale == Scale::Village ? 204.
+  p.pitch = p.scale == Scale::Village ? 168.
             : p.scale <= Scale::SmallCity
                 ? 324.
                 : 480. + 62. * (p.policy.blockSize[2] - p.policy.blockSize[0]);
@@ -215,6 +217,10 @@ Plan plan(const GlobalPlan &g, Id place, Options options) {
   p.agriculture = g.agriculture.at(r);
   p.region = g.regions.at(r);
   p.farmBudget = g.land.at(r).farmland;
+  if (!it->parent)
+    for (auto &other : g.places)
+      if (other.parent && other.region == r)
+        p.reserves.push_back(other);
   p.budget = options;
   resolve(p, g.land.at(r));
   p.id = derive(derive(place, 951, version), 952, p.profile);

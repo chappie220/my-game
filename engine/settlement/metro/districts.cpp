@@ -211,7 +211,7 @@ double demand(const Plan &p, const Neighborhood &c, double radius) {
     value *= .61;
   if (role == Industry || role == Logistics)
     value *= .82;
-  if (p.scale <= Scale::SmallCity)
+  if (p.place.type >= SettlementType::Town)
     value *= .72;
   return std::clamp(value, .08, 1.);
 }
