@@ -14,6 +14,7 @@ void woodland(Plan &);
 void divide(Plan &);
 void transition(Plan &, const GlobalPlan &);
 void streetDensity(Plan &);
+bool gradeHeights(Plan &);
 void connect(Plan &);
 void program(Plan &);
 void balance(Plan &);

@@ -223,6 +223,7 @@ struct Fabric {
   Architecture architecture;
   double core{}, historic{}, retail{}, high{}, low{}, fringe{}, skyline{};
   double waterfront{}, civic{}, hub{}, freight{};
+  double heightFactor{1.}; // adjustment after fitting the actual street lots
 };
 struct Neighborhood {
   Id id{};

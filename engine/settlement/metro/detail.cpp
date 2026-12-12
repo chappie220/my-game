@@ -199,6 +199,8 @@ std::optional<Mass> mass(const Plan &p, const Plot &lot) {
   double vertical = use == Use::Factory ? .32 : use == Use::House ? .5 : .78;
   vertical *= 1. - .31 * f.core;
   levels *= std::pow(scale, vertical);
+  if (use == Use::Apartment || use == Use::Office)
+    levels = 1. + (levels - 1.) * f.heightFactor;
   if (home)
     levels = std::lerp(levels, 1. + 1.7 * step, f.fringe * .64);
   if (use == Use::Office)
@@ -213,8 +215,12 @@ std::optional<Mass> mass(const Plan &p, const Plot &lot) {
   levels =
       std::lerp(levels, std::min(levels, 14.),
                 c.waterfront ? 1. : glm::smoothstep(.01, .5, f.waterfront));
-  if (home)
-    levels = std::lerp(levels, std::min(levels, 5.), f.freight);
+  if (home || use == Use::Office) {
+    // Bring residential streets down to the scale of the freight yards.
+    // Retain a few taller commercial buildings at the edge of the estate.
+    double edge = glm::smoothstep(.015, .53, f.freight);
+    levels = std::lerp(levels, std::min(levels, home ? 5. : 8.), edge);
+  }
   auto &q = lot.q;
   auto origin = q[0];
   auto u = glm::normalize(q[1] - origin), v = left(u);
@@ -448,30 +454,38 @@ SurveyedBlock evaluate(const Plan &p, unsigned k, bool subdividing) {
   return trial;
 }
 
-Capacity measure(Plan &p, bool subdividing = false) {
+enum class Pass { Subdivide, Calibrate, AdjustHeights };
+Capacity measure(Plan &p, Pass pass = Pass::Calibrate) {
   Capacity result;
   for (auto &c : p.cells) {
+    if (!c.blockCount)
+      continue;
+    if (pass == Pass::AdjustHeights && p.fabric[c.fabric].heightFactor == 1.) {
+      result += c.totals.capacity;
+      continue;
+    }
     auto space = c.totals.publicSpace;
     c.totals = {};
     c.totals.publicSpace = space;
-  }
-  for (unsigned k = 0; k < p.blocks.size(); ++k) {
-    auto &b = p.blocks[k];
-    for (;;) {
-      auto trial = evaluate(p, k, subdividing);
-      if (trial.failed == none) {
-        auto &t = trial.totals;
-        p.cells[b.cell].totals += t;
-        result += t.capacity;
-        b.buildings = unsigned(t.buildings);
-        b.meanHeight = b.buildings ? trial.height / b.buildings : 0.;
-        b.coverage = t.footprint / b.area;
-        break;
+    for (unsigned k = c.firstBlock; k < c.firstBlock + c.blockCount; ++k) {
+      auto &b = p.blocks[k];
+      for (;;) {
+        auto trial = evaluate(p, k, pass == Pass::Subdivide);
+        if (trial.failed == none) {
+          auto &t = trial.totals;
+          c.totals += t;
+          b.buildings = unsigned(t.buildings);
+          b.meanHeight = b.buildings ? trial.height / b.buildings : 0.;
+          b.coverage = t.footprint / b.area;
+          break;
+        }
+        if (b.lots[trial.failed] <= 1)
+          throw std::runtime_error(
+              "no feasible frontage in metropolitan block");
+        --b.lots[trial.failed];
       }
-      if (b.lots[trial.failed] <= 1)
-        throw std::runtime_error("no feasible frontage in metropolitan block");
-      --b.lots[trial.failed];
     }
+    result += c.totals.capacity;
   }
   return result;
 }
@@ -535,7 +549,7 @@ void balance(Plan &p) {
   auto start = Clock::now();
   // Calibrate with the measured mix of parcels. Retain room for vacancy and
   // relocations without assigning more residents than the upstream market.
-  auto estimate = measure(p, true);
+  auto estimate = measure(p, Pass::Subdivide);
   auto factor = [](Id demand, Id capacity) {
     return std::clamp(1.23 * double(demand) / std::max(1., double(capacity)),
                       .10, 2.);
@@ -543,6 +557,8 @@ void balance(Plan &p) {
   p.housingScale = factor(p.place.residents, estimate.residents);
   p.workplaceScale = factor(p.place.jobs, estimate.employment());
   auto supplied = measure(p);
+  if (gradeHeights(p))
+    supplied = measure(p, Pass::AdjustHeights);
   // After rounding floors and clipping sloped sites, allow taller buildings
   // on the remaining suitable city lots, within a bounded number of passes.
   for (unsigned pass = 0; pass < 3; ++pass) {
