@@ -14,5 +14,5 @@ float visibility(vec4 lightSpace, float cosine) {
         for (int x = -PCF_RADIUS; x <= PCF_RADIUS; ++x)
             sum += float(ndc.z - bias <= textureLod(shadowMap, uv + vec2(x, y) * texel, 0.).r);
     const float width = 2. * PCF_RADIUS + 1.;
-    return sum / (width * width);
+    return mix(1., sum / (width * width), scene.eye.w);
 }

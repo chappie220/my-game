@@ -5,7 +5,9 @@ namespace omg::city::metro {
 struct Shot {
   glm::dvec3 eye{};
   double yaw{}, pitch{}, range{}, fov{};
+  double datum{}; // projected ground z under the camera, in chart metres
   glm::dvec3 forward() const;
+  Shot perspective() const;
 };
 // A continuous free camera flight between two surveyed poses. Navigation
 // may redirect a flight from its exact current position and orientation.
@@ -14,6 +16,7 @@ struct Flight {
   double elapsed{}, duration{};
   Flight(Shot, Shot);
   Shot advance(double seconds);
+  Shot sample(double progress) const;
   bool arrived() const { return elapsed >= duration; }
 };
 struct Traverse {

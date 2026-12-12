@@ -293,6 +293,7 @@ void Session::draw(Frame &frame, D eye, D forward) {
   const auto sun = environment_?environment_->light(frame,up):glm::normalize(up * .47 + north * .28 - east_ * .92);
   const float width = float(std::clamp(state_.altitude * 3., 70., 50000.));
   frame.shadows = config_.shadows && state_.altitude < 20000;
+  frame.shadowStrength = 1.f - glm::smoothstep(13000.f,20000.f,float(state_.altitude));
   auto center =
       glm::vec3(forward * std::min<double>(width * .45, state_.altitude * 1.5));
   auto projection =
