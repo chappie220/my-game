@@ -6,7 +6,7 @@
 
 | 入口 | 来源与尺度 |
 |---|---|
-| `--settlement global` | 以 `--seed`、`--region-level` 和 `--population` 建立规划。默认 L4，目标人口 3 亿，未传 `--center` 时选人口最大的中心。指定 ID 可调用 `GlobalPlan::local` 加载中心或下属聚落。 |
+| `--settlement global` | 以 `--seed`、`--region-level` 和 `--population` 建立规划。默认 L4，目标人口 3 亿，默认打开[整球相机](MULTI_REGION.md)。指定 ID 可调用 `GlobalPlan::local` 加载中心或下属聚落。 |
 | `--settlement study-名称` | [14 个对照样区](../engine/settlement/scenarios.hpp) 采用种子 74821，各自选定区域、画像和人口预算。桥隧样区读取局部选线，极寒样区保留无聚落地表。 |
 | `--settlement plain` 等固定场址 | 不带区域配置，用于局部生成器对照。只有此类入口接受 `--rings`。 |
 

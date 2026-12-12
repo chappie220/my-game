@@ -2,6 +2,8 @@
 
 [saveRecipe 与 replay](../engine/settlement/replay.hpp) 保存可重放的全球规划输入。文件名由调用者指定，每个文件一次发布。加载会重新运行 [planSettlements](../engine/settlement/global.cpp)，重建 48 小时气候基线、区域画像、用地、人口和交通骨架。存档尺寸只随行政覆盖条目数量增长。读取成本包括一次完整的全球规划。
 
+区域模型版本 3 保留地址版本 1，区域格身份不变，规划 ID、候选位置和局部配置键可能变化。版本 2 配方与失配的旧 `CITY1` 增量会被拒绝，数据原样保留。请保留创建它们的引擎版本与文件，当前没有跨版本自动迁移。取消或失败产生的部分规划有独立身份，不允许写作完整配方。
+
 ## 数据边界
 
 - `OMG-CIV1` 使用 ASCII 十进制整数、单空格和 LF。首行依次记录格式标识、区域模型版本、区域地址版本、行政策略版本及局部生成器、配置、环境版本。
@@ -24,4 +26,4 @@ build/release/omg_civilization regions --replay build/example.omg > build/exampl
 build/release/omg_runtime --settlement global --city-plan build/example.omg --frames 60
 ```
 
-运行时默认加载规划中人口最多的区域中心。定位固定样区时，取 CSV 对应行的 center 列传给 `--center`。无中心的极寒样区与桥隧剖面用 `--settlement study-polar`、`study-crossing`、`study-pass` 直接查看。存档参数和种子、人口、分辨率覆盖互斥。
+运行时默认显示整球规划。定位固定样区时，取 CSV 对应行的 center 列传给 `--center`。无中心的极寒样区与桥隧剖面用 `--settlement study-polar`、`study-crossing`、`study-pass` 直接查看。存档参数和种子、人口、分辨率覆盖互斥。
