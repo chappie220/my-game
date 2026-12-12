@@ -117,6 +117,25 @@ struct Resonator {
       mode(0, panelHz, 24, .067f);
       rub(0, 97, 7, 90, 700, .08f);
       break;
+    case Kind::Lock:
+      metal(0, .69f);
+      wood(4, .36f);
+      metal(11, 1.17f);
+      metal(24, .32f);
+      break;
+    case Kind::Unlock:
+      metal(0, .88f);
+      rub(6, 28, 3, 620, 4900, .145f);
+      metal(31, .43f);
+      break;
+    case Kind::Rattle:
+      for (unsigned t : {19u, 164u}) {
+        float gain = t < 100 ? 1.f : .64f;
+        metal(t, .57f * gain);
+        wood(t + 3, .28f * gain);
+        metal(t + 45, .71f * gain);
+      }
+      break;
     case Kind::Bell:
       // The striker excites two tuned bars on opposite strokes.
       for (unsigned onset : {0u, 289u}) {
@@ -159,6 +178,13 @@ std::vector<float> synthesize(const DoorCue &cue) {
     break;
   case Kind::Obstructed:
     duration = 162;
+    break;
+  case Kind::Lock:
+  case Kind::Unlock:
+    duration = 202;
+    break;
+  case Kind::Rattle:
+    duration = 364;
     break;
   case Kind::Bell:
     duration = 1090;

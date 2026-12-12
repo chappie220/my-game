@@ -118,6 +118,7 @@ void View::controls(const omg::Window &window, const FrameTiming &time) {
   intent_.move = {controls.sideways, controls.forward};
   intent_.run = down(Key::leftShift) || down(Key::rightShift);
   intent_.use |= pressed(Key::e);
+  intent_.bolt |= pressed(Key::f);
   intent_.light |= pressed(Key::l);
   intent_.lookThrough = keys.button(MouseButton::right).down;
   wheel_ = std::clamp(wheel_ + keys.mouseWheel().y, -9., 9.);
@@ -138,7 +139,7 @@ void View::controls(const omg::Window &window, const FrameTiming &time) {
     }
     intent_.turn -= step.turn;
     intent_.tilt -= step.tilt;
-    intent_.use = intent_.light = false;
+    intent_.use = intent_.light = intent_.bolt = false;
   }
 }
 void View::overlay(Frame &frame, unsigned width, unsigned height) {
@@ -175,6 +176,8 @@ void View::overlay(Frame &frame, unsigned width, unsigned height) {
       info.open = state.targetDegrees[a.index] != 0;
       info.degrees = state.targetDegrees[a.index];
       info.viewer = a.index == 0 && game_.viewer().has_value();
+      info.canBolt = game_.canTurnBolt(a);
+      info.locked = !a.index && state.locked();
     }
     if (a.target == Target::Window)
       info.open = state.windows[a.index];

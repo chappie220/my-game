@@ -77,6 +77,7 @@ struct Door {
     c.z = closed.lo.z + 1.025;
     return c;
   }
+  Vec cylinder() const { return spindle() - Vec(0., 0., .114); }
   std::array<Box, 2> bodies() const {
     auto b = panel();
     unsigned axis = from ? 1 : 0;

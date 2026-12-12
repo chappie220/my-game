@@ -146,6 +146,39 @@ protected:
   }
 };
 
+TEST_F(HomeSlot, EntranceBoltMotionIsExactAndCannotCoexistWithAnOpenDoor) {
+  HomeSave save;
+  save.feet = a.world({1., 1., 0.});
+  auto &state = save.homes[a.building] = initial(a, {});
+  save.homes[b.building] = initial(b, {});
+  for (auto [target, travel] : {std::pair{true, .0},
+                                {true, .27},
+                                {true, 1.},
+                                {false, .38},
+                                {false, 0.}}) {
+    state.boltTarget = target;
+    state.deadbolt = travel;
+    saveHome(path, world, find, save);
+    auto loaded = loadHome(path, world, find);
+    ASSERT_TRUE(loaded);
+    EXPECT_EQ(loaded->homes, save.homes);
+  }
+  auto bytes = contents(path);
+  state.boltTarget = true;
+  for (double value : {-1., 1.01, std::numeric_limits<double>::quiet_NaN()}) {
+    state.deadbolt = value;
+    EXPECT_THROW(saveHome(path, world, find, save), std::exception);
+  }
+  state.deadbolt = 1.;
+  state.doors[0] = Door::travel(10);
+  EXPECT_THROW(saveHome(path, world, find, save), std::exception);
+  EXPECT_THROW(ventilate(a, state, {}, 1., 0), std::invalid_argument);
+  state.doors[0] = 0.;
+  state.targetDegrees[0] = 10;
+  EXPECT_THROW(saveHome(path, world, find, save), std::exception);
+  EXPECT_EQ(contents(path), bytes);
+}
+
 TEST_F(HomeSlot, MultiHomeRestartAndClimateReplayAreExact) {
   EXPECT_FALSE(loadHome(path, world, find));
   HomeSave save;

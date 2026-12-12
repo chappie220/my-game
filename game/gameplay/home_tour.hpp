@@ -10,7 +10,7 @@ class Tour {
     Id id{};
     Target type{};
     int notches{};
-    bool light{}, lookThrough{};
+    bool light{}, lookThrough{}, bolt{};
   };
   struct Leg {
     Point start, end;

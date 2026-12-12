@@ -113,6 +113,18 @@ with tempfile.TemporaryDirectory(dir=root) as work:
     assert sum(dusk[((y*401+x)*3)] for y in range(59,121) for x in range(175,225)) > 3100*45
     hardware, _ = shot('hardware', '--route', 'hardware')
     assert change(hardware, entrance) > .25
+    loose, hand = shot('thumbturn', '--route', 'thumbturn')
+    latch_slot = ['--home-state', Path(work)/'locked']
+    secured, locked = shot('locked', '--route', 'locked', *latch_slot)
+    latched, resumed = shot('locked-load', '--paused', *latch_slot)
+    assert pose(hand) == pose(locked) == pose(resumed)
+    assert change(secured, latched, 4) < .005
+    # The knob turns under a stationary lever. Both stops should change
+    # only a small part of the frame at this fixed close-up.
+    assert .00004 < change(loose, secured, 26) < .01
+    assert sum(abs(loose[j]-secured[j]) > 26
+               for y in range(143,167) for x in range(191,217)
+               for j in range((y*401+x)*3, (y*401+x)*3+3)) > 24
     angled, a = shot('ajar', '--route', 'ajar', '--home-state', Path(work)/'hinge')
     restored, b = shot('ajar-load', '--paused', '--home-state', Path(work)/'hinge')
     assert pose(a) == pose(b) and change(angled, restored, 4) < .005

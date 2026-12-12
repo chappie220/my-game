@@ -6,6 +6,7 @@ namespace omg::city::home {
 namespace {
 using Kind = DoorEvent::Kind;
 constexpr double chime = 1.15;
+constexpr double shake = .32;
 
 // Test the segment all the way to the selected point. Exclude the last
 // millimetre so that a control fitted flush with a wall remains reachable.
@@ -123,6 +124,34 @@ std::optional<DoorViewer> Neighborhood::viewer() const {
   return DoorViewer{p.world(inside), p.world(outside), Vec(-p.y, 0.)};
 }
 
+bool Neighborhood::canTurnBolt(Action a) const {
+  if (!room_ || peering_ > 0. || a.target != Target::Door || a.index ||
+      a.distance > 1.55)
+    return false;
+  auto &p = residents_.at(nearby_).plan;
+  auto &s = session_.homes.at(nearby_);
+  return room_ == p.doors.front().to && s.doors.front() == 0. &&
+         !s.targetDegrees.front() &&
+         p.local(eye()).y > p.doors.front().closed.hi.y;
+}
+
+bool Neighborhood::turnBolt() {
+  if (!canTurnBolt(action()))
+    return false;
+  auto &s = session_.homes.at(nearby_);
+  s.boltTarget = !s.boltTarget;
+  rattled_ = 0;
+  return true;
+}
+
+double Neighborhood::rattle(Id building) const {
+  if (building != rattled_ || session_.seconds >= rattleUntil_)
+    return 0.;
+  double t = session_.seconds - (rattleUntil_ - shake);
+  return Door::ease(t / .055) * Door::ease((.14 - t) / .085) +
+         .64 * Door::ease((t - .14) / .055) * Door::ease((.29 - t) / .095);
+}
+
 bool Neighborhood::use(int notches) {
   if (peering_ > 0.)
     return false;
@@ -131,6 +160,17 @@ bool Neighborhood::use(int notches) {
     return false;
   auto &s = session_.homes.at(nearby_);
   if (a.target == Target::Door) {
+    if (!a.index && s.locked()) {
+      if (rattled_ != nearby_ || session_.seconds >= rattleUntil_) {
+        auto &p = residents_.at(nearby_).plan;
+        auto &front = p.doors.front();
+        events_.push_back(
+            {Kind::Rattle, front.id, true, p.world(front.spindle())});
+        rattleUntil_ = session_.seconds + shake;
+        rattled_ = nearby_;
+      }
+      return false;
+    }
     auto &target = s.targetDegrees[a.index];
     if (notches) {
       auto value = int(target) + std::clamp(notches, -9, 9) * int(Door::notch);
@@ -162,6 +202,18 @@ void Neighborhood::doors(double dt) {
   for (auto &[id, state] : session_.homes) {
     auto &p = residents_.at(id).plan;
     auto feet = p.local(session_.feet);
+    auto goal = double(state.boltTarget);
+    if (state.deadbolt != goal) {
+      auto travel = dt / .243;
+      auto remaining = goal - state.deadbolt;
+      if (std::abs(remaining) <= travel) {
+        state.deadbolt = goal;
+        auto &d = p.doors.front();
+        events_.push_back({state.boltTarget ? Kind::Lock : Kind::Unlock, d.id,
+                           true, p.world(d.cylinder())});
+      } else
+        state.deadbolt += std::copysign(travel, remaining);
+    }
     for (size_t i = 0; i < state.doors.size(); ++i) {
       auto &open = state.doors[i];
       auto &d = p.doors[i];

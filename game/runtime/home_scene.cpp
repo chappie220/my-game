@@ -264,7 +264,10 @@ void HomeScene::building(Frame &frame, Neighborhood &game, const Address &lot,
     auto &leaf = cache.panels[i];
     if (!leaf)
       leaf = std::make_shared<DoorLeaf>(buildDoor(d, b.designKey(), b.use));
-    auto pose = doorPose(d, s ? s->doors[i] : double(initiallyOpen(p, d)));
+    bool locked = !d.from && s && s->locked();
+    auto pose = doorPose(d, s ? s->doors[i] : double(initiallyOpen(p, d)),
+                         locked ? s->deadbolt : 0.,
+                         locked ? game.rattle(b.id) : 0.);
     auto part = [&](const Mesh &m, const M &matrix) {
       submit(frame, std::shared_ptr<const Mesh>(leaf, &m), transform * matrix,
              mat, {0.f, weight * factor});
@@ -272,6 +275,11 @@ void HomeScene::building(Frame &frame, Neighborhood &game, const Address &lot,
     part(leaf->panel, pose.panel);
     part(leaf->levers, pose.levers);
     part(leaf->latch, pose.latch);
+    if (!d.from) {
+      part(leaf->thumbturn, pose.thumbturn);
+      if (locked)
+        part(leaf->deadbolt, pose.deadbolt);
+    }
     if (!leaf->glass.indices.empty())
       pane(std::shared_ptr<const Mesh>(leaf, &leaf->glass),
            transform * pose.panel, {0.f, weight * factor});
