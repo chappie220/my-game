@@ -199,6 +199,9 @@ Id revision(const Plan &p) {
     add(b.id, b.cell, b.use, b.space, b.axis, b.lots[0], b.lots[1],
         b.buildings);
     real(b.density, b.meanHeight, b.coverage);
+    for (auto &r : b.rows)
+      real(r.meanHeight, r.peakHeight, r.footprint, r.width, r.setback,
+           r.facade.x, r.facade.y, r.facade.z);
     for (unsigned i = 0; i < 4; ++i)
       add(b.nodes[i], b.frontage[i], b.otherFrontage[i]);
   }
