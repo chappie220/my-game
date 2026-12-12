@@ -59,6 +59,7 @@ struct Frame {
     const RenderGraph &graph() const { return graph_; }
     bool triangle() const { return graph_.executionOrder().front() == PassId::Triangle; }
     bool shadows = true;
+    float shadowStrength{1.f};
     std::vector<Draw> draws;
     // Mesh leases pin both active and prefetched buffers through submission.
     std::vector<std::shared_ptr<const Mesh>> residentMeshes;

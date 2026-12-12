@@ -38,6 +38,40 @@ TEST(MetroCamera, FlightEasesBothEndsAndTakesShortTurn) {
   EXPECT_EQ(f.advance(1.).eye, view.eye);
 }
 
+TEST(MetroCamera, OrthographicToStreetMaintainsScaleAndCanReverse) {
+  Shot top{{500., -1400., 91400.}, 0., 1.57079, 91000., .97, 400.};
+  Shot street{{230., 741., 351.9}, -1.13, -.135, 1.9, 1.16, 350.};
+  auto start = top.perspective();
+  auto width = [](const Shot &s) {
+    return 2. * (s.eye.z - s.datum) * std::tan(.5 * s.fov);
+  };
+  EXPECT_NEAR(width(start), top.range, .001);
+  EXPECT_NEAR(glm::distance(top.eye + top.forward() * top.range,
+                            start.eye + start.forward() * start.range),
+              0., .001);
+  Flight down(start, street), up(street, start);
+  EXPECT_GT(down.duration, 6.);
+  EXPECT_DOUBLE_EQ(up.duration, down.duration);
+  EXPECT_THROW(down.sample(NAN), std::invalid_argument);
+  EXPECT_EQ(down.sample(-1.).eye, start.eye);
+  EXPECT_EQ(down.sample(1.5).eye, street.eye);
+  double previous = width(start);
+  for (unsigned i = 1; i <= 300; ++i) {
+    auto t = i / 300.;
+    auto a = down.sample(t), b = up.sample(1. - t);
+    ASSERT_NEAR(glm::distance(a.eye, b.eye), 0., 1.e-6);
+    ASSERT_NEAR(glm::distance(a.forward(), b.forward()), 0., 1.e-8);
+    ASSERT_NEAR(a.fov, b.fov, 1.e-8);
+    ASSERT_LE(width(a), previous);
+    ASSERT_GT(width(a), .955 * previous);
+    ASSERT_GT(a.eye.z, a.datum + 1.7);
+    if (a.eye.z - a.datum < 200.)
+      ASSERT_EQ(Point(a.eye), Point(street.eye));
+    previous = width(a);
+  }
+  EXPECT_DOUBLE_EQ(previous, width(street));
+}
+
 TEST(MetroCamera, RouteCrossesAnActualDistrictSideWithNoCut) {
   auto p = plan(study("xiangzhou"));
   SpatialIndex index(p);

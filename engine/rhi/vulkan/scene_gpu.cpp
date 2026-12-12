@@ -282,7 +282,7 @@ struct SceneGpu::Impl {
             Uniforms u{
                 frame.viewProjection,
                 frame.light.shadowViewProjection,
-                {frame.reverseNear > 0 ? frame.materialOrigin : frame.eyeWorld, frame.shadows ? 1.f : 0.f},
+                {frame.reverseNear > 0 ? frame.materialOrigin : frame.eyeWorld, frame.shadows ? frame.shadowStrength : 0.f},
                 {frame.light.direction, frame.light.intensity},
                 {frame.light.color, frame.altitude},
                 {frame.exposure, float(frame.lights.size()), frame.orthographic ? 1.f : 0.f,

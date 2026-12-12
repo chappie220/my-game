@@ -173,10 +173,13 @@ omg::RuntimeConfig parse(int argc, char **argv) {
         throw std::invalid_argument("study regions select their own density and seed");
     if ((global || metroStudy) && explicitRings)
         throw std::invalid_argument("global settlement size is selected by population");
-    if (config.route == "metro" || config.cityView == "bridge") {
+    const bool metroRoute = config.route == "metro" || config.route == "metro-descent";
+    if ((metroStudy || config.settlement=="metro") && config.route!="fixed" && !metroRoute)
+        throw std::invalid_argument("unknown metropolitan route");
+    if (metroRoute || config.cityView == "bridge") {
         if (!metroStudy && config.settlement != "metro")
             throw std::invalid_argument("metropolitan camera requires --settlement metro or metro-<study>");
-        if (config.route == "metro" && (config.frames < 2 || !config.cityView.empty() ||
+        if (metroRoute && (config.frames < 2 || !config.cityView.empty() ||
                                          config.orthographic || config.moveCamera))
             throw std::invalid_argument("metro route requires --frames >= 2 and selects its own camera");
     }

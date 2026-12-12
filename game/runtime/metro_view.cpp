@@ -4,6 +4,7 @@
 #include <glm/gtc/matrix_transform.hpp>
 #include <glm/gtc/quaternion.hpp>
 #include <iostream>
+#include <unordered_set>
 
 namespace omg::city::metro {
 namespace {
@@ -62,7 +63,10 @@ View::View(const RuntimeConfig &config, ResourceManager &catalog, Entity camera,
            std::shared_ptr<const GlobalPlan> g, Id place)
     : camera_(camera), ortho_(config.orthographic), motion_(config.moveCamera),
       shadows_(config.shadows), interactive_(!config.frames),
-      traverseFrames_(config.route == "metro" ? config.frames : 0) {
+      traverseFrames_(config.route == "metro" ? config.frames : 0),
+      descentFrames_(config.route == "metro-descent" ? config.frames : 0) {
+  if (descentFrames_)
+    ortho_ = true;
   if (config.cityView == "bridge")
     mode_ = Mode::Bridge;
   if (config.cityView == "street")
@@ -91,10 +95,7 @@ void View::frameSite(const CityModel &city, float aspect) {
   bool animate = initialized_;
   if (animate && ortho_) {
     // Start the perspective flight at the same ground footprint.
-    current_.fov = .08;
-    auto old = current_.range;
-    current_.range = .5 * old / std::tan(.5 * current_.fov);
-    current_.eye -= current_.forward() * (current_.range - old);
+    current_ = current_.perspective();
     ortho_ = false;
   }
   initialized_ = true;
@@ -169,8 +170,10 @@ void View::frameSite(const CityModel &city, float aspect) {
     break;
   }
   desiredRange_ = range_;
-  if (animate)
+  if (animate) {
     flight_.emplace(current_, pose(city));
+    redirect_ = true;
+  }
   std::cout << std::format(
       "Metro camera={} center={} role={} x={:.2f} y={:.2f} range={:.2f}\n",
       unsigned(mode_), p.centers.at(center_).id, name(p.centers[center_].role),
@@ -184,6 +187,7 @@ Shot View::pose(const CityModel &city) const {
   Shot shot{aim, yaw_, pitch_, range_, glm::radians(walking ? 67. : 52.)};
   if (!walking)
     shot.eye -= shot.forward() * range_;
+  shot.datum = project(p, Point(shot.eye), height(city, Point(shot.eye))).z;
   return shot;
 }
 
@@ -217,6 +221,64 @@ Shot View::travel(const CityModel &city, unsigned index) {
   return {eye, yaw, pitch, altitude / std::sin(pitch), glm::radians(57.)};
 }
 
+void View::warmDestination(Frame &frame, float aspect) {
+  // A near-vertical descent briefly culls the entire skyline. Returning
+  // those buffers on the single frame that reveals the horizon stalls input.
+  if (flight_ && redirect_) {
+    redirect_ = false;
+    auto city = display_->snapshot();
+    // A tilted lens at approach altitude can see behind tower roofs
+    // which will occlude the same sector after reaching the street.
+    std::array<glm::mat4, 9> views;
+    for (unsigned j = 0; j < views.size(); ++j) {
+      auto shot = flight_->sample(1. - .05 * j);
+      Camera camera;
+      camera.nearPlane = .12f;
+      camera.farPlane = float(std::max(400000., 2. * shot.range));
+      camera.verticalFov = float(shot.fov);
+      auto orientation = glm::lookAtRH(V{}, V(shot.forward()), up);
+      views[j] = camera.projection(aspect) * orientation *
+                 glm::translate(glm::mat4{1}, -V(shot.eye));
+    }
+    std::unordered_set<const Mesh *> previous;
+    for (auto &v : frame.draws)
+      previous.insert(v.mesh.get());
+    for (auto &v : frame.residentMeshes)
+      previous.insert(v.get());
+    destination_.clear();
+    auto include = [&](const Mesh &mesh) {
+      if (!mesh.indices.empty() &&
+          std::ranges::any_of(views, [&](const auto &vp) {
+            return intersectsFrustum(mesh.bounds, vp);
+          }))
+        destination_.emplace_back(city, &mesh);
+    };
+    include(city->horizon);
+    for (auto &chunk : city->overview)
+      include(chunk.mesh);
+    auto pending = std::partition(
+        destination_.begin(), destination_.end(),
+        [&](auto &mesh) { return previous.contains(mesh.get()); });
+    prepared_ = size_t(pending - destination_.begin());
+  }
+  frame.residentMeshes.clear();
+  if (!flight_ || (descentFrames_ && current_.eye == flight_->to.eye)) {
+    destination_.clear();
+    prepared_ = 0;
+    return;
+  }
+  size_t bytes = 0;
+  auto prefix = prepared_;
+  while (prepared_ < destination_.size() && prepared_ - prefix < 12) {
+    auto size = meshBytes(*destination_[prepared_]);
+    if (bytes && bytes + size > 4 * 1024 * 1024)
+      break;
+    bytes += size;
+    ++prepared_;
+  }
+  frame.residentMeshes.insert(frame.residentMeshes.end(), destination_.begin(),
+                              destination_.begin() + prepared_);
+}
 bool View::update(Frame &frame, Scene &scene, const Window &window,
                   const FrameTiming &timing, float aspect,
                   unsigned frameIndex) {
@@ -229,7 +291,20 @@ bool View::update(Frame &frame, Scene &scene, const Window &window,
   double dt = std::min(.05, timing.variableDelta);
   if (!interactive_ && !motion_)
     dt = 0.;
-  if (traverseFrames_)
+  if (descentFrames_) {
+    if (!initialized_) {
+      frameSite(*city, aspect);
+      current_ = pose(*city);
+    }
+    double t = double(frameIndex) / (descentFrames_ - 1);
+    if (t > .04) {
+      if (!flight_) {
+        mode_ = Mode::Street;
+        frameSite(*city, aspect);
+      }
+      current_ = flight_->sample((t - .04) / .84);
+    }
+  } else if (traverseFrames_)
     current_ = travel(*city, frameIndex);
   else {
     if (!initialized_)
@@ -287,12 +362,12 @@ bool View::update(Frame &frame, Scene &scene, const Window &window,
   auto &lens = *scene.entities().get<Camera>(camera_);
   lens.mode = ortho_ ? Projection::Orthographic : Projection::Perspective;
   lens.nearPlane = ortho_ ? 1.f : .12f;
-  lens.farPlane = 400000.f;
+  lens.farPlane = float(std::max(400000., current_.range * 2.));
   lens.orthographicHeight = float(current_.range);
   lens.verticalFov = float(current_.fov);
   frame.orthographic = ortho_;
+  warmDestination(frame, aspect);
   frame.draws.clear();
-  frame.residentMeshes.clear();
   frame.visible = frame.culled = 0;
   frame.viewProjection = scene.cameraViewProjection(camera_, aspect, eye);
   frame.reverseNear = ortho_ ? 0.f : lens.nearPlane;
@@ -304,7 +379,8 @@ bool View::update(Frame &frame, Scene &scene, const Window &window,
   frame.sky = {0, 0, 1, .16};
   frame.fog = {.684, .885, 1.106,
                ortho_ ? 0.f
-                      : float(std::min(.00011, .071 / std::max(1., altitude)))};
+                      : float(glm::smoothstep(.08, .54, current_.fov) *
+                              std::min(.00011, .071 / std::max(1., altitude)))};
   frame.exposure = 1.08f;
   auto sun = glm::normalize(V{-.54, -.68, .76});
   float radius = std::clamp(float(current_.range * .88), 91.f, 2700.f);
@@ -314,11 +390,13 @@ bool View::update(Frame &frame, Scene &scene, const Window &window,
                                 6 * radius + 450.f);
   shadow[1][1] *= -1;
   frame.shadows = shadows_ && altitude < 5700.;
+  frame.shadowStrength = 1.f - glm::smoothstep(3400.f, 5700.f, frame.altitude);
   frame.light = {sun, shadow * glm::lookAtRH(shift + sun * (3 * radius + 200.f),
                                              shift, up)};
   frame.light.intensity = 5.1f;
   return display_->draw(
       frame, glm::translate(glm::mat4{1}, -V(eye)), Point(eye), altitude,
-      traverseFrames_ && frameIndex ? 1. / 30. : timing.elapsed);
+      (traverseFrames_ || descentFrames_) && frameIndex ? 1. / 30.
+                                                        : timing.elapsed);
 }
 } // namespace omg::city::metro

@@ -20,11 +20,17 @@ private:
   Entity camera_;
   Mode mode_{Mode::Overview};
   bool initialized_{}, ortho_{}, motion_{}, shadows_{}, interactive_{};
-  unsigned center_{}, traverseFrames_{}, routeDistrict_{none};
+  unsigned center_{}, traverseFrames_{}, descentFrames_{}, routeDistrict_{none};
   Point target_{};
   double range_{}, desiredRange_{}, yaw_{}, pitch_{};
   Shot current_{};
   std::optional<Flight> flight_;
+  // Aliases into the immutable overview. Never pin detailed pages after
+  // eviction, even while retaining the skyline of a destination.
+  std::vector<std::shared_ptr<const Mesh>> destination_;
+  size_t prepared_{};
+  bool redirect_{};
+  void warmDestination(Frame &, float aspect);
   std::optional<Traverse> traverse_;
   void frameSite(const CityModel &, float aspect);
   Shot pose(const CityModel &) const;
