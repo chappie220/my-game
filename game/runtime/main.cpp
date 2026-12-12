@@ -150,8 +150,8 @@ omg::RuntimeConfig parse(int argc, char **argv) {
             config.checkWindow = true;
         else if (arg == "--profile" && i + 1 < argc)
             config.profile = argv[++i];
-        else if (arg == "--hidden")
-            config.hidden = true;
+        else if (arg == "--headless" || arg == "--hidden")
+            config.headless = true;
         else if (arg == "--size" && i + 1 < argc) {
             std::string_view s(argv[++i]);
             auto end = s.data() + s.size();
@@ -207,8 +207,8 @@ omg::RuntimeConfig parse(int argc, char **argv) {
                                          config.orthographic || config.moveCamera))
             throw std::invalid_argument("metro route requires --frames >= 2 and selects its own camera");
     }
-    if (config.hidden && (!config.frames || config.checkWindow))
-        throw std::invalid_argument("hidden capture requires a bounded run without window checks");
+    if (config.headless && !config.frames && !config.checkWindow)
+        throw std::invalid_argument("--headless requires --frames or --window-check");
     if (!config.sequence.empty()) {
         if (!config.frames || !config.capture.empty())
             throw std::invalid_argument("capture sequence requires a frame count and its own output directory");

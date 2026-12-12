@@ -31,10 +31,11 @@ using Clock = Application::Clock;
 // when constructing the device or loading the first scene fails.
 struct Services {
   explicit Services(const RuntimeConfig &c)
-      : window(c.width, c.height, c.sequence.empty(), c.hidden), workers(
+      : window(c.width, c.height, c.sequence.empty(), c.headless), workers(
             c.planet ? std::clamp(std::thread::hardware_concurrency() / 2, 2u, 6u)
                    : 2u),
-        device(window.native(), c.validation) {}
+        device(window.native(), c.validation,
+               c.headless ? Presentation::Offscreen : Presentation::Window) {}
   ~Services() { workers.shutdown(); }
   Window window;
   CountingResource memory;
@@ -121,9 +122,10 @@ public:
           std::chrono::duration<double, std::milli>(Clock::now() - start_)
               .count();
       log(LogLevel::info,
-          std::format("Presented={} mean_wall_ms={:.3f} last_gpu_ms={:.3f} "
+          std::format("{}={} mean_wall_ms={:.3f} last_gpu_ms={:.3f} "
                       "window_check={}",
-                      frames_, frames_ ? elapsed / frames_ : 0.,
+                      config_.headless ? "Rendered" : "Presented", frames_,
+                      frames_ ? elapsed / frames_ : 0.,
                       s.device.gpuMilliseconds(), check_ ? "passed" : "off"));
       return FrameAction::quit;
     }
