@@ -8,6 +8,11 @@
 #include <tuple>
 
 namespace omg::city {
+namespace detail {
+std::optional<glm::dvec3> accessPort(const planet::Definition &,
+                                     const RegionProfile &,
+                                     const RegionProfile &);
+} // namespace detail
 namespace {
 constexpr unsigned none = ~0u;
 struct Link {
@@ -65,6 +70,9 @@ std::optional<Link> surveyLink(const planet::Definition &world,
     prev = up;
     height = h;
   }
+  // Local fixture graphs without planetary tile addresses have no seam.
+  if (a.worldKey && !detail::accessPort(world, a, b))
+    return {};
   bool bridge = river >= .5;
   if (bridge && (slope > .14 || grade > .07))
     return {};

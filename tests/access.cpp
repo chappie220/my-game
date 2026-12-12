@@ -124,6 +124,31 @@ TEST(Access, MalformedStreetCanBeRetriedAndPathsStayPedestrian) {
   EXPECT_EQ(n.links[walk.edges.back()].road, RoadClass::Pedestrian);
 }
 
+TEST(Access, RealPortsRampsAndTrunksHaveDryLandings) {
+  // Centre-chord checks alone missed tidal inlets under the actual exits.
+  for (unsigned seed : {2, 3, 4, 5}) {
+    SCOPED_TRACE(seed);
+    GlobalConfig cfg;
+    cfg.world.seed = seed;
+    auto p = planSettlements(cfg);
+    auto n = buildAccess(p);
+    EXPECT_EQ(
+        std::ranges::count(n.nodes, AccessKind::Boundary, &AccessNode::kind),
+        std::ssize(p.transport.corridors));
+    for (auto &e : n.links) {
+      if (!e.corridor && !e.ramp)
+        continue;
+      for (int j = 0; j <= 4; ++j) {
+        auto up =
+            glm::normalize(glm::mix(n.nodes[e.a].up, n.nodes[e.b].up, j * .25));
+        auto point = planet::sample(cfg.world, up);
+        ASSERT_LT(point.water, .5) << e.id;
+        ASSERT_LT(point.ice, .65) << e.id;
+      }
+    }
+  }
+}
+
 TEST(Access, NoFootOrUncontrolledShortcutsAcrossMotorway) {
   GlobalPlan plan;
   for (unsigned i = 0; i < 2; ++i) {

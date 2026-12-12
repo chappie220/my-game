@@ -12,7 +12,7 @@ struct RuntimeConfig {
     unsigned rings{1}, layers{};
     std::optional<std::uint64_t> center, population;
     std::optional<unsigned> regionLevel;
-    std::filesystem::path cityChanges;
+    std::filesystem::path cityChanges, cityPlan;
     bool planet{}, tileDebug{}, environment{};
     unsigned weatherHours{30},weatherSpeed{1};
     std::filesystem::path environmentLog;

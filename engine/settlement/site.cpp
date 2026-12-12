@@ -103,6 +103,9 @@ Candidate assess(const Config &c, const env::World &world, D up, Point offset,
   a.score = std::accumulate(a.terms.begin(), a.terms.end(), 0.);
   if (g.water >= .5)
     a.rejected = "water";
+  else if (c.region && c.region->farmReserve &&
+           glm::distance(up, *c.region->farmReserve) * c.world.radius < 2100.)
+    a.rejected = "reserved agricultural survey";
   else if (g.flood >= .8)
     a.rejected = "inundation";
   else if (g.slope > .11 || usable < 48)

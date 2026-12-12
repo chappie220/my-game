@@ -35,3 +35,13 @@ assert {t.split('--center ')[-1] for t in titles if '--center ' in t} == {
 for args in (['--region-level', '7'], ['--population', '-1'], ['--seed', '1x']):
     result = subprocess.run([exe, *args], capture_output=True, timeout=10)
     assert result.returncode == 1
+
+from tempfile import TemporaryDirectory
+with TemporaryDirectory() as tmp:
+    recipe = Path(tmp) / 'origin.omg'
+    args = [exe, 'regions', '--study', 'gx-mixed', '--save', recipe]
+    report = subprocess.check_output(args, timeout=60)
+    assert subprocess.check_output([exe, 'regions', '--replay', recipe], timeout=60) == report
+    for invalid in (args, [exe, '--replay', recipe, '--seed', '1'],
+                    [exe, '--study', 'world', '--population', '42']):
+        assert subprocess.run(invalid, capture_output=True, timeout=60).returncode != 0

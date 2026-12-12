@@ -9,7 +9,7 @@
 namespace {
 omg::RuntimeConfig parse(int argc, char **argv) {
     omg::RuntimeConfig config;
-    bool explicitRings = false;
+    bool explicitRings = false, explicitSeed = false;
     for (int i = 1; i < argc; ++i) {
         std::string_view arg(argv[i]);
         if (arg == "--settlement" && i+1<argc)
@@ -19,6 +19,8 @@ omg::RuntimeConfig parse(int argc, char **argv) {
             if(config.cityView!="street" && config.cityView!="junction" && config.cityView!="skyline")
                 throw std::invalid_argument("invalid city view");
         }
+        else if(arg=="--city-plan" && i+1<argc)
+            config.cityPlan=argv[++i];
         else if(arg=="--city-edits" && i+1<argc)
             config.cityChanges=argv[++i];
         else if((arg=="--rings"||arg=="--layers") && i+1<argc){
@@ -65,6 +67,7 @@ omg::RuntimeConfig parse(int argc, char **argv) {
         else if (arg == "--planet-stats" && i + 1 < argc)
             config.planetStats = argv[++i];
         else if (arg == "--seed" && i + 1 < argc) {
+            explicitSeed = true;
             std::string_view value(argv[++i]);
             auto [end, err] = std::from_chars(value.begin(), value.end(), config.seed);
             if (err != std::errc{} || end != value.end())
@@ -118,6 +121,8 @@ omg::RuntimeConfig parse(int argc, char **argv) {
         } else
             throw std::invalid_argument("Unknown or incomplete option: " + std::string(arg));
     }
+    if (!config.cityPlan.empty() && (config.settlement!="global" || explicitSeed || config.population || config.regionLevel))
+        throw std::invalid_argument("use --city-plan with --settlement global and no plan overrides");
     if (config.settlement.starts_with("study-") && (explicitRings || config.seed!=74821))
         throw std::invalid_argument("study regions select their own density and seed");
     if (config.settlement=="global" && explicitRings)
@@ -126,7 +131,7 @@ omg::RuntimeConfig parse(int argc, char **argv) {
         throw std::invalid_argument("global options require --settlement global");
     if(!config.settlement.empty()){
         if(config.planet||config.triangle)throw std::invalid_argument("conflicting scene modes");
-        omg::env::distinctOutputs({config.cityChanges, config.capture, config.graph, config.profile});
+        omg::env::distinctOutputs({config.cityPlan, config.cityChanges, config.capture, config.graph, config.profile});
         if(!config.cityView.empty()&&(config.moveCamera||config.orthographic))
             throw std::invalid_argument("conflicting settlement cameras");
     }else if(!config.cityView.empty()||!config.cityChanges.empty()||config.layers||config.rings!=1)

@@ -29,4 +29,6 @@ build/release/omg_civilization regions > build/regions.csv
 ctest --preset release -R '^(Regions|Policy|Studies|GlobalSettlement)\.' --output-on-failure
 ```
 
-用[检查器](INSPECTOR.md)选取与 CSV 同一格号。CSV 保留气候、地理、农业生态、聚落、形态、风格六组基础分类。完整九组及四级父链可在检查器中查看。检查器的角度和气温用度及摄氏度，CSV 用弧度及开尔文。区域地址版本与分类版本独立，比较结果时还需记录规划 ID。
+用[检查器](INSPECTOR.md)选取与 CSV 同一格号。CSV 及检查器均可查看九组分类与四级父链。检查器的角度和气温用度及摄氏度，CSV 用弧度及开尔文。区域地址版本与分类版本独立，比较结果时还需记录规划 ID。
+
+GlobalPlan::sample 在单位球上同时混合九组自然特征、发展倾向和建筑参数。子聚落用自己的坐标取样，中心采用本格中心值。行政 ID、保护区及建设禁限条件不做插值。

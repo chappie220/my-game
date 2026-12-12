@@ -1,6 +1,7 @@
 #include "game/runtime/settlement_view.hpp"
 #include "engine/planet/coordinates.hpp"
 #include "engine/settlement/global.hpp"
+#include "engine/settlement/replay.hpp"
 #include "engine/settlement/scenarios.hpp"
 #include "engine/settlement/traversal.hpp"
 #include "game/runtime/crossing.hpp"
@@ -32,6 +33,15 @@ V ramp(double value) {
   return glm::mix(V{.025, .55, .38}, V{1, .055, .015},
                   float(std::clamp(value, 0., 1.)));
 }
+V surveyNormal(const Grid &g, unsigned i) {
+  unsigned n = g.side();
+  auto diff = [&](unsigned j) {
+    return float((g.at(j).height - g.at(i).height) / g.pitch);
+  };
+  float dx = i % n + 1 < n ? diff(i + 1) : -diff(i - 1);
+  float dy = i + n < n * n ? diff(i + n) : -diff(i - n);
+  return glm::normalize(V{-dx, -dy, 1});
+}
 std::shared_ptr<Mesh> terrain(const Grid &g, unsigned layers) {
   auto m = std::make_shared<Mesh>();
   unsigned n = g.side();
@@ -53,13 +63,7 @@ std::shared_ptr<Mesh> terrain(const Grid &g, unsigned layers) {
       color = ramp(c.slope * 10);
     if (layers & Flood)
       color = glm::mix(color, V{.02, .23, 1}, float(c.flood));
-    auto diff = [&](unsigned j) {
-      return float((g.at(j).height - c.height) / g.pitch);
-    };
-    float dx = i % n + 1 < n ? diff(i + 1) : -diff(i - 1);
-    float dy = i + n < n * n ? diff(i + n) : -diff(i - n);
-    m->vertices.push_back(
-        {V(p, c.height), glm::normalize(V{-dx, -dy, 1}), color});
+    m->vertices.push_back({V(p, c.height), surveyNormal(g, i), color});
     if (i % n + 1 < n && i + n < n * n)
       m->indices.insert(m->indices.end(),
                         {i, i + 1, i + n + 1, i, i + n + 1, i + n});
@@ -85,8 +89,11 @@ std::shared_ptr<Mesh> surroundings(const Grid &g, const Config &config,
     unsigned prev = m.vertices.size(), n = g.side() - 1;
     for (unsigned i = 0; i <= n; ++i) {
       auto p = glm::round(pos(r, double(i) / n));
-      auto c = g(p);
-      m.vertices.push_back({V(p, c.height), up, landColor(c)});
+      auto at = (p + r) / g.pitch;
+      unsigned index = unsigned(at.y) * g.side() + unsigned(at.x);
+      auto &c = g.at(index);
+      m.vertices.push_back(
+          {V(p, c.height), surveyNormal(g, index), landColor(c)});
     }
     for (double step = 6; r < 3200; step = std::min(144., step * 1.52)) {
       r += step;
@@ -96,6 +103,14 @@ std::shared_ptr<Mesh> surroundings(const Grid &g, const Config &config,
         auto u = glm::normalize(basis.planet(D(p, 0)));
         auto c = planet::sample(config.world, u);
         auto normal = V(glm::transpose(basis.axes) * c.normal);
+        double gap = r - g.extent();
+        if (gap < 70.) {
+          auto q = glm::round((p * (g.extent() / r) + g.extent()) / g.pitch);
+          unsigned index = unsigned(q.y) * g.side() + unsigned(q.x);
+          normal =
+              glm::normalize(glm::mix(surveyNormal(g, index), normal,
+                                      float(glm::smoothstep(0., 70., gap))));
+        }
         m.vertices.push_back(
             {V(p, c.height), normal,
              c.height <= 0 ? landColor(Ground{.height = 0, .water = c.water})
@@ -147,6 +162,7 @@ SettlementView::SettlementView(const RuntimeConfig &c, ResourceManager &catalog,
       camera_(scene.createCamera({1, -1, 1}, {})), layers_(c.layers),
       view_(c.cityView) {
   Request r{};
+  unsigned region{};
   if (c.settlement.starts_with("study-")) {
     auto &s = study(std::string_view(c.settlement).substr(6));
     auto plan = planSettlements(s.config());
@@ -154,12 +170,15 @@ SettlementView::SettlementView(const RuntimeConfig &c, ResourceManager &catalog,
     std::cout << "study=" << s.key << " plan=" << plan.id
               << " region=" << s.region << " profile=" << name(s.identity)
               << "\n";
+    region = s.region;
+    regional_.emplace(catalog,
+                      std::make_shared<const GlobalPlan>(std::move(plan)));
   } else if (c.settlement == "global") {
     GlobalConfig spec;
     spec.world.seed = c.seed;
     spec.level = c.regionLevel.value_or(spec.level);
     spec.population = c.population.value_or(spec.population);
-    auto plan = planSettlements(spec);
+    auto plan = c.cityPlan.empty() ? planSettlements(spec) : replay(c.cityPlan);
     if (plan.centers.empty())
       throw std::runtime_error(
           "no global settlement fits the population and terrain");
@@ -169,6 +188,9 @@ SettlementView::SettlementView(const RuntimeConfig &c, ResourceManager &catalog,
               << " centers=" << plan.centers.size()
               << " corridors=" << plan.transport.corridors.size()
               << " center=" << id << '\n';
+    region = std::ranges::find(plan.places, id, &Place::id)->region;
+    regional_.emplace(catalog,
+                      std::make_shared<const GlobalPlan>(std::move(plan)));
   } else {
     r.config = scenario(c.settlement);
     r.config.world.seed = c.seed;
@@ -181,7 +203,10 @@ SettlementView::SettlementView(const RuntimeConfig &c, ResourceManager &catalog,
   r.deferPavement = r.config.rings > 1;
   key_ = r.key();
   config_ = r.config;
-  stream_.request(std::move(r));
+  if (regional_)
+    regional_->request(region, 0., std::move(r));
+  else
+    stream_.request(std::move(r));
   auto &camera = *scene.entities().get<Camera>(camera_);
   camera.farPlane = 5000;
   camera.nearPlane = .6;
@@ -453,9 +478,9 @@ void SettlementView::debug() {
 void SettlementView::update(Frame &frame, Scene &scene, const Window &window,
                             const FrameTiming &timing, float aspect) {
   if (!data_) {
-    if (!stream_.poll())
+    if (!(regional_ ? regional_->poll() : stream_.poll()))
       return;
-    data_ = stream_.active();
+    data_ = regional_ ? regional_->active().local : stream_.active();
     prepare();
   }
   auto &s = *data_;

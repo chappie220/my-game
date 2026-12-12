@@ -1,7 +1,7 @@
 #include "engine/settlement/access.hpp"
 #include "engine/settlement/envelope.hpp"
+#include "engine/settlement/regional_stream.hpp"
 #include "engine/settlement/scenarios.hpp"
-#include "engine/settlement/stream.hpp"
 #include "tools/civilization.hpp"
 #include "tools/study_maps.hpp"
 #include <algorithm>
@@ -13,7 +13,8 @@ namespace omg::city {
 void studyReport(const Study &test, const std::filesystem::path &dest) {
   using Clock = std::chrono::steady_clock;
   auto begin = Clock::now();
-  auto plan = planSettlements(test.config());
+  auto base = std::make_shared<GlobalPlan>(planSettlements(test.config()));
+  auto &plan = *base;
   auto duration = [](auto start) {
     return std::chrono::duration<double, std::milli>(Clock::now() - start)
         .count();
@@ -25,21 +26,25 @@ void studyReport(const Study &test, const std::filesystem::path &dest) {
   auto &cfg = r.config;
   TaskSystem workers(2);
   ResourceManager catalog(workers);
-  Stream stream(catalog);
+  auto regionalStart = Clock::now();
+  RegionalStream stream(catalog, base);
+  stream.request(test.region, 25000.);
+  auto page = stream.wait().page;
+  if (!page || page->profile.id != plan.regions.at(test.region).id)
+    throw std::runtime_error("unmatched regional detail");
+  auto regional = duration(regionalStart);
   auto start = Clock::now();
-  stream.request(r);
-  auto lease = stream.wait();
+  stream.request(test.region, 0., r);
+  auto lease = stream.wait().local;
   auto latency = duration(start);
   const auto &s = *lease;
-  auto regionalStart = Clock::now();
-  auto access = buildAccess(plan);
+  auto access = page->access;
   if (!s.graph.edges.empty()) {
     auto gate = access.attach(cfg.settlement, s.graph,
                               s.site.candidates.at(*s.site.chosen).up);
     if (access.route(cfg.settlement, gate).nodes.empty())
       throw std::runtime_error("disconnected local road gateway");
   }
-  auto regional = duration(regionalStart);
   std::filesystem::create_directories(dest);
   auto file = [&](const char *name) {
     std::ofstream f;
@@ -117,7 +122,7 @@ void studyReport(const Study &test, const std::filesystem::path &dest) {
             "peak_KiB\n";
   record << test.key << ',' << plan.id << ',' << test.region << ','
          << s.site.layout.id << ',' << plan.centers.size() << ','
-         << plan.places.size() << ',' << access.links.size() << ','
+         << plan.places.size() << ',' << stream.network().links.size() << ','
          << s.graph.edges.size() << ',' << s.buildings.size() << ',' << towers
          << ',' << s.plants.size() << ',' << green << ',' << industry << ','
          << commercial << ',' << s.residents << ',' << s.offsite << ','

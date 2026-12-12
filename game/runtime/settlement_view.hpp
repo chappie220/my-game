@@ -2,6 +2,7 @@
 #include "engine/core/frame_clock.hpp"
 #include "engine/platform/window.hpp"
 #include "engine/scene/scene.hpp"
+#include "engine/settlement/regional_stream.hpp"
 #include "game/runtime/foliage.hpp"
 #include "game/runtime/runtime.hpp"
 #include "game/runtime/settlement_landscape.hpp"
@@ -10,6 +11,7 @@ namespace omg::city {
 class SettlementView {
   Config config_;
   Stream stream_;
+  std::optional<RegionalStream> regional_;
   Pages pages_;
   std::string key_;
   bool ready_{};

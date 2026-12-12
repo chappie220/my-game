@@ -21,6 +21,7 @@ struct RegionalDesign {
   Id residents{};
   bool landscape{}, shorefront{};
   std::shared_ptr<const Alignment> alignment{};
+  std::optional<glm::dvec3> farmReserve{}; // derived from the immutable plan
 };
 struct Config {
   planet::Definition world;

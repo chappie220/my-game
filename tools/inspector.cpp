@@ -219,7 +219,7 @@ void payload(std::ostream &out, const GlobalPlan &plan) {
   const auto count = plan.regions.size();
   if (plan.config.level < 1 || plan.config.level > 6 ||
       count != (6u << (2 * plan.config.level)) || count != plan.land.size() ||
-      count != plan.policies.size())
+      count != plan.policies.size() || count != plan.agriculture.size())
     throw std::invalid_argument("incomplete atlas");
   std::vector<const Center *> centers(count);
   for (auto &c : plan.centers)

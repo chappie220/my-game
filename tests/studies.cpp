@@ -1,8 +1,10 @@
 #include "engine/settlement/scenarios.hpp"
 #include "engine/settlement/stream.hpp"
+#include "tools/inspector.hpp"
 #include <algorithm>
 #include <gtest/gtest.h>
 #include <set>
+#include <sstream>
 namespace omg::city {
 TEST(Studies, FixedTilesAreActualPlanetarySamples) {
   std::set<std::string_view> seen;
@@ -47,6 +49,7 @@ TEST(Studies, RouteSectionsAreOnTheSelectedLink) {
     EXPECT_FALSE(path.structures.empty());
     EXPECT_LE(path.grade, .1);
     EXPECT_LT(path.cost, path.surfaceCost);
+    EXPECT_NEAR(path.cost, std::min(path.bridgeCost, path.tunnelCost), 1.e-7);
   }
 }
 } // namespace omg::city
@@ -89,5 +92,16 @@ TEST(Studies, FactoryCommissioningOnRealServices) {
     EXPECT_TRUE(std::ranges::contains(x.zones, plant.zone, &LocalZone::id));
     EXPECT_EQ(plant.operational, plant.reason.empty());
   }
+}
+} // namespace omg::city
+
+namespace omg::city {
+TEST(Studies, InspectorRejectsMissingAgronomy) {
+  GlobalConfig cfg;
+  cfg.level = 1;
+  auto plan = planSettlements(cfg);
+  plan.agriculture.clear();
+  std::ostringstream out;
+  EXPECT_THROW(inspect(out, plan), std::invalid_argument);
 }
 } // namespace omg::city

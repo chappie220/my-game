@@ -61,11 +61,12 @@ void populate(GlobalPlan &plan) {
       }
     std::ranges::stable_sort(
         candidates, [](auto &a, auto &b) { return a.first > b.first; });
-    for (size_t j = 0; j < candidates.size(); ++j) {
+    constexpr std::array<Id, 4> limits{3200, 870, 132, 12};
+    for (size_t j = 0; j < std::min(candidates.size(), limits.size()); ++j) {
       auto [score, up] = candidates[j];
       if (remaining < 4 || score < -.1)
         break;
-      Id count = std::min(remaining, std::array<Id, 4>{3200, 870, 132, 12}[j]);
+      Id count = std::min(remaining, limits[j]);
       if (j + 1 < candidates.size() && remaining > 50)
         count = std::min(count, remaining * 3 / 4);
       auto id = derive(c.id, 812, j);
@@ -91,7 +92,10 @@ Farming GlobalPlan::allocation(unsigned i, bool independent) const {
   double share = l.farmland > 0 ? l.farmland / (l.farmland + l.reserve) : 0.;
   // Only the representative farm catchment can support this survey. Reserve
   // part of the available daily recharge for ecological flow and residents.
-  double catchment = std::min(200000., l.farmland);
+  // Reserve one disjoint allowance per resident site and one for open land.
+  // This is independent of the order in which the surveys actually load.
+  auto count = 1 + std::ranges::count(places, i, &Place::region);
+  double catchment = std::min(200000., l.farmland / double(count));
   double recharge = .8 * f.moisture + .6 * f.water + 1.4 * f.river +
                     .35 * std::min(a.rainfall, 4.);
   double supply = catchment * recharge * (1. - f.protection);
@@ -116,6 +120,44 @@ Config GlobalPlan::landscape(unsigned i) const {
   d.aspect = 1.;
   d.zoning = designation(policies[i], p, l);
   d.farming = allocation(i, true);
+  // In a populated region, reserve a distinct survey inside the farm belt.
+  // The inscribed margin must accommodate the full 2 m grid and its apron.
+  if (d.farming.share > 0 &&
+      std::ranges::contains(centers, i, &Center::region)) {
+    double best = -1.e9;
+    std::vector<glm::dvec3> neighbors;
+    for (auto &a : places)
+      if (a.region == i)
+        neighbors.push_back(a.up);
+    for (auto &z : l.zones) {
+      if (z.use != Land::Agriculture)
+        continue;
+      auto &q = z.boundary;
+      for (double along : {.5, .25, .75}) {
+        auto up = glm::normalize(glm::mix(q[0] + q[1], q[2] + q[3], along));
+        bool inside = true;
+        for (unsigned j = 0; j < 4; ++j) {
+          auto normal = glm::normalize(glm::cross(q[j], q[(j + 1) % 4]));
+          inside &= std::abs(glm::dot(up, normal)) * c.world.radius > 490.;
+        }
+        if (!inside || std::ranges::any_of(neighbors, [&](auto v) {
+              return glm::distance(up, v) * c.world.radius < 2400.;
+            }))
+          continue;
+        auto g = planet::sample(c.world, up);
+        double slope = glm::length(glm::cross(up, g.normal));
+        if (g.water > .1 || g.ice > .2 || g.height < 6. || slope > .11)
+          continue;
+        auto score = g.soil + g.vegetation * .35 - 3. * slope;
+        if (score > best) {
+          c.anchor = up;
+          best = score;
+        }
+      }
+    }
+    if (best == -1.e9)
+      d.farming = {};
+  }
   return c;
 }
 } // namespace omg::city
