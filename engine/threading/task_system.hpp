@@ -42,6 +42,8 @@ class Task {
 
 class TaskSystem {
   public:
+    // Nested callers must execute inline instead of waiting on task handles.
+    [[nodiscard]] static bool onWorker() noexcept;
     explicit TaskSystem(unsigned workers);
     ~TaskSystem();
     TaskSystem(const TaskSystem &) = delete;

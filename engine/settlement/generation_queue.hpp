@@ -23,6 +23,7 @@ public:
   void run(Stage, unsigned dependencies, const Work &);
   // Explicitly re-enable an unsuccessful region before repeating a barrier.
   void resume(unsigned index, std::stop_token = {});
+  size_t size() const { return progress_.size(); }
   unsigned peakActive() const { return peak_; }
 
 private:
@@ -30,6 +31,6 @@ private:
   std::vector<unsigned> done_, order_;
   std::vector<std::stop_token> cancellation_;
   unsigned retryLimit_, workers_, peak_{};
-  TaskSystem pool_;
+  std::unique_ptr<TaskSystem> pool_;
 };
 } // namespace omg::city

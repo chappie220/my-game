@@ -43,7 +43,7 @@ private:
   std::optional<unsigned> visit_;
   std::optional<unsigned> current_;
   unsigned layer_{}, cursor_{};
-  bool touring_{}, jumped_{}, landing_{};
+  bool touring_{}, jumped_{}, landing_{}, interactive_{};
   void visit(Destination, planet::Expedition &);
 };
 } // namespace omg::city

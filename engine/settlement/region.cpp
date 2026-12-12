@@ -224,6 +224,7 @@ RegionProfile observedCenter(const PlanningClimate &climate, unsigned i) {
 }
 
 void classifySurvey(RegionProfile &p, const LandSurvey &s) {
+  p.blended = false;
   p.excluded = {};
   p.capacity = 0;
   p.crops = {};
@@ -241,6 +242,9 @@ void classifySurvey(RegionProfile &p, const LandSurvey &s) {
     auto &f = p.features;
     p.capacity = Id(s.buildableArea * 1.e-6 * (90. + 150. * f.water) *
                     p.suitability * p.suitability * f.water);
+  } else if (!s.recovered && p.capacity) {
+    p.capacity =
+        Id(p.capacity * std::min(1., s.buildableArea / p.features.area));
   }
 }
 
@@ -270,8 +274,10 @@ void blendRegions(std::span<RegionProfile> profiles) {
             blend[k] += .1 * (raw[j][k] - raw[i][k]);
     }
   }
-  for (auto &p : profiles)
+  for (auto &p : profiles) {
     design(p);
+    p.blended = true;
+  }
 }
 } // namespace
 
@@ -295,6 +301,15 @@ void finishSurvey(const PlanningClimate &climate,
     if (profiles[i].tile != cells[i].tile ||
         profiles[i].adjacent != cells[i].adjacent)
       throw std::invalid_argument("misaddressed survey");
+  // A single replacement may arrive alongside already blended neighbors.
+  // Reconstruct raw weights from observations, never smooth a second time.
+  for (unsigned i = 0; i < profiles.size(); ++i)
+    if (profiles[i].blended) {
+      bool missing = profiles[i].excluded == "unclassified";
+      classifySurvey(profiles[i], survey[i]);
+      if (missing)
+        profiles[i].excluded = "unclassified";
+    }
   detail::labelLandmasses(climate, profiles, survey);
   blendRegions(profiles);
 }
