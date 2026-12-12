@@ -1,3 +1,4 @@
+#include "engine/settlement/building_profile.hpp"
 #include "engine/settlement/metro/detail.hpp"
 #include "engine/settlement/metro/farming.hpp"
 #include "engine/settlement/metro/stages.hpp"
@@ -254,13 +255,16 @@ std::optional<Mass> mass(const Plan &p, const Plot &lot) {
   return Mass{outline, width, back - front, height, front, use, roof, floors};
 }
 
-void account(Totals &t, const Mass &m, Function role) {
+void account(Totals &t, const Mass &m, Function role, Id parcel,
+             const Architecture &style) {
   double surface = m.width * m.depth;
   ++t.buildings;
   t.footprint += surface;
   // Allow for setbacks, then deduct cores and circulation. These are
   // planning capacities, not surveyed net lettable or habitable areas.
-  double floor = surface * m.floors;
+  BuildingProfile profile(derive(parcel, 210), m.floors, m.roof, m.use, m.width,
+                          m.depth, m.shape[3].y > m.shape[0].y, style.courtyard);
+  double floor = profile.floorArea(m.width, m.depth);
   t.floors += floor;
   double usable = floor * (m.floors < 5 ? .82 : .67);
   auto &jobs = t.capacity.jobs;
@@ -394,7 +398,7 @@ double pavement(const Plan &p, unsigned cell, Point pos) {
   return ground(p.cells[cell], pos);
 }
 
-static Capacity measure(Plan &p) {
+static Capacity measure(Plan &p, bool subdividing = false) {
   Capacity result;
   for (auto &c : p.cells) {
     auto space = c.totals.publicSpace;
@@ -413,11 +417,19 @@ static Capacity measure(Plan &p) {
       unsigned failed = none;
       parcels(p, k, [&](Plot lot) {
         auto shape = mass(p, lot);
-        if (!shape) {
+        // The street right of way and both skewed side setbacks can leave
+        // only a narrow sliver of a nominal 40 m parcel. Assemble a wider
+        // site for apartments and offices before calibrating vacancy.
+        bool narrow =
+            subdividing && shape && b.lots[lot.side / 2] > 1 &&
+            (shape->use == Use::Apartment || shape->use == Use::Office) &&
+            shape->width <
+                std::lerp(9., 18., glm::smoothstep(.3, .9, b.density));
+        if (!shape || narrow) {
           failed = lot.side / 2;
           return;
         }
-        account(trial, *shape, d.role);
+        account(trial, *shape, d.role, lot.id, p.fabric[c.fabric].architecture);
         height += shape->height;
       });
       if (failed == none) {
@@ -440,7 +452,7 @@ void balance(Plan &p) {
   auto start = Clock::now();
   // Calibrate with the measured mix of parcels. Retain room for vacancy and
   // relocations without assigning more residents than the upstream market.
-  auto estimate = measure(p);
+  auto estimate = measure(p, true);
   auto factor = [](Id demand, Id capacity) {
     return std::clamp(1.23 * double(demand) / std::max(1., double(capacity)),
                       .10, 2.);

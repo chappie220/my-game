@@ -1,3 +1,4 @@
+#include "engine/settlement/envelope.hpp"
 #include "engine/settlement/metro/detail.hpp"
 #include "engine/settlement/metro/farming.hpp"
 #include <algorithm>
@@ -381,6 +382,24 @@ void river(const Plan &p) {
     }
 }
 
+// Reconstruct the occupied floor plates through the full envelope path.
+// The court polygon includes its enclosing wall, which counts towards GFA.
+double measuredFloorArea(const Building &b) {
+  auto shape = envelope(b, {});
+  EXPECT_EQ(shape.floors.size(), b.floors);
+  double total = 0.;
+  auto area = [](const Polygon &q, double inset) {
+    return (glm::distance(q[0], q[1]) - inset) *
+           (glm::distance(q[1], q[2]) - inset);
+  };
+  for (auto &floor : shape.floors) {
+    total += area(floor.boundary, 0.);
+    if (!floor.courtyard.empty())
+      total -= area(floor.courtyard, 2. * shape.wallThickness);
+  }
+  return total;
+}
+
 // Exercise actual subdivision in neighborhoods spanning two planetary tiles.
 // Parcels remain owned once even if a building crosses the tile edge.
 void seamParcels(const Plan &p) {
@@ -409,7 +428,7 @@ void seamParcels(const Plan &p) {
             f, [&](Point pt) { return tile(pt) != tile(f[0]); });
         auto area = glm::distance(f[0], f[1]) * glm::distance(f[1], f[2]);
         covered += area;
-        floorArea += area * building.floors;
+        floorArea += measuredFloorArea(building);
         auto &road = p.streets.at(lot.street);
         auto a = p.nodes.at(road.a).point, b = p.nodes.at(road.b).point;
         ASSERT_NEAR(glm::distance(a, lot.access) + glm::distance(lot.access, b),
@@ -457,26 +476,33 @@ TEST(MetroPlanning, Guangzhou) {
 }
 TEST(MetroPlanning, CompactUrbanMarketHonorsTheMeasuredHousingDemand) {
   auto world = planSettlements();
-  auto p = plan(world, 11197220857968007347ULL);
-  ASSERT_EQ(p.place.type, SettlementType::SmallCity);
-  ASSERT_LT(p.budget.target, 5.);
-  EXPECT_EQ(p.place.residents, 56378u);
-  EXPECT_EQ(p.totals.assigned.residents, p.place.residents);
-  EXPECT_EQ(p.totals.assigned.employment(), p.place.jobs);
-  EXPECT_GE(p.totals.capacity.residents, p.place.residents);
-  EXPECT_LE(p.budget.target, world.land.at(p.place.region).urban * 1.e-6);
-  Id homes = 0;
-  for (auto &d : p.districts)
-    for (auto i : d.cells)
-      for (auto &lot : generate(p, i).lots) {
-        auto &b = lot.building;
-        if (b.use != Use::Apartment && b.use != Use::House)
-          continue;
-        auto &q = b.footprint;
-        auto area = glm::distance(q[0], q[1]) * glm::distance(q[1], q[2]);
-        homes += Id(area * b.floors * (b.floors < 5 ? .82 : .67) / 32.);
-      }
-  EXPECT_EQ(homes, p.totals.capacity.residents);
+  for (auto [region, population] :
+       {std::pair{1311u, 56378u}, {1116u, 56974u}, {910u, 52753u}}) {
+    SCOPED_TRACE(region);
+    auto center =
+        std::ranges::find(world.centers, region, &city::Center::region);
+    ASSERT_NE(center, world.centers.end());
+    auto p = plan(world, center->id);
+    ASSERT_EQ(p.place.type, SettlementType::SmallCity);
+    ASSERT_LT(p.budget.target, 5.);
+    EXPECT_EQ(p.place.residents, population);
+    EXPECT_EQ(p.totals.assigned.residents, p.place.residents);
+    EXPECT_EQ(p.totals.assigned.employment(), p.place.jobs);
+    EXPECT_GE(p.totals.capacity.residents, p.place.residents);
+    EXPECT_LE(p.budget.target, world.land.at(p.place.region).urban * 1.e-6);
+    Id homes = 0;
+    for (auto &d : p.districts)
+      for (auto i : d.cells)
+        for (auto &lot : generate(p, i).lots) {
+          auto &b = lot.building;
+          if (b.use != Use::Apartment && b.use != Use::House)
+            continue;
+          homes += Id(measuredFloorArea(b) * (b.floors < 5 ? .82 : .67) / 32.);
+        }
+    EXPECT_EQ(homes, p.totals.capacity.residents);
+    EXPECT_GT(p.districts[0].totals.floors / p.districts[0].area,
+              p.totals.floors / p.continuity.built);
+  }
 }
 TEST(MetroPlanning, HighlandTerracesRespectMarketsAndExplicitAreaLimits) {
   auto world = planSettlements();
