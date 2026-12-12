@@ -1,5 +1,6 @@
 #include "game/runtime/metro_geometry.hpp"
 #include "engine/settlement/metro/farming.hpp"
+#include "game/runtime/metro_groves.hpp"
 #include "game/runtime/metro_streetscape.hpp"
 #include "game/runtime/metro_yards.hpp"
 #include <algorithm>
@@ -145,34 +146,6 @@ void aggregate(Mesh &m, const Plan &p, const Block &b) {
            roof * (.86f + .27f * random01(b.id, 8 + i)));
   }
 }
-V cropTint(Crop crop, double quality, Id id) {
-  constexpr std::array<V, unsigned(Crop::Count)> canopy{{{.41, .337, .104},
-                                                         {.057, .213, .142},
-                                                         {.196, .282, .055},
-                                                         {.379, .305, .093},
-                                                         {.094, .237, .068},
-                                                         {.069, .182, .044},
-                                                         {.154, .28, .073},
-                                                         {.06, .204, .073},
-                                                         {.172, .263, .084},
-                                                         {.044, .146, .063}}};
-  auto pigment = glm::mix(V{.293, .251, .111}, canopy.at(unsigned(crop)),
-                          .76f + .24f * float(quality));
-  return pigment * (.84f + .28f * random01(id, 7));
-}
-void fields(Mesh &m, const Neighborhood &c, const Page &page, bool close) {
-  for (auto &field : page.fields) {
-    Quad q;
-    std::ranges::copy(field.boundary, q.begin());
-    auto color = cropTint(field.crop, field.suitability, field.id);
-    pavedQuad(m, c, q, color, .16);
-    if (!close)
-      continue;
-    for (unsigned i = 0; i < 18; ++i)
-      pavedQuad(m, c, patch(q, (i + .18) / 18., .022, .48 / 18., .956),
-                color * .66f, .33);
-  }
-}
 void arrival(Mesh &m, const Plan &p, const Lot &lot) {
   auto &b = lot.building;
   auto &s = p.streets[lot.street];
@@ -254,14 +227,18 @@ CityModel::CityModel(Plan input, const std::filesystem::path &edits,
 }
 GeometryPage geometry(const CityModel &city, const Selection &selection) {
   auto &p = city.plan;
-  auto page = generate(p, selection.cell, city.changes);
+  const auto &c = p.cells.at(selection.cell);
+  // Outside the administrative area only continuous terrain has detail.
+  auto page =
+      c.pattern == Pattern::Outside
+          ? Page{.id = c.id, .cell = selection.cell, .lots = {}, .fields = {}}
+          : generate(p, selection.cell, city.changes);
   GeometryPage out;
   out.parcelMs = page.parcelMs;
   out.buildingMs = page.buildingMs;
   out.plots = page.fields.size();
   auto begin = Clock::now();
   auto &m = out.mesh;
-  auto &c = p.cells[page.cell];
   auto &streets = city.index.streets[page.cell];
   bool near = selection.lod == Lod::Building;
   bool district = selection.lod == Lod::District;
@@ -275,8 +252,9 @@ GeometryPage geometry(const CityModel &city, const Selection &selection) {
       if (b.space != Space::None)
         aggregate(m, p, b);
   }
-  fields(m, c, page, near);
+  groves(m, canopy, city, page, selection);
   yards(m, p, page, selection, canopy);
+  out.trees = unsigned(canopy.trees.size());
   canopy.append(m);
   for (auto &lot : page.lots) {
     auto &b = lot.building;

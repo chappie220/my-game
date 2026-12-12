@@ -1,5 +1,6 @@
 #include "game/runtime/metro_surface.hpp"
 #include "engine/settlement/metro/stream.hpp"
+#include "game/runtime/metro_groves.hpp"
 #include <algorithm>
 #include <gtest/gtest.h>
 #include <map>
@@ -345,6 +346,89 @@ TEST(MetroSurface, WetClimateLeavesUnvegetatedMarineSandExposed) {
     }
   }
   EXPECT_GT(sand, 100u);
+}
+
+TEST(MetroSurface, OrchardsAndWoodlandUseStableRootsOnDrySubmittedTriangles) {
+  CityModel city(plan(study("doumen")), {}, false);
+  const auto &p = city.plan;
+  auto trees = [&](unsigned i) {
+    const auto &cell = p.cells[i];
+    auto selection = city.index.select(p, cell.center, 2., {.pages = 1});
+    ASSERT_EQ(selection.size(), 1u);
+    ASSERT_EQ(selection.front().cell, i);
+    EXPECT_EQ(selection.front().lod, Lod::Building);
+    auto page = cell.pattern == Pattern::Outside ? Page{} : generate(p, i);
+    page.cell = i;
+    Mesh surface, plots, medium;
+    city.surface.append(surface, p, i);
+    Canopy close, far;
+    groves(plots, close, city, page, selection.front());
+    groves(medium, far, city, page, {i, Lod::Neighborhood});
+    EXPECT_GE(close.trees.size(), 60u);
+    ASSERT_EQ(close.trees.size(), far.trees.size());
+    double planted = 0.;
+    for (unsigned k = 0; k < plots.indices.size(); k += 3) {
+      auto point = [&](unsigned offset) {
+        return glm::dvec3(plots.vertices[plots.indices[k + offset]].position);
+      };
+      auto a = point(0), b = point(1), c = point(2);
+      planted += .5 * glm::cross(b - a, c - a).z;
+    }
+    auto garden = cell.rural == RuralUse::Garden;
+    if (garden) {
+      // No tree or tea row can consume the central track and headlands.
+      double fields = 0.;
+      for (auto &field : page.fields)
+        fields += field.area;
+      EXPECT_NEAR(planted, fields, fields * .00005);
+      EXPECT_LT(planted, cell.area);
+    }
+    for (unsigned k = 0; k < close.trees.size(); ++k) {
+      auto &tree = close.trees[k], &proxy = far.trees[k];
+      EXPECT_EQ(tree.id, proxy.id);
+      EXPECT_EQ(tree.root, proxy.root);
+      EXPECT_EQ(tree.height, proxy.height);
+      EXPECT_EQ(tree.radius, proxy.radius);
+      EXPECT_FALSE(std::isfinite(proxy.distance));
+      auto q = Point(tree.root);
+      auto at = rendered(surface, q);
+      ASSERT_TRUE(at);
+      EXPECT_LE(at->water, .13);
+      EXPECT_NEAR(tree.root.z, at->height + (garden ? .16 : 0.), .01);
+      for (auto j : city.index.streets[i]) {
+        auto &s = p.streets[j];
+        auto a = p.nodes[s.a].point, v = p.nodes[s.b].point - a;
+        double t = std::clamp(glm::dot(q - a, v) / glm::dot(v, v), 0., 1.);
+        EXPECT_GT(glm::distance(q, a + v * t), tree.radius + .5 * s.width);
+      }
+    }
+    close.append(plots);
+    EXPECT_LE(plots.vertices.size(), Canopy::limit);
+    EXPECT_NO_THROW(plots.finalize());
+    auto visual = geometry(city, selection.front());
+    EXPECT_GE(visual.trees, close.trees.size());
+    EXPECT_FALSE(visual.mesh.indices.empty());
+  };
+  unsigned garden = none, inside = none, outside = none;
+  for (unsigned i = 0; i < p.cells.size(); ++i) {
+    auto &c = p.cells[i];
+    if (c.rural == RuralUse::Garden && c.node != none)
+      garden = i;
+    if (c.canopy < .75f || c.node != none || !city.index.streets[i].empty())
+      continue;
+    if (c.pattern == Pattern::Outside)
+      outside = i;
+    if (c.rural == RuralUse::Woodland)
+      inside = i;
+  }
+  for (auto i : {garden, inside, outside}) {
+    ASSERT_NE(i, none);
+    ASSERT_NO_FATAL_FAILURE(trees(i));
+    if (i != garden) {
+      auto far = city.index.select(p, p.cells[i].center, 1900.);
+      EXPECT_FALSE(std::ranges::contains(far, i, &Selection::cell));
+    }
+  }
 }
 } // namespace
 } // namespace omg::city::metro

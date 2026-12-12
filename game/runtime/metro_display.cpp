@@ -148,7 +148,7 @@ bool Display::stream(Point eye, double altitude, double seconds) {
 void Display::report() const {
   std::array<unsigned, 4> levels{};
   size_t bytes = 0;
-  unsigned proxies = 0, facades = 0, plots = 0;
+  unsigned proxies = 0, facades = 0, plots = 0, trees = 0;
   double lots = 0., buildings = 0., mesh = 0.;
   for (auto &s : desired_) {
     auto &g = *slots_.at(s.cell).page;
@@ -157,19 +157,22 @@ void Display::report() const {
     proxies += g.proxies;
     facades += g.facades;
     plots += g.plots;
+    trees += g.trees;
     lots += g.parcelMs;
     buildings += g.buildingMs;
     mesh += g.meshMs;
   }
   std::cout << std::format(
       "Metro stream pages={} district={} neighborhood={} building={} "
-      "proxies={} facades={} plots={} page_bytes={} page_parcel_ms={:.3f} "
+      "proxies={} facades={} plots={} trees={} page_bytes={} "
+      "page_parcel_ms={:.3f} "
       "page_building_ms={:.3f} page_mesh_ms={:.3f} mean_latency_ms={:.3f} "
       "peak_latency_ms={:.3f} requests={} published={} evicted={} cancelled={} "
       "rss_kib={}\n",
       desired_.size(), levels[1], levels[2], levels[3], proxies, facades, plots,
-      bytes, lots, buildings, mesh, accumulated_ / std::max(1u, published_),
-      highLatency_, requests_, published_, evicted_, cancelled_, peakKiB());
+      trees, bytes, lots, buildings, mesh,
+      accumulated_ / std::max(1u, published_), highLatency_, requests_,
+      published_, evicted_, cancelled_, peakKiB());
 }
 bool Display::draw(Frame &frame, const glm::mat4 &model, Point eye,
                    double altitude, double seconds, float opacity,

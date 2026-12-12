@@ -79,7 +79,9 @@ SpatialIndex::select(const Plan &p, Point eye, double altitude,
       continue;
     for (auto i : chunk.cells) {
       auto &c = p.cells[i];
-      if (!c.built() && c.pattern != Pattern::Farmland && streets[i].empty())
+      const bool vegetationOnly =
+          !c.built() && c.pattern != Pattern::Farmland && streets[i].empty();
+      if (vegetationOnly && c.canopy < .04f)
         continue;
       // Use the distance to the closest point on the actual cell. This
       // includes both owners when standing on a shared street.
@@ -96,6 +98,11 @@ SpatialIndex::select(const Plan &p, Point eye, double altitude,
       }
       auto d = std::hypot(inside ? 0. : distance, altitude);
       bool retain = last.contains(i);
+      // Forest silhouettes start at the neighborhood level. The diffuse
+      // cover in the permanent surface already represents distant stands.
+      if (vegetationOnly &&
+          d > budget.neighborhoodRadius * (retain ? 1.13 : 1.))
+        continue;
       if (d <= budget.districtRadius * (retain ? keep : 1.))
         order.emplace_back(d * (retain ? .965 : 1.), i, d);
     }

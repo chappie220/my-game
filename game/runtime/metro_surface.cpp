@@ -35,11 +35,16 @@ V landCover(const planet::Surface &site) {
 V substrate(const Neighborhood &c, V natural) {
   if (c.built()) {
     float density = float(c.density);
-    return glm::mix(V(.13, .19, .09), V(.43, .40, .35), .28f + .64f * density);
+    float paved = .12f + .8f * glm::smoothstep(.05f, .85f, density);
+    auto grass = glm::mix(natural, V(.098, .178, .069), .61f);
+    return glm::mix(grass, V(.43, .40, .35), paved);
   }
   if (c.pattern == Pattern::Farmland)
-    return {.085, .159, .051};
-  return natural;
+    return c.rural == RuralUse::Garden ? V(.063, .141, .038)
+                                       : V(.104, .166, .057);
+  auto forest = glm::mix(V(.021, .077, .036), V(.067, .126, .039),
+                         glm::smoothstep(-.8f, .86f, c.position));
+  return glm::mix(natural, forest, c.canopy);
 }
 
 // The park occupies a real street block. Only replace its contribution at
