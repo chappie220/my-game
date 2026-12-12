@@ -122,6 +122,55 @@ TEST(HomeDoors, MirroredVeneerUsesTheSameMetricAxesOnBothFaces) {
   EXPECT_GT(back, 0u);
 }
 
+TEST(HomeDoors, OnlyEdgesFacingARecessUseTheMouldingFinish) {
+  auto r = survey();
+  auto s = generate(r);
+  Neighborhood game(s, r.config, {}, r.key());
+  for (auto &door : game.residence(game.start()).plan.doors) {
+    auto bounds = door.panel();
+    unsigned width = door.from ? 1 : 0, depth = 1 - width;
+    for (Id design : {0, 1}) {
+      bool paint = door.from || design == 1;
+      auto stock = finish(paint ? Finish::Lacquer : Finish::Walnut, 1.f).x;
+      auto cut =
+          finish(paint ? Finish::LacquerMoulding : Finish::WalnutMoulding, 1.f)
+              .x;
+      auto leaf = buildDoor(door, design, Use::House);
+      auto &mesh = leaf.panel;
+      unsigned inner = 0, outer = 0;
+      // Slice the posts across the top panels and the rails through one
+      // off-centre field. Only structural members span the full thickness.
+      for (size_t i = 0; i < mesh.indices.size(); i += 3) {
+        auto &v = mesh.vertices[mesh.indices[i]];
+        auto vertical = std::abs(v.normal[width]) > .99f;
+        if (!vertical && std::abs(v.normal.z) < .99f)
+          continue;
+        auto lo = Vec(v.position), hi = lo;
+        for (unsigned j = 1; j < 3; ++j) {
+          Vec p = mesh.vertices[mesh.indices[i + j]].position;
+          lo = glm::min(lo, p);
+          hi = glm::max(hi, p);
+        }
+        unsigned along = vertical ? 2 : width, across = vertical ? width : 2;
+        double sample =
+            vertical ? bounds.lo.z + 1.3 : bounds.center()[width] + .15;
+        if (hi[depth] - lo[depth] < bounds.size()[depth] - .0001 ||
+            sample <= lo[along] || sample >= hi[along])
+          continue;
+        bool exposed = lo[across] < bounds.lo[across] + .0001 ||
+                       hi[across] > bounds.hi[across] - .0001;
+        EXPECT_EQ(v.metalRough.x, exposed ? stock : cut);
+        if (exposed)
+          ++outer;
+        else
+          ++inner;
+      }
+      EXPECT_GE(inner, 12u);
+      EXPECT_GE(outer, 8u);
+    }
+  }
+}
+
 TEST(HomeDoors, BothFacesCloseEveryBevelAtTheSameCourseHeight) {
   auto r = survey();
   auto s = generate(r);
