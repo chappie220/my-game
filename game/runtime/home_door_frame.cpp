@@ -4,7 +4,7 @@ namespace omg::city::home {
 namespace {
 using namespace joinery;
 void casingFace(const Maker &m, double half, double height, double y,
-                double side, bool external) {
+                double side, bool external, Paint trim) {
   auto layer = [&](double lo, double hi, double dist, double depth,
                    Paint finish) {
     double face = y + side * (dist + depth * .5);
@@ -16,7 +16,7 @@ void casingFace(const Maker &m, double half, double height, double y,
   };
   if (external) {
     layer(0., .148, 0., .042, graphite);
-    layer(.012, .125, .042, .015, darkOak);
+    layer(.012, .125, .042, .015, trim);
     layer(.013, .022, .057, .003, bronze);
     layer(.114, .12, .057, .004, bronze);
     layer(.131, .146, .042, .006, graphite);
@@ -26,7 +26,8 @@ void casingFace(const Maker &m, double half, double height, double y,
     layer(.058, .073, .022, .010, casing);
   }
 }
-void sidelights(const Maker &m, const Maker &glass, const Joinery &j) {
+void sidelights(const Maker &m, const Maker &glass, const Joinery &j,
+                Paint trim, Use use) {
   const double end = j.d.closed.size().x * .5;
   const double a = j.d.passage().size().x * .5;
   const double passage = j.d.passage().size().z, head = j.d.closed.size().z;
@@ -41,7 +42,9 @@ void sidelights(const Maker &m, const Maker &glass, const Joinery &j) {
       for (double h : {z0, z1})
         m.box({x, y, h}, {x1 - x0, .018, .013}, bronze);
       // Horizontal glazing bars on the sidelights follow the lock rail.
-      if (z1 - z0 > 1.2)
+      if (use == Use::Office || use == Use::Factory) {
+        m.box({x, y, z}, {x1 - x0, .022, .014}, graphite);
+      } else if (z1 - z0 > 1.2)
         for (double h : {.394, 1.012, 1.692})
           m.box({x, y, h}, {x1 - x0, .022, .016}, graphite);
       else
@@ -49,23 +52,24 @@ void sidelights(const Maker &m, const Maker &glass, const Joinery &j) {
           m.box({u, y, z}, {.011, .022, z1 - z0}, graphite);
     }
     glass.panel({x, -.01, z}, X * (x1 - x0), Z * (z1 - z0),
-                {{.267, .529, .512}, Finish::ReededGlass, .16f});
+                {{.267, .529, .512},
+                 use == Use::Shop ? Finish::Glass : Finish::ReededGlass,
+                 .16f});
   };
   constexpr double frame = .046;
   for (double s : {-1., 1.}) {
     m.box({s * (a + .5 * frame), -.027, passage * .5}, {frame, .111, passage},
-          darkOak);
-    m.box({s * (end - .015), -.027, passage * .5}, {.03, .111, passage},
-          darkOak);
+          trim);
+    m.box({s * (end - .015), -.027, passage * .5}, {.03, .111, passage}, trim);
     auto x0 = a + frame, x1 = end - .03, mid = (x0 + x1) * .5;
     m.box({s * mid, -.027, .078}, {x1 - x0, .111, .156}, graphite);
     light(s * mid - (x1 - x0) * .5, s * mid + (x1 - x0) * .5, .156, passage);
   }
-  m.box({0., -.027, passage + .023}, {2. * end, .111, .046}, darkOak);
-  m.box({0., -.027, head - .015}, {2. * end, .111, .03}, darkOak);
+  m.box({0., -.027, passage + .023}, {2. * end, .111, .046}, trim);
+  m.box({0., -.027, head - .015}, {2. * end, .111, .03}, trim);
   for (double s : {-1., 1.})
     m.box({s * (end - .015), -.027, (head + passage + .016) * .5},
-          {.03, .111, head - passage - .076}, darkOak);
+          {.03, .111, head - passage - .076}, trim);
   light(-end + .03, end - .03, passage + .046, head - .03);
 }
 
@@ -100,18 +104,29 @@ void rebate(const Maker &m, const Joinery &j, double depth) {
 } // namespace
 
 void doorFrame(Mesh &trim, Mesh &panes, const Door &d, double depth,
-               Id design) {
-  joinery::Joinery j(d, design);
+               const Building &b) {
+  joinery::Joinery j(d, b.designKey());
   Fitout frame, glass;
   std::swap(frame.mesh, trim);
   std::swap(glass.mesh, panes);
   auto m = j.make(frame);
   auto w = d.closed.size()[d.from ? 1 : 0] * .5;
   auto h = d.closed.size().z;
-  casingFace(m, w, h, j.half - depth, -1, !d.from);
-  casingFace(m, w, h, j.half, 1, false);
+  auto surround = darkOak;
+  if (b.use == Use::Office || b.use == Use::Factory)
+    surround = {{.08, .102, .117}, Finish::Steel, .33f};
+  else if (b.use == Use::Civic)
+    surround = {{.019, .045, .058}, Finish::Lacquer, .39f};
+  else if (b.use == Use::Shop)
+    surround = {{.079, .132, .088}, Finish::Lacquer, .37f};
+  else if (b.designKey() % 3 == 1)
+    surround = casing;
+  else if (b.designKey() % 3 == 2)
+    surround = graphite;
+  casingFace(m, w, h, j.half - depth, -1, !d.from, surround);
+  casingFace(m, w, h, j.half, 1, false, casing);
   if (!d.from)
-    sidelights(m, j.make(glass), j);
+    sidelights(m, j.make(glass), j, surround, b.use);
   rebate(m, j, depth);
   std::swap(frame.mesh, trim);
   std::swap(glass.mesh, panes);
