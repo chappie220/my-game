@@ -88,6 +88,21 @@ vec2 ripple(vec2 q, float footprint) {
     return transpose(axis)*(swell + chop) + riffle;
 }
 
+// Integral of a unit-period rectangular pulse, including negative positions.
+// Integrating over a pixel preserves the sampled area at glancing angles.
+vec2 paneIntegral(vec2 pos, vec2 opening) {
+    return floor(pos)*opening + min(fract(pos),opening);
+}
+
+vec3 windowTint(int material) {
+    const vec3 palette[8] = vec3[8](
+        vec3(.052,.115,.16), vec3(.067,.148,.143),
+        vec3(.102,.127,.147), vec3(.077,.169,.19),
+        vec3(.045,.136,.195), vec3(.056,.164,.166),
+        vec3(.116,.156,.193), vec3(.135,.129,.118));
+    return palette[material & 7];
+}
+
 void main() {
     vec3 geom = unitVector(n);
     vec3 T = unitVector(t.xyz - geom * dot(t.xyz, geom));
@@ -155,31 +170,39 @@ void main() {
         albedo = mix(albedo,substrate*relief,land*.75)*(1.-.34*wet);
         albedo = mix(albedo,vec3(.81,.88,.96),field.y*land);
     }
-    // Analytically filter window openings on reduced facade tiers. At long
-    // range the footprint converges to the average glass fraction instead
-    // of alternating whole rows as the camera crosses a subpixel boundary.
+    // WindowBand::proxy encodes the actual opening schedule in the two
+    // material channels. Physical glass keeps the same tint and roughness.
     float glazing = 0.;
     if (surfaceData.y < 0.) {
-        bool retail = surfaceData.y == -2.;
-        bool factory = surfaceData.y == -3.;
-        bool balconies = surfaceData.y == -4.;
-        vec2 halfPane = retail ? vec2(.435, .391) :
-                        factory ? vec2(.365,.153) : vec2(.306,.31);
-        vec2 bay = fract(texCoord);
-        vec2 delta = abs(bay - vec2(.5, factory ? .73 : .52));
-        vec2 filterWidth = max(fwidth(texCoord), vec2(.0001));
-        vec2 pane = 1. - smoothstep(halfPane - filterWidth*.48, halfPane + filterWidth*.48, delta);
-        pane = mix(pane, 2.*halfPane, smoothstep(vec2(.45),vec2(1.),filterWidth));
-        glazing = pane.x * pane.y * step(0.,texCoord.y);
-        float resolved = 1. - smoothstep(.32, 1., max(filterWidth.x,filterWidth.y));
-        float room = hash3(ivec3(floor(texCoord), surfaceData.x*255.));
-        vec3 tint = mix(vec3(.053,.111,.16),vec3(.102,.19,.255),surfaceData.x);
-        tint *= 1.+(room-.5)*.72*resolved;
-        float band = 1. - smoothstep(.03, .065+filterWidth.y*.1, min(bay.y,1.-bay.y));
-        albedo *= 1.-.24*band*resolved;
-        albedo = mix(albedo,tint,glazing);
-        if (balconies) albedo = mix(albedo, vec3(.82,.77,.67), band*.85*resolved);
-        if (texCoord.y<0.) albedo = vec3(.21,.19,.17);
+        if (surfaceData.x < 0.) {
+            glazing = 1.;
+            albedo = windowTint(int(round(-surfaceData.y))-1);
+        } else {
+            vec2 code = vec2(256.*surfaceData.x,-surfaceData.y);
+            int flags = int(floor(code.y))-1;
+            float sill = fract(code.x);
+            vec2 opening = vec2(floor(code.x)/255.,fract(code.y)-sill);
+            vec2 offset = vec2(.5-.5*opening.x,sill);
+            vec2 pos = fract(texCoord-offset);
+            vec2 size = clamp(fwidth(texCoord),vec2(.001),vec2(4.));
+            vec2 pane = (paneIntegral(pos+.5*size,opening)
+                       - paneIntegral(pos-.5*size,opening))/size;
+            float plinth = smoothstep(-.5*size.y,.5*size.y,texCoord.y);
+            glazing = clamp(pane.x*pane.y,0.,1.)*plinth;
+            float resolved = 1.-smoothstep(.28,1.,max(size.x,size.y));
+            vec3 tint = windowTint(flags);
+            float room = hash3(ivec3(floor(texCoord),flags));
+            tint *= 1.+(room-.5)*.31*resolved;
+            if ((flags & 16) != 0)
+                albedo = mix(albedo,vec3(.154,.133,.107),.39*(1.-pane.y));
+            if ((flags & 8) != 0) {
+                float floorBand = 1.-smoothstep(.025,.059+.1*size.y,
+                                               abs(fract(texCoord.y+.5)-.5));
+                albedo = mix(albedo,vec3(.88,.81,.65),floorBand*.85*resolved);
+            }
+            albedo = mix(vec3(.21,.19,.17),albedo,plinth);
+            albedo = mix(albedo,tint,glazing);
+        }
     }
     float metal = clamp(drawData.baseMetal.w, 0., 1.);
     Surface s = Surface(albedo, mix(vec3(.04), albedo, metal), metal, clamp(drawData.emissiveRough.w, .05, 1.));
@@ -203,6 +226,10 @@ void main() {
         vec3 sky = mix(haze * vec3(.12,.27,.62), haze, exp(-4.6*elevation));
         vec3 F = fresnel(s.f0, dot(N,V));
         indirect = haze*.24*s.albedo*(1.-F) + sky*F*mix(.115,1.,water);
+    } else if (dot(scene.sky.xyz,scene.sky.xyz) > .5) {
+        // A chart may use Z up or a planetary tangent frame. Do not reflect
+        // a fixed studio light in its windows as the camera crosses a tile.
+        indirect = outdoorEnvironment(s,N,V,scene.sky.xyz,scene.fog.rgb);
     } else {
         indirect = environment(s, N, V);
     }
