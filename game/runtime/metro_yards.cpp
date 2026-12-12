@@ -2,7 +2,7 @@
 #include "engine/settlement/metro/courtyard.hpp"
 #include <algorithm>
 #include <cmath>
-#include <numbers>
+#include <limits>
 
 namespace omg::city::metro {
 namespace {
@@ -33,6 +33,7 @@ struct Frame {
 struct PlotMesh {
   Mesh &m;
   const Neighborhood &cell;
+  Canopy &canopy;
 
   void vertex(D p, D n, D t, V color) {
     m.vertices.push_back({V(p), V(n), color, {0, .81f}, {}, {V(t), 1}});
@@ -55,62 +56,6 @@ struct PlotMesh {
         auto a = top[i], b = top[(i + 1) % 4];
         face(a - height * up, b - height * up, b, a, color * .76f);
       }
-  }
-
-  // A lenticular canopy with shared normals. The same stem, silhouette
-  // and crown extent survive refinement. 16 vertices at neighborhood LOD.
-  void tree(const ShadeTree &tree, Id seed, V leaves, bool near) {
-    double r = tree.radius;
-    D base{tree.center, ground(cell, tree.center) + .13};
-    double height = r * (1.05 + .75 * variation(seed, 1));
-    double trunk = 1.55 + .56 * r, phase = 6.28 * variation(seed, 2);
-    auto join = [&](unsigned a, unsigned sides) {
-      for (unsigned j = 0; j < sides; ++j) {
-        auto b = a + j, c = a + (j + 1) % sides;
-        m.indices.insert(m.indices.end(),
-                         {b, c, c + sides, b, c + sides, b + sides});
-      }
-    };
-    auto start = unsigned(m.vertices.size());
-    unsigned sides = near ? 5 : 3;
-    for (unsigned row = 0; row < 2; ++row)
-      for (unsigned j = 0; j < sides; ++j) {
-        double a = phase + j * 2. * std::numbers::pi / sides;
-        D n{std::cos(a), std::sin(a), 0.};
-        vertex(base + n * (row ? .096 : .17) + up * (row * trunk), n, up,
-               {.174, .092, .043});
-      }
-    join(start, sides);
-    D root = base + up * (trunk - .78);
-    sides = near ? 7 : 4;
-    unsigned rows = near ? 3 : 2;
-    auto bottom = unsigned(m.vertices.size());
-    vertex(root, -up, {1, 0, 0}, leaves * .55f);
-    for (unsigned row = 0; row < rows; ++row) {
-      double z = (row + 1.) / (rows + 1.);
-      double half = 2. * z - 1.;
-      double span = std::sqrt(1. - half * half);
-      for (unsigned j = 0; j < sides; ++j) {
-        double angle = phase + (j + .24 * row) * 2. * std::numbers::pi / sides;
-        D dir{std::cos(angle), std::sin(angle), 0.};
-        auto k = 5 + row * sides + j;
-        auto point = root +
-                     dir * (r * span * (.82 + .18 * variation(seed, k))) +
-                     up * (height * (z + .09 * (variation(seed, 40 + k) - .5)));
-        vertex(point, dir * span + up * half, glm::cross(up, dir),
-               leaves * float(.61 + .45 * z + .17 * variation(seed, 80 + k)));
-      }
-      if (row)
-        join(bottom + 1 + (row - 1) * sides, sides);
-    }
-    auto top = unsigned(m.vertices.size());
-    vertex(root + up * height, up, {1, 0, 0}, leaves * 1.18f);
-    for (unsigned j = 0; j < sides; ++j) {
-      unsigned next = (j + 1) % sides;
-      m.indices.insert(m.indices.end(),
-                       {bottom, bottom + 1 + next, bottom + 1 + j,
-                        top - sides + j, top - sides + next, top});
-    }
   }
 
   void details(const Courtyard &yard, V grass, V paving) {
@@ -239,19 +184,31 @@ struct PlotMesh {
     if (near)
       details(yard, grass, paving);
     for (unsigned i = 0; i < std::min(yard.treeCount, near ? 6u : 1u); ++i) {
-      V leaves = glm::mix(V(.116, .227, .046), V(.018, .127, .065),
-                          .46f * green + .54f * variation(id, i + 3));
-      tree(yard.trees[i], derive(id, 3183, i), leaves, near);
+      const auto &tree = yard.trees[i];
+      auto seed = derive(id, 3183, i);
+      auto leaves = glm::mix(V(.132, .242, .044), V(.029, .159, .061),
+                             .46f * green + .54f * variation(id, i + 3));
+      // Keep the planned footprint, ground contact and mature height at
+      // every tier, including the small parking island.
+      double height = .77 + tree.radius * (1.61 + .75 * variation(seed, 1));
+      double distance = near ? glm::distance(tree.center, selection.focus)
+                             : std::numeric_limits<double>::infinity();
+      canopy.trees.push_back({{tree.center, ground(cell, tree.center) + .13},
+                              seed,
+                              height,
+                              tree.radius,
+                              distance,
+                              leaves});
     }
   }
 };
 } // namespace
 
-void yards(Mesh &m, const Plan &p, const Page &page,
-           const Selection &selection) {
+void yards(Mesh &m, const Plan &p, const Page &page, const Selection &selection,
+           Canopy &canopy) {
   if (selection.lod == Lod::Metropolitan)
     return;
-  PlotMesh builder{m, p.cells.at(page.cell)};
+  PlotMesh builder{m, p.cells.at(page.cell), canopy};
   for (auto &lot : page.lots)
     if (auto yard = courtyard(p, lot))
       builder.render(*yard, selection);

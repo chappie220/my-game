@@ -265,8 +265,9 @@ GeometryPage geometry(const CityModel &city, const Selection &selection) {
   auto &streets = city.index.streets[page.cell];
   bool near = selection.lod == Lod::Building;
   bool district = selection.lod == Lod::District;
+  Canopy canopy;
   if (!district)
-    streetscape(m, p, page, streets, selection.focus, near ? 260. : 0.);
+    streetscape(m, p, page, streets, selection.focus, near ? 260. : 0., canopy);
   else {
     for (auto s : streets)
       arterial(m, p, p.streets[s]);
@@ -275,7 +276,8 @@ GeometryPage geometry(const CityModel &city, const Selection &selection) {
         aggregate(m, p, b);
   }
   fields(m, c, page, near);
-  yards(m, p, page, selection);
+  yards(m, p, page, selection, canopy);
+  canopy.append(m);
   for (auto &lot : page.lots) {
     auto &b = lot.building;
     auto center = (b.footprint[0] + b.footprint[2]) * .5;
