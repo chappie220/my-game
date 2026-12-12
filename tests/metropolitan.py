@@ -2,6 +2,7 @@
 import csv
 import json
 import math
+import os
 from pathlib import Path
 import subprocess
 import sys
@@ -24,6 +25,71 @@ def rows(path):
         table = list(csv.DictReader(stream))
     assert table and all(None not in row and None not in row.values() for row in table)
     return table
+
+
+def check_motion(folder):
+    """Opt in with OMG_METRO_BROWSER=/path/to/chrome. Keep the real offline canvas."""
+    browser = os.environ['OMG_METRO_BROWSER']
+    # Drive the browser's own event handlers with deterministic animation timestamps.
+    page = (folder / 'index.html').read_text(encoding='utf-8')
+    setup = """<script>
+    window.onerror=message=>document.body.dataset.failure=message;
+    const rafQueue=[];
+    const preference=Object.assign(new EventTarget(),{matches:false});
+    window.matchMedia=()=>preference;
+    window.requestAnimationFrame=f=>rafQueue.push(f);
+    </script>"""
+    checks = """<script>
+    (()=>{
+      const check=(ok,message)=>{if(!ok)throw Error(message);};
+      const step=t=>rafQueue.splice(0).forEach(f=>f(t));
+      const choose=i=>{select.value=i;select.dispatchEvent(new Event('change'));};
+      const here=()=>[cx,cy,scale].join(',');
+      const start=performance.now();
+      step(start);
+      const initial=here();
+      choose(0);
+      const prefix=S.study==='global'?'':'./build/release/omg_runtime --settlement metro-'+S.study+' ';
+      check(el('command').textContent===prefix+'--district '+districts[0].id,'district ID');
+      step(start+16);
+      step(start+185);
+      const middle=here();
+      check(initial!==middle&&rafQueue.length,'no intermediate frame');
+      choose(1);
+      check(here()===middle&&select.value==='1','retarget jumped');
+      check(el('command').textContent===prefix+'--district '+districts[1].id,'stale ID');
+      step(start+200);
+      canvas.dispatchEvent(new KeyboardEvent('keydown',{key:'ArrowRight'}));
+      const manual=here();
+      step(start+2500);
+      check(manual!==middle&&here()===manual&&!rafQueue.length,'stale motion after pan');
+      el('home').click();
+      step(start+2600);
+      step(start+4800);
+      check(here()===initial&&select.value==='-1'&&!el('command').textContent,'home');
+      choose(0);
+      step(start+4810);
+      step(start+4900);
+      canvas.dispatchEvent(new WheelEvent('wheel',{deltaY:-1,cancelable:true}));
+      const zoomed=here();
+      step(start+6500);
+      check(zoomed===here()&&!rafQueue.length,'stale motion after wheel');
+      preference.matches=true;
+      choose(0);
+      step(start+7000);
+      check(!rafQueue.length&&here()!==initial&&here()!==zoomed,'reduced motion');
+      document.body.dataset.motion='passed';
+    })();
+    </script>"""
+    with TemporaryDirectory() as tmp:
+        probe = Path(tmp) / 'probe.html'
+        probe.write_text(page.replace('<script id="plan"', setup + '<script id="plan"', 1)
+                         .replace('</html>', checks + '</html>'), encoding='utf-8')
+        result = subprocess.run([browser, '--headless', '--disable-gpu', '--no-first-run',
+                                 '--disable-background-networking', '--user-data-dir=' + tmp,
+                                 '--dump-dom', probe.as_uri()], capture_output=True, text=True, timeout=90)
+        assert result.returncode == 0, result.stderr
+        assert '<body data-motion="passed">' in result.stdout, result.stdout.partition('<body')[2][:160]
 
 
 def check(folder):
@@ -183,6 +249,11 @@ check_census()
 with TemporaryDirectory() as tmp:
     out = Path(tmp) / 'atlas'
     check(out)
+    if os.environ.get('OMG_METRO_BROWSER'):
+        check_motion(out)
+        custom = Path(tmp) / 'custom'
+        run('global', '--region-level', '2', '--population', '750000', '--target', '20', custom)
+        check_motion(custom)
     other = Path(tmp) / 'coastal'
     run('xiangzhou', other)
     coast = json.loads((other / 'summary.json').read_text(encoding='utf-8'))
