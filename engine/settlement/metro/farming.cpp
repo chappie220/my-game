@@ -8,6 +8,14 @@
 namespace omg::city::metro {
 namespace {
 constexpr double areaPerWorker = 42000.;
+bool compatible(Crop crop, RuralUse use) {
+  bool permanent = crop == Crop::Fruit || crop == Crop::Tea;
+  if (use == RuralUse::Garden)
+    return permanent;
+  if (use == RuralUse::Cropland)
+    return !permanent && crop != Crop::Forage && crop != Crop::Timber;
+  return use == RuralUse::None;
+}
 Scores suitability(const Plan &p, const Neighborhood &c) {
   auto scores = p.agriculture.scores;
   for (unsigned j = 0; j < scores.size(); ++j) {
@@ -20,7 +28,8 @@ Scores suitability(const Plan &p, const Neighborhood &c) {
     double wet = .5 * (p.region.features.moisture + p.region.features.water) +
                  .22 * c.incision - std::min(.27, 4. * c.slope);
     double slope = c.slope / n.slope;
-    if (slope >= 1. || c.elevation >= n.elevation) {
+    if (slope >= 1. || c.elevation >= n.elevation ||
+        !compatible(crop, c.rural)) {
       scores[j] = 0.;
       continue;
     }
@@ -57,8 +66,17 @@ double fraction(Id id, unsigned k) {
 Farm farmLayout(const Plan &p, const Neighborhood &c) {
   auto scores = suitability(p, c);
   auto weight = scores;
+  auto &land = p.budget.rural;
+  const bool managed =
+      c.rural == RuralUse::Garden || c.rural == RuralUse::Cropland;
+  auto preferred = c.rural == RuralUse::Garden ? Crop::Tea : Crop::Rice;
+  auto share = c.rural == RuralUse::Garden ? land.teaShare : land.paddyShare;
+  if (managed)
+    weight[unsigned(preferred)] = 0.;
+  if (managed && std::ranges::max(weight) == 0.)
+    weight = scores;
   double total = 0.;
-  double best = std::ranges::max(scores);
+  double best = std::ranges::max(weight);
   for (auto &w : weight) {
     w = w > .43 * best ? w * w * w : 0.;
     total += w;
@@ -68,6 +86,9 @@ Farm farmLayout(const Plan &p, const Neighborhood &c) {
   // Two adjacent strips share a crop. A stable holding preference preserves
   // diversity among viable crops independent of streaming and page order.
   auto select = [&](unsigned pair) {
+    if (managed && scores[unsigned(preferred)] > 0. &&
+        fraction(c.id, 8 + pair) < share)
+      return preferred;
     double quota = fraction(c.id, pair) * total;
     for (unsigned j = 0; j < weight.size(); ++j)
       if ((quota -= weight[j]) < 0.)
@@ -122,6 +143,9 @@ namespace {
 double farmDemand(const Plan &p) {
   if (std::ranges::max(p.agriculture.scores) <= 0.)
     return 0.;
+  auto &land = p.budget.rural;
+  if (land.basis != RuralBasis::Model)
+    return std::min(p.farmBudget, (land.cropland + land.garden) * 1.e6);
   double demand =
       (.14 + .58 * p.policy.demand.agriculture + .45 * p.region.agriculture) *
       (p.budget.jurisdiction - p.budget.development) * 1.e6;
@@ -342,13 +366,18 @@ void cultivate(Plan &p) {
     for (auto &[cost, i] : candidates)
       cost -= 1.55 * viability[i];
   }
-  std::ranges::sort(candidates);
-  for (auto [cost, i] : candidates) {
-    auto &c = p.cells[i];
-    if (remaining >= c.area) {
+  auto allocate = [&](const std::vector<Step> &order, RuralUse use,
+                      double quota) {
+    for (auto [cost, i] : order) {
+      auto &c = p.cells[i];
+      if (c.pattern != Pattern::Natural || remaining < c.area ||
+          (use == RuralUse::None ? quota < c.area : quota < .5 * c.area))
+        continue;
       c.pattern = Pattern::Farmland;
+      c.rural = use;
       c.farmService = service[i];
       remaining -= c.area;
+      quota -= c.area;
       // Publish only paths serving allocated holdings. Positive transport
       // costs give every selected field a unique, acyclic way to market.
       // A shared trunk needs just one predecessor per intermediate cell.
@@ -356,6 +385,40 @@ void cultivate(Plan &p) {
            j = previous[j])
         p.cells[j].farmParent = previous[j];
     }
+  };
+  auto &land = p.budget.rural;
+  if (land.basis == RuralBasis::Model) {
+    std::ranges::sort(candidates);
+    allocate(candidates, RuralUse::None, remaining);
+    return;
+  }
+  // Reference figures are targets rounded to the nearest whole holding.
+  // The regional ledger remains a hard limit, including the final holding.
+  remaining = p.farmBudget;
+  // Two separate gross land accounts. Competition for flat irrigable land
+  // favors annual crops. Orchards can use better-drained higher terraces.
+  // Neither target relaxes the soil, frost or crop suitability exclusions.
+  for (auto use : {RuralUse::Cropland, RuralUse::Garden}) {
+    std::vector<Step> eligible;
+    for (auto [cost, i] : candidates) {
+      auto &c = p.cells[i];
+      if (c.pattern != Pattern::Natural)
+        continue;
+      auto scores = suitability(p, c);
+      double best = 0.;
+      for (unsigned k = 0; k < scores.size(); ++k)
+        if (compatible(Crop(k), use))
+          best = std::max(best, scores[k]);
+      if (best <= 0.)
+        continue;
+      double adjustment = use == RuralUse::Garden
+                              ? -.56 * c.position - 10. * c.slope
+                              : .23 * c.position + 9. * c.slope;
+      eligible.emplace_back(cost + adjustment - best, i);
+    }
+    std::ranges::sort(eligible);
+    allocate(eligible, use,
+             1.e6 * (use == RuralUse::Garden ? land.garden : land.cropland));
   }
 }
 

@@ -34,15 +34,34 @@ struct Study {
   std::optional<double> referenceUrbanPercent{};
   GlobalConfig config() const;
 };
+// The 2024 sown area shares distribute the citywide planning retention
+// amount. Fruit and tea use end-of-year holdings, never annual sowings.
+// The statistical definitions and published tables are linked in
+// docs/METRO_REFERENCES.md. Each district is an independent study.
+constexpr RuralReference zhuhaiHoldings(unsigned sownMu, unsigned riceMu,
+                                        unsigned fruitMu, unsigned teaMu) {
+  return {RuralBasis::ProtectionAndOrchards,
+          2024,
+          59.06 * sownMu / 230644.,
+          (fruitMu + teaMu) / 1500.,
+          0.,
+          sownMu ? double(riceMu) / sownMu : 0.,
+          fruitMu + teaMu ? double(teaMu) / (fruitMu + teaMu) : 0.};
+}
 inline constexpr std::array studies{
-    Study{"guangzhou",
-          142,
-          Identity::Guangzhou,
-          300000000,
-          {1431.83, 2135., 7434.4},
-          19101000,
-          74821,
-          87.56},
+    Study{
+        "guangzhou",
+        142,
+        Identity::Guangzhou,
+        300000000,
+        {.target = 1431.83,
+         .development = 2135.,
+         .jurisdiction = 7434.4,
+         .rural = {RuralBasis::Survey, 2025, 520.196586, 1001.625366,
+                   2594.655469, 322.291131 / 520.196586, .54289 / 1001.625366}},
+        19101000,
+        74821,
+        87.56},
     Study{"river", 1394, Identity::Delta, 300000000, {}},
     Study{"coast", 1515, Identity::Xiangzhou, 4000000000, {}},
     Study{"mountain", 367, Identity::Guilin, 1500000000, {}},
@@ -52,7 +71,7 @@ inline constexpr std::array studies{
           1515,
           Identity::Xiangzhou,
           300000000,
-          {0., 0., 539.76},
+          {.jurisdiction = 539.76, .rural = zhuhaiHoldings(5561, 340, 4098, 0)},
           1443500,
           74821,
           99.93},
@@ -60,7 +79,9 @@ inline constexpr std::array studies{
           1515,
           Identity::Zhuhai,
           300000000,
-          {0., 525.16, 1725.07},
+          {.development = 525.16,
+           .jurisdiction = 1725.07,
+           .rural = zhuhaiHoldings(230644, 93111, 71789, 206)},
           2543100,
           74821,
           90.96},
@@ -68,7 +89,8 @@ inline constexpr std::array studies{
           373,
           Identity::Zhuhai,
           300000000,
-          {0., 0., 570.99},
+          {.jurisdiction = 570.99,
+           .rural = zhuhaiHoldings(101553, 17902, 36350, 206)},
           468000,
           74821,
           96.20},
@@ -76,7 +98,8 @@ inline constexpr std::array studies{
           1380,
           Identity::Zhuhai,
           300000000,
-          {0., 0., 614.32},
+          {.jurisdiction = 614.32,
+           .rural = zhuhaiHoldings(123530, 74869, 31341, 0)},
           631600,
           74821,
           66.59},
@@ -84,7 +107,11 @@ inline constexpr std::array studies{
           1519,
           Identity::Shenzhen,
           300000000,
-          {987.31, 1130.74, 1997.47},
+          {.target = 987.31,
+           .development = 1130.74,
+           .jurisdiction = 1997.47,
+           .rural = {RuralBasis::Survey, 2019, 28.4474, 113.4551, 643.2361,
+                     .4923 / 28.4474, .1733 / 113.4551}},
           18248500,
           74833,
           99.79},
@@ -110,6 +137,7 @@ inline constexpr std::array studies{
 const Study &study(std::string_view);
 
 enum class GroundType { Land, Ocean, River, Wetland, Mountain, Preserve };
+enum class RuralUse { None, Cropland, Garden, Woodland };
 enum class Pattern {
   Outside,
   Natural,
@@ -204,8 +232,11 @@ struct Neighborhood {
   double elevation{}, area{}, slope{}, soil{},
       incision{};             // m, m², tangent, [0,1]
   float position{}, relief{}; // valley to ridge [-1,1], local roughness [0,1]
+  float vegetation{};         // potential vegetation at this survey station
   GroundType terrain{};
   Pattern pattern{};
+  RuralUse rural{};
+  float canopy{}; // closure from the surrounding forest stand, [0,1]
   bool development{}, waterfront{}, frozenSoil{};
   unsigned district{none}, node{none}, fabric{none};
   double density{}, access{}, transit{};
@@ -301,8 +332,9 @@ struct Continuity {
       roadLength{}, adjacentShare{};
   unsigned incompleteFrontages{};
   unsigned unreachableFields{};
-  double farmTrackLength{}; // m
-  Gradient farmHaul;        // m by the allocated path to each market
+  double farmTrackLength{};                // m
+  double cropland{}, garden{}, woodland{}; // m² of gross land use
+  Gradient farmHaul; // m by the allocated path to each market
   Gradient adjacentDensity, districtDensity, withinDensity;
   // Each pair straddles one shared street. Exclude parks with no buildings
   // from height and floor-area contrasts, but retain them in density.

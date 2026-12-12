@@ -171,6 +171,12 @@ Continuity analyze(const Plan &p) {
       out.water += c.area;
     if (c.pattern == Pattern::Farmland)
       out.farmland += c.area;
+    if (c.rural == RuralUse::Cropland)
+      out.cropland += c.area;
+    if (c.rural == RuralUse::Garden)
+      out.garden += c.area;
+    if (c.rural == RuralUse::Woodland)
+      out.woodland += c.area;
     if (!c.built())
       continue;
     double reach = glm::distance(c.center, p.cells[p.core].center) / radius;

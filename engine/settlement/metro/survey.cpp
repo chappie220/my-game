@@ -50,13 +50,14 @@ struct Chart {
 };
 struct Sample {
   double height, slope, soil, water, channel, ice;
+  float vegetation;
 };
 Sample probe(const Plan &p, Point point) {
   auto up = p.up(point);
   auto s = planet::sample(p.world, up);
   double incline = glm::length(glm::cross(up, s.normal)) /
                    std::max(.01, glm::dot(up, s.normal));
-  return {s.height, incline, s.soil, s.water, s.incision, s.ice};
+  return {s.height, incline, s.soil, s.water, s.incision, s.ice, s.vegetation};
 }
 
 Id address(Id parent, int x, int y) {
@@ -161,6 +162,8 @@ void survey(Plan &p, Point approach) {
       c.soil = s.soil;
       c.slope = s.slope;
       c.incision = s.channel;
+      c.vegetation = s.vegetation;
+      c.frozenSoil = s.ice > .2;
       c.area = p.area(c.corners);
       c.heights.fill(s.height);
       if (s.height <= 0. || s.water >= .5) {
