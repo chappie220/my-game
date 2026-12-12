@@ -2,7 +2,10 @@
 
 OMG 是以 C++23、SDL3 和 Vulkan 1.3 实现的独立引擎。当前 Runtime 可以切换三角形与带多光源、方向光阴影和 HDR 色调映射的 PBR 材质测试场景。网格、渲染图、Vulkan 后端、基础 ECS 和任务系统均在此仓库中。
 
-使用 `./build/release/omg_civilization map >build/atlas.svg` 导出全球聚落地图，或用 `./build/release/omg_runtime --settlement global` 加载最大人口中心的局部街区。地图上的中心 ID 可交给 `--center`。详见[全球聚落、交通走廊和农业](docs/CIVILIZATION.md)。
+运行 `./build/release/omg_runtime --settlement global` 查看[全球多区域聚落](docs/MULTI_REGION.md)。左右方向键切换城市、城镇、村庄和农场，回车进入最近聚落，空格回到整球，数字键 0 至 6 切换图层。运行 `./build/release/omg_civilization atlas build/world` 后打开 `build/world/index.html`，查看六张地图、区域状态与未建原因。
+
+![整球区域交通与聚落](docs/images/multi-region/world.png)
+
 用 `./build/release/omg_runtime --settlement study-xiangzhou` 查看沿海样区，或用 `./build/release/omg_civilization inspect >build/civilization.html` 打开分层检查器。[十四个固定样区和实机图集](docs/STUDY_INDEX.md)可重生成。[开发与验收记录](.agent-team/reports/phase6.md)列出模型精度和未覆盖的场景。
 
 

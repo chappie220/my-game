@@ -558,8 +558,35 @@ owner = "studio-cto"
 input = "9b633c0，种子 74821 已规划 569 中心，运行时只请求首个中心，行星场景没有聚落消费者"
 output = "按区域空间勘测、可重试任务与分层行星显示，全球图集和实机回归"
 depends = ["OMG-CIV-003"]
-paths = ["engine/settlement", "game/runtime", "tests", "tools", "CMakeLists.txt", "README.md", "docs", ".agent-team"]
+paths = ["engine/settlement", "engine/threading/task_system.hpp", "engine/threading/task_system.cpp", "game/runtime", "tests", "tools", "CMakeLists.txt", "README.md", "docs", ".agent-team"]
 acceptance = ["六面全格扫描及跨陆块层级和道路，未建区可追溯", "并行与逆序重建一致、单区失败可恢复、实机连续查看多个地区"]
-status = "In Progress"
+status = "Completed"
+candidate = "2d9c179d73389beff5b001437a06985edcf1a46b4c0117d444c66e274e4abdb9"
 branch = "codex/phase6-multi-region"
 implementer = "studio-cto"
+
+[task.gate.build]
+result = "passed"
+evidence = ".agent-team/reports/multi-region.md，Clang 23.1.5，CMake Release、Debug 构建及 ASan、TSan 聚落目标"
+
+[task.gate.test]
+result = "passed"
+by = "test-engineer"
+evidence = ".agent-team/reports/multi-region.md，multi-check 独立 Release 171/171，16 种子、4608 页、失败恢复与 12/13 帧边界回读。主树 Debug 176/176 含 6 个 GPU 用例，补跑稀疏世界"
+
+[task.gate.static]
+result = "passed"
+evidence = ".agent-team/reports/multi-region.md，编译警告、Git 空白和 Studio 校验。ASan/UBSan 与 TSan 各 15 项及增量稀疏测试"
+
+[task.gate.interface]
+result = "passed"
+evidence = "docs/MULTI_REGION.md、docs/REPLAY.md，区域版本 3、稳定地址、错误隔离、存档拒绝、单格重建和跨面连接"
+
+[task.gate.review]
+result = "passed"
+by = "independent-code-reviewer"
+evidence = ".agent-team/reports/multi-region.md，multi-review 复核嵌套任务寿命、队列尺寸、重试、精细重访、自然容量、末帧回读与外部农业预算，最终 2d9c179 通过"
+
+[task.gate.performance]
+result = "passed"
+evidence = "docs/PERFORMANCE.md，L4 和 L6 新旧规划同机中位数、分阶段墙钟时间、内存峰值、区域计数与实机巡览"

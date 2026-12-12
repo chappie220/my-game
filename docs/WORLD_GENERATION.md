@@ -46,4 +46,4 @@ build/release/omg_runtime --planet --route walk --frames 150 --planet-stats buil
 
 ## 地表聚落
 
-[Phase 6 聚落](SETTLEMENT.md)可选择固定测试方向，也可使用[全球规划](CIVILIZATION.md)提供的聚落中心，局部东、北坐标按行星半径映射到球面采样方向。高度使用径向海拔，平面网格与行星 LOD 网格各自三角化。聚落视图使用局部渲染和测区碰撞。两个模式之间尚未实现玩家连续步行切换。
+[多区域行星场景](MULTI_REGION.md)默认显示聚落代理和区域道路，`--terrain-only` 可关闭。 [Phase 6 聚落](SETTLEMENT.md)可选择固定测试方向，也可使用[全球规划](CIVILIZATION.md)提供的聚落中心，局部东、北坐标按行星半径映射到球面采样方向。高度使用径向海拔，平面网格与行星 LOD 网格各自三角化。聚落视图使用局部渲染和测区碰撞。两个模式之间尚未实现玩家连续步行切换。
