@@ -195,7 +195,10 @@ void resolve(Plan &p, const LandUse &land) {
   if (o.development < o.target || o.jurisdiction < o.development ||
       o.jurisdiction > 12000. || o.development > 4500.)
     throw std::invalid_argument("invalid jurisdiction or development limit");
-  p.pitch = p.scale == Scale::Village ? 168.
+  // A farmstead fits a single group of houses and working sheds. A
+  // village uses finer blocks shared by a larger number of households.
+  p.pitch = s.type == SettlementType::Farmstead ? 216.
+            : p.scale == Scale::Village         ? 168.
             : p.scale <= Scale::SmallCity
                 ? 324.
                 : 480. + 62. * (p.policy.blockSize[2] - p.policy.blockSize[0]);

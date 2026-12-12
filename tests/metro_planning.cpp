@@ -700,6 +700,76 @@ TEST(MetroPlanning, AgriculturalHoldingsShareOneRegionalAllocation) {
   for (auto [region, area] : used)
     EXPECT_NEAR(area, world.land[region].farmland, .01);
 }
+TEST(MetroPlanning, HamletMarketsAndFarmShedsHaveActualStreetFrontages) {
+  GlobalConfig config;
+  config.world.seed = 74833;
+  auto world = planSettlements(config);
+  for (auto place : {7020064786035925693ULL, 15055191351954595947ULL}) {
+    auto p = plan(world, place);
+    EXPECT_EQ(p.place.type, SettlementType::Hamlet);
+    EXPECT_EQ(p.totals.assigned.residents, p.place.residents);
+    EXPECT_EQ(p.totals.assigned.employment(), p.place.jobs);
+    EXPECT_GT(p.totals.assigned.jobs[unsigned(Sector::Commercial)], 0u);
+    unsigned shops = 0;
+    for (auto &lot : generate(p, p.core).lots)
+      if (lot.building.use == Use::Shop) {
+        ++shops;
+        EXPECT_LT(lot.street, p.streets.size());
+        EXPECT_LE(lot.building.floors, 2u);
+      }
+    EXPECT_GT(shops, 0u);
+  }
+  auto p = plan(planSettlements(), 15546591274471817484ULL);
+  EXPECT_EQ(p.place.type, SettlementType::Farmstead);
+  unsigned houses = 0, stores = 0;
+  for (auto &lot : generate(p, p.core).lots) {
+    auto &b = lot.building;
+    EXPECT_LT(lot.street, p.streets.size());
+    EXPECT_EQ(p.blocks[lot.block].use, Zone::Agricultural);
+    if (b.use == Use::House)
+      ++houses;
+    if (b.use == Use::Factory) {
+      ++stores;
+      EXPECT_EQ(b.floors, 1u);
+      EXPECT_EQ(b.roof, Roof::Gable);
+      EXPECT_FALSE(b.serviceBay.empty());
+    }
+  }
+  EXPECT_EQ(houses, p.place.homes);
+  EXPECT_EQ(stores, houses);
+  EXPECT_EQ(houses + stores, p.totals.buildings);
+  EXPECT_EQ(p.totals.assigned.residents, p.place.residents);
+  EXPECT_EQ(p.totals.assigned.employment(), p.place.jobs);
+  EXPECT_EQ(p.totals.assigned.jobs[unsigned(Sector::Industrial)], 0u);
+}
+
+TEST(MetroPlanning, HousingOnConstrainedLandDoesNotDisplaceRequiredJobs) {
+  GlobalConfig config;
+  config.world.seed = 98765;
+  auto g = planSettlements(config);
+  for (auto id : {7082276241543960603ULL, 9605680624168113275ULL}) {
+    auto p = plan(g, id);
+    EXPECT_EQ(p.totals.assigned.residents, p.place.residents);
+    EXPECT_EQ(p.totals.assigned.employment(), p.place.jobs);
+    EXPECT_GE(p.totals.capacity.employment(), p.place.jobs);
+    EXPECT_GT(p.totals.services, 0u);
+    EXPECT_GT(p.totals.publicSpace, 0.);
+    Id homes = 0;
+    for (auto &district : p.districts) {
+      if (district.role == Function::Industry ||
+          district.role == Function::Logistics)
+        EXPECT_EQ(district.totals.capacity.residents, 0u);
+      for (auto i : district.cells)
+        for (auto &lot : generate(p, i).lots) {
+          auto &b = lot.building;
+          if (b.use == Use::Apartment || b.use == Use::House)
+            homes +=
+                Id(measuredFloorArea(b) * (b.floors < 5 ? .82 : .67) / 32.);
+        }
+    }
+    EXPECT_EQ(homes, p.totals.capacity.residents);
+  }
+}
 TEST(MetroPlanning, Xiangzhou) {
   auto p = plan(study("xiangzhou"));
   EXPECT_EQ(p.policy.identity, Identity::Xiangzhou);

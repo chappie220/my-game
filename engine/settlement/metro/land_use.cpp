@@ -13,8 +13,15 @@ Zone designation(const Plan &p, const Neighborhood &c, const Block &b,
                  unsigned ordinal) {
   auto function = p.districts[c.district].role;
   auto roll = double(derive(b.id, 965) % 1000) / 1000.;
-  if (p.scale == Scale::Village)
+  if (p.place.type == SettlementType::Farmstead)
+    return Zone::Agricultural;
+  if (p.scale == Scale::Village) {
+    // Reserve a market frontage at the village crossroads. A completely
+    // residential roll leaves no local jobs when fields are scarce.
+    if (b.cell == p.core && ordinal == 1)
+      return Zone::Commercial;
     return roll < .18 ? Zone::Mixed : Zone::Residential;
+  }
   // Freight access and agricultural land are hard constraints. Elsewhere,
   // apply the same probability law on both sides of a district boundary.
   if (function == Industry || function == Logistics)
@@ -148,6 +155,10 @@ void allocateLots(const Plan &p, const Neighborhood &c, Block &b) {
   };
   b.axis =
       l * (1. + merit(1) + merit(3)) > w * (1. + merit(0) + merit(2)) ? 1 : 0;
+  if (p.place.type == SettlementType::Farmstead) {
+    b.lots = {1, 1};
+    return;
+  }
   if (std::abs(l - w) < .14 * w && b.id % 4 == 1)
     b.axis = 1 - b.axis;
   auto &f = p.fabric[c.fabric];
