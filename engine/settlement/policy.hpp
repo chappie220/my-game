@@ -1,5 +1,6 @@
 #pragma once
 #include "engine/settlement/region.hpp"
+#include <map>
 
 namespace omg::city {
 enum class Identity {
@@ -46,4 +47,7 @@ struct Policy {
       density{}; // small/medium/large; low/mid/high
 };
 Policy policy(const RegionProfile &, Identity = Identity::Auto);
+std::vector<Policy>
+policies(std::span<const RegionProfile>,
+         const std::map<unsigned, Identity> &overrides = {});
 } // namespace omg::city

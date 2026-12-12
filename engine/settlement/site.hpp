@@ -1,4 +1,5 @@
 #pragma once
+#include "engine/settlement/land.hpp"
 #include "engine/settlement/region.hpp"
 #include <array>
 #include <optional>
@@ -15,6 +16,7 @@ struct RegionalDesign {
   double density{}, spacing{}, aspect{}, drainage{};
   Architecture architecture;
   Farming farming;
+  Designation zoning{};
 };
 struct Config {
   planet::Definition world;
