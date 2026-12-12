@@ -1,3 +1,4 @@
+#include "engine/settlement/metro/farming.hpp"
 #include "engine/settlement/metro/stages.hpp"
 #include <algorithm>
 #include <bit>
@@ -216,7 +217,7 @@ Plan plan(const GlobalPlan &g, Id place, Options options) {
   p.profile = p.policy.levels.back().id;
   p.agriculture = g.agriculture.at(r);
   p.region = g.regions.at(r);
-  p.farmBudget = g.land.at(r).farmland;
+  p.farmBudget = farmAllocation(g, *it);
   if (!it->parent)
     for (auto &other : g.places)
       if (other.parent && other.region == r)

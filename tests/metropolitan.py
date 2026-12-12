@@ -38,6 +38,11 @@ def check(folder):
     area, counts = stats['area_km2'], stats['counts']
     assert 0 < area['largest_dry'] <= area['main'] <= area['built'] + 1e-6
     assert 1431.8 < area['built'] < area['development'] < area['jurisdiction']
+    assert 0 <= stats['core_offset_m'] < 5000
+    assert 0 < area['farmland'] <= stats['farmland_budget_km2']
+    assert 0 < sum(c['planted_km2'] for c in stats['crops']) < area['farmland']
+    assert len({c['crop'] for c in stats['crops']}) == len(stats['crops']) >= 3
+    assert all(c['plots'] > 0 and c['irrigation_l_day'] >= 0 for c in stats['crops'])
     assert counts['secondary_centers'] > 1 and counts['bridges'] > 0
     assert sum(stats['street_segments'].values()) == counts['streets']
     assert math.isclose(sum(stats['public_space_km2'].values()), area['public_space'])

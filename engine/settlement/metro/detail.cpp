@@ -1,4 +1,5 @@
 #include "engine/settlement/metro/detail.hpp"
+#include "engine/settlement/metro/farming.hpp"
 #include "engine/settlement/metro/stages.hpp"
 #include <algorithm>
 #include <chrono>
@@ -461,28 +462,7 @@ void balance(Plan &p) {
       break;
     supplied = measure(p);
   }
-  if (p.scale == Scale::Village && p.farmBudget > 0. &&
-      std::ranges::max(p.agriculture.scores) > 0.) {
-    // Family farming and market gardens are employment even without a shop.
-    // Debit only the local share of the regional farmland allowance.
-    Id workers = Id(p.farmBudget / 42000.);
-    for (auto &c : p.cells)
-      if (c.built() && workers) {
-        auto slots = std::min(workers, 2 * c.totals.buildings);
-        c.totals.capacity.jobs[unsigned(Sector::Agriculture)] = slots;
-        workers -= slots;
-      }
-  }
-  // Crop area belongs to the rural service center, never to a second city.
-  double farmland = 0.;
-  for (auto &c : p.cells)
-    if (c.pattern == Pattern::Farmland)
-      farmland += c.area;
-  auto farm =
-      std::ranges::find(p.centers, Function::Agriculture, &Center::role);
-  if (farm != p.centers.end())
-    p.cells[farm->cell].totals.capacity.jobs[unsigned(Sector::Agriculture)] =
-        Id(farmland / 42000.);
+  assignFarmJobs(p);
   Capacity all;
   for (auto &c : p.cells)
     all += c.totals.capacity;
@@ -528,39 +508,22 @@ Page generate(const Plan &p, unsigned i, const Changes &edits) {
   plots.reserve(c.totals.buildings);
   for (unsigned k = 0; k < c.blockCount; ++k)
     parcels(p, c.firstBlock + k, [&](Plot plot) { plots.push_back(plot); });
-  if (c.pattern == Pattern::Farmland) {
-    auto scores = p.agriculture.scores;
-    for (unsigned j = 0; j < scores.size(); ++j)
-      if (c.slope > needs(Crop(j)).slope ||
-          c.elevation > needs(Crop(j)).elevation)
-        scores[j] = 0.;
-    auto best = std::ranges::max_element(scores);
-    if (*best > 0.) {
-      auto crop = Crop(best - scores.begin());
-      // Leave a median crossing clear where a farm approach crosses the tile.
-      for (unsigned k = 0; k < 8; ++k) {
-        double x = (k % 4) * .25, y = (k / 4) * .5;
-        double gap = c.node == none ? .025 : std::min(.09, 20. / p.pitch);
-        auto q =
-            patch(c.corners, x + gap, y + gap, x + .25 - gap, y + .5 - gap);
-        double area = p.area(q),
-               demand = std::max(0., dailyWater(crop) - p.agriculture.rainfall);
-        auto kind = crop == Crop::Rice    ? Practice::Paddy
-                    : crop == Crop::Fruit ? Practice::Orchard
-                    : demand > 0.         ? Practice::Irrigated
-                                          : Practice::Dryland;
-        page.fields.push_back({derive(c.id, 973, k),
-                               {q.begin(), q.end()},
-                               crop,
-                               area,
-                               *best,
-                               demand * area,
-                               kind,
-                               c.slope > .04,
-                               c.id});
-      }
+  if (c.pattern == Pattern::Farmland)
+    for (auto &strip : farmLayout(p, c)) {
+      auto &q = strip.boundary;
+      double area = p.area(q);
+      double demand =
+          std::max(0., dailyWater(strip.crop) - p.agriculture.rainfall);
+      page.fields.push_back({strip.id,
+                             {q.begin(), q.end()},
+                             strip.crop,
+                             area,
+                             strip.suitability,
+                             demand * area,
+                             strip.practice,
+                             c.slope > .04,
+                             c.id});
     }
-  }
   auto split = Clock::now();
   page.parcelMs =
       std::chrono::duration<double, std::milli>(split - start).count();
