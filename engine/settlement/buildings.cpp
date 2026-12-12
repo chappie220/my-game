@@ -1,3 +1,4 @@
+#include "engine/settlement/building_profile.hpp"
 #include "engine/settlement/envelope.hpp"
 #include <algorithm>
 #include <array>
@@ -573,64 +574,6 @@ void terrace(Shell &shell, const Deck &lower, const Deck &upper, V color) {
     shell.quad(lower[i], lower[j], upper[j], upper[i], color);
   }
 }
-// Both LODs use the same roof plan, setbacks and service cores. The
-// building id inherits block and lot identity. The long face and the
-// direction of daylight control which sides step back.
-struct Profile {
-  Id seed;
-  unsigned shape;
-  bool narrow, south;
-  Profile(const Building &b, const Deck &p, double width, double depth)
-      : seed(derive(b.id, 211, b.floors)), shape(unsigned(seed % 4)),
-        narrow(width < depth), south(p[3].y > p[0].y) {}
-  unsigned split(unsigned floors, unsigned part) const {
-    // Podium, recessed crown, stepped wing, twin terraces.
-    if (part >= 2 || floors < 5)
-      return floors;
-    switch (shape) {
-    case 0:
-      return part == 0 ? 2 + unsigned((seed >> 4) % 2) : floors;
-    case 1:
-      return part == 0 ? floors - (floors + 3) / 4 : floors;
-    case 2:
-      return part == 0 ? (floors + 1) / 2 : floors;
-    default:
-      return part == 0 ? floors / 3 : (2 * floors + 1) / 3;
-    }
-  }
-  Deck upper(const Deck &p, unsigned part) const {
-    double a = .05, b = .05, c = .05, d = .05;
-    switch (shape) {
-    case 0:
-      a = b = .14;
-      c = .13;
-      d = .08;
-      break;
-    case 1:
-      c = .25;
-      a = b = .10;
-      break;
-    case 2:
-      a = .34;
-      c = .09;
-      break;
-    default:
-      a = part ? .06 : .22;
-      c = part ? .26 : .04;
-      break;
-    }
-    if (narrow) {
-      std::swap(a, c);
-      std::swap(b, d);
-    }
-    if (seed & 128)
-      std::swap(a, b);
-    if (!south)
-      std::swap(c, d);
-    return inset(p, a, b, c, d);
-  }
-};
-
 void equipment(Shell &shell, const Deck &p, double height, Id seed, V tint) {
   auto box = [&](Deck base, double h, V wall) {
     for (unsigned i = 0; i < 4; ++i) {
@@ -952,23 +895,19 @@ void emit(const Building &b,bool detailed,Envelope *capture,Mesh &mesh,bool prox
   const double h = b.height - roofHeight, storey = h / b.floors;
   if (!(width >= 5. - 1.e-6 && depth >= 5. - 1.e-6 && storey >= 3.))
     throw std::invalid_argument("invalid building dimensions");
-  Profile profile(b, p, width, depth);
+  BuildingProfile profile(b.id, b.floors, b.roof, b.use, width, depth,
+                          p[3].y > p[0].y, b.style ? b.style->courtyard : 0.);
   constexpr V membranes[] = {{.36, .35, .32},
                              {.48, .44, .38},
                              {.23, .29, .3},
                              {.54, .56, .53},
                              {.28, .33, .28}};
   V covering = membranes[(profile.seed >> 11) % std::size(membranes)];
-  const bool court =
-      b.style && b.roof == Roof::Flat && b.floors <= 4 &&
-      (b.use == Use::Apartment || b.use == Use::House) && width >= 12 &&
-      depth >= 12 &&
-      double(derive(b.id, 966) >> 11) * 0x1p-53 < b.style->courtyard;
-  constexpr double wing = .33; // fraction of span between facade and court
+  const bool court = profile.court;
+  constexpr double wing = BuildingProfile::wing;
   unsigned start = 0;
   for (unsigned part = 0; start < b.floors; ++part) {
-    unsigned end =
-        b.roof == Roof::Flat ? profile.split(b.floors, part) : b.floors;
+    unsigned end = profile.endFloor(part);
     if (capture) {
       double dx = capture->wallThickness / glm::distance(p[0], p[1]);
       double dy = capture->wallThickness / glm::distance(p[0], p[3]);
@@ -1000,7 +939,8 @@ void emit(const Building &b,bool detailed,Envelope *capture,Mesh &mesh,bool prox
     for (auto &q : p)
       q += up * (storey * (end - start));
     if (end < b.floors) {
-      auto upper = profile.upper(p, part);
+      auto [left, right, front, rear] = profile.setback(part);
+      auto upper = inset(p, left, right, front, rear);
       if(proxy) shell.quad(p[0],p[1],p[2],p[3],covering);
       else terrace(shell, p, upper, covering);
       p = upper;
