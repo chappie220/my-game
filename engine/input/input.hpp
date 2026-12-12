@@ -16,15 +16,24 @@ namespace omg {
 enum class Key : std::uint16_t {
     a = 4,
     d = 7,
+    e = 8,
+    h = 11,
+    l = 15,
     s = 22,
     w = 26,
     escape = 41,
     tab = 43,
     space = 44,
+    leftBracket = 47,
+    rightBracket = 48,
+    f2 = 59,
+    f5 = 62,
     right = 79,
     left = 80,
     down = 81,
-    up = 82
+    up = 82,
+    leftShift = 225,
+    rightShift = 229
 };
 enum class MouseButton : unsigned { left = 1, middle, right, back, forward };
 enum class PadButton : unsigned {

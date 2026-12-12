@@ -4,17 +4,20 @@
 #include "engine/scene/scene.hpp"
 #include "engine/settlement/regional_stream.hpp"
 #include "game/runtime/foliage.hpp"
+#include "game/runtime/home_view.hpp"
 #include "game/runtime/runtime.hpp"
 #include "game/runtime/metro_view.hpp"
 #include "game/runtime/settlement_landscape.hpp"
 #include "game/runtime/settlement_pages.hpp"
 namespace omg::city {
 class SettlementView {
+  const RuntimeConfig &launch_;
   Config config_;
   Stream stream_;
   std::optional<RegionalStream> regional_;
   Pages pages_;
   std::optional<metro::View> metro_;
+  std::optional<home::View> walk_;
   std::string key_;
   bool ready_{};
   Entity camera_;
@@ -36,6 +39,7 @@ class SettlementView {
 public:
   SettlementView(const RuntimeConfig &, ResourceManager &, Scene &);
   bool ready() const { return ready_; }
+  void finish() { if(walk_) walk_->finish(); }
   void update(Frame &, Scene &, const Window &, const FrameTiming &,
               float aspect, unsigned index);
 };

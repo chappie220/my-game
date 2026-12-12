@@ -1,0 +1,200 @@
+#include "game/runtime/home_scene.hpp"
+#include <algorithm>
+#include <cmath>
+#include <glm/gtc/matrix_transform.hpp>
+
+namespace omg::city::home {
+namespace {
+using V = glm::vec3;
+using M = glm::mat4;
+using Model = Material::Model;
+M model(const Plan &p) {
+  M m{1};
+  m[0] = {p.x, 0., 0.};
+  m[1] = {p.y, 0., 0.};
+  m[3] = {p.origin, 1.};
+  return m;
+}
+void submit(Frame &f, const std::shared_ptr<const Mesh> &m, const M &matrix,
+            Material material, Coverage coverage = {}, bool shadow = true) {
+  if (!m || m->indices.empty() || coverage.empty())
+    return;
+  auto first = f.draws.size();
+  submitInstance(f, {m, {}}, matrix, {&material, 1}, shadow);
+  for (size_t i = first; i < f.draws.size(); ++i)
+    f.draws[i].coverage = coverage;
+}
+} // namespace
+
+void HomeScene::Resident::unload() {
+  roof.reset();
+  panels.clear();
+  levels.clear();
+  windowTravel.clear();
+  fitted = false;
+}
+void HomeScene::building(Frame &frame, Neighborhood &game, const Address &lot,
+                         Resident &cache, float weight, double distance,
+                         int cut, double seconds) {
+  auto &b = *lot.building;
+  auto &house = game.residence(b.id);
+  auto &p = house.plan;
+  auto &states = game.session().homes;
+  auto state = states.find(b.id);
+  auto *s = state == states.end() ? nullptr : &state->second;
+  if (!cache.fitted) {
+    cache.roof = std::make_shared<Mesh>(buildingCover(b));
+    cache.levels.resize(p.levels.size());
+    for (auto &d : p.doors)
+      cache.panels.push_back(std::make_shared<Mesh>(doorPanel(d)));
+    cache.fitted = true;
+  }
+  const auto transform = model(p);
+  auto translated = [&](Vec delta) {
+    return glm::translate(transform, V(delta));
+  };
+  Material mat;
+  mat.model = Model::Interior;
+  Material clear = mat;
+  clear.model = Model::Glass;
+  Coverage coverage{0, weight};
+  if (cut < 0)
+    submit(frame, cache.roof, M(1), {}, coverage);
+  auto detail =
+      cut >= 0 ? 1.f : 1.f - glm::smoothstep(8.f, 14.f, float(distance));
+  if (detail > 0.)
+    house.fit();
+  auto e = p.local(Vec(frame.eyeWorld));
+  for (unsigned k = 0; k < p.levels.size(); ++k) {
+    if (cut >= 0 && int(k) != cut)
+      continue;
+    auto &asset = cache.levels[k];
+    if (!asset)
+      asset = std::make_shared<Shell>(buildShell(p, b, k));
+    auto share = [&](const Mesh &m) {
+      return std::shared_ptr<const Mesh>(asset, &m);
+    };
+    submit(frame, share(asset->structure), transform, mat, coverage);
+    submit(frame, share(asset->fittings), transform, mat, coverage);
+    if (cut < 0)
+      submit(frame, share(asset->ceiling), transform, mat, coverage);
+    if (detail > 0.) {
+      for (size_t i = 0; i < p.rooms.size(); ++i)
+        if (p.rooms[i].floor == k) {
+          auto &bounds = p.rooms[i].clear;
+          double dz = std::abs(e.z - std::clamp(e.z, bounds.lo.z, bounds.hi.z));
+          float levelWeight =
+              cut >= 0 ? detail
+                       : detail * (1.f - glm::smoothstep(5.f, 8.f, float(dz)));
+          submit(frame, house.rooms[i], transform, mat,
+                 {0.f, weight * levelWeight});
+        }
+    }
+    for (auto &l : asset->lamps) {
+      auto room = std::ranges::find(p.rooms, l.room, &Room::id);
+      auto i = room - p.rooms.begin();
+      bool lit = s ? s->lights[i] : p.powered;
+      if (cut < 0) {
+        Material bulb = mat;
+        if (lit)
+          bulb.emissive = {3.9, 2.68, 1.39};
+        submit(frame, lamp_, translated(l.bulb), bulb, coverage, false);
+      }
+      if (!lit)
+        continue;
+      auto center = p.world(l.bulb);
+      auto &d = room->clear;
+      auto half =
+          glm::max(Point(l.bulb) - Point(d.lo), Point(d.hi) - Point(l.bulb));
+      auto rank = glm::distance(Vec(frame.eyeWorld), center);
+      if (game.nearby() == b.id && game.room() == l.room)
+        rank -= 6.;
+      lamps_.push_back({{{V(center), l.radius},
+                         {1.f, .758f, .528f, l.intensity * weight},
+                         {p.x, 0., -3.},
+                         {half, d.lo.z, d.hi.z}},
+                        rank});
+    }
+    auto pane = [&](const Mesh &mesh, const M &matrix) {
+      auto first = frame.draws.size();
+      submit(frame, share(mesh), matrix, clear, coverage, false);
+      for (auto i = first; i < frame.draws.size(); ++i)
+        glass_.push_back(std::move(frame.draws[i]));
+      frame.draws.resize(first);
+    };
+    pane(asset->panes, transform);
+    for (auto &leaf : asset->sliders) {
+      auto i = std::ranges::find(p.windows, leaf.window, &Window::id) -
+               p.windows.begin();
+      double open = (s && s->windows[i]) ? 1. : 0.;
+      auto [it, created] = cache.windowTravel.try_emplace(leaf.window, open);
+      auto &q = it->second;
+      if (!created)
+        q += std::clamp(open - q, -seconds * 1.9, seconds * 1.9);
+      auto slider = translated(leaf.travel * glm::smoothstep(0., 1., q));
+      submit(frame, share(leaf.rim), slider, mat, coverage);
+      pane(leaf.glass, slider);
+    }
+  }
+  for (size_t i = 0; i < p.doors.size(); ++i) {
+    auto &d = p.doors[i];
+    if (cut >= 0 && std::abs(d.closed.lo.z - p.levels[cut].inside.lo.z) > .001)
+      continue;
+    double q = s ? s->doors[i] : double(d.from != 0);
+    if (d.from && q >= 1.)
+      continue;
+    submit(frame, cache.panels[i], translated(Vec(d.slide * q, 0.)), mat,
+           coverage);
+  }
+}
+
+void HomeScene::draw(Frame &frame, Neighborhood &game, double seconds,
+                     Id inspect, int floor) {
+  if (!lamp_)
+    lamp_ = std::make_shared<Mesh>(diffuser());
+  glass_.clear();
+  lamps_.clear();
+  for (auto &[id, lot] : game.lots()) {
+    if (inspect && id != inspect)
+      continue;
+    double d = lot.distance(Point(frame.eyeWorld));
+    if (!inspect && d > 480.) {
+      if (meshes_.erase(id))
+        game.release(id);
+      continue;
+    }
+    auto &entry = meshes_[id];
+    float fit = inspect ? 1.f : 1.f - glm::smoothstep(14.f, 23.f, float(d));
+    if (fit > 0. && !game.residence(id).plan.levels.empty()) {
+      building(frame, game, lot, entry, fit, d, inspect ? floor : -1, seconds);
+    } else {
+      fit = 0;
+      if (entry.fitted && d > 25.) {
+        entry.unload();
+        game.release(id);
+      }
+    }
+    if (fit < 1.f) {
+      if (!entry.shell)
+        entry.shell = std::make_shared<Mesh>(buildingMesh(*lot.building, true));
+      submit(frame, entry.shell, M(1), {}, {fit, 1.f});
+    }
+  }
+  std::ranges::sort(lamps_, {}, &Source::distance);
+  frame.lights.clear();
+  for (auto &l : lamps_) {
+    if (frame.lights.size() >= 16)
+      break;
+    frame.lights.push_back(l.light);
+  }
+  std::stable_sort(glass_.begin(), glass_.end(), [&](auto &a, auto &b) {
+    auto depth = [&](const Draw &d) {
+      auto &q = d.mesh->bounds;
+      auto c = V(d.model * glm::vec4((q.minimum + q.maximum) * .5f, 1));
+      return glm::distance(c, frame.eyeWorld);
+    };
+    return depth(a) > depth(b);
+  });
+  frame.draws.insert(frame.draws.end(), glass_.begin(), glass_.end());
+}
+} // namespace omg::city::home

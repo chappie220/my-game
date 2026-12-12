@@ -95,8 +95,15 @@ target_link_libraries(omg_settlement PUBLIC omg_environment_core)
 target_compile_options(omg_settlement PRIVATE -ffp-contract=off)
 add_library(omg_home engine/settlement/furnishing.cpp engine/persistence/home_save.cpp
     engine/physics/interior_motion.cpp game/gameplay/neighborhood.cpp
-    game/gameplay/home_tour.cpp game/gameplay/ground_map.cpp game/runtime/home_mesh.cpp)
+    game/gameplay/home_tour.cpp game/gameplay/ground_map.cpp game/runtime/home_mesh.cpp
+    game/runtime/home_scene.cpp game/runtime/home_hud.cpp)
 target_link_libraries(omg_home PUBLIC omg_settlement)
+find_package(Freetype QUIET)
+find_package(Fontconfig QUIET)
+if(Freetype_FOUND AND Fontconfig_FOUND)
+  target_link_libraries(omg_home PRIVATE Freetype::Freetype Fontconfig::Fontconfig)
+  target_compile_definitions(omg_home PRIVATE OMG_HUD_FONTS)
+endif()
 target_compile_options(omg_home PRIVATE -ffp-contract=off)
 add_executable(omg_civilization tools/civilization.cpp tools/world_atlas.cpp tools/civilization_map.cpp tools/civilization_audit.cpp tools/inspector.cpp tools/study.cpp tools/study_maps.cpp)
 target_link_libraries(omg_civilization PRIVATE omg_settlement)
@@ -106,7 +113,7 @@ add_executable(omg_settlement_bench tools/settlement_bench.cpp)
 target_link_libraries(omg_settlement_bench PRIVATE omg_settlement)
 add_executable(omg_settlement_audit tools/settlement_audit.cpp)
 target_link_libraries(omg_settlement_audit PRIVATE omg_settlement)
-add_executable(omg_runtime game/runtime/metro_geometry.cpp game/runtime/metro_surface.cpp game/runtime/metro_camera.cpp game/runtime/metro_view.cpp
+add_executable(omg_runtime game/runtime/home_view.cpp game/runtime/metro_geometry.cpp game/runtime/metro_surface.cpp game/runtime/metro_camera.cpp game/runtime/metro_view.cpp
     game/runtime/metro_display.cpp game/runtime/metro_streetscape.cpp game/runtime/metro_yards.cpp game/runtime/metro_world.cpp
     game/runtime/metro_groves.cpp
     game/runtime/civilization_overlay.cpp game/runtime/civilization_session.cpp game/runtime/crossing.cpp game/runtime/cultivation.cpp game/runtime/settlement_landscape.cpp game/runtime/settlement_pages.cpp game/runtime/settlement_view.cpp game/runtime/environment_view.cpp game/runtime/foliage.cpp game/runtime/planet_session.cpp game/runtime/main.cpp game/runtime/runtime.cpp game/runtime/window_check.cpp)
@@ -134,7 +141,7 @@ if(BUILD_TESTING)
   target_link_libraries(omg_settlement_tests PRIVATE omg_settlement GTest::gtest_main)
   gtest_discover_tests(omg_settlement_tests DISCOVERY_MODE PRE_TEST)
   add_executable(omg_home_tests tests/interior.cpp tests/interior_motion.cpp
-      tests/home_state.cpp tests/furnishing.cpp)
+      tests/home_state.cpp tests/home_hud.cpp tests/furnishing.cpp)
   target_link_libraries(omg_home_tests PRIVATE omg_home GTest::gtest_main)
   gtest_discover_tests(omg_home_tests DISCOVERY_MODE PRE_TEST)
   add_executable(omg_environment_tests tests/weather.cpp tests/hydrology.cpp tests/indoor.cpp tests/environment.cpp)
