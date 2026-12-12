@@ -23,9 +23,9 @@ CivilizationSession::CivilizationSession(const RuntimeConfig &c,
                                          ResourceManager &catalog)
     : catalog_(catalog), plan_(std::make_shared<const GlobalPlan>(load(c))),
       stream_(catalog, plan_), overlay_(*plan_, stream_.network()),
-      metropolis_(catalog, plan_), locations_(plan_->regions.size()),
-      layer_(c.worldLayer), touring_(c.route == "settlements"),
-      interactive_(c.frames == 0) {
+      metropolis_(catalog, plan_, !c.frames && c.route != "settlements"),
+      locations_(plan_->regions.size()), layer_(c.worldLayer),
+      touring_(c.route == "settlements"), interactive_(c.frames == 0) {
   for (auto &p : plan_->places)
     locations_[p.region].push_back({p.region, p.id, p.up});
   // An itinerary is selected from the generated world, never from fixture
@@ -36,7 +36,7 @@ CivilizationSession::CivilizationSession(const RuntimeConfig &c,
     if (it == plan_->places.end())
       throw std::invalid_argument("unknown planetary settlement");
     add(*it);
-    visit_ = 0;
+    startAtCenter_ = true;
   }
   for (auto type : {SettlementType::LargeCity, SettlementType::MediumCity,
                     SettlementType::Town, SettlementType::Village,
@@ -98,20 +98,53 @@ CivilizationSession::CivilizationSession(const RuntimeConfig &c,
             << " corridors=" << plan_->transport.corridors.size()
             << " layer=" << layer_ << " tour_stops=" << tour_.size() << '\n';
 }
-void CivilizationSession::visit(Destination d, planet::Expedition &state) {
-  if (focus_ && focus_->region == d.region && focus_->place == d.place &&
-      stream_.status()[d.region].state == Progress::Failed)
-    stream_.retry(d.region);
-  focus_ = d;
-  state.up = d.up;
-  state.altitude = 680.;
-  state.heading = 0.;
-  jumped_ = landing_ = true;
+void CivilizationSession::cancelTravel() {
+  flight_.reset();
+  landing_ = false;
+  focus_.reset();
 }
-bool CivilizationSession::update(planet::Expedition &state,
+
+void CivilizationSession::visit(Destination d, planet::FlightPose &state,
+                                bool animate) {
+  if (focus_ && focus_->region == d.region && focus_->place == d.place) {
+    if (animate && flight_ && !flight_->overview())
+      return;
+    if (stream_.status()[d.region].state == Progress::Failed)
+      stream_.retry(d.region);
+  }
+  metropolis_.retry(d.place);
+  focus_ = d;
+  landing_ = true;
+  if (animate)
+    flight_.emplace(state, d.up, world().radius);
+  else {
+    // A command-line entry and fixed-stop benchmark start at the chosen site.
+    state.up = d.up;
+    state.altitude = 680.;
+    state.heading = 0.;
+    jumped_ = true;
+  }
+}
+void CivilizationSession::land(planet::FlightPose &state, D up,
+                               double altitude) {
+  if (flight_)
+    flight_->land(up, altitude);
+  else {
+    state.up = up;
+    state.altitude = altitude;
+    jumped_ = true;
+  }
+  landing_ = false;
+}
+bool CivilizationSession::update(planet::FlightPose &state,
                                  const Window &window, unsigned frame,
                                  double seconds) {
   jumped_ = false;
+  if (flight_) {
+    state = flight_->advance(seconds);
+    if (flight_->arrived())
+      flight_.reset();
+  }
   auto &keys = window.input();
   auto pressed = [&](Key key) {
     return interactive_ && keys.button(key).pressed;
@@ -125,23 +158,23 @@ bool CivilizationSession::update(planet::Expedition &state,
       visit_ = stop;
       visit(tour_[stop], state);
     }
-  } else if (visit_ && !focus_ && !frame) {
-    visit(tour_.at(*visit_), state);
+  } else if (startAtCenter_) {
+    // Frame zero can repeat while terrain loads. Consume --center once.
+    startAtCenter_ = false;
+    visit_ = 0;
+    visit(tour_.front(), state);
   } else if (pressed(Key(40)) && !plan_->places.empty()) {
     auto p = std::ranges::min_element(plan_->places, {}, [&](const Place &x) {
       return glm::distance(state.up, x.up);
     });
-    visit({p->region, p->id, p->up}, state);
-  } else if (pressed(Key::space)) {
-    state.altitude = 10000000.;
-    focus_.reset();
-    landing_ = false;
-    jumped_ = true;
+    visit({p->region, p->id, p->up}, state, true);
+  } else if (pressed(Key::space) && (!flight_ || !flight_->overview())) {
+    cancelTravel();
+    flight_.emplace(state, state.up, world().radius, true);
   } else if (!tour_.empty() && (pressed(Key::right) || pressed(Key::left))) {
     unsigned step = pressed(Key::right) ? 1u : unsigned(tour_.size() - 1);
-    cursor_ = visit_ ? unsigned((*visit_ + step) % tour_.size()) : 0;
-    visit_ = cursor_;
-    visit(tour_[cursor_], state);
+    visit_ = visit_ ? unsigned((*visit_ + step) % tour_.size()) : 0;
+    visit(tour_[*visit_], state, true);
   }
   auto &world = plan_->config.world;
   unsigned i = plan_->climate->snapshot->index(state.up);
@@ -167,30 +200,36 @@ bool CivilizationSession::update(planet::Expedition &state,
       targets.push_back({j, 0, {}});
   } else
     current_.reset();
-  // Keep an explicitly selected survey while the camera moves from the
-  // regional marker to its exact dry building site.
-  if (!landing_ && focus_ &&
-      (focus_->region != i || state.altitude > 12000. ||
+  // A survey can straddle regional boundaries. Test physical separation
+  // from the actual site and keep it pinned during an explicit approach.
+  const bool approaching = landing_ || (flight_ && !flight_->overview());
+  if (!approaching && focus_ &&
+      (state.altitude > 12000. ||
        glm::distance(focus_->up, state.up) * world.radius > 9000.))
     focus_.reset();
-  if (!landing_ && state.altitude < 10000.) {
+  if (!flight_ && !landing_ && state.altitude < 10000.) {
     double nearest =
         focus_ ? .8 * glm::distance(focus_->up, state.up) * world.radius
                : 8000.;
-    for (auto d : locations_[i]) {
-      double meters = glm::distance(d.up, state.up) * world.radius;
-      if (meters < nearest) {
-        nearest = meters;
-        focus_ = d;
+    auto search = [&](unsigned region) {
+      for (const auto &d : locations_[region]) {
+        double meters = glm::distance(d.up, state.up) * world.radius;
+        if (meters < nearest) {
+          nearest = meters;
+          focus_ = d;
+        }
       }
-    }
+    };
+    search(i);
+    for (auto neighbor : plan_->regions[i].adjacent)
+      search(neighbor);
   }
   // A directly visited farm retains its own survey inside the catchment
   // until its local focus expires. Never replace it on the next frame.
   bool local = focus_ && request_ &&
                (!focus_->place || focus_->place == request_->config.settlement);
   const auto *site =
-      metropolis_.select(state, (landing_ || touring_ || local) && focus_
+      metropolis_.select(state, (approaching || touring_ || local) && focus_
                                     ? std::optional{focus_->place}
                                     : std::nullopt);
   if (site) {
@@ -211,15 +250,24 @@ bool CivilizationSession::update(planet::Expedition &state,
     request_.reset();
   stream_.update(targets);
   bool ready = stream_.poll();
+  for (auto &[region, resident] : residents_) {
+    bool keep = stream_.view(region).local == resident.local;
+    double step = interactive_ && !touring_ ? std::min(.05, seconds) / .44 : 1.;
+    resident.warmth =
+        std::clamp(resident.warmth + (keep ? step : -step), 0., 1.);
+  }
   std::erase_if(residents_, [&](auto &pair) {
-    return stream_.view(pair.first).local != pair.second.local;
+    return !pair.second.warmth &&
+           stream_.view(pair.first).local != pair.second.local;
   });
   auto available =
-      metropolis_.update(site, state, seconds, landing_, stream_.size());
+      metropolis_.update(site, state, seconds, jumped_, stream_.size());
   if (site) {
     if (available && landing_) {
-      landing_ = false;
-      jumped_ = true;
+      if (auto target = metropolis_.destination())
+        land(state, target->first, target->second);
+      else
+        cancelTravel();
     }
     return ready && available;
   }
@@ -233,22 +281,19 @@ bool CivilizationSession::update(planet::Expedition &state,
         std::cerr << "Survey failed region=" << d.region << " place=" << d.place
                   << " error=" << status.error << '\n';
       landing_ = false;
+      flight_.reset();
       return ready;
     }
     if (auto lease = stream_.view(d.region).local) {
       const auto &s = *lease;
       auto up = s.site.candidates.at(*s.site.chosen).up;
-      if (landing_) {
-        state.up = up;
-        state.altitude =
-            (s.site.layout.rings + .6) * s.site.layout.spacing * 2.55;
-        jumped_ = true;
-        landing_ = false;
-      }
+      if (landing_)
+        land(state, up,
+             (s.site.layout.rings + .6) * s.site.layout.spacing * 2.55);
+      // A foundation can lie beyond the lookup radius of its coarse anchor.
+      // Keep the target while the old survey in this region fades away.
+      d.up = up;
       if (!residents_.contains(d.region)) {
-        // A foundation can lie beyond the lookup radius of the coarse
-        // anchor. Revisit it by its exact position after eviction.
-        d.up = up;
         for (auto &point : locations_[d.region])
           if (point.place == d.place)
             point.up = up;
@@ -257,6 +302,7 @@ bool CivilizationSession::update(planet::Expedition &state,
             point.up = up;
         auto &r = residents_.try_emplace(d.region, catalog_).first->second;
         r.local = lease;
+        r.warmth = interactive_ && !touring_ && !jumped_ ? 0. : 1.;
         r.pages.init(s, targets.back().local->key());
         r.farm = farmMesh(s);
         r.ground = surveySurface(s);
@@ -277,7 +323,11 @@ bool CivilizationSession::draw(Frame &frame, D eye, double altitude,
   if (debug)
     return true;
   bool ready = metropolis_.draw(frame, eye, altitude);
-  auto alpha = layer_ == 0 ? metropolis_.opacity() : 0.f;
+  auto alpha =
+      layer_ == 0
+          ? std::max(metropolis_.opacity(),
+                     float(planet::altitudeCoverage(altitude, 5000., 18000.)))
+          : 0.f;
   if (alpha < 1.f) {
     auto first = frame.draws.size();
     overlay_.draw(frame, eye, altitude, layer_, stream_.status());
@@ -287,6 +337,14 @@ bool CivilizationSession::draw(Frame &frame, D eye, double altitude,
   for (auto &[i, r] : residents_) {
     auto &s = *r.local;
     auto axis = s.site.candidates.at(*s.site.chosen).up;
+    const double distance =
+        glm::distance(axis, glm::normalize(eye)) * world().radius;
+    const float coverage =
+        float(glm::smoothstep(0., 1., r.warmth) *
+              (1. - glm::smoothstep(5700., 8900., distance)) *
+              planet::altitudeCoverage(altitude, 2600., 10000.));
+    if (!coverage)
+      continue;
     auto basis = planet::Tangent::at(axis * plan_->config.world.radius);
     glm::mat4 model{glm::mat3(basis.axes)};
     model[3] = glm::vec4(planet::relativeFloat(basis.origin, eye), 1);
@@ -305,8 +363,10 @@ bool CivilizationSession::draw(Frame &frame, D eye, double altitude,
     if (r.farm) {
       submitInstance(frame, {r.farm, {}}, glm::mat4(1), materials);
     }
-    for (auto j = first; j < frame.draws.size(); ++j)
+    for (auto j = first; j < frame.draws.size(); ++j) {
       frame.draws[j].model = model * frame.draws[j].model;
+      frame.draws[j].coverage.upper = coverage;
+    }
     frame.eyeWorld = {};
     frame.light.shadowViewProjection = shadow;
     frame.viewProjection = projection;

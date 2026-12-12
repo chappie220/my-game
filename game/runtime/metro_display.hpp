@@ -15,6 +15,7 @@ public:
   Display(const Display &) = delete;
   Display &operator=(const Display &) = delete;
   const CityModel *poll();
+  std::shared_ptr<const CityModel> snapshot() const { return data_; }
   bool draw(Frame &, const glm::mat4 &model, Point eye, double altitude,
             double seconds, float opacity = 1.f);
 
