@@ -808,6 +808,17 @@ TEST(MetroPlanning, Xiangzhou) {
   EXPECT_DOUBLE_EQ(study("xiangzhou").options.target, 0.);
   verify(p);
   banks(p);
+  EXPECT_GT(p.continuity.bridges, 0u);
+  EXPECT_GT(p.continuity.farmHaul.contacts, 0u);
+  EXPECT_EQ(p.continuity.unreachableFields, 0u);
+  auto [valley, ridge] =
+      std::ranges::minmax_element(p.cells, {}, &Neighborhood::position);
+  EXPECT_LT(valley->position, -.5);
+  EXPECT_GT(ridge->position, .5);
+  for (auto &cell : p.cells) {
+    ASSERT_GE(cell.relief, 0.f);
+    ASSERT_LE(cell.relief, 1.f);
+  }
   EXPECT_TRUE(std::ranges::contains(p.cells, GroundType::Mountain,
                                     &Neighborhood::terrain));
 }

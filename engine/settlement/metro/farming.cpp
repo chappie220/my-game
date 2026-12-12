@@ -233,7 +233,37 @@ std::vector<unsigned> marketSites(const Plan &p,
       candidates.emplace_back(.14 * fit[i] + .215 * value + .12 * road[i], i);
   }
   double radius = std::sqrt((p.budget.jurisdiction - p.budget.development) *
-                            1.e6 / (std::numbers::pi * (4. + extra)));
+                            1.e6 / (std::numbers::pi * (3. + extra)));
+  markets.cover();
+  // A village across a river may be close on a map but unable to collect
+  // crops on this bank. Measure the entire unserved terrace before paying
+  // for a new crossing. Candidate sites already have surveyed access back
+  // to the metropolitan network, including any necessary bridge deck.
+  std::vector<double> isolated(p.cells.size());
+  std::vector<unsigned> patch;
+  for (auto [fertility, i] : candidates) {
+    if (std::isfinite(markets.distance[i]) || isolated[i])
+      continue;
+    patch.clear();
+    patch.push_back(i);
+    isolated[i] = -1.;
+    double arable = 0.;
+    for (size_t k = 0; k < patch.size(); ++k) {
+      auto index = patch[k];
+      arable += fit[index] * p.cells[index].area;
+      for (unsigned dir = 0; dir < 4; ++dir) {
+        auto j = p.neighbor(index, dir);
+        if (j == none || isolated[j] ||
+            p.cells[j].terrain != GroundType::Land ||
+            p.cells[j].pattern == Pattern::Outside || p.cells[j].urban())
+          continue;
+        isolated[j] = -1.;
+        patch.push_back(j);
+      }
+    }
+    for (auto j : patch)
+      isolated[j] = arable;
+  }
   while (chosen.size() < extra) {
     markets.cover();
     unsigned best = none;
@@ -242,7 +272,10 @@ std::vector<unsigned> marketSites(const Plan &p,
       double gap = markets.distance[i] / radius;
       if (gap < .92)
         continue;
-      auto benefit = (.25 + fertility) * std::min(3.2, gap);
+      double value = std::isfinite(gap)
+                         ? std::min(3.2, gap)
+                         : 5. * glm::smoothstep(1.e6, 24.e6, isolated[i]);
+      auto benefit = (.25 + fertility) * value;
       if (benefit > score) {
         best = i;
         score = benefit;
@@ -272,6 +305,7 @@ void cultivate(Plan &p) {
   double reach = std::max(4. * p.pitch,
                           std::sqrt(p.budget.target * 1.e6 / std::numbers::pi));
   std::vector<Step> candidates;
+  std::vector<double> viability(p.cells.size());
   for (unsigned i = 0; i < p.cells.size(); ++i) {
     auto &c = p.cells[i];
     double cost = markets.distance[i];
@@ -282,9 +316,31 @@ void cultivate(Plan &p) {
       continue;
     double relief = std::abs(c.elevation - .25 * (c.heights[0] + c.heights[1] +
                                                   c.heights[2] + c.heights[3]));
-    double preparation = 35. * c.slope + .96 * c.incision + 1.5 * (1. - score) +
-                         45. * relief / p.pitch;
+    double preparation = 19. * c.slope + .8 * c.incision + 1.5 * (1. - score) +
+                         22. * relief / p.pitch + .67 * c.relief +
+                         .42 * c.position;
+    viability[i] = score / (1. + std::max(0., preparation));
     candidates.emplace_back(cost / reach + preparation, i);
+  }
+  // Adjacent holdings can share drainage, turning space and machinery. Pool
+  // the viability of the surrounding terrace without spreading a crop over
+  // a barrier, the urban reserve or a parcel outside the land account.
+  if (p.scale >= Scale::SmallCity && !candidates.empty()) {
+    auto next = viability;
+    for (unsigned iteration = 0; iteration < 8; ++iteration) {
+      for (auto [cost, i] : candidates) {
+        double share = 0.;
+        for (unsigned dir = 0; dir < 4; ++dir) {
+          auto j = p.neighbor(i, dir);
+          if (j != none)
+            share += viability[j];
+        }
+        next[i] = .28 * viability[i] + .18 * share;
+      }
+      std::swap(viability, next);
+    }
+    for (auto &[cost, i] : candidates)
+      cost -= 1.55 * viability[i];
   }
   std::ranges::sort(candidates);
   for (auto [cost, i] : candidates) {

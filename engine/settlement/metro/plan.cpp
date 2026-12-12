@@ -168,7 +168,7 @@ Id revision(const Plan &p) {
     for (auto jobs : c.totals.assigned.jobs)
       add(jobs);
     real(c.center.x, c.center.y, c.elevation, c.slope, c.soil, c.incision,
-         c.density, c.access, c.transit);
+         c.position, c.relief, c.density, c.access, c.transit);
     for (unsigned i = 0; i < 4; ++i)
       real(c.corners[i].x, c.corners[i].y, c.heights[i]);
   }

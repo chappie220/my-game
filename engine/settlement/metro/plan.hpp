@@ -202,7 +202,8 @@ struct Neighborhood {
   std::array<double, 4> heights{};
   Point center{};
   double elevation{}, area{}, slope{}, soil{},
-      incision{}; // m, m², tangent, [0,1]
+      incision{};             // m, m², tangent, [0,1]
+  float position{}, relief{}; // valley to ridge [-1,1], local roughness [0,1]
   GroundType terrain{};
   Pattern pattern{};
   bool development{}, waterfront{}, frozenSoil{};

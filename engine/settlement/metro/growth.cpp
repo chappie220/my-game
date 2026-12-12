@@ -184,8 +184,12 @@ struct Catchment {
             friction *= std::lerp(1., glm::length(delta) / taxicab, .62);
           auto fringe =
               glm::smoothstep(.23, .88, glm::length(rel) / mainRadius);
-          friction *= 1. - .39 * corridor[j] +
-                      fringe * (.47 * d.incision + .11 * d.soil);
+          // A developed approach lowers cumulative costs. At the edge
+          // village-sized terraces are easier to serve than a flood basin
+          // or an exposed slope with many changes of grade.
+          friction *= std::exp(-.78 * corridor[j] +
+                               fringe * (.68 * d.incision + .10 * d.soil +
+                                         .69 * d.relief - .51 * d.position));
         }
         double next = cost + friction * glm::distance(c.center, d.center);
         if (k != none)
@@ -363,16 +367,17 @@ void grow(Plan &p, const GlobalPlan &world, Options requested) {
     for (unsigned i = 0; i < 3; ++i)
       housing +=
           site.satellite(Pattern::Village, Function::Village, fringe * .04);
-    if (p.farmBudget > 0.)
-      housing +=
-          site.satellite(Pattern::Farm, Function::Agriculture, fringe * .02);
   }
-  if (extra && next < order.size()) {
+  unsigned markets = extra + (large && p.farmBudget > 0.);
+  if (markets && next < order.size()) {
     // Hold the next stretch of the urban frontier free of rural seeds.
     // A market only uses urban acreage for its actual housing and yards.
     auto begin = std::min(order.size(), size_t(next + 16 + 2 * extra));
     auto rural =
-        marketSites(p, std::span(order).subspan(begin), site.road, extra);
+        marketSites(p, std::span(order).subspan(begin), site.road, markets);
+    if (large && rural.empty())
+      housing +=
+          site.satellite(Pattern::Farm, Function::Agriculture, fringe * .02);
     for (auto i : rural) {
       auto &c = p.cells[i];
       if (housing + c.area > target)
@@ -423,22 +428,25 @@ void grow(Plan &p, const GlobalPlan &world, Options requested) {
       // Preserve productive flood plains between the axes. A village road
       // can lower transport costs, but does not make its whole length a
       // strip of future urban land.
-      double terrace = glm::smoothstep(
-          -12., 16., other.elevation - p.region.features.elevation);
+      double terrace =
+          p.scale >= Scale::SmallCity
+              ? glm::smoothstep(-.56, .62, double(other.position))
+              : glm::smoothstep(-12., 16.,
+                                other.elevation - p.region.features.elevation);
       double soil =
           other.soil * (1. - glm::smoothstep(.006, .025, other.slope));
-      double priority = std::max(site.corridor[k], .51 * site.road[k]);
+      double priority = std::max(site.corridor[k], .69 * site.road[k]);
       double constraint = 18. * other.slope + 4. * other.incision +
-                          2.4 * other.waterfront +
-                          soil * (1.3 + 2.5 * (1. - terrace));
+                          2.4 * other.waterfront + 1.3 * other.relief +
+                          soil * (1.3 + 4.5 * (1. - terrace));
       double step = glm::distance(other.center, c.center);
-      double candidate = cost + step * (1. + constraint) * (1. - .7 * priority);
+      double candidate = cost + step * (1. + constraint) * (1. - .8 * priority);
       if (c.built())
         candidate +=
             p.pitch * (1. - priority) *
-            (3. * (1. - terrace) + 5. * soil +
+            (8. * (1. - terrace) + 8. * soil +
              (c.pattern == Pattern::Village || c.pattern == Pattern::Farm
-                  ? 3.
+                  ? 6.
                   : 0.));
       if (candidate < costToServe[k]) {
         costToServe[k] = candidate;
