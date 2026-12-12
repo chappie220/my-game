@@ -12,6 +12,9 @@ struct RenderStats {
     double gpuMs{-1}, shadowMs{-1}, opaqueMs{-1}, submitMs{}, uploadMs{};
     std::uint64_t allocatedBytes{};
     std::uint64_t meshBytes{};
+    // Explicit device-local scene allocations, excluding swapchain,
+    // host staging buffers, and opaque allocations inside the driver.
+    std::uint64_t deviceLocalBytes{};
     unsigned uploads{};
     double transferMs{-1};
     unsigned draws{}, visible{}, culled{};

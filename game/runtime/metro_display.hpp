@@ -15,16 +15,17 @@ public:
   Display(const Display &) = delete;
   Display &operator=(const Display &) = delete;
   const CityModel *poll();
-  bool draw(Frame &, const glm::mat4 &model, Point eye, double altitude);
+  bool draw(Frame &, const glm::mat4 &model, Point eye, double altitude,
+            double seconds, float opacity = 1.f);
 
 private:
   using Clock = std::chrono::steady_clock;
   struct Slot {
-    Id active{}, pending{};
+    Id wanted{}, pending{};
+    Transition fade;
     std::optional<ResourceHandle<GeometryPage>> task;
-    std::shared_ptr<const GeometryPage> page;
+    std::shared_ptr<const GeometryPage> page, previous;
     Clock::time_point issued;
-    bool wanted{};
   };
   ResourceManager &catalog_;
   ResourceHandle<CityModel> task_;
@@ -38,7 +39,7 @@ private:
   double highLatency_{}, accumulated_{};
   unsigned requests_{}, published_{}, evicted_{}, cancelled_{};
   void release(Slot &);
-  bool stream(Point, double);
+  bool stream(Point, double, double);
   void report() const;
 };
 } // namespace omg::city::metro

@@ -10,8 +10,12 @@ namespace {
 using D = glm::dvec3;
 using V = glm::vec3;
 constexpr V up{0, 0, 1};
-double height(const Plan &p, Point q) {
-  auto &c = p.cells[p.nearest(q)];
+double height(const CityModel &city, Point q) {
+  auto &p = city.plan;
+  auto i = city.index.locate(p, q);
+  if (i == none)
+    return 0.;
+  auto &c = p.cells[i];
   return std::max(0., ground(c, q));
 }
 // Select an actual surface street near the requested center. Keep the camera
@@ -99,9 +103,10 @@ void View::frameSite(const Plan &p, float aspect) {
     break;
   }
   case Mode::Skyline:
-    range_ = std::min(2360.,
+    range_ = std::min(1480.,
                       std::max(450., .72 * std::sqrt(p.budget.target) * 1000.));
-    pitch_ = .405;
+    pitch_ = .308;
+    yaw_ = 1.04;
     break;
   case Mode::Junction:
     target_ = stand.at + stand.forward * (p.pitch * .145);
@@ -163,10 +168,11 @@ bool View::update(Frame &frame, Scene &scene, const Window &window,
              (double(input.sideways) * right + double(input.forward) * forward);
   double limit = .315 * p.side * p.pitch;
   target_ = glm::clamp(target_, Point{-limit}, Point{limit});
-  auto aim = project(p, target_, height(p, target_) + (walking ? range_ : 1.));
+  auto aim =
+      project(p, target_, height(*city, target_) + (walking ? range_ : 1.));
   auto look = D(forward * std::cos(pitch_), -std::sin(pitch_));
   auto eye = walking ? aim : aim - look * range_;
-  auto floor = height(p, Point(eye));
+  auto floor = height(*city, Point(eye));
   if (!walking)
     eye.z = std::max(eye.z, project(p, Point(eye), floor).z + 2.);
   if (!walking)
@@ -190,11 +196,11 @@ bool View::update(Frame &frame, Scene &scene, const Window &window,
   frame.materialOrigin = V(eye);
   auto altitude = std::max(0., eye.z - project(p, Point(eye), floor).z);
   frame.altitude = float(altitude);
-  frame.clear = {.37, .627, .92};
+  frame.clear = {.261, .48, .847};
   frame.sky = {0, 0, 1, .16};
-  frame.fog = {.53, .74, .94,
+  frame.fog = {.684, .885, 1.106,
                ortho_ ? 0.f
-                      : float(std::min(.00046, .25 / std::max(1., altitude)))};
+                      : float(std::min(.00011, .071 / std::max(1., altitude)))};
   frame.exposure = 1.08f;
   auto sun = glm::normalize(V{-.54, -.68, .76});
   float radius = std::clamp(float(range_ * .88), 170.f, 2700.f);
@@ -207,6 +213,6 @@ bool View::update(Frame &frame, Scene &scene, const Window &window,
                                              shift, up)};
   frame.light.intensity = 5.1f;
   return display_->draw(frame, glm::translate(glm::mat4{1}, -V(eye)),
-                        Point(eye), altitude);
+                        Point(eye), altitude, timing.elapsed);
 }
 } // namespace omg::city::metro

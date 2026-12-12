@@ -26,8 +26,20 @@ struct SpatialIndex {
   std::vector<Chunk> chunks;
   std::vector<std::vector<unsigned>> streets;
   explicit SpatialIndex(const Plan &);
+  unsigned locate(const Plan &, Point) const;
   std::vector<Selection> select(const Plan &, Point, double altitude,
-                                StreamBudget = {}) const;
+                                StreamBudget = {},
+                                std::span<const Selection> previous = {}) const;
+};
+// Key zero identifies the permanent cover. Return to either endpoint
+// without swapping the two complementary pixel masks at mid-transition.
+struct Transition {
+  Id previous{}, current{};
+  double elapsed{1.};
+  bool active() const { return elapsed < 1.; }
+  void begin(Id);
+  void advance(double seconds, Id desired);
+  float weight() const;
 };
 Id editId(const Changes &);
 Id pageKey(const Plan &, const Selection &, Id edits);

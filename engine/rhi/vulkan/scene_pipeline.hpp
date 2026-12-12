@@ -7,7 +7,7 @@
 
 namespace omg::scene_detail {
 inline VkPipeline makePipeline(VkDevice device, VkPipelineLayout layout, VkFormat color, PassId pass,
-                               bool reverse = false) {
+                               bool reverse = false, bool transition = false) {
     const bool tone = pass == PassId::Tone;
     const bool triangle = pass == PassId::Triangle || tone;
     static_assert(sizeof(Vertex) == 68 && offsetof(Vertex, tangent) == 52);
@@ -17,7 +17,9 @@ inline VkPipeline makePipeline(VkDevice device, VkPipelineLayout layout, VkForma
                           : shadow   ? "shadow.vert.spv"
                                      : "mesh.vert.spv");
     std::optional<Shader> fragment;
-    if (!shadow)
+    if (transition)
+        fragment.emplace(device, shadow ? "coverage.frag.spv" : "transition.frag.spv");
+    else if (!shadow)
         fragment.emplace(device, tone ? "tone.frag.spv" : triangle ? "triangle.frag.spv" : "mesh.frag.spv");
     std::array<VkPipelineShaderStageCreateInfo, 2> stages{};
     stages[0].sType = VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO;
@@ -88,7 +90,7 @@ inline VkPipeline makePipeline(VkDevice device, VkPipelineLayout layout, VkForma
     VkGraphicsPipelineCreateInfo pipeline{};
     pipeline.sType = VK_STRUCTURE_TYPE_GRAPHICS_PIPELINE_CREATE_INFO;
     pipeline.pNext = &formats;
-    pipeline.stageCount = shadow ? 1u : 2u;
+    pipeline.stageCount = fragment ? 2u : 1u;
     pipeline.pStages = stages.data();
     pipeline.pVertexInputState = &input;
     pipeline.pInputAssemblyState = &assembly;
@@ -112,10 +114,11 @@ constexpr auto hdrFormat = VK_FORMAT_R16G16B16A16_SFLOAT;
 struct Pipelines {
     VkDevice device;
     VkPipeline triangle{}, opaque{}, reversed{}, shadow{}, tone{};
+    VkPipeline transition{}, transitionReverse{}, transitionShadow{};
     explicit Pipelines(VkDevice dev) : device(dev) {}
     Pipelines(const Pipelines &) = delete;
     ~Pipelines() {
-        for (auto p : {triangle, opaque, reversed, shadow, tone})
+        for (auto p : {triangle, opaque, reversed, shadow, tone, transition, transitionReverse, transitionShadow})
             vkDestroyPipeline(device, p, nullptr);
     }
     void rebuild(VkPipelineLayout layout, VkFormat format) {
@@ -125,6 +128,12 @@ struct Pipelines {
         next.opaque = makePipeline(device, layout, hdrFormat, PassId::Opaque);
         next.reversed = makePipeline(device, layout, hdrFormat, PassId::Opaque, true);
         next.tone = makePipeline(device, layout, format, PassId::Tone);
+        next.transition = makePipeline(device, layout, hdrFormat, PassId::Opaque, false, true);
+        next.transitionReverse = makePipeline(device, layout, hdrFormat, PassId::Opaque, true, true);
+        next.transitionShadow = makePipeline(device, layout, format, PassId::Shadow, false, true);
+        std::swap(transition, next.transition);
+        std::swap(transitionReverse, next.transitionReverse);
+        std::swap(transitionShadow, next.transitionShadow);
         std::swap(triangle, next.triangle);
         std::swap(shadow, next.shadow);
         std::swap(opaque, next.opaque);

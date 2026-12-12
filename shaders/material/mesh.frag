@@ -1,6 +1,12 @@
 #version 450
+#ifdef OMG_TRANSITION
+#extension GL_EXT_terminate_invocation : require
+#endif
 #include "common/scene.glsl"
 #include "common/draw.glsl"
+#ifdef OMG_TRANSITION
+#include "common/coverage.glsl"
+#endif
 #include "lighting/brdf.glsl"
 #include "shadow/filter.glsl"
 
@@ -119,5 +125,8 @@ void main() {
         hdr = mix(vec3(.02), levelColor * (.42+.65*max(0.,dot(geom,L))),
                   smoothstep(.25,1.2,min(edge.x,edge.y)));
     }
+#ifdef OMG_TRANSITION
+    if (!covered()) terminateInvocation;
+#endif
     outColor = vec4(clamp(hdr, 0., 65504.), 1.);
 }

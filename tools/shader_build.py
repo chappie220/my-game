@@ -13,6 +13,8 @@ CONTRACT = {
     "triangle.vert": ([], [3], [], False),
     "triangle.frag": ([3], [4], [], False),
     "shadow.vert": ([3], [], [0], True),
+    "coverage.frag": ([], [], [], True),
+    "transition.frag": (VARYINGS, [4], [0, 1, 2, 3], True),
     "mesh.vert": ([3, 3, 3, 2, 2, 4], VARYINGS, [0], True),
     "mesh.frag": (VARYINGS, [4], [0, 1, 2, 3], True),
     "tone.vert": ([], [], [], False),
@@ -107,10 +109,14 @@ def build(output, compiler, validator, disassembler, radius, *sources):
     version = subprocess.check_output([compiler, "--version"], text=True).strip()
     manifest = {"abi": 2, "compiler": version, "target": target, "modules": {}}
     with TemporaryDirectory(dir=out) as temp:
-        for source in sources:
+        for source in (*sources, "material/transition.frag"):
             name = Path(source).name
             flags = [target, "-I."]
-            if name == "mesh.frag":
+            if name == "transition.frag":
+                # Keep discard out of the full-coverage pipeline for early Z.
+                source = "material/mesh.frag"
+                flags.append("-DOMG_TRANSITION")
+            if name in ("mesh.frag", "transition.frag"):
                 flags.append(f"-DPCF_RADIUS={radius}")
             expanded = subprocess.check_output([compiler, *flags, "-E", source])
             key = sha256(json.dumps([2, version, source, flags]).encode() + expanded).hexdigest()
