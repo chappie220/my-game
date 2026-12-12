@@ -432,6 +432,11 @@ font-size:14px;font-weight:650;color:#185e52;white-space:nowrap}
 .open:hover{color:white;background:var(--dark)}
 .scene{width:100%;aspect-ratio:16/9;position:relative;display:block;border-radius:6px;overflow:hidden;background:#172e2a}
 .scene img{display:block;object-fit:contain;width:100%;height:100%;cursor:zoom-in}
+/* Keep labels and navigation sharp while the two viewports change independently. */
+:root{view-transition-name:none}
+.primary .scene{view-transition-name:primary-scene}
+.secondary .scene{view-transition-name:secondary-scene}
+::view-transition-group(*){animation-duration:320ms;animation-timing-function:ease-in-out}
 .plan{background-color:#edf1e9;background-image:radial-gradient(#c0cec6 .7px,transparent .85px);background-size:15px 15px}
 .plan svg{width:100%;height:100%;display:block;position:absolute;inset:0}
 .plan path{vector-effect:non-scaling-stroke;stroke-width:1;fill-rule:evenodd}
@@ -693,7 +698,25 @@ for(const name of modes){
   btn.onclick=()=>location.hash=route(primary,name,partner);
   el('modes').append(btn);
 }
-window.addEventListener('hashchange',()=>{render();scrollTo(0,0)});
+const reduced=matchMedia('(prefers-reduced-motion: reduce)');
+let transition;
+function changeView(){
+  transition?.skipTransition();
+  const picker=document.activeElement?.closest('article')?.classList.contains('secondary')
+    ?'.secondary .choose':document.activeElement?.matches('.choose')?'.primary .choose':null;
+  const update=()=>{
+    render();
+    if(picker)document.querySelector(picker)?.focus({preventScroll:true});
+    if(picker!=='.secondary .choose')scrollTo(0,0);
+  };
+  if(!document.startViewTransition||reduced.matches){update();return}
+  transition=document.startViewTransition(async()=>{
+    update();
+    // Wait for both local images. A missing file must not trap navigation.
+    await Promise.allSettled(Array.from(el('deck').querySelectorAll('img'),im=>im.decode()));
+  });
+}
+window.addEventListener('hashchange',changeView);
 render();
 </script>
 </html>'''
