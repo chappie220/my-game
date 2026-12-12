@@ -1,4 +1,4 @@
-"""Read the real swapchain on a district crossing and the full descent to street LOD."""
+"""Read the real swapchain across districts, farm approaches and street descent."""
 import csv
 import json
 import math
@@ -94,6 +94,30 @@ def matches(runtime_survey, summary):
     assert int(runtime_survey['buildings']) == summary['totals']['buildings']
 
 
+def fringe(study):
+    name = 'fringe-' + study
+    frames = 241
+    log, survey = capture(name, '--settlement', 'metro-' + study, '--route',
+                          'metro-fringe', sequence=frames)
+    trip, = attributes(log, 'Metro fringe')
+    assert int(survey['fields']) and int(trip['frames']) == frames
+    assert 0 < float(trip['haul_m']) < float(trip['distance_m'])
+    assert int(trip['first_street']) and int(trip['streets']) > 4
+    first = attributes(log, 'Metro stream')[0]
+    assert int(first['plots']) > 0 and 0 < int(first['building']) <= 12
+    stops = attributes(log, 'Metro waypoint')
+    assert stops[0]['frame'] == '0' and stops[0]['pattern'] == 'Farmland'
+    assert stops[0]['cell'] == trip['field'] and stops[-1]['cell'] == trip['urban']
+    assert stops[-1]['pattern'] == 'Urban'
+    market = next(s for s in stops if s['cell'] == trip['service'])
+    assert market['pattern'] in ('Village', 'Farm')
+    assert 0 < int(market['frame']) < int(stops[-1]['frame']) < frames
+    assert all(35 < float(s['altitude_m']) < 200 for s in (stops[0], market))
+    for label, i in (('field', 0), ('market', int(market['frame'])), ('urban', frames - 1)):
+        (tmp / name / f'{i:05d}.ppm').replace(outputs / f'{name}-{label}.ppm')
+    return survey
+
+
 def district_camera(atlas, role, label, mode, *scene):
     with (atlas / 'districts.csv').open(encoding='utf-8') as rows:
         district = next(d for d in csv.DictReader(rows) if d['role'] == role)
@@ -119,17 +143,32 @@ with TemporaryDirectory(dir=outputs) as staging:
         '--target', '150', valid=False)
     run(runtime, '--hidden', '--frames', '4', '--settlement', 'metro-guangzhou',
         '--route', 'metro', '--orthographic', valid=False)
+    for conflict in (('--frames', '1'), ('--frames', '3', '--orthographic'),
+                     ('--frames', '3', '--city-view', 'street'),
+                     ('--frames', '3', '--move-camera'),
+                     ('--frames', '3', '--route', 'fixed')):
+        log = run(runtime, '--settlement', 'metro-xiangzhou', '--route', 'metro-fringe',
+                  *conflict, valid=False)
+        assert 'metro route' in log or 'duplicate metropolitan' in log
+    log = run(runtime, '--settlement', 'global', '--route', 'metro-fringe',
+              '--frames', '3', valid=False)
+    assert 'metropolitan camera requires' in log
     for invalid in ('-1', '0', '4.5', '123x', '18446744073709551616'):
         log = run(runtime, '--settlement', 'metro', '--district', invalid, valid=False)
         assert '--district requires' in log
     for conflict in (('--settlement', 'global'), ('--settlement', 'metro', '--district', '2'),
                      ('--settlement', 'metro', '--city-view', 'bridge'),
+                     ('--settlement', 'metro', '--route', 'metro-fringe'),
                      ('--settlement', 'metro', '--route', 'metro-descent'),
                      ('--settlement', 'metro', '--move-camera')):
         log = run(runtime, '--district', '1', '--frames', '3', *conflict, valid=False)
         assert '--district' in log
-    custom = ('--population', '750000', '--region-level', '2', '--target', '14',
-              '--development', '20', '--jurisdiction', '60', '--extra-centers', '3')
+    town = ('--population', '750000', '--region-level', '2', '--target', '14',
+            '--development', '20')
+    log = run(runtime, '--hidden', '--frames', '3', '--validation', '--settlement', 'metro',
+              '--route', 'metro-fringe', *town, '--jurisdiction', '20', valid=False)
+    assert 'metro-fringe requires a working field' in log
+    custom = (*town, '--jurisdiction', '60', '--extra-centers', '3')
     run(exporter, 'global', *custom, tmp / 'custom')
     _, survey = capture('custom', '--settlement', 'metro', *custom, '--orthographic')
     custom_summary = json.loads((tmp / 'custom/summary.json').read_text(encoding='utf-8'))
@@ -185,6 +224,10 @@ with TemporaryDirectory(dir=outputs) as staging:
     assert [v['camera'] for v in attributes(log, 'Metro camera')] == ['0', '3']
     levels = attributes(log, 'Metro stream')
     assert levels[0]['pages'] == '0' and int(levels[-1]['facades']) > 0
+    matches(fringe('xiangzhou'), coast)
+    inland = fringe('guangzhou')
+    assert inland['revision'] == survey['revision']
+    fringe('nanning')
 
     # A center on the actual planet must identify the same city as a direct
     # demand-driven plan. No budget or named-study overrides on this path.

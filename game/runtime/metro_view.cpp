@@ -25,6 +25,7 @@ View::View(const RuntimeConfig &config, ResourceManager &catalog, Entity camera,
       shadows_(config.shadows), interactive_(!config.frames),
       traverseFrames_(config.route == "metro" ? config.frames : 0),
       descentFrames_(config.route == "metro-descent" ? config.frames : 0),
+      fringeFrames_(config.route == "metro-fringe" ? config.frames : 0),
       district_(config.district) {
   if (descentFrames_)
     ortho_ = true;
@@ -189,13 +190,42 @@ Shot View::travel(const CityModel &city, unsigned index) {
   return {eye, yaw, pitch, altitude / std::sin(pitch), glm::radians(57.)};
 }
 
+Shot View::approach(const CityModel &city, unsigned index) {
+  const auto &p = city.plan;
+  if (!fringe_) {
+    const auto &route = fringe_.emplace(p);
+    std::cout << std::format(
+        "Metro fringe field={} service={} urban={} first_street={} streets={} "
+        "haul_m={:.2f} distance_m={:.2f} frames={}\n",
+        p.cells[route.field].id, p.cells[route.service].id,
+        p.cells[route.urban].id, p.streets[route.streets.front()].id,
+        route.streets.size(), route.haul, route.distance, fringeFrames_);
+  }
+  auto shot = fringe_->sample(p, city.index, city.surface,
+                              double(index) / (fringeFrames_ - 1));
+  // Retain the skyline already visible from the field when we climb above
+  // the market. Stage the rest under the same budget as a district flight.
+  redirect_ = index && !arrival_;
+  auto q = Point(shot.eye) * (p.world.radius / (p.world.radius + shot.eye.z));
+  auto cell = city.index.locate(p, q);
+  if (cell != none && cell != routeCell_) {
+    routeCell_ = cell;
+    std::cout << std::format(
+        "Metro waypoint frame={} cell={} pattern={} altitude_m={:.2f}\n", index,
+        p.cells[cell].id, name(p.cells[cell].pattern), shot.eye.z - shot.datum);
+  }
+  return shot;
+}
+
 void View::warmDestination(Frame &frame, float aspect) {
   // A near-vertical descent briefly culls the entire skyline. Returning
   // those buffers on the single frame that reveals the horizon stalls input.
-  if (flight_ && redirect_) {
+  if ((flight_ || fringe_) && redirect_) {
     redirect_ = false;
-    auto city = display_->snapshot();
-    const auto &end = flight_->to;
+    auto city = display_.value().snapshot();
+    const auto end =
+        fringe_ ? fringe_->sample(city->plan, city->index, city->surface, 1.)
+                : flight_->to;
     Camera camera;
     camera.nearPlane = .12f;
     camera.farPlane = float(std::max(400000., 2. * end.range));
@@ -222,7 +252,8 @@ void View::warmDestination(Frame &frame, float aspect) {
     prepared_ = size_t(pending - destination_.begin());
   }
   frame.residentMeshes.clear();
-  if (!flight_ || (descentFrames_ && current_.eye == flight_->to.eye)) {
+  if (!fringe_ &&
+      (!flight_ || (descentFrames_ && current_.eye == flight_->to.eye))) {
     destination_.clear();
     arrival_.reset();
     prepared_ = 0;
@@ -252,7 +283,8 @@ bool View::update(Frame &frame, Scene &scene, const Window &window,
     districtSteps_ += int(keys.button(Key(SDL_SCANCODE_PAGEDOWN)).pressed) -
                       int(keys.button(Key(SDL_SCANCODE_PAGEUP)).pressed);
   }
-  auto city = display_->poll();
+  auto &display = display_.value();
+  auto city = display.poll();
   if (!city)
     return false;
   auto &p = city->plan;
@@ -271,10 +303,12 @@ bool View::update(Frame &frame, Scene &scene, const Window &window,
         mode_ = Mode::Street;
         frameSite(*city, aspect);
       }
-      current_ = flight_->sample((t - .04) / .84);
+      current_ = flight_.value().sample((t - .04) / .84);
     }
   } else if (traverseFrames_)
     current_ = travel(*city, frameIndex);
+  else if (fringeFrames_)
+    current_ = approach(*city, frameIndex);
   else {
     if (!initialized_) {
       frameSite(*city, aspect);
@@ -385,10 +419,11 @@ bool View::update(Frame &frame, Scene &scene, const Window &window,
   frame.light = {sun, shadow * glm::lookAtRH(shift + sun * (3 * radius + 200.f),
                                              shift, up)};
   frame.light.intensity = 5.1f;
-  return display_->draw(
+  return display.draw(
       frame, glm::translate(glm::mat4{1}, -V(eye)), Point(eye), altitude,
-      (traverseFrames_ || descentFrames_) && frameIndex ? 1. / 30.
-                                                        : timing.elapsed,
+      (traverseFrames_ || descentFrames_ || fringeFrames_) && frameIndex
+          ? 1. / 30.
+          : timing.elapsed,
       1.f, arrival_);
 }
 } // namespace omg::city::metro
