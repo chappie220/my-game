@@ -24,11 +24,24 @@ inline Vec porchBulb(const Plan &p) {
   return {cut.center().x, -.554, cut.hi.z + .113};
 }
 Shell buildShell(const Plan &, const Building &, unsigned floor);
+// A single survey-space draw. Use the same openings, steps and hinged
+// entrance as the walkable storeys, without constructing any furnishings.
+struct State;
+struct StreetState {
+  double progress{};
+  std::vector<bool> lights, windows; // Empty for an unvisited building
+  bool matches(const State *) const;
+  bool lit(const Plan &, Id room) const;
+};
+Mesh streetShell(const Plan &, const Building &, const StreetState &);
 namespace detail {
+void exteriorWalls(Shell &, const Plan &, const Building &, unsigned floor,
+                   const StreetState *reduced);
+void streetWindow(Mesh &, const Plan &, size_t window, const StreetState &);
 // Append the address and both piers before the fittings are finalized.
 // The returned emitter exists only when the sconce could be mounted.
 std::optional<Vec> appendEntrance(Mesh &fittings, const Plan &,
-                                  const Building &);
+                                  const Building &, bool reduced = false);
 } // namespace detail
 // Room trim and window dressings in local metres.
 Mesh architecturalDetails(const Plan &, const Building &, unsigned floor);

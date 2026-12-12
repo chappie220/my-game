@@ -54,8 +54,21 @@ inline Paint tint(Paint p, float scale) {
   p.color *= scale;
   return p;
 }
+// Share the entrance palette and rail positions between the articulated
+// model and the reduced survey mesh.
+struct GlazedOpening {
+  Paint stock;
+  double stile, low, top;
+};
+GlazedOpening glazedOpening(const Joinery &, Use, Id design);
+Paint casingFinish(const Building &);
+inline Paint sixPanelFinish(Id design) {
+  constexpr Color paint[] = {
+      {.029, .116, .091}, {.036, .076, .123}, {.216, .039, .028}};
+  return {paint[(design >> 9) % 3], Finish::Lacquer, .36f};
+}
 // Replaces only the slab on a non-residential entrance. The spindle,
 // hinges, knob and latch are mounted separately by buildDoor.
-void glazedEntry(const Joinery &, const Maker &frame, const Maker &glass,
-                 Use, Id design);
+void glazedEntry(const Joinery &, const Maker &frame, const Maker &glass, Use,
+                 Id design);
 } // namespace omg::city::home::joinery

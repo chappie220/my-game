@@ -140,6 +140,14 @@ void HomeScene::building(Frame &frame, Neighborhood &game, const Address &lot,
     // Porch light responds to the same local solar position as the sky.
     float dusk = 1.f - glm::smoothstep(-.08f, .21f, frame.light.direction.z);
     if (dusk > 0.f) {
+      // The facade's mask already fades these lamps. Attenuate spill
+      // only at the tail and give a porch facing the street priority over
+      // bulbs behind walls. Withdraw from the light budget before sunrise.
+      auto active = glm::smoothstep(0.f, .15f, weight);
+      auto rank = [&](Vec fixture) {
+        return .30 * glm::distance(e, fixture) + .65 * std::max(0., e.y) +
+               20. * (1. - active * glm::smoothstep(.0f, .24f, dusk));
+      };
       LightVolume porch;
       if (ground.sconce) {
         auto sconce = *ground.sconce;
@@ -147,11 +155,11 @@ void HomeScene::building(Frame &frame, Neighborhood &game, const Address &lot,
         porch.offsetCountWeight = {0.f, -1.28f, 0.f, 0.f};
         doorway(porch, p, s, b.use, sconce, 0);
         lamps_.push_back({{{V(center), 3.95f},
-                           {1.f, .64f, .33f, dusk * weight * 4.6f},
+                           {1.f, .64f, .33f, dusk * active * 4.6f},
                            {p.x, 0., -3.},
                            {2.3f, 1.69f, b.base - .45, b.base + 2.46}},
                           porch,
-                          glm::distance(e, sconce)});
+                          rank(sconce)});
       }
       auto lens = porchBulb(p);
       // Limit spill to the outer reveal even on thick masonry walls.
@@ -159,11 +167,11 @@ void HomeScene::building(Frame &frame, Neighborhood &game, const Address &lot,
       porch.offsetCountWeight = {0.f, edge - 1.54f, 0.f, 0.f};
       doorway(porch, p, s, b.use, lens, 0);
       lamps_.push_back({{{V(p.world(lens)), 4.4f},
-                         {1.f, .718f, .458f, dusk * weight * 6.9f},
+                         {1.f, .718f, .458f, dusk * active * 6.9f},
                          {p.x, 0., -3.},
                          {1.52f, 1.54f, b.base - .45, b.base + lens.z + .02}},
                         porch,
-                        glm::distance(e, lens)});
+                        rank(lens)});
     }
   };
   auto pane = [&](const std::shared_ptr<const Mesh> &mesh, const M &matrix,
@@ -326,8 +334,24 @@ void HomeScene::draw(Frame &frame, Neighborhood &game, double seconds,
       }
     }
     if (fit < 1.f) {
-      if (!entry.shell)
-        entry.shell = std::make_shared<Mesh>(buildingMesh(*lot.building, true));
+      auto &states = game.session().homes;
+      auto it = states.find(id);
+      auto *current = it == states.end() ? nullptr : &it->second;
+      // Publish the geometry together with the controls it represents.
+      // Unvisited addresses have a closed entrance and default switches.
+      if (!entry.shell || !entry.exterior.matches(current)) {
+        StreetState controls;
+        if (current)
+          controls = {current->doors.at(0), current->lights, current->windows};
+        auto &plan = game.residence(id).plan;
+        auto &b = *lot.building;
+        entry.shell = std::make_shared<Mesh>(
+            plan.levels.empty() ? buildingMesh(b, true)
+                                : streetShell(plan, b, controls));
+        entry.exterior = std::move(controls);
+        if (!entry.fitted && d >= 23.)
+          game.release(id);
+      }
       submit(frame, entry.shell, M(1), {}, {fit, 1.f});
     }
   }

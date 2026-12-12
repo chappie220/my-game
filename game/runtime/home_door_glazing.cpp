@@ -144,18 +144,12 @@ void sidePanes(const Leaf &s, double lo, double hi, bool civic) {
 }
 } // namespace
 
-void glazedEntry(const Joinery &j, const Maker &frame, const Maker &glass,
-                 Use use, Id design) {
-  if (j.d.from || !(j.width >= .70 && j.height >= 1.85 && j.half >= .015) ||
-      !std::isfinite(j.width + j.height + j.half) || &frame.fit == &glass.fit)
-    throw std::invalid_argument("invalid glazed entrance");
-  constexpr double foot = .012;
+GlazedOpening glazedOpening(const Joinery &j, Use use, Id design) {
   const bool shop = use == Use::Shop, civic = use == Use::Civic,
              factory = use == Use::Factory;
   if (!shop && !civic && !factory && use != Use::Office)
     throw std::invalid_argument("unsupported glazed entrance program");
   double stile = shop ? .141 : .132;
-  double a = j.width * .5 - stile;
   auto top = j.height - (shop ? .131 : .106);
   auto low = shop ? .394 : factory ? 1.171 : civic ? .292 : .207;
   auto stock = shop      ? j.timber
@@ -165,6 +159,19 @@ void glazedEntry(const Joinery &j, const Maker &frame, const Maker &glass,
   if (!shop && (design & 16u))
     stock = factory ? oxide : navy;
   stock = tint(stock, .90f + .055f * float(design % 5));
+  return {stock, stile, low, top};
+}
+
+void glazedEntry(const Joinery &j, const Maker &frame, const Maker &glass,
+                 Use use, Id design) {
+  if (j.d.from || !(j.width >= .70 && j.height >= 1.85 && j.half >= .015) ||
+      !std::isfinite(j.width + j.height + j.half) || &frame.fit == &glass.fit)
+    throw std::invalid_argument("invalid glazed entrance");
+  constexpr double foot = .012;
+  const bool shop = use == Use::Shop, civic = use == Use::Civic,
+             factory = use == Use::Factory;
+  auto [stock, stile, low, top] = glazedOpening(j, use, design);
+  double a = j.width * .5 - stile;
   Leaf s{frame, glass, j.half, a, stock, shop || civic ? bronze : satin};
   for (double side : {-1., 1.}) {
     auto post = frame.at({side * (a + stile * .5), 0., foot});

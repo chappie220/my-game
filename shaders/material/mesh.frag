@@ -240,6 +240,23 @@ void main() {
         indirect = environment(s, N, V);
     }
     vec3 hdr = direct + indirect * drawData.factors.x + drawData.emissiveRough.rgb;
+    // Reduced walk facades use the local distance to the porch light
+    // (two tangent components plus normal distance) in place of texture
+    // coordinates. Glass and small emitters have a constant return.
+    if (scene.sky.w<-.5 && surfaceData.x< -1.) {
+        float dusk = 1.-smoothstep(-.08,.21,L.z);
+        float energy = -1.-surfaceData.x;
+        if (surfaceData.y>=0. && surfaceData.y<1.3) {
+            float d2 = max(.001,dot(texCoord,texCoord)+energy*energy);
+            float fade = max(0.,1.-d2/(4.4*4.4));
+            if (abs(geom.z)<.5)
+                fade *= smoothstep(.0,.205,texCoord.y);
+            else if (geom.z<0.)
+                fade = 0.;
+            energy *= (10.*surfaceData.y/pi)*fade*fade*inversesqrt(d2)/max(.32,d2);
+        }
+        hdr += energy*dusk*vec3(1.,.71,.45)*mix(albedo,vec3(1.),glazing);
+    }
     if (climate) {
         hdr = mix(hdr,scene.fog.rgb,1.-exp(-length(world)*scene.fog.w));
     }
