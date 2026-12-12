@@ -2,7 +2,7 @@
 
 ## 自动化图形测试
 
-`omg_runtime --headless --headless --frames 6 --validation --capture build/check.ppm` 在真实 Vulkan 设备或指定的软件驱动上运行。日志的 `offscreen 宽x高 target_bytes=…` 记录颜色附件分配，`Rendered` 记录成功帧数。交互路径继续报告 `Presented`。离屏设备筛选要求可读取、可写入的 RGBA8 sRGB 颜色附件，不要求 `VK_EXT_headless_surface` 或 `VK_KHR_swapchain`。提交时跳过获取和呈现信号量。回读前把附件从颜色写入转到传输读取布局，等待提交 fence 后读取暂存缓冲。下一次提交可丢弃上一次的颜色结果。时间戳和显存统计沿用相同的场景口径，离屏输出附件大小单独记录。
+`omg_runtime --headless --frames 6 --validation --capture build/check.ppm` 在真实 Vulkan 设备或指定的软件驱动上运行。日志的 `offscreen 宽x高 target_bytes=…` 记录颜色附件分配，`Rendered` 记录成功帧数。交互路径继续报告 `Presented`。离屏设备筛选要求可读取、可写入的 RGBA8 sRGB 颜色附件，不要求 `VK_EXT_headless_surface` 或 `VK_KHR_swapchain`。提交时跳过获取和呈现信号量。回读前把附件从颜色写入转到传输读取布局，等待提交 fence 后读取暂存缓冲。下一次提交可丢弃上一次的颜色结果。时间戳和显存统计沿用相同的场景口径，离屏输出附件大小单独记录。
 
 `--headless --window-check` 使用 SDL 的事件队列和真实尺寸变化，最小化、恢复、焦点和关闭事件由测试注入。它验证暂停、资源重建和退出，不覆盖桌面合成器与交换链呈现。自动测试都不需要连接桌面。历史桌面基准含呈现等待，不能和离屏墙钟耗时直接换算。
 
