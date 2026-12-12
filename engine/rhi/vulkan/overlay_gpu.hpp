@@ -50,6 +50,8 @@ class OverlayGpu {
         for (auto &q : cached_->patches) {
             if (q.x < extent.width && q.y < extent.height) {
                 data.baseMetal = {glm::vec2(q.x, q.y) / size, glm::vec2(q.width, q.height) / size};
+                // Pixel dimensions are exact below Overlay::maxPixels.
+                data.factors.x = float(q.height);
                 data.climate = {q.x, q.y, q.width, start};
                 vkCmdPushConstants(cmd, layout, objectStages, 0, sizeof(data), &data);
                 vkCmdDraw(cmd, 6, 1, 0, 0);
