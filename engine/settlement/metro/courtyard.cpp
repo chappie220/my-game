@@ -13,19 +13,45 @@ Point left(Point axis) { return {-axis.y, axis.x}; }
 
 // A signed half-plane test also bounds the complete tree crown, including
 // across a skewed rear boundary or the diagonal path to the terrace.
-double inside(const Quad &q, Point p) {
-  double distance = 1.e9;
-  for (unsigned j = 0; j < 4; ++j) {
-    auto n = left(glm::normalize(q[(j + 1) % 4] - q[j]));
-    distance = std::min(distance, glm::dot(p - q[j], n));
+struct Clearance {
+  const Quad &q;
+  Quad normals;
+  explicit Clearance(const Quad &outline) : q(outline) {
+    for (unsigned j = 0; j < 4; ++j)
+      normals[j] = left(glm::normalize(q[(j + 1) % 4] - q[j]));
   }
-  return distance;
+  double operator()(Point p) const {
+    double distance = 1.e9;
+    for (unsigned j = 0; j < 4; ++j)
+      distance = std::min(distance, glm::dot(p - q[j], normals[j]));
+    return distance;
+  }
+};
+
+// In a long, sheared plot the frontage and rear may have no common
+// projection. Fit an orthogonal work area in a chosen direction, bounded
+// by the more restrictive endpoint of each of the four straight edges.
+struct WorkArea {
+  Point origin, x, y;
+  double width, depth;
+  bool usable() const { return width > 6. && depth > 4.; }
+  Point at(double u, double v) const { return origin + u * x + v * y; }
+};
+WorkArea fit(const Quad &q, Point y) {
+  Point x = -left(y);
+  auto u = [&](unsigned i) { return glm::dot(q[i] - q[0], x); };
+  auto v = [&](unsigned i) { return glm::dot(q[i] - q[0], y); };
+  double lo = std::max(0., u(3)), hi = std::min(u(1), u(2));
+  double front = std::max(0., v(1)), rear = std::min(v(2), v(3));
+  return {q[0] + x * lo + y * front, x, y, hi - lo, rear - front};
 }
 void plant(Courtyard &out, bool right) {
   auto &q = out.boundary;
   double width = glm::distance(q[0], q[1]), depth = glm::distance(q[0], q[3]);
   double demand = 1. + width * depth * (.0009 + .002 * out.shade);
   auto limit = unsigned(std::min(6., demand + roll(out.id, 5)));
+  Clearance boundary(q), activity(out.activity), drive(out.approach),
+      path(*out.path);
   // Distribute candidates over the garden margins. Do not block the drive,
   // plant into a sports surface or overhang an adjacent parcel.
   for (unsigned i = 0; i < 12 && out.treeCount < limit; ++i) {
@@ -41,9 +67,8 @@ void plant(Courtyard &out, bool right) {
       u = 1. - u;
     Point center =
         glm::mix(glm::mix(q[0], q[1], u), glm::mix(q[3], q[2], u), v);
-    double room = std::min(inside(q, center), -inside(out.activity, center));
-    room = std::min(
-        {room, -inside(out.approach, center), -inside(*out.path, center)});
+    double room = std::min(
+        {boundary(center), -activity(center), -drive(center), -path(center)});
     for (unsigned k = 0; k < out.treeCount; ++k)
       room = std::min(room, glm::distance(out.trees[k].center, center) -
                                 out.trees[k].radius);
@@ -97,11 +122,8 @@ std::optional<Courtyard> courtyard(const Plan &p, const Lot &lot) {
     reserve(pt - side);
   }
   back += .85;
-  double depth = std::min(h0, h1) - back - .6;
-  double lo = std::max(back * dx0, (h0 - .6) * dx0) + .32 * scale0;
-  double hi = span + std::min(back * dx1, (h1 - .6) * dx1) - .32 * scale1;
-  double width = hi - lo, clearance = std::max(clear0, clear1);
-  if (!(depth > 4. && width > 6. && clearance >= 1.95))
+  double clearance = std::max(clear0, clear1);
+  if (!(std::min(h0, h1) - back - .6 > 4. && clearance >= 1.95))
     return {};
   auto pos = [&](double u, double v) { return q[0] + x * u + y * v; };
   auto l = [&](double v) { return pos(v * dx0 + .32 * scale0, v); };
@@ -110,8 +132,26 @@ std::optional<Courtyard> courtyard(const Plan &p, const Lot &lot) {
   Courtyard out;
   out.id = derive(lot.id, 3180);
   out.boundary = {l(back), r(back), r(h1 - .6), l(h0 - .6)};
-  if (inside(q, out.boundary[2]) < 0. || inside(q, out.boundary[3]) < 0.)
+  Clearance inside(q);
+  if (inside(out.boundary[2]) < 0. || inside(out.boundary[3]) < 0.)
     return {};
+  bool right = clear1 > clear0;
+  Point along = glm::normalize(right ? z : a);
+  auto area = fit(out.boundary, y);
+  bool turned = false;
+  if (area.depth > span || !area.usable()) {
+    auto sideArea = fit(out.boundary, along);
+    if (sideArea.usable() &&
+        (!area.usable() ||
+         sideArea.width * sideArea.depth > area.width * area.depth)) {
+      area = sideArea;
+      turned = true;
+    }
+  }
+  if (!area.usable())
+    return {};
+  double width = area.width, depth = area.depth;
+
   auto &f = p.fabric.at(c.fabric);
   auto &weather = p.region.features;
   double heat = unit((weather.temperature - 279.) / 22.);
@@ -137,7 +177,6 @@ std::optional<Courtyard> courtyard(const Plan &p, const Lot &lot) {
                     : building.use == Use::Civic ? .08
                                                  : .022) +
                    .038 * b.density - .035 * f.historic;
-  bool right = clear1 > clear0;
   double lane = 1.4;
   bool drive = (s.kind >= StreetClass::Collector || (factory && s.freight)) &&
                !s.railReserve && c.slope <= .05;
@@ -159,24 +198,28 @@ std::optional<Courtyard> courtyard(const Plan &p, const Lot &lot) {
   else
     out.use = ShadeCourt;
 
-  Point strip = x * (lane * (right ? scale1 : scale0));
+  double gate = lane * (right ? scale1 : scale0);
+  if (gate + .32 * (scale0 + scale1) > span)
+    return {};
+  Point strip = x * gate;
   out.approach = right ? Quad{r(0.) - strip, r(0.), r(back), r(back) - strip}
                        : Quad{l(0.), l(0.) + strip, l(back) + strip, l(back)};
   auto rect = [&](double u, double v, double w, double h) {
-    auto a0 = pos(u, v);
-    return Quad{a0, a0 + x * w, a0 + x * w + y * h, a0 + y * h};
+    auto a0 = area.at(u, v);
+    Point du = area.x * w, dv = area.y * h;
+    return Quad{a0, a0 + du, a0 + du + dv, a0 + dv};
   };
   if (out.use == Parking || out.use == Service) {
     double pitch = factory ? 3.6 : 2.6, length = factory ? 8. : 5.2;
     // Leave the full turning aisle in front. A parking tree is confined to
     // an island next to the stalls, on the side opposite the entry.
     out.bays = std::min(14u, unsigned((width - 4.) / pitch));
-    double w = pitch * out.bays, v = back + depth - length - .6;
-    double u = (lo + hi - w) * .5;
+    double w = pitch * out.bays, v = depth - length - .6;
+    double u = (width - w) * .5;
     if (!factory) {
       u += right ? 1.55 : -1.55;
       double center = right ? u - 1.75 : u + w + 1.75;
-      out.trees[out.treeCount++] = {pos(center, v + length * .5), 1.5};
+      out.trees[out.treeCount++] = {area.at(center, v + length * .5), 1.5};
     }
     out.activity = rect(u, v, w, length);
   } else {
@@ -184,45 +227,66 @@ std::optional<Courtyard> courtyard(const Plan &p, const Lot &lot) {
     // rectangle fits in the common interval of both oblique boundaries.
     double w = std::min(19., width * (.31 + .35 * roll(out.id, 6)));
     double d = std::clamp(depth * (.28 + .24 * roll(out.id, 7)), 1.65, 21.);
-    if (out.use == Badminton) {
+    if (out.use == KitchenGarden) {
+      // Either edge can be the entrance. Allow a 1.4 m aisle and a
+      // one-metre planting strip on each side even on a short plot.
+      w = std::max(w, 3.4);
+      d = std::max(d, 3.4);
+    } else if (out.use == Badminton) {
       w = 15.4;
       d = 8.1;
     }
-    double u = lo + (width - w) * (.18 + .64 * roll(out.id, 8));
-    double v = back + (depth - d) * (.34 + .38 * roll(out.id, 9));
-    auto end = pos(u + w * .5, v);
+    double u = (width - w) * (.18 + .64 * roll(out.id, 8));
+    double v = (depth - d) * (.34 + .38 * roll(out.id, 9));
+    auto end = area.at(u + w * .5, v);
     auto start = (out.approach[2] + out.approach[3]) * .5;
-    // A diagonal connector narrows in projection. On shallow lots use an
-    // elbow along the side instead, with an unbroken 1.4 m passage.
-    if (std::abs(glm::dot(end - start, x)) <= .9 * (v - back)) {
+    // A diagonal connector narrows in projection. Shallow and side-facing
+    // pads take a right-angle path with an unbroken 1.4 m passage.
+    if (!turned && std::abs(glm::dot(end - start, x)) <= .9 * v) {
       out.path =
           Quad{out.approach[3], out.approach[2], end + x * .7, end - x * .7};
     } else {
-      auto gap = glm::length(strip) + .35;
+      // Intersect the approach with the two edges of the cross path.
+      // The gate stays on the street even when the pad follows the side.
+      double scale = glm::dot(along, area.y);
+      double gap = lane / scale + .35;
       if (width < w + gap)
         return {};
+      auto edge = out.boundary[right ? 1 : 0];
+      auto outer = [&](double t) {
+        return edge + along * (glm::dot(area.at(0., t) - edge, area.y) / scale);
+      };
+      auto inner = [&](double t) {
+        return outer(t) + area.x * ((right ? -lane : lane) / scale);
+      };
       auto z0 = v + (d - lane) * .5, z1 = z0 + lane;
       if (right) {
-        u = std::min(u, hi - gap - w);
-        out.approach[2] = r(z1);
-        out.approach[3] = r(z1) - strip;
+        u = std::min(u, width - gap - w);
+        out.approach[2] = outer(z1);
+        out.approach[3] = inner(z1);
         out.path =
-            Quad{r(z0) - strip, r(z1) - strip, pos(u + w, z1), pos(u + w, z0)};
+            Quad{inner(z0), inner(z1), area.at(u + w, z1), area.at(u + w, z0)};
       } else {
-        u = std::max(u, lo + gap);
-        out.approach[2] = l(z1) + strip;
-        out.approach[3] = l(z1);
-        out.path = Quad{l(z1) + strip, l(z0) + strip, pos(u, z0), pos(u, z1)};
+        u = std::max(u, gap);
+        out.approach[2] = inner(z1);
+        out.approach[3] = outer(z1);
+        out.path = Quad{inner(z1), inner(z0), area.at(u, z0), area.at(u, z1)};
       }
     }
     out.activity = rect(u, v, w, d);
-    plant(out, right);
   }
-  auto from = (out.approach[0] + out.approach[1]) * .5;
-  auto to = (out.approach[2] + out.approach[3]) * .5;
-  double rise = std::abs(ground(c, to) - ground(c, from));
-  if (!(rise <= glm::distance(from, to) * (out.bays ? .05 : .08)))
+  // The cross path can climb across a slope even when the side lane
+  // follows a contour. Check the actual grade on both legs.
+  auto accessible = [&](const Quad &route) {
+    auto from = (route[0] + route[1]) * .5;
+    auto to = (route[2] + route[3]) * .5;
+    double rise = std::abs(ground(c, to) - ground(c, from));
+    return rise <= glm::distance(from, to) * (out.bays ? .05 : .08);
+  };
+  if (!accessible(out.approach) || (out.path && !accessible(*out.path)))
     return {};
+  if (out.path)
+    plant(out, right);
   return out;
 }
 } // namespace omg::city::metro
