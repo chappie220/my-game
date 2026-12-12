@@ -170,7 +170,8 @@ void main() {
     float width=max(length(dFdx(uv)),length(dFdy(uv)));
     float rough=surfaceData.y;
     vec2 slope;
-    finish(type,uv,width,c,rough,slope);
+    bool moulding = type==19 || type==20;
+    finish(moulding?(type==19?15:18):type,uv,width,c,rough,slope);
     vec3 N=unitVector(G+T*slope.x+B*slope.y);
     float metal = type==17?.92:type==4?.89:type==5?.78:.0;
     c=clamp(c,0.,1.);
@@ -188,7 +189,10 @@ void main() {
         vec3 sky=mix(f*vec3(.24,.39,.65),f,exp(-4.*max(R.z,.0)));
         hdr=mix(f*.075,sky,smoothstep(-.25,.25,R.z));
         hdr+=sun*pow(max(dot(R,L),0.),128.);
-        alpha=.115+.56*grazing;
+        // Tint the reflection with the actual glass. Absorption and the
+        // intensity of the sky increase the contrast against a lit room.
+        hdr*=mix(vec3(.81),c,.25)+vec3(.08);
+        alpha=.177+.61*grazing;
         if (type==16) {
             hdr += vec3(.11,.159,.151)*(.78+.42*flute)*(.18+1.4*max(f.g,.02));
             alpha = min(.89,.47+.105*flute+.34*grazing);
@@ -199,6 +203,10 @@ void main() {
         float occlusion=1.;
         for(int i=0;i<count;i++) light+=lampContribution(i,s,N,V,occlusion);
         vec3 indirect=outdoorEnvironment(s,N,V,vec3(0,0,1),f);
+        // A grazing ray in a carved cove sees the opposing lip, not the
+        // unobstructed sky. Approximate its diffuse return in the recess.
+        if (moulding)
+            indirect=mix(s.albedo*f*.17,indirect,smoothstep(.06,.49,dot(N,V)));
         float daylight = smoothstep(-.13,.34,L.z);
         // The ground in the outdoor model is a daytime reference. At
         // night the room should retain the cool skylight through the panes.

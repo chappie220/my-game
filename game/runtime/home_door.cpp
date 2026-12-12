@@ -18,12 +18,24 @@ void panel(const Maker &m, const Joinery &j, double x0, double x1, double z0,
       std::reverse(points.begin(), points.end());
     return points;
   };
-  auto last = ring(0., 0.);
+  // Lap the first moulding under the rails and stiles. A butt joint
+  // creates sub-pixel holes where a short edge meets a long one.
+  auto last = ring(-.0015, -.001);
   auto edge = [&](double inset, double depth, Paint p) {
     auto next = ring(inset, depth);
+    p.finish = p.finish == Finish::Lacquer ? Finish::LacquerMoulding
+                                           : Finish::WalnutMoulding;
     for (unsigned i = 0; i < 4; ++i) {
       unsigned k = (i + 1) % 4;
+      auto first = m.start();
       m.quad(last[i], last[k], next[k], next[i], p);
+      // The strips are mitred. Their fibres run along the long edge.
+      for (unsigned t = first; t < first + 4; ++t) {
+        auto &v = m.fit.mesh.vertices[t];
+        auto cross = glm::cross(v.normal, glm::vec3(v.tangent));
+        v.tangent = {cross, -1.f};
+        v.uv = {v.uv.y + float(inset) + .27f * float(i), v.uv.x};
+      }
     }
     last = next;
   };
@@ -56,6 +68,11 @@ void join(const Maker &m, const Joinery &j) {
   double stile = j.d.from ? .111 : .131;
   double a = w * .5 - stile, bottom = j.d.from ? .172 : .19;
   double lower = .934, upper = 1.105, top = h - .119;
+  // The solid core behind the recessed panels seals the full rebate at
+  // grazing angles. Keep 1.5 mm of clearance to the deepest cut on each face.
+  m.box({0., 0., (bottom + top) * .5},
+        {2. * a + .008, thickness - .027, top - bottom + .008},
+        tint(wood, .54f));
   // Stiles span both faces. Rails run horizontally between the stiles.
   for (double s : {-1., 1.}) {
     m.box({s * (w - stile) * .5, 0., (h + .012) * .5},

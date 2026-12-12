@@ -151,6 +151,7 @@ void portal(const Maker &base, const Plan &plan, const Building &building) {
     double pitch = span / count;
     double depth = side < 0 ? .025 : .014;
     auto panel = building.designKey() & 4 ? walnut : oak;
+    panel.finish = Finish::Walnut;
     m.box({side * (inset + span * .5), -.003, top * .5}, {span, .006, top},
           iron);
     for (int i = 0; i < count; ++i) {
