@@ -301,3 +301,251 @@ evidence = ".agent-team/reports/phase5.md，时钟、输出路径、诊断与光
 [task.gate.performance]
 result = "passed"
 evidence = ".agent-team/reports/phase5.md，1512 步 CPU 基准与 1200 帧运行时对照"
+
+[[task]]
+id = "OMG-CITY-001"
+title = "Phase 6 地表聚落与基础设施垂直切片"
+team = "World"
+owner = "studio-cto"
+input = "Phase 4 球面米制地表与 Phase 5 区域环境、室内模型"
+output = "选址、分级图和路口、街区地块和建筑、管网地下空间、分层加载与调试场景"
+depends = ["OMG-ENV-001"]
+paths = ["engine/planet/types.hpp", "engine/terrain/surface.cpp", "engine/settlement", "game/runtime", "tests", "tools", "CMakeLists.txt"]
+acceptance = ["八类地貌、稳定重建与修改层", "桌面回读、三种规模测量及独立测试审查"]
+status = "Completed"
+candidate = "26d2c49aef175fe052cdbc7dd6905e87e04451ba582a62feb7a6fa55c8daeed1"
+branch = "codex/phase6-procedural-settlement"
+implementer = "studio-cto"
+
+[task.gate.build]
+result = "passed"
+evidence = ".agent-team/reports/phase6.md，Debug、Release 和两个聚落 Sanitizer 构建"
+
+[task.gate.test]
+result = "passed"
+by = "test-engineer"
+evidence = ".agent-team/reports/phase6.md，独立 76/76，分页 97626 三角形、反序 98 栋和 9 项异常参数"
+
+[task.gate.static]
+result = "passed"
+evidence = ".agent-team/reports/phase6.md，Git 空白、编译警告、Vulkan 核心与同步验证"
+
+[task.gate.interface]
+result = "passed"
+evidence = ".agent-team/reports/phase6.md，原环境和行星回归、独立图层引用与修改层迁移"
+
+[task.gate.review]
+result = "passed"
+by = "independent-code-reviewer"
+evidence = ".agent-team/reports/phase6.md，初审修复后复审通过，分区探测与主线程近景生成已列入后续"
+
+[task.gate.performance]
+result = "passed"
+evidence = "docs/PERFORMANCE.md，三个规模 45 次生成与 711 帧稳态样本，另列启动延迟和峰值"
+
+[[task]]
+id = "OMG-CITY-002"
+title = "P1 分区接触、激活预算与视图复用"
+team = "World"
+owner = "cpp-systems-engineer"
+input = "当前依赖完整道路碰撞和常驻逻辑图，首帧仍有尖峰"
+output = "分区碰撞租约、后台近景几何、重复初始化及加载预算验证"
+depends = ["OMG-CITY-001"]
+paths = ["engine/settlement/stream.cpp", "engine/settlement/contact.cpp", "game/runtime/settlement_pages.cpp"]
+acceptance = ["跨页和传送后脚下连续，失败保留旧覆盖", "测量近景首次上传、常驻内存与重入峰值"]
+status = "Backlog"
+
+[[task]]
+id = "OMG-CITY-003"
+title = "P1 跨区域路网、地表接合与转向"
+team = "World"
+owner = "procedural-city-engineer"
+input = "局部聚落图、无解场址和施工测区"
+output = "相邻聚落接续、中心无解重选、桥位与转向曲线"
+depends = ["OMG-CITY-001"]
+paths = ["engine/settlement/roads.cpp", "engine/settlement/pavement.cpp", "engine/settlement/site.cpp"]
+acceptance = ["跨区反序接续保持端口唯一", "车道转向和坡面接缝实测"]
+status = "Backlog"
+
+[[task]]
+id = "OMG-CITY-004"
+title = "P1 市政时序与地下交叉冲突"
+team = "World"
+owner = "environment-engineer"
+input = "一小时容量、外部源和分层敷设管线"
+output = "跨时段蓄排、供需调度、地下净距约束和冲突改线"
+depends = ["OMG-CITY-001"]
+paths = ["engine/settlement/utilities.cpp", "tests/city_utilities.cpp"]
+acceptance = ["过载、降雨和泵站失效收支平衡", "高差和交汇点碰撞回归"]
+status = "Backlog"
+
+[[task]]
+id = "OMG-CITY-005"
+title = "P2 自建增量与建筑细节"
+team = "World"
+owner = "procedural-city-engineer"
+input = "现有地块拆除、恢复和外墙记录，重复建筑原型"
+output = "玩家自建记录、跨版地块映射、地基门阶贴合、室内几何与植被衔接"
+depends = ["OMG-CITY-001"]
+paths = ["engine/settlement/buildings.cpp", "engine/settlement/edits.cpp", "game/runtime/settlement_view.cpp"]
+acceptance = ["玩家新增建筑重建后保留", "坡面入口和室内路线实机走查"]
+status = "Backlog"
+
+[[task]]
+id = "OMG-CITY-006"
+title = "Phase 6 城市肌理、转角净空与建筑组团"
+team = "Director"
+owner = "studio-cto"
+input = "3f9464d，均距贯通网、街面固定留头、路口只裁铺装圆，固定种子 74821"
+output = "分级街廓、禁建区、选址重试、真实绿地、六个实机视图和同区比较"
+depends = ["OMG-CITY-001"]
+paths = ["engine/settlement", "game/runtime", "tests", "tools", "CMakeLists.txt", "docs", ".agent-team"]
+acceptance = ["无占用禁建区的建筑，临街入口可达，重建与分块一致", "复核街廓、住宅组团、商业和绿地分布，回归行星和环境"]
+status = "Completed"
+candidate = "c43f74068fe4adb963d0fded30cec4f5f4cf34c6e594b97ac34915efb64925cb"
+branch = "codex/phase6-procedural-settlement"
+implementer = "studio-cto"
+
+[task.gate.build]
+result = "passed"
+evidence = ".agent-team/reports/phase6.md，C++23 Debug 图形、Release、聚落 ASan 和 TSan 目标"
+
+[task.gate.test]
+result = "passed"
+by = "test-engineer"
+evidence = ".agent-team/reports/phase6.md，独立 91/91，96 个带外边界样本，995082 组路口核对及 7 个可比较场址的近邻统计"
+
+[task.gate.static]
+result = "passed"
+evidence = ".agent-team/reports/phase6.md，差异空白、编译警告、Vulkan 核心和同步验证"
+
+[task.gate.interface]
+result = "passed"
+evidence = "docs/SETTLEMENT.md，生成版本区分、逆序重建、调试图层和行星环境回归"
+
+[task.gate.review]
+result = "passed"
+by = "independent-code-reviewer"
+evidence = ".agent-team/reports/phase6.md，修复未铺装路口和步道车位两项阻塞，复审 8e69cc8 和 c43f740 通过"
+
+[task.gate.performance]
+result = "passed"
+evidence = "docs/PERFORMANCE.md，同机交替采样各 15 次生成和 237 稳态帧，记录绘制次数、启动和长尾回退"
+
+[[task]]
+id = "OMG-INTERIOR-001"
+title = "Phase 7 Building Interiors 住宅入口、房间与竖向交通"
+team = "World"
+owner = "procedural-city-engineer"
+input = "Phase 6 住宅基底、门中心、退台、地坪和 Phase 5 空气区"
+output = "可步行的门厅、房间、门洞与通向上层的楼梯，稳定室内标识及剖视调试"
+depends = ["OMG-CITY-006"]
+paths = ["engine/settlement", "game/runtime", "tests", "docs/BUILDING_SYSTEM.md"]
+acceptance = ["从街道穿过门厅到二层再返回，几何和碰撞无缝", "单楼卸载重建保持边界、通路及房间 ID，空气区与实际隔间对应"]
+status = "Ready"
+
+[[task]]
+id = "OMG-CITY-007"
+title = "聚落维护，外侧街面、洪泛区和植被绘制"
+team = "World"
+owner = "procedural-city-engineer"
+input = "洪泛区 1 m 平面相似 9/53，远岸锯齿、外围短直段限制和每帧 2177 次绘制"
+output = "滨水用地组合与折线外侧接入、岸线接合、树木分组提交的前后对照"
+depends = ["OMG-CITY-006"]
+paths = ["engine/settlement/neighborhoods.cpp", "game/runtime/settlement_landscape.cpp", "game/runtime/settlement_view.cpp"]
+acceptance = ["复核相邻楼体宽深与楼层，重复度下降且不挤占开放空间", "同设备复测绘制次数和长尾，保留路口净空与可达性"]
+status = "Backlog"
+
+[[task]]
+id = "OMG-CIV-001"
+title = "Phase 6 全球聚落、区域分类、交通走廊和农业用地"
+team = "Director"
+owner = "studio-cto"
+input = "2d9514e，Phase 4 地表、Phase 5 环境格和 Phase 6 单城生成，尚无全球分布"
+output = "版本化区域特征、人口与地类预算、连通走廊、按需本地生成与编辑重载"
+depends = ["OMG-CITY-006"]
+paths = ["engine/settlement", "game/runtime", "tests", "tools", "CMakeLists.txt", "docs", ".agent-team"]
+acceptance = ["六面覆盖、区域权重和分级可解释，人口与面积守恒、禁区不通行", "按需生成街区与农田，跨区反序重建和增量校验，独立复测与审查"]
+status = "Completed"
+candidate = "c7e6c897d9e77dd0e04d8a99a9e2700d37d1587d092817bbf532d47ee53eb9db"
+branch = "codex/phase6-procedural-settlement"
+implementer = "studio-cto"
+
+[task.gate.build]
+result = "passed"
+evidence = ".agent-team/reports/civilization.md，CachyOS Clang 23 Debug 与 Release 完整构建，ASan 和 TSan 聚落测试构建"
+
+[task.gate.test]
+result = "passed"
+by = "test-engineer"
+evidence = ".agent-team/reports/civilization.md，独立 Release 55+1 项、70 组世界与五中心重载，最高坡 45 处及上版兜底 17 处通过"
+
+[task.gate.static]
+result = "passed"
+evidence = ".agent-team/reports/civilization.md，候选 Git 空白检查与编译警告，三组运行时 Vulkan 验证"
+
+[task.gate.interface]
+result = "passed"
+evidence = "docs/CIVILIZATION.md 和 tests/global.cpp，六面连续性、跨中心增量拒绝、旧测区、单块及版本身份，CLI 与地图交叉核对"
+
+[task.gate.review]
+result = "passed"
+by = "independent-code-reviewer"
+evidence = ".agent-team/reports/civilization.md，独立复核冻结快照、建筑分布、重试顺序和候选 c7e6c89 的近场选址，无阻塞"
+
+[task.gate.performance]
+result = "passed"
+evidence = "docs/PERFORMANCE.md，四级规划各五次与局部初选交替对照，L6 前五名中位数 891.61 ms 降到 9.55 ms"
+
+[[task]]
+id = "OMG-CIV-002"
+title = "跨格都市圈、交通端口和无中心格农业细化"
+team = "World"
+owner = "procedural-city-engineer"
+input = "全球规划第 1 版，格心到施工场址存在偏移，乡村格可有耕地但没有中心"
+output = "按实际场址细化走廊，衔接街网端口和独立田块，核对供需与区域容量"
+depends = ["OMG-CIV-001"]
+paths = ["engine/settlement/global.cpp", "engine/settlement/corridors.cpp", "engine/settlement/fields.cpp", "tests/global.cpp"]
+acceptance = ["验证跨格大城市身份与路网接续，桥位经过局部勘测", "无中心耕地能反序重建，灌溉与供水核账"]
+status = "Backlog"
+
+[[task]]
+id = "OMG-CIV-003"
+title = "分层区域规划、用地和跨区基础设施集成"
+team = "Director"
+owner = "studio-cto"
+input = "origin/main 565e398 与本地 c48f25e。旧版为单级画像、面积账和候选桥位"
+output = "四级画像、功能区、多级中心、路线、农田、地方建成区、按需查看与独立验收"
+depends = ["OMG-CIV-001"]
+paths = ["engine/settlement", "game/runtime", "tests", "tools", "CMakeLists.txt", "README.md", "docs", ".agent-team"]
+acceptance = ["用同一数据重现十四场景、解释用地、人口和区域风格", "验证跨区交通、灌溉、建筑接口、流送和实际画面，保留性能与缺测"]
+status = "Completed"
+candidate = "f3921d0f4902d9bfdfcc59ef4d0d603e325d122f355f6da02fe17fbf3c55b90d"
+branch = "codex/phase6-global-civilization"
+implementer = "studio-cto"
+
+[task.gate.build]
+result = "passed"
+evidence = ".agent-team/reports/phase6.md，CachyOS Clang 23.1.5，Release 和 Debug 整体构建、ASan/UBSan 与 TSan 聚落目标"
+
+[task.gate.test]
+result = "passed"
+by = "test-engineer"
+evidence = ".agent-team/reports/phase6.md，geo-check 独立 Release 160/160，36 世界、14 样区、几何、供水和流送探针。主树 Debug 164/164 含五项 GPU 测试"
+
+[task.gate.static]
+result = "passed"
+evidence = ".agent-team/reports/phase6.md，Git 空白及编译警告检查、Studio 校验、定向 ASan/UBSan 47 项、TSan 25 项、14 组 Vulkan 核心和同步验证"
+
+[task.gate.interface]
+result = "passed"
+evidence = "docs/REGIONAL_STREAM.md、docs/ENVELOPE.md、docs/REPLAY.md，跨区路口、单块加载、旧增量拒绝与配方重建，CLI 与实机规划及布局 ID 核对"
+
+[task.gate.review]
+result = "passed"
+by = "independent-code-reviewer"
+evidence = ".agent-team/reports/phase6.md，geo-review 独立复核 1377 格楼田重叠、13 种子道路落水、检查器、接坡与 G 流送存档通过"
+
+[task.gate.performance]
+result = "passed"
+evidence = "docs/PERFORMANCE.md，L3/L4/L6 新旧规划对照、14 场景 CPU/GPU、25 区缓存与七中心铺装对照、569 区域中心勘测"

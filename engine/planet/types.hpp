@@ -46,7 +46,7 @@ struct Surface {
     double height{};
     glm::dvec3 normal{};
     glm::vec3 color{};
-    float rock{}, soil{}, sand{}, snow{}, ice{}, gravel{}, water{}, vegetation{};
+    float rock{}, soil{}, sand{}, snow{}, ice{}, gravel{}, water{}, vegetation{}, incision{};
 };
 Surface sample(const Definition &, glm::dvec3 direction);
 struct Terrain {
