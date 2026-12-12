@@ -16,6 +16,7 @@ WindowVisit approachWindow(Residence &home, const Room &room, Id door,
   home.fit();
   auto &p = home.plan;
   std::vector<double> openings;
+  openings.reserve(p.doors.size());
   for (auto &leaf : p.doors)
     openings.push_back(double(leaf.id == door || initiallyOpen(p, leaf)));
   Collision c{p, home.furniture, openings, {}};

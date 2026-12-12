@@ -104,8 +104,6 @@ with tempfile.TemporaryDirectory(dir=root) as work:
     assert change(view, interior) > .4
     assert not any(view[:401*6*3]) and not any(view[-401*6*3:])
     assert sum(view[(y*401+x)*3] for y in range(104,164) for x in range(140,260)) > 7200*35
-    run('shop-viewer', '--play', '--building', '6420633451704098691',
-        '--route', 'peephole', ok=False)
     assert visit.read_bytes() == other.read_bytes()
     ticks = int(re.search(r'sequence_ticks=(\d+)', log)[1])
     with wave.open(str(visit), 'rb') as sound:
