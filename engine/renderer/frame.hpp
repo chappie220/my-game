@@ -38,6 +38,12 @@ struct LightVolume {
     glm::vec4 offsetCountWeight{};
     std::array<glm::vec4, 6> rectangles{}; // center, half size
     std::array<glm::vec4, 2> heights{};
+    // One adjoining opening. The coordinates use the same emitter frame
+    // as the furniture. A zero normal disables all portal calculations.
+    glm::vec4 doorway{};  // centre XY, outward normal scaled by half-width
+    glm::vec4 leaf{};     // two horizontal end points of the moving panel
+    glm::vec4 reveal{};   // bottom/top Z, half wall depth, clear glass half-width
+    glm::vec4 adjacent{}; // receiving compartment centre and half size
 };
 // Complementary windows refer to the same ordered pixel mask in the color
 // and depth passes. The default interval keeps the ordinary opaque path.

@@ -1,8 +1,10 @@
 #include "game/gameplay/home_tour.hpp"
 #include "game/runtime/door_audio.hpp"
 #include "game/runtime/home_door.hpp"
+#include "game/runtime/home_scene.hpp"
 #include <algorithm>
 #include <cstdlib>
+#include <glm/gtc/matrix_transform.hpp>
 #include <gtest/gtest.h>
 #include <numbers>
 #include <set>
@@ -202,6 +204,65 @@ TEST(HomeDoors, PoweredDoorbellOnlyRespondsToTheExteriorButton) {
   EXPECT_EQ(game.events().size(), 1u);
   aim(game, p, d.spindle());
   EXPECT_EQ(game.action().target, Target::Door);
+}
+
+TEST(HomeDoors, PorchAndHallCastFromTheActualMovingSlab) {
+  auto r = survey();
+  auto s = generate(r);
+  Neighborhood game(s, r.config, {}, r.key(), 16419026036488439445ULL, {}, 21.);
+  Tour(game, "hardware").advance(game, 0, 1);
+  auto &plan = game.residence(game.start()).plan;
+  auto &d = plan.doors.front();
+  auto target = plan.world(d.panel().center());
+  Frame frame;
+  HomeScene scene;
+  frame.viewProjection = glm::mat4(
+      glm::orthoRH_ZO(-10., 10., -10., 10., .1, 100.) *
+      glm::lookAtRH(target + Vec(0., 0., 36.), target, Vec(0., 1., 0.)));
+  frame.eyeWorld = glm::vec3(game.eye());
+  frame.light.direction = glm::vec3(game.weather().sun);
+  for (int degrees : {0, 40, 90, 0}) {
+    if (degrees ||
+        game.session().homes.at(plan.building).targetDegrees.front()) {
+      auto &state = game.session().homes.at(plan.building);
+      int delta = degrees - int(state.targetDegrees.front());
+      game.step({.doorNotches = delta / 10}, tick);
+      for (int i = 0; i < 65; ++i)
+        game.step({}, tick);
+    }
+    frame.draws.clear();
+    scene.draw(frame, game, tick);
+    ASSERT_EQ(frame.lights.size(), frame.volumes.size());
+    auto slab = d.panel();
+    Point a(slab.lo.x, slab.center().y), b(slab.hi.x, slab.center().y);
+    double phase = Door::travel(unsigned(degrees));
+    EXPECT_EQ(game.session().homes.at(plan.building).doors.front(), phase);
+    unsigned porch = 0, hall = 0;
+    for (size_t k = 0; k < frame.volumes.size(); ++k) {
+      auto &v = frame.volumes[k];
+      if (std::abs(v.doorway.w) < .1f)
+        continue;
+      auto center = plan.local(Vec(frame.lights[k].positionRange));
+      Point aperture = Point(center) + Point(v.doorway);
+      if (glm::distance(aperture, Point(d.closed.center().x,
+                                        plan.thickness * .5)) > .0001)
+        continue;
+      porch += v.doorway.w > 0;
+      hall += v.doorway.w < 0;
+      EXPECT_NEAR(std::abs(v.doorway.w) * 2., d.passage().size().x, 1.e-6);
+      EXPECT_NEAR(v.reveal.x + center.z, 0., 1.e-4);
+      EXPECT_NEAR(v.reveal.y + center.z, d.passage().hi.z, 1.e-4);
+      EXPECT_EQ(v.reveal.w, 0.f);
+      EXPECT_LT(
+          glm::distance(Point(v.leaf) + Point(center), d.rotate(a, phase)),
+          .0001);
+      EXPECT_LT(glm::distance(Point(v.leaf.z, v.leaf.w) + Point(center),
+                              d.rotate(b, phase)),
+                .0001);
+    }
+    EXPECT_EQ(porch, 2u);
+    EXPECT_GE(hall, 1u);
+  }
 }
 
 TEST(HomeDoors, DoorstepLeavesClearanceOnAShortStairLanding) {

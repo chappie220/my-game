@@ -73,8 +73,8 @@ def reflect(name, assembly):
             elif scene and i == len(offsets) - 2:
                 block(fixed_array(member, 16, 64), [0, 16, 32, 48])
             elif scene and i == len(offsets) - 1:
-                block(fixed_array(member, 16, 144), [0, 16, 112], volume=True)
-            elif volume and i > 0:
+                block(fixed_array(member, 16, 208), [0, 16, 112, 144, 160, 176, 192], volume=True)
+            elif volume and i in (1, 2):
                 item = fixed_array(member, 6 if i == 1 else 2, 16)
                 require(vector(item) == 4, "rectangle and height vectors")
             else:
@@ -130,7 +130,7 @@ def build(output, compiler, validator, disassembler, radius, *sources):
     out.mkdir(exist_ok=True)
     target = "--target-env=vulkan1.3"
     version = subprocess.check_output([compiler, "--version"], text=True).strip()
-    manifest = {"abi": 4, "compiler": version, "target": target, "modules": {}}
+    manifest = {"abi": 5, "compiler": version, "target": target, "modules": {}}
     with TemporaryDirectory(dir=out) as temp:
         for source in (*sources, "material/transition.frag"):
             name = Path(source).name

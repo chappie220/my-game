@@ -15,8 +15,10 @@ struct ObjectData {
     glm::uvec4 climate;
 };
 static_assert(offsetof(Uniforms, lights) == 240 && sizeof(LocalLight) == 64);
-static_assert(offsetof(Uniforms, volumes) == 1264 && sizeof(LightVolume) == 144 &&
-              offsetof(LightVolume, heights) == 112 && sizeof(Uniforms) == 3568);
+static_assert(offsetof(Uniforms, volumes) == 1264 && sizeof(LightVolume) == 208 &&
+              offsetof(LightVolume, heights) == 112 && offsetof(LightVolume, doorway) == 144 &&
+              offsetof(LightVolume, leaf) == 160 && offsetof(LightVolume, reveal) == 176 &&
+              offsetof(LightVolume, adjacent) == 192 && sizeof(Uniforms) == 4592);
 static_assert(sizeof(ObjectData) == 128 && offsetof(ObjectData, climate) == 112);
 constexpr auto objectStages = VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT;
 

@@ -8,6 +8,10 @@ struct LightVolume {
     vec4 offsetCountWeight;
     vec4 rectangles[6];
     vec4 heights[2];
+    vec4 doorway;
+    vec4 leaf;
+    vec4 reveal;
+    vec4 adjacent;
 };
 
 layout(std140, set = 0, binding = 0) uniform Scene {
