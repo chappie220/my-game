@@ -186,7 +186,8 @@ int census(const GlobalPlan &g) {
       "public_space_km2,buildings,resident_capacity,job_capacity,"
       "assigned_residents,assigned_jobs,road_components,main_components,"
       "unreachable_centers,disconnected_blocks,incomplete_frontages,tiles,"
-      "cross_tile_edges,core_offset_m,planning_ms";
+      "cross_tile_edges,unreachable_fields,farm_track_km,farm_haul_p95_m,"
+      "core_offset_m,planning_ms";
   out << "seed,region,place_id,parent_id,place_type,residents,jobs,status,"
       << columns << '\n'
       << std::setprecision(15);
@@ -201,7 +202,7 @@ int census(const GlobalPlan &g) {
       auto &t = p.totals;
       bool connected = a.roadComponents == 1 && a.mainComponents == 1 &&
                        !a.unreachableCenters && !a.disconnectedBlocks &&
-                       !a.incompleteFrontages;
+                       !a.incompleteFrontages && !a.unreachableFields;
       bool supplied = t.assigned.residents == site.residents &&
                       t.assigned.employment() == site.jobs;
       failed += !connected || !supplied;
@@ -218,7 +219,8 @@ int census(const GlobalPlan &g) {
           << a.roadComponents << ',' << a.mainComponents << ','
           << a.unreachableCenters << ',' << a.disconnectedBlocks << ','
           << a.incompleteFrontages << ',' << a.planetTiles << ','
-          << a.crossTileEdges << ','
+          << a.crossTileEdges << ',' << a.unreachableFields << ','
+          << a.farmTrackLength / 1000. << ',' << a.farmHaul.p95 << ','
           << omg::planet::arcDistance(site.up, p.up(p.cells[p.core].center),
                                       p.world.radius)
           << ',' << p.ms.total();

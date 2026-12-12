@@ -11,9 +11,9 @@ using D = glm::dvec3;
 using V = glm::vec3;
 constexpr D up{0, 0, 1};
 constexpr double asphaltHeight = .16, curb = .13, parapet = .38;
-constexpr V paving{.49, .465, .41},
-    white{.88, .86, .75}, yellow{.95, .58, .076}, cement{.39, .39, .36},
-    steel{.107, .127, .132}, timber{.225, .122, .065};
+constexpr V paving{.49, .465, .41}, white{.88, .86, .75},
+    yellow{.95, .58, .076}, cement{.39, .39, .36}, steel{.107, .127, .132},
+    timber{.225, .122, .065};
 Point left(Point u) { return {-u.y, u.x}; }
 double cross(Point a, Point b) { return a.x * b.y - a.y * b.x; }
 double sample(Id id, Id tag) {
@@ -249,6 +249,8 @@ struct Geometry {
 // Urban cross sections reserve a real width for pedestrians on each edge.
 double carriageway(const Street &s) {
   double half = s.width * .5;
+  if (s.farmTrack)
+    return half - .64;
   if (s.crossing == Crossing::Viaduct)
     return half - parapet;
   return half - std::clamp(s.width * .145, 1., 3.);
@@ -629,6 +631,7 @@ struct Scene : Geometry {
     D center{n.point, n.elevation + asphaltHeight};
     struct Edge {
       D inner, outer;
+      bool unpaved{};
     };
     auto edge = [&](const Arm &arm, double side) {
       Road r(p, arm.road);
@@ -638,16 +641,21 @@ struct Scene : Geometry {
         side = -side;
       }
       return Edge{r.at(x, side * carriageway(r.s)),
-                  r.at(x, side * .5 * r.s.width)};
+                  r.at(x, side * .5 * r.s.width), r.s.farmTrack};
     };
     auto join = [&](Edge a, Edge b) {
-      face(center, a.inner, b.inner, b.inner, asphalt);
-      sidewalk(b.inner, a.inner, b.outer, a.outer);
+      face(center, a.inner, b.inner, b.inner,
+           a.unpaved && b.unpaved ? gravel : asphalt);
+      if (a.unpaved || b.unpaved)
+        face(b.inner, a.inner, a.outer, b.outer, gravel * .7f);
+      else
+        sidewalk(b.inner, a.inner, b.outer, a.outer);
     };
     for (unsigned k = 0; k < j.arms.size(); ++k) {
       auto &a = j.arms[k], &b = j.arms[(k + 1) % j.arms.size()];
       auto rightEdge = edge(a, -1), from = edge(a, 1), to = edge(b, -1);
-      face(center, rightEdge.inner, from.inner, from.inner, asphalt);
+      face(center, rightEdge.inner, from.inner, from.inner,
+           from.unpaved ? gravel : asphalt);
       // Round the outside of a bend, where a single chord could cut through
       // the node. Ordinary four-way junctions only need the inner chamfer.
       double gap = b.angle - a.angle;
@@ -662,7 +670,8 @@ struct Scene : Geometry {
         };
         auto &s = p.streets[a.road], &t = p.streets[b.road];
         Edge mid{midpoint(.5 * (carriageway(s) + carriageway(t))),
-                 midpoint(.25 * (s.width + t.width))};
+                 midpoint(.25 * (s.width + t.width)),
+                 s.farmTrack || t.farmTrack};
         join(from, mid);
         join(mid, to);
       } else {
@@ -928,6 +937,22 @@ struct Scene : Geometry {
     if (end <= begin + .01)
       return;
     auto half = s.width * .5, w = carriageway(s);
+    if (s.farmTrack) {
+      // Two compacted wheel paths drain onto a permeable shoulder. Do not
+      // place urban sidewalks, markings, signals or lighting in a field.
+      for (double sign : {-1., 1.}) {
+        double a = sign > 0. ? begin : end, b = sign > 0. ? end : begin;
+        auto strip = [&](double u, double v, V color) {
+          face(r.at(a, sign * u), r.at(b, sign * u), r.at(b, sign * v),
+               r.at(a, sign * v), color);
+        };
+        strip(0., .73, gravel * .84f);
+        strip(.73, 1.34, gravel * 1.14f);
+        strip(1.34, w, gravel);
+        strip(w, half, gravel * .7f);
+      }
+      return;
+    }
     for (double sign : {-1., 1.}) {
       double a = sign > 0 ? begin : end, b = sign > 0 ? end : begin;
       auto x = r.at(a, sign * w), y = r.at(b, sign * w);

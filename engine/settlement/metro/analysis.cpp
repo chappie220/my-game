@@ -52,6 +52,47 @@ struct Average {
   }
   double value() const { return area > 0. ? sum / area : 0.; }
 };
+
+void haulage(const Plan &p, std::span<const double> lengths,
+             Components &network, unsigned core, Continuity &out) {
+  std::vector<double> steps(p.cells.size()), trips;
+  for (auto &leg : p.farmLegs) {
+    auto &cell = p.cells.at(leg.cell);
+    unsigned node = cell.node;
+    double distance = 0.;
+    for (auto i : leg.streets) {
+      auto &s = p.streets.at(i);
+      if (s.crossing != Crossing::Surface || (s.a != node && s.b != node)) {
+        node = none;
+        break;
+      }
+      node = s.a == node ? s.b : s.a;
+      distance += lengths[i];
+    }
+    if (node != none && node == p.cells.at(cell.farmParent).node &&
+        network.find(node) == core)
+      steps[leg.cell] = distance;
+  }
+  for (unsigned i = 0; i < p.cells.size(); ++i) {
+    auto &c = p.cells[i];
+    if (c.pattern != Pattern::Farmland)
+      continue;
+    unsigned here = i;
+    double haul = 0.;
+    for (size_t n = 0; n < p.farmLegs.size() && here != c.farmService; ++n) {
+      if (here >= steps.size() || !steps[here])
+        break;
+      haul += steps[here];
+      here = p.cells[here].farmParent;
+    }
+    if (here == c.farmService && here < p.cells.size() &&
+        p.cells[here].built() && haul > 0.)
+      trips.push_back(haul);
+    else
+      ++out.unreachableFields;
+  }
+  out.farmHaul = gradient(trips);
+}
 } // namespace
 
 Continuity analyze(const Plan &p) {
@@ -69,15 +110,20 @@ Continuity analyze(const Plan &p) {
     addresses.push_back({up, tile, planet::locate(up, p.region.tile.level)});
   }
   out.planetTiles = unsigned(tiles.size());
+  std::vector<double> lengths;
+  lengths.reserve(p.streets.size());
   for (auto &e : p.streets) {
     network.join(e.a, e.b);
     auto &a = addresses[e.a], &b = addresses[e.b];
     out.crossTileEdges += a.tile != b.tile;
     out.crossRegionEdges += a.region != b.region;
     auto &na = p.nodes[e.a], &nb = p.nodes[e.b];
-    out.roadLength +=
-        std::hypot(planet::arcDistance(a.up, b.up, p.world.radius),
-                   na.elevation - nb.elevation);
+    auto length = std::hypot(planet::arcDistance(a.up, b.up, p.world.radius),
+                             na.elevation - nb.elevation);
+    lengths.push_back(length);
+    out.roadLength += length;
+    if (e.farmTrack)
+      out.farmTrackLength += length;
     if (e.crossing == Crossing::RiverBridge)
       decks.join(e.a, e.b);
     if (e.kind == StreetClass::Ramp && na.elevated != nb.elevated)
@@ -85,6 +131,7 @@ Continuity analyze(const Plan &p) {
   }
   out.roadComponents = network.count();
   unsigned core = network.find(p.cells[p.core].node);
+  haulage(p, lengths, network, core, out);
   out.nearestCenter = std::numeric_limits<double>::infinity();
   for (auto &s : p.centers) {
     auto &c = p.cells.at(s.cell);

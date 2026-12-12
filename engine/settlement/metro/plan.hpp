@@ -210,6 +210,8 @@ struct Neighborhood {
   double density{}, access{}, transit{};
   unsigned firstBlock{}, blockCount{};
   unsigned farmService{none}; // nearest gateway by traversable farm paths
+  unsigned farmParent{none};  // next land cell toward that gateway
+  bool throughRoad{};         // reserve wider strips along regional approaches
   Totals totals;
   bool built() const { return pattern >= Pattern::Urban; }
   bool urban() const { return pattern == Pattern::Urban; }
@@ -253,7 +255,13 @@ struct Street {
   StreetClass kind{};
   Crossing crossing{};
   double width{}; // total right of way, m
-  bool transit{}, railReserve{}, freight{};
+  bool transit{}, railReserve{}, freight{}, farmTrack{};
+};
+struct FarmLeg {
+  // One step from a working field or intermediate junction to farmParent.
+  // The four actual surface quarters can include pre-existing urban roads.
+  unsigned cell{};
+  std::array<unsigned, 4> streets{};
 };
 struct Block {
   Id id{};
@@ -291,6 +299,9 @@ struct Continuity {
   double nearestCenter{}, farthestCenter{}, coreDensity{}, fringeDensity{},
       roadLength{}, adjacentShare{};
   unsigned incompleteFrontages{};
+  unsigned unreachableFields{};
+  double farmTrackLength{}; // m
+  Gradient farmHaul;        // m by the allocated path to each market
   Gradient adjacentDensity, districtDensity, withinDensity;
   // Each pair straddles one shared street. Exclude parks with no buildings
   // from height and floor-area contrasts, but retain them in density.
@@ -329,6 +340,7 @@ struct Plan {
   std::vector<Link> links;
   std::vector<Node> nodes;
   std::vector<Street> streets;
+  std::vector<FarmLeg> farmLegs;
   std::vector<Block> blocks; // contiguous slice per cell
   Totals totals;
   Continuity continuity;

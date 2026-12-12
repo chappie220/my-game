@@ -115,6 +115,7 @@ TEST(MetroAccess, XiangzhouCentersShareTheRegionalVehicleNetwork) {
     auto &e = graph.links[oldEdges + i];
     ASSERT_EQ(e.id, s.id);
     ASSERT_EQ(e.street, s.kind);
+    ASSERT_EQ(e.road == RoadClass::Agricultural, s.farmTrack);
     ASSERT_EQ(e.crossing, s.crossing);
     ASSERT_EQ(e.ramp, s.kind == m::StreetClass::Ramp);
     ASSERT_EQ(e.a, oldNodes + s.a);
@@ -134,6 +135,29 @@ TEST(MetroAccess, XiangzhouCentersShareTheRegionalVehicleNetwork) {
   auto a = graph.nodes[expressway->a].id, b = graph.nodes[expressway->b].id;
   EXPECT_FALSE(graph.route(a, b).edges.empty());
   EXPECT_TRUE(graph.route(a, b, Mode::Pedestrian).nodes.empty());
+
+  // Verify both modes on a real market approach, including the slower
+  // agricultural road standard and the transition to the urban lattice.
+  auto approach = std::ranges::find_if(p.cells, [&](const auto &c) {
+    return c.pattern == m::Pattern::Farmland && !c.throughRoad;
+  });
+  ASSERT_NE(approach, p.cells.end());
+  auto fieldGate = p.nodes.at(approach->node).id;
+  auto market = p.nodes.at(p.cells.at(approach->farmService).node).id;
+  for (auto mode : {Mode::Vehicle, Mode::Pedestrian}) {
+    auto path = graph.route(fieldGate, market, mode);
+    ASSERT_FALSE(path.edges.empty());
+    double time = 0.;
+    for (auto edge : path.edges) {
+      auto &e = graph.links.at(edge);
+      auto speed = mode == Mode::Pedestrian
+                       ? 1.4
+                       : (e.ramp ? 35. : standard(e.road).speedKmh) / 3.6;
+      time += e.meters / speed;
+    }
+    EXPECT_NEAR(path.seconds, time, 1.e-6);
+    EXPECT_EQ(graph.links[path.edges.front()].road, RoadClass::Agricultural);
+  }
 
   unsigned checked = 0;
   for (auto &c : p.centers) {

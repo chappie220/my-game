@@ -403,6 +403,13 @@ Id AccessNetwork::attach(const metro::Plan &p) {
       auto road = std::array{Motorway, Expressway, Primary, Secondary,
                              Tertiary, Local,      Local,   Secondary}
                       .at(unsigned(s.kind));
+      if (s.farmTrack) {
+        if (s.kind != Class::Local || !s.freight || s.transit || s.railReserve ||
+            s.width != standard(Agricultural).width ||
+            s.crossing != Crossing::Surface)
+          throw std::invalid_argument("inconsistent agricultural track");
+        road = Agricultural;
+      }
       bool ramp = s.kind == Class::Ramp, trunk = standard(road).controlled;
       if (s.cell >= p.cells.size() ||
           p.cells[s.cell].terrain != metro::GroundType::Land ||
