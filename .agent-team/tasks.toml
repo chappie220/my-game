@@ -517,8 +517,35 @@ owner = "studio-cto"
 input = "origin/main 565e398 与本地 c48f25e。旧版为单级画像、面积账和候选桥位"
 output = "四级画像、功能区、多级中心、路线、农田、地方建成区、按需查看与独立验收"
 depends = ["OMG-CIV-001"]
-paths = ["engine/settlement", "game/runtime", "tests", "tools", "CMakeLists.txt", "docs", ".agent-team"]
+paths = ["engine/settlement", "game/runtime", "tests", "tools", "CMakeLists.txt", "README.md", "docs", ".agent-team"]
 acceptance = ["用同一数据重现十四场景、解释用地、人口和区域风格", "验证跨区交通、灌溉、建筑接口、流送和实际画面，保留性能与缺测"]
-status = "In Progress"
+status = "Completed"
+candidate = "f3921d0f4902d9bfdfcc59ef4d0d603e325d122f355f6da02fe17fbf3c55b90d"
 branch = "codex/phase6-global-civilization"
 implementer = "studio-cto"
+
+[task.gate.build]
+result = "passed"
+evidence = ".agent-team/reports/phase6.md，CachyOS Clang 23.1.5，Release 和 Debug 整体构建、ASan/UBSan 与 TSan 聚落目标"
+
+[task.gate.test]
+result = "passed"
+by = "test-engineer"
+evidence = ".agent-team/reports/phase6.md，geo-check 独立 Release 160/160，36 世界、14 样区、几何、供水和流送探针。主树 Debug 164/164 含五项 GPU 测试"
+
+[task.gate.static]
+result = "passed"
+evidence = ".agent-team/reports/phase6.md，Git 空白及编译警告检查、Studio 校验、定向 ASan/UBSan 47 项、TSan 25 项、14 组 Vulkan 核心和同步验证"
+
+[task.gate.interface]
+result = "passed"
+evidence = "docs/REGIONAL_STREAM.md、docs/ENVELOPE.md、docs/REPLAY.md，跨区路口、单块加载、旧增量拒绝与配方重建，CLI 与实机规划及布局 ID 核对"
+
+[task.gate.review]
+result = "passed"
+by = "independent-code-reviewer"
+evidence = ".agent-team/reports/phase6.md，geo-review 独立复核 1377 格楼田重叠、13 种子道路落水、检查器、接坡与 G 流送存档通过"
+
+[task.gate.performance]
+result = "passed"
+evidence = "docs/PERFORMANCE.md，L3/L4/L6 新旧规划对照、14 场景 CPU/GPU、25 区缓存与七中心铺装对照、569 区域中心勘测"

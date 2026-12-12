@@ -45,3 +45,17 @@ build/release/omg_runtime --settlement study-gx-mixed --validation --frames 4 --
 ## 历史对照
 
 早期全球规划的[验收记录](../.agent-team/reports/civilization.md)保留了[全球图](images/civilization/atlas.png)、[最大中心](images/civilization/global.png)、[区域 555](images/civilization/town.png)和[乡村](images/civilization/farm.png)的截图。它们对应旧版画像与用地算法。本版复核请以上述命令重新生成图层并回读画面。
+
+## 当前查看入口
+
+- [离线图集](STUDY_INDEX.md)能对照固定样区的运行时截图与道路、地块等八幅诊断图。每个计划可用 `omg_civilization inspect --study xiangzhou` 等命令单独导出。默认世界和带地方先验的世界可能共用格号，比较时需核对规划 ID。
+- [三级流送](REGIONAL_STREAM.md)说明所有权、缓存和退订。[存档配方](REPLAY.md)说明如何分开保存与重建战略规划和玩家修改。
+- [本次验收](../.agent-team/reports/phase6.md)记录运行实际输出和适用范围。
+
+默认世界的检查器选中 1515 格。该画面使用自动分类。
+
+![默认世界的球面分区和区域检查器](images/global-civilization/inspector.png)
+
+同格使用香洲沿海先验和该样区的人口预算后，Vulkan 读回的局部街区如下。沿岸地形和建筑用地均由生成器产生。
+
+![沿海测区的高层住宅、滨水空间与工业片区](images/global-civilization/xiangzhou.png)
