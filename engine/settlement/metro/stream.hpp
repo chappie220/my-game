@@ -25,6 +25,10 @@ struct SpatialIndex {
   Id revision;
   std::vector<Chunk> chunks;
   std::vector<std::vector<unsigned>> streets;
+  // A bridge's owning street page can be several cells from the deck.
+  std::vector<unsigned> bridges;
+  // Potential dry river margins, refined by the submitted surface at load.
+  std::vector<bool> banks;
   explicit SpatialIndex(const Plan &);
   unsigned locate(const Plan &, Point) const;
   std::vector<Selection> select(const Plan &, Point, double altitude,

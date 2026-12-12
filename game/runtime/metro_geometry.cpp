@@ -193,8 +193,23 @@ CityModel::CityModel(Plan input, const std::filesystem::path &edits,
   for (auto &chunk : index.chunks) {
     auto &out = overview.emplace_back();
     auto &m = out.mesh;
-    for (auto i : chunk.cells)
+    for (auto i : chunk.cells) {
+      auto first = m.vertices.size();
       surface.append(m, plan, i);
+      if (index.banks[i]) {
+        // Approximate available rooting area with dry survey stations,
+        // discounted by potential vegetation on sandy or rocky banks.
+        auto patch = std::span(m.vertices).subspan(first);
+        auto dry = std::ranges::count_if(
+            patch, [](const Vertex &v) { return v.metalRough.x < .08f; });
+        double fraction = double(dry) / patch.size();
+        index.banks[i] = fraction >= .08 &&
+                         fraction * plan.cells[i].vegetation >= .015 &&
+                         std::ranges::any_of(patch, [](const Vertex &v) {
+                           return v.metalRough.x >= .5f;
+                         });
+      }
+    }
     for (auto i : chunk.cells) {
       auto &c = plan.cells[i];
       unsigned first = m.indices.size();
