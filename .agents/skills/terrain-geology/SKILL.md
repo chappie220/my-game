@@ -7,7 +7,9 @@ description: 构建 OMG 地质和水文的生成阶段，处理地形骨架、�
 
 ## 使用场景和约束
 
-需求针对高程形成原因、排水、河道冲刷、海陆地貌或分块河谷断开时使用。气候提供降水和径流量，[terrain-surface](../terrain-surface/SKILL.md) 消费地形字段构建网格和碰撞。根据 [世界生成设计](../../../docs/WORLD_GENERATION.md) 从地表原型起步。高程使用米，流域面积使用平方米，流量与沉积量分别选择明确单位及时间尺度。
+适用于高程、流域、河道冲刷、地貌与跨区流向。地形取样先读 [planet::sample](../../../engine/terrain/surface.cpp) 和 [Surface](../../../engine/planet/types.hpp)，逐时水量与排水读 [环境水文](../../../engine/environment/hydrology.cpp)。地形切沟权重、实际径流量和网格水面高度各有独立单位与来源。道路、农田的可用地判断追到 [勘测](../../../engine/settlement/survey.cpp) 与 [都市圈取样](../../../engine/settlement/metro/survey.cpp)。
+
+先在同一球面坐标对比源采样、环境格和消费端。源值一致而网格断裂时转 [terrain-surface](../terrain-surface/SKILL.md)。修改源场时复跑 [地形](../../../tests/planet_terrain.cpp)、[水量](../../../tests/hydrology.cpp) 以及依赖该处的农业与桥位。以下为扩展地质过程的设计方法，现有通量和汇点规则以实现为准。
 
 ## 工作流程和实现
 

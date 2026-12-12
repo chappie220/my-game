@@ -9,6 +9,8 @@ description: 设计 OMG 存档和分区增量的稳定 ID、版本迁移、一�
 
 适用于世界版本、玩家进度、分区修改、写盘失败恢复、迁移旧存档和加载校验。流送触发时机见 [world-streaming](../world-streaming/SKILL.md)，资源目录定位 [assetPath](../../../engine/platform/filesystem.hpp) 用于随程序发布的只读数据，存档路径由持久化系统单独管理。C++23 捕获值类型快照，Linux 文件系统操作封装在平台层。
 
+按实际载荷选择协议。地表访问记录用 [Expedition](../../../engine/persistence/planet_state.hpp)，环境历史用 [环境日志](../../../engine/environment/journal.cpp)，重建全球规划用 [OMG-CIV1 配方](../../../engine/settlement/replay.cpp)，玩家改色与拆除用 [CITY1 增量](../../../engine/settlement/edits.cpp)。核查 [重放约定](../../../docs/REPLAY.md) 以及生成输入是否完整编码。日志 base、递增 revision 和地块键分别校验。`readChanges` 成功后还要对照实际地块，查找消失或重复的目标。迁移先写新路径，冲突保留原件。用 [配方测试](../../../tests/replay.cpp) 与 [跨页修改](../../../tests/metro_stream.cpp) 复测，区分部分尾行和完整坏记录。
+
 ## 工作流程和实现
 
 1. 定义存档的槽、世界 ID、提交修订号、记录类型与大小、模式版本、生成器版本和基础配置摘要。保存稳定实体 ID、引用、必要时钟和状态及世界修改层。排除 GPU 资源、进程局部句柄、地址、原生结构体填充字节。根据格式确定整数宽度、字节序、数量和深度限制。玩家删除使用删除记录保证卸载重载后对象不会复生。

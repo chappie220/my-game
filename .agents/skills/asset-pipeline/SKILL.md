@@ -7,7 +7,9 @@ description: "设计 OMG 模型、材质、纹理和 LOD 的离线导入、确�
 
 ## 适用范围与约束
 
-用于导入器、版本化缓存、资产校验及运行时交付。角色蒙皮与动画求解移交对应领域，Vk 上传屏障移交 Vulkan RHI。保持独立 C++23 Runtime 和 CMake/Ninja 工具链，先用本地最小资产验证流程。当前 [ResourceStore](../../../engine/resources/resource_store.hpp) 和 [CPU 网格表示](../../../engine/renderer/frame.hpp) 可作为发布边界；完整导入器、设备重建协议与资产共享加载需按任务实际实现。
+适用于导入器、版本化缓存、资产校验及运行时交付。先读 [ResourceManager](../../../engine/resources/resource_manager.hpp) 的共享请求与类型约束、[Mesh](../../../engine/renderer/mesh.hpp) 的数据校验和 [Frame](../../../engine/renderer/frame.hpp) 的驻留租约。设备上传与屏障沿 [后端](../../../engine/rhi/vulkan/scene_gpu.cpp) 查证。按任务明确源格式与许可，完整导入器、骨骼求解及设备重建协议要单独验证。
+
+生成式建筑先查 [楼体](../../../engine/settlement/buildings.cpp) 与 [都市圈几何](../../../game/runtime/metro_geometry.cpp)。比对代理和近景的米制轮廓、原点、绕序、材质和包围盒，发布前调用 `Mesh::finalize`。共享键要包含改变内容的输入。验证一方取消、另一方仍在使用和最后一份租约释放的顺序。
 
 ## 工作流程和实现指导
 

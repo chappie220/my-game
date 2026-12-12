@@ -7,11 +7,13 @@ description: 实现 OMG 的玩家控制、交互和会话状态。适用于暂�
 
 ## 适用与边界
 
-使用于会话、交互、暂停与焦点、职业行为或背包的命令边界。物理积分、控件排版、市场清算和磁盘协议分别交给各自所有者。当前 Runtime 有 SDL3 输入与场景步进，会话、职业和物品系统需随需求实现。
+适用于输入、镜头、交互、暂停、会话和玩家状态。将 [RuntimeConfig](../../../game/runtime/runtime.hpp) 与 [运行循环](../../../game/runtime/runtime.cpp) 分开检查。地表探索已由 [planet::Session](../../../game/runtime/planet_session.cpp) 和 [Expedition](../../../engine/persistence/planet_state.hpp) 维护。聚落查看器读 [SettlementView](../../../game/runtime/settlement_view.cpp)，都市圈镜头读 [metro::View](../../../game/runtime/metro_view.cpp)。就业容量不代表已实现职业、背包或工资结算。
+
+镜头切换检查起止姿态、短弧转向、时间步与插值中断，覆盖尚未就绪时的第二次输入。分别测试交互路径和固定路线回放。用 [输入事件](../../../tests/tests_input.cpp)、[窗口](../../../tests/platform.cpp) 与 [跨地表运行](../../../tests/planet_civilization.py) 定位输入丢失或瞬移。
 
 ## 约束与工作流程
 
-1. 从 [Runtime](../../../game/runtime/main.cpp)、[窗口实现](../../../engine/platform/window.cpp) 和 [帧时钟](../../../engine/core/frame_clock.hpp) 追踪输入与 tick。草拟源状态、事件、前置条件、目标状态和副作用。暂停、窗口失焦和世界卸载各自定义持有输入、播放和模拟的行为。
+1. 从 [参数入口](../../../game/runtime/main.cpp)、[窗口实现](../../../engine/platform/window.cpp) 和 [帧时钟](../../../engine/core/frame_clock.hpp) 追踪输入与 tick。草拟源状态、事件、前置条件、目标状态和副作用。暂停、窗口失焦和世界卸载各自定义持有输入、播放和模拟的行为。
 2. 以 C++23 值对象表示意图，把输入转换与游戏权威状态更新放在不同边界。世界 tick 开始时按稳定顺序消费命令。在查询与实际提交之间重新校验实体代际、距离或前置条件，失效后仍能继续交互。
 3. 会话、世界与异步请求使用各自明确的身份。离开和重载时先失效请求代际，再释放持有的资源。晚到结果在提交前验证代际。重试一次可复用同一业务结算 ID，由经济或保存所有者在自己的提交边界去重。
 4. 单 tick 消费 m 条命令是 O(m)，队列空间随保留条目线性增长。为状态准备不可变的后台加载结果，在主模拟线程提交；在测到阻塞之前保持状态转移串行。

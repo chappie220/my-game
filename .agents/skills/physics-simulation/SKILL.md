@@ -7,7 +7,9 @@ description: "设计或排查 OMG 的固定步长、刚体碰撞、约束求解�
 
 ## 适用范围与约束
 
-用于自主实现碰撞、刚体、查询、运动控制和物理事件。玩法状态变化交给 Gameplay Engineer，三角形表面外观交给 Rendering。沿用 C++23、米制世界坐标与局部物理坐标；[FrameClock](../../../engine/core/frame_clock.hpp) 提供固定步与补步上限。当前 OMG 尚无物理系统，以下步骤用于开发和评审。
+适用于接地查询、碰撞和刚体约束。行星已有 [raycast 与 ground](../../../engine/terrain/collision.hpp)，按当前缝合的三角面命中，输入为行星局部米制坐标。聚落 [probe](../../../engine/settlement/contact.hpp) 读取局部 Snapshot，区分地表、人行道、交叉口与建筑。都市圈 [ground 与 pavement](../../../engine/settlement/metro/detail.hpp) 以街区局部数据采样。先核对数据版本、参考系、射线与查询的表面。通用刚体解算仍需单独实现。
+
+用 [行星地形回归](../../../tests/planet_terrain.cpp) 覆盖接缝、退化输入和未命中。跨桥等多层路面保留实际结构层级，不能只取单值高度。需要积分时再沿用 [FrameClock](../../../engine/core/frame_clock.hpp) 的固定步和补步上限。
 
 ## 工作流程和实现指导
 
