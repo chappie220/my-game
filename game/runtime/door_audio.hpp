@@ -1,11 +1,12 @@
 #pragma once
+#include "game/gameplay/door_event.hpp"
 
 #include <cstdint>
 #include <memory>
 #include <vector>
 
 namespace omg::city::home {
-enum class DoorSound { Release, Swing, Latch, Stop, Obstructed };
+using DoorSound = DoorEvent::Kind;
 struct DoorCue {
   DoorSound kind{};
   std::uint64_t id{};
@@ -13,6 +14,7 @@ struct DoorCue {
   float distance{}; // metres from listener
   float pan{};      // -1 left, +1 right
 };
+DoorCue localize(const DoorEvent &, glm::dvec3 ear, double yaw);
 // Original mechanical sounds, 48 kHz floating point, interleaved stereo.
 std::vector<float> synthesize(const DoorCue &);
 

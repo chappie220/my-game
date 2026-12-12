@@ -6,9 +6,9 @@ namespace omg::city::home {
 // records that no longer match the generated plan.
 struct State {
   std::vector<env::Room> air;
-  std::vector<double> doors;         // actuator progress [0,1] including latch
-  std::vector<bool> opening;         // target door states
-  std::vector<bool> windows, lights; // one per window and room respectively
+  std::vector<double> doors; // actuator progress [0,1] including latch
+  std::vector<unsigned> targetDegrees; // requested openings in 10 degree steps
+  std::vector<bool> windows, lights;   // one per window and room respectively
   bool operator==(const State &) const = default;
 };
 bool initiallyOpen(const Plan &, const Door &);

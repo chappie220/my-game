@@ -117,10 +117,28 @@ struct Resonator {
       mode(0, panelHz, 24, .067f);
       rub(0, 97, 7, 90, 700, .08f);
       break;
+    case Kind::Bell:
+      // The striker excites two tuned bars on opposite strokes.
+      for (unsigned onset : {0u, 289u}) {
+        float pitch = (onset ? 493.88f : 622.25f) + .012f * (steelHz - 1440.f);
+        metal(onset, .16f);
+        mode(onset + 7, pitch, 146, .205f);
+        mode(onset + 7, pitch * 2.738f, 59, .058f);
+        mode(onset + 7, pitch * 5.25f, 21, .039f);
+      }
+      break;
     }
   }
 };
 } // namespace
+
+DoorCue localize(const DoorEvent &event, glm::dvec3 ear, double yaw) {
+  auto d = event.location - ear;
+  auto range = std::sqrt(d.x * d.x + d.y * d.y + d.z * d.z);
+  double side = std::sin(yaw) * d.x - std::cos(yaw) * d.y;
+  return {event.kind, event.id, event.entrance, float(range),
+          float(side / std::max(.2, range))};
+}
 
 std::vector<float> synthesize(const DoorCue &cue) {
   if (!(cue.distance >= 0.f && cue.distance < 24.f) || !std::isfinite(cue.pan))
@@ -141,6 +159,9 @@ std::vector<float> synthesize(const DoorCue &cue) {
     break;
   case Kind::Obstructed:
     duration = 162;
+    break;
+  case Kind::Bell:
+    duration = 1090;
     break;
   default:
     return {};

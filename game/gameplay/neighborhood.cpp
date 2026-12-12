@@ -204,60 +204,6 @@ Vec Neighborhood::facing() const {
           std::sin(session_.pitch)};
 }
 
-Action Neighborhood::action() const {
-  auto &p = residents_.at(nearby_).plan;
-  if (p.levels.empty())
-    return {};
-  auto origin = p.local(eye());
-  auto forward = p.local(eye() + facing()) - origin;
-  Action best{};
-  double score = 2.6;
-  auto check = [&](Box box, Target which, size_t index, Vec eyePos, Vec ray,
-                   double bias = 0.) {
-    auto delta = box.center() - eyePos;
-    auto d = glm::length(delta);
-    auto hit = glm::clamp(eyePos + ray * std::max(0., glm::dot(delta, ray)),
-                          box.lo, box.hi);
-    double reach = glm::distance(hit, eyePos);
-    double miss = glm::distance(eyePos + ray * reach, hit);
-    if (reach <= 2. && miss < .45 && glm::dot(delta, ray) > .03 &&
-        miss + .22 * d + bias < score) {
-      score = miss + .22 * d + bias;
-      best = {which, index, reach};
-    }
-  };
-  for (size_t i = 0; i < p.doors.size(); ++i) {
-    auto &d = p.doors[i];
-    if (room_ != d.from && room_ != d.to)
-      continue;
-    auto angle = -d.angle(session_.homes.at(nearby_).doors[i]);
-    auto inverse = [angle](Point q) {
-      return std::cos(angle) * q + std::sin(angle) * Point(-q.y, q.x);
-    };
-    auto q = d.hinge + inverse(Point(origin) - d.hinge);
-    check(d.panel(), Target::Door, i, Vec(q, origin.z),
-          Vec(inverse(Point(forward)), forward.z));
-    if (angle != 0.)
-      check(d.passage(), Target::Door, i, origin, forward, .12);
-  }
-  for (size_t i = 0; i < p.windows.size(); ++i) {
-    auto &w = p.windows[i];
-    if (w.operable && room_ == w.room)
-      check(w.opening, Target::Window, i, origin, forward);
-  }
-  return best;
-}
-bool Neighborhood::use() {
-  auto a = action();
-  if (a.target == Target::None)
-    return false;
-  auto &s = session_.homes.at(nearby_);
-  if (a.target == Target::Door)
-    s.opening[a.index] = !s.opening[a.index];
-  else
-    s.windows[a.index] = !s.windows[a.index];
-  return true;
-}
 bool Neighborhood::light() {
   if (!room_)
     return false;
@@ -283,29 +229,15 @@ void Neighborhood::step(Intent in, double dt) {
     throw std::invalid_argument("invalid walk input");
   session_.yaw = std::remainder(session_.yaw + in.turn, turn);
   session_.pitch = std::clamp(session_.pitch + in.tilt, -1.40, 1.40);
-  if (in.use)
-    use();
+  events_.clear();
+  if (in.use || in.doorNotches)
+    use(in.use ? 0 : in.doorNotches);
   if (in.light)
     light();
   auto &r = residents_.at(nearby_);
   auto &p = r.plan;
   auto local = p.local(session_.feet);
-  for (auto &[id, state] : session_.homes) {
-    auto &layout = residents_.at(id).plan;
-    for (size_t i = 0; i < state.doors.size(); ++i) {
-      auto &open = state.doors[i];
-      auto target = double(state.opening[i]);
-      if (open == target)
-        continue;
-      auto speed = dt / (layout.doors[i].from ? .72 : .86);
-      auto next = open + std::clamp(target - open, -speed, speed);
-      if (nearby_ == id && !doorClear(layout.doors[i], open, next, local)) {
-        state.opening[i] = true;
-        continue;
-      }
-      open = next;
-    }
-  }
+  doors(dt);
   auto f = horizontal(session_.yaw);
   auto v = (f * in.move.y + Point(f.y, -f.x) * in.move.x) /
            std::max(1., glm::length(in.move));

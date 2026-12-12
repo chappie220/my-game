@@ -12,6 +12,7 @@ struct HudInfo {
   double hour{}, celsius{}, humidity{}, co2{}; // RH fraction and ppm
   Target target{};
   bool open{}, powered{}, lit{};
+  unsigned degrees{};
   enum class Notice {
     None,
     Saved,

@@ -3,6 +3,8 @@
 #include "engine/physics/interior_motion.hpp"
 #include "engine/settlement/furnishing.hpp"
 #include "engine/settlement/stream.hpp"
+#include "game/gameplay/door_event.hpp"
+#include <set>
 
 namespace omg::city::home {
 
@@ -35,7 +37,7 @@ struct Residence {
   std::vector<std::shared_ptr<const Mesh>> rooms;
   void fit();
 };
-enum class Target { None, Door, Window };
+enum class Target { None, Door, Window, Bell };
 struct Action {
   Target target{};
   size_t index{};
@@ -45,6 +47,7 @@ struct Intent {
   Point move{};          // right, forward
   double turn{}, tilt{}; // radians since last update
   bool use{}, light{}, run{};
+  int doorNotches{};
 };
 struct Weather {
   env::Outdoor outside;
@@ -66,6 +69,10 @@ class Neighborhood {
   env::Cell site_{};
   glm::dmat3 axes_{};
   Weather weather_{};
+  std::vector<DoorEvent> events_;
+  std::set<Id> blocked_, swinging_;
+  double bellReady_{};
+  void doors(double dt);
   void climate();
   void choose(std::optional<Id>);
   void locate();
@@ -90,10 +97,11 @@ public:
   Vec facing() const;
   const HomeSave &session() const { return session_; }
   const Weather &weather() const { return weather_; }
+  const auto &events() const { return events_; }
   double streetHeight(Point p) const { return ground_.height(p); }
   bool persistent() const { return !slot_.empty(); }
   Action action() const;
-  bool use();
+  bool use(int notches = 0);
   bool light();
   void step(Intent, double dt);
   void save();

@@ -22,6 +22,8 @@ View::View(const RuntimeConfig &cfg, const Snapshot &s, const Config &config,
       throw std::invalid_argument("a walking itinerary requires a fresh slot");
     route_.emplace(game_, cfg.route);
   }
+  if (!cfg.headless && !route_)
+    audio_ = std::make_unique<DoorAudio>();
   if (cfg.cutaway)
     inspect(cfg.cutaway);
   if (session.revision) {
@@ -56,6 +58,7 @@ void View::inspect(unsigned floor) {
   floor_ = floor ? floor - 1 : here != p.rooms.end() ? here->floor : 0u;
   inspect_ = id;
   intent_ = {};
+  wheel_ = 0.;
 }
 void View::controls(const omg::Window &window, const FrameTiming &time) {
   auto &keys = window.input();
@@ -103,6 +106,7 @@ void View::controls(const omg::Window &window, const FrameTiming &time) {
   }
   if (!keys.focused()) {
     intent_ = {};
+    wheel_ = 0.;
     return;
   }
   intent_.turn += yaw;
@@ -111,11 +115,22 @@ void View::controls(const omg::Window &window, const FrameTiming &time) {
   intent_.run = down(Key::leftShift) || down(Key::rightShift);
   intent_.use |= pressed(Key::e);
   intent_.light |= pressed(Key::l);
+  wheel_ = std::clamp(wheel_ + keys.mouseWheel().y, -9., 9.);
   for (unsigned i = 0; i < time.fixedSteps; ++i) {
     auto step = intent_;
+    step.doorNotches = int(wheel_);
+    wheel_ -= step.doorNotches;
     step.turn /= time.fixedSteps - i;
     step.tilt /= time.fixedSteps - i;
     game_.step(step, time.fixedDelta);
+    for (auto &event : game_.events()) {
+      if (event.kind == DoorEvent::Kind::Obstructed) {
+        notice_ = Notice::Blocked;
+        notification_ = 1.15;
+      }
+      if (audio_)
+        audio_->play(localize(event, game_.eye(), game_.session().yaw));
+    }
     intent_.turn -= step.turn;
     intent_.tilt -= step.tilt;
     intent_.use = intent_.light = false;
@@ -151,8 +166,10 @@ void View::overlay(Frame &frame, unsigned width, unsigned height) {
   if (!inspect_ && session.homes.contains(id)) {
     auto &state = session.homes.at(id);
     info.target = a.target;
-    if (a.target == Target::Door)
-      info.open = state.opening[a.index];
+    if (a.target == Target::Door) {
+      info.open = state.targetDegrees[a.index] != 0;
+      info.degrees = state.targetDegrees[a.index];
+    }
     if (a.target == Target::Window)
       info.open = state.windows[a.index];
     for (size_t i = 0; i < p.rooms.size(); ++i) {
@@ -170,8 +187,8 @@ void View::overlay(Frame &frame, unsigned width, unsigned height) {
   frame.overlay = hud_.draw(info);
 }
 void View::camera(Frame &frame, Scene &scene, Entity camera,
-                  const omg::Window &window, const FrameTiming &time, float aspect,
-                  unsigned index) {
+                  const omg::Window &window, const FrameTiming &time,
+                  float aspect, unsigned index) {
   double before = game_.session().seconds;
   notification_ -= time.elapsed;
   if (route_)

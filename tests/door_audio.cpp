@@ -67,6 +67,24 @@ TEST(DoorSynthesis, PanPreservesPowerWhileDistanceAttenuates) {
   EXPECT_TRUE(synthesize({Kind::Stop, 0, false, 2.f, bad}).empty());
 }
 
+TEST(DoorSynthesis, ListenerAndBellFollowTheSurveyFrame) {
+  DoorEvent event{Kind::Bell, 4537, true, {718.75, 13., 240.}};
+  glm::dvec3 ear{717.75, 13., 240.};
+  auto right = localize(event, ear, 1.5707963267948966);
+  EXPECT_EQ(right.pan, 1.f);
+  EXPECT_EQ(right.distance, 1.f);
+  auto front = localize(event, ear, 0.);
+  EXPECT_EQ(front.pan, 0.f);
+  auto clip = synthesize(front);
+  ASSERT_EQ(clip.size(), size_t(48000 * 2 * 109 / 100));
+  EXPECT_LT(std::abs(clip.back()), 1.e-5f);
+  auto sound = std::span<const float>(clip);
+  EXPECT_GT(energy(sound.first(12000), 0), 1.);
+  EXPECT_GT(energy(sound.subspan(32000, 10000), 0), 1.);
+  EXPECT_EQ(clip, synthesize(front));
+  EXPECT_NE(clip, synthesize({Kind::Bell, 4538, true, 1.f, 0.f}));
+}
+
 TEST(DoorMixer, EventsOverlapWithoutQueueingAndAnUnderrunIsSilent) {
   audio::Mixer mixer;
   std::vector<float> a{.1f, -.1f, .25f, .25f};
