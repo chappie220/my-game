@@ -39,7 +39,7 @@ set(shader_sources debug/triangle.vert debug/triangle.frag material/mesh.vert
     shadow/shadow.vert shadow/coverage.frag postprocess/tone.vert postprocess/tone.frag
     postprocess/walk_tone.frag)
 set(shader_dependencies ${shader_sources} common/scene.glsl common/draw.glsl common/coverage.glsl
-    lighting/brdf.glsl shadow/filter.glsl)
+    common/walk_coverage.glsl lighting/brdf.glsl shadow/filter.glsl)
 list(TRANSFORM shader_dependencies PREPEND "shaders/")
 set(shader_outputs "${OMG_SHADER_DIR}/manifest.json" "${OMG_SHADER_DIR}/transition.frag.spv"
     "${OMG_SHADER_DIR}/home_transition.frag.spv")
