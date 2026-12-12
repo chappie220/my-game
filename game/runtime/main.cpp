@@ -204,7 +204,9 @@ omg::RuntimeConfig parse(int argc, char **argv) {
     const bool walk = config.cityView == "walk";
     const bool homeTour = config.route == "home" || config.route == "living" ||
                           config.route == "upstairs" || config.route == "window" ||
-                          config.route == "lights-out";
+                          config.route == "lights-out" || config.route == "entrance" ||
+                          config.route == "door" || config.route == "foyer" ||
+                          config.route == "hardware" || config.route == "bedroom-door";
     if (walk) {
         if (!config.worldState.empty())
             throw std::invalid_argument("use --home-state for walking sessions");

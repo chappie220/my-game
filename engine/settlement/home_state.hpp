@@ -11,6 +11,7 @@ struct State {
   std::vector<bool> windows, lights; // one per window and room respectively
   bool operator==(const State &) const = default;
 };
+bool initiallyOpen(const Plan &, const Door &);
 State initial(const Plan &, env::Outdoor);
 void ventilate(const Plan &, State &, env::Outdoor, double seconds,
                Id occupant);

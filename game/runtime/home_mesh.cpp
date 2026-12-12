@@ -1,3 +1,4 @@
+#include "game/runtime/home_door.hpp"
 #include "game/runtime/home_primitives.hpp"
 #include <algorithm>
 
@@ -256,33 +257,35 @@ void walls(Shell &part, const Plan &plan, const Building &building,
       joinery.box({l, h}, wood);
     }
   }
-  // Jambs wrap both faces; the sliding leaf has a clear pocket between.
   for (auto &d : plan.doors) {
     auto [l, h] = d.closed;
     if (std::abs(l.z - a.z) > .001)
       continue;
+    doorFrame(part.fittings, part.panes, d, d.from ? .14 : t,
+              building.designKey());
     if (!d.from) {
-      for (double x : {l.x - .064, h.x + .064})
-        joinery.trim({x, t * .5, h.z * .5}, {.128, t + .092, h.z}, wood);
-      joinery.trim({(l.x + h.x) * .5, t * .5, h.z + .065},
-                   {h.x - l.x + .268, t + .092, .13}, wood);
       joinery.trim({(l.x + h.x) * .5, -.42, h.z + .206},
                    {h.x - l.x + 1.38, .92, .122}, black);
       joinery.trim({(l.x + h.x) * .5, -.426, h.z + .14},
                    {h.x - l.x + 1.21, .83, .018}, ash);
-      joinery.trim({l.x - .33, -.038, 1.34}, {.24, .079, .44}, black);
+      // Recessed porch downlight, mounted under the canopy soffit.
+      auto bulb = porchBulb(plan);
+      joinery.rod(bulb, bulb + .020 * Z, .085, black, 32);
+      joinery.tube(bulb, bulb + .001 * Z, .068, .085, brass, 32);
+      Paint lens{{.96, .795, .56},
+                 plan.powered ? Finish::Luminous : Finish::Ceramic, .31f};
+      joinery.tube(bulb, bulb - .003 * Z, .068, .0001, lens, 32);
+      // The intercom sits over the slatted backing, below the number.
+      joinery.trim({l.x - .33, -.046, 1.343}, {.134, .044, .239}, black);
+      joinery.trim({l.x - .33, -.07, 1.35}, {.124, .009, .212},
+                   {V{.062, .065, .060}, Finish::Steel, .43f});
       for (int j = 0; j < 5; ++j)
-        joinery.trim({l.x - .33, -.081, 1.25 + j * .027}, {.156, .01, .009},
-                     brass);
-    } else {
-      double x = (l.x + h.x) * .5;
-      for (double y : {l.y - .04, h.y + .04})
-        joinery.trim({x, y, (l.z + h.z) * .5}, {.194, .08, h.z - l.z}, wood);
-      joinery.trim({x, (l.y + h.y) * .5, h.z + .043},
-                   {.194, h.y - l.y + .17, .086}, wood);
-      for (double side : {-1., 1.})
-        joinery.trim({x + side * .099, l.y - .17, l.z + 1.22},
-                     {.024, .091, .135}, black);
+        joinery.trim({l.x - .33, -.076, 1.394 + j * .010}, {.078, .003, .003},
+                     {iron});
+      joinery.tube({l.x - .33, -.074, 1.309}, {l.x - .33, -.084, 1.309}, .029,
+                   .027, brass, 16);
+      joinery.tube({l.x - .33, -.084, 1.309}, {l.x - .33, -.085, 1.309}, .027,
+                   .0001, black, 16);
     }
   }
 }
@@ -330,45 +333,6 @@ Shell buildShell(const Plan &p, const Building &b, unsigned k) {
   return shell;
 }
 
-Mesh doorPanel(const Door &door) {
-  Mesh mesh;
-  Builder m{mesh};
-  auto c = door.closed.center(), dim = door.closed.size();
-  Vec u = door.from ? Y : X, v = door.from ? X : Y;
-  auto width = glm::dot(dim, u), thick = glm::dot(dim, v);
-  auto rectangle = [&](double dx, double dy, double dz, double w, double d,
-                       double h, Paint p) {
-    m.trim(c + u * dx + v * dy + Z * dz, u * w + v * d + Z * h, p);
-  };
-  rectangle(0, 0, .006, width, thick, dim.z - .012, wood);
-  for (double sign : {-1., 1.}) {
-    double face = sign * (thick * .5 + .006);
-    int strips = door.from ? 4 : 10;
-    auto pitch = (width - .14) / strips;
-    for (int i = 0; i < strips; i++)
-      rectangle(-width * .5 + .07 + (i + .5) * pitch, face, 0., pitch - .006,
-                .011, dim.z - .156,
-                {door.from ? V{.318, .145, .061} * (.91f + .045f * float(i))
-                           : V{.089, .17, .158} * (.87f + float(i % 3) * .092f),
-                 Finish::Oak, .38f});
-    // Flush latch behind the sliding entrance: a protruding pull would
-    // scrape the cladding and pass through the jamb when the door opens.
-    if (!door.from && sign > 0.) {
-      rectangle(-width * .5 + .13, face + .006, -.005, .076, .003, .255, black);
-      rectangle(-width * .5 + .15, face + .009, -.005, .009, .004, .205, brass);
-      continue;
-    }
-    rectangle(-width * .5 + .13, face * 1.44, -.005, .056, .019, .535, black);
-    auto grip = c - u * (width * .5 - .13) + v * (face * 1.44);
-    auto h = door.from ? .094 : .238;
-    auto offset = v * (sign * (door.from ? .014 : .058));
-    for (double side : {1., -1.})
-      m.rod(grip + Z * (side * h), grip + offset + Z * (side * h), .012, brass);
-    m.rod(grip + offset - Z * h, grip + offset + Z * h, .015, brass);
-  }
-  mesh.finalize();
-  return mesh;
-}
 Mesh diffuser() {
   Mesh mesh;
   Builder m{mesh};

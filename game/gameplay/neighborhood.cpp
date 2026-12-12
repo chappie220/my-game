@@ -212,30 +212,38 @@ Action Neighborhood::action() const {
   auto forward = p.local(eye() + facing()) - origin;
   Action best{};
   double score = 2.6;
-  auto check = [&](Box box, Target which, size_t index) {
-    auto delta = box.center() - origin;
+  auto check = [&](Box box, Target which, size_t index, Vec eyePos, Vec ray,
+                   double bias = 0.) {
+    auto delta = box.center() - eyePos;
     auto d = glm::length(delta);
-    auto hit =
-        glm::clamp(origin + forward * std::max(0., glm::dot(delta, forward)),
-                   box.lo, box.hi);
-    double miss =
-        glm::distance(origin + forward * glm::distance(hit, origin), hit);
-    double reach = glm::distance(hit, origin);
-    if (reach <= 2. && miss < .54 && glm::dot(delta, forward) > .03 &&
-        miss + .22 * d < score) {
-      score = miss + .22 * d;
+    auto hit = glm::clamp(eyePos + ray * std::max(0., glm::dot(delta, ray)),
+                          box.lo, box.hi);
+    double reach = glm::distance(hit, eyePos);
+    double miss = glm::distance(eyePos + ray * reach, hit);
+    if (reach <= 2. && miss < .45 && glm::dot(delta, ray) > .03 &&
+        miss + .22 * d + bias < score) {
+      score = miss + .22 * d + bias;
       best = {which, index, reach};
     }
   };
   for (size_t i = 0; i < p.doors.size(); ++i) {
     auto &d = p.doors[i];
-    if (room_ == d.from || room_ == d.to)
-      check(d.closed, Target::Door, i);
+    if (room_ != d.from && room_ != d.to)
+      continue;
+    auto angle = -d.angle(session_.homes.at(nearby_).doors[i]);
+    auto inverse = [angle](Point q) {
+      return std::cos(angle) * q + std::sin(angle) * Point(-q.y, q.x);
+    };
+    auto q = d.hinge + inverse(Point(origin) - d.hinge);
+    check(d.panel(), Target::Door, i, Vec(q, origin.z),
+          Vec(inverse(Point(forward)), forward.z));
+    if (angle != 0.)
+      check(d.passage(), Target::Door, i, origin, forward, .12);
   }
   for (size_t i = 0; i < p.windows.size(); ++i) {
     auto &w = p.windows[i];
     if (w.operable && room_ == w.room)
-      check(w.opening, Target::Window, i);
+      check(w.opening, Target::Window, i, origin, forward);
   }
   return best;
 }
@@ -289,7 +297,8 @@ void Neighborhood::step(Intent in, double dt) {
       auto target = double(state.opening[i]);
       if (open == target)
         continue;
-      auto next = open + std::clamp(target - open, -dt * 1.85, dt * 1.85);
+      auto speed = dt / (layout.doors[i].from ? .72 : .86);
+      auto next = open + std::clamp(target - open, -speed, speed);
       if (nearby_ == id && !doorClear(layout.doors[i], open, next, local)) {
         state.opening[i] = true;
         continue;

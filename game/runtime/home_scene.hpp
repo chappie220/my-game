@@ -1,13 +1,15 @@
 #pragma once
 #include "engine/renderer/render_world.hpp"
 #include "game/gameplay/neighborhood.hpp"
+#include "game/runtime/home_door.hpp"
 #include "game/runtime/home_mesh.hpp"
 
 namespace omg::city::home {
 class HomeScene {
   struct Resident {
     std::shared_ptr<const Mesh> shell, roof;
-    std::vector<std::shared_ptr<const Mesh>> panels;
+    std::vector<std::shared_ptr<const DoorLeaf>> panels;
+    std::vector<std::shared_ptr<const Mesh>> details;
     std::vector<std::shared_ptr<const Shell>> levels;
     std::map<Id, double> windowTravel;
     bool fitted{};

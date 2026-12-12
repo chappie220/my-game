@@ -39,6 +39,14 @@ double glazingArea(const Window &w) {
 constexpr double lampWatts = 12.;
 } // namespace
 
+bool initiallyOpen(const Plan &p, const Door &door) {
+  if (!door.from)
+    return false;
+  auto purpose = p.rooms[zone(p, door.to)].purpose;
+  return purpose == Purpose::Living || purpose == Purpose::Shop ||
+         purpose == Purpose::Kitchen;
+}
+
 State initial(const Plan &p, env::Outdoor outside) {
   require(p.building && !p.rooms.empty());
   uniqueIds(p.rooms);
@@ -77,8 +85,9 @@ State initial(const Plan &p, env::Outdoor outside) {
     air.glazing += .28 * area;
   }
   for (auto &door : p.doors) {
-    s.doors.push_back(door.from ? 1. : 0.);
-    s.opening.push_back(door.from != 0);
+    auto open = initiallyOpen(p, door);
+    s.doors.push_back(double(open));
+    s.opening.push_back(open);
   }
   ventilate(p, s, outside, 0, 0);
   return s;

@@ -17,9 +17,12 @@ struct Shell {
   std::vector<Sash> sliders;
   std::vector<LightFixture> lamps;
 };
+inline Vec porchBulb(const Plan &p) {
+  const auto &cut = p.doors.front().closed;
+  return {cut.center().x, -.554, cut.hi.z + .113};
+}
 Shell buildShell(const Plan &, const Building &, unsigned floor);
 // Fixed near-view trim, window dressings and address hardware. Local metres.
 Mesh architecturalDetails(const Plan &, const Building &, unsigned floor);
-Mesh doorPanel(const Door &);
 Mesh diffuser();
 } // namespace omg::city::home

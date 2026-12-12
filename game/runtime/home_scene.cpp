@@ -55,6 +55,7 @@ void submit(Frame &f, const std::shared_ptr<const Mesh> &m, const M &matrix,
 void HomeScene::Resident::unload() {
   roof.reset();
   panels.clear();
+  details.clear();
   levels.clear();
   windowTravel.clear();
   fitted = false;
@@ -71,8 +72,8 @@ void HomeScene::building(Frame &frame, Neighborhood &game, const Address &lot,
   if (!cache.fitted) {
     cache.roof = std::make_shared<Mesh>(buildingCover(b));
     cache.levels.resize(p.levels.size());
-    for (auto &d : p.doors)
-      cache.panels.push_back(std::make_shared<Mesh>(doorPanel(d)));
+    cache.panels.resize(p.doors.size());
+    cache.details.resize(p.levels.size());
     cache.fitted = true;
   }
   const auto transform = model(p);
@@ -100,13 +101,23 @@ void HomeScene::building(Frame &frame, Neighborhood &game, const Address &lot,
       Vec sconce{p.doors.front().closed.lo.x - .33, -.19, 2.13};
       auto center = p.world(sconce);
       LightVolume porch;
-      porch.offsetCountWeight = {0.f, -1.38f, 0.f, 0.f};
+      porch.offsetCountWeight = {0.f, -1.28f, 0.f, 0.f};
       lamps_.push_back({{{V(center), 3.95f},
                          {1.f, .64f, .33f, dusk * weight * 4.6f},
                          {p.x, 0., -3.},
-                         {2.3f, 1.59f, b.base - .45, b.base + 2.46}},
+                         {2.3f, 1.69f, b.base - .45, b.base + 2.46}},
                         porch,
                         glm::distance(e, sconce)});
+      auto lens = porchBulb(p);
+      // Limit spill to the outer reveal even on thick masonry walls.
+      auto edge = float(p.thickness - lens.y);
+      porch.offsetCountWeight = {0.f, edge - 1.54f, 0.f, 0.f};
+      lamps_.push_back({{{V(p.world(lens)), 4.4f},
+                         {1.f, .718f, .458f, dusk * weight * 6.9f},
+                         {p.x, 0., -3.},
+                         {1.52f, 1.54f, b.base - .45, b.base + lens.z}},
+                        porch,
+                        glm::distance(e, lens)});
     }
   }
   for (unsigned k = 0; k < p.levels.size(); ++k) {
@@ -128,6 +139,10 @@ void HomeScene::building(Frame &frame, Neighborhood &game, const Address &lot,
         cut >= 0 ? detail
                  : detail * (1.f - glm::smoothstep(5.f, 8.f, float(dz)));
     if (levelWeight > 0.) {
+      auto &trim = cache.details[k];
+      if (!trim)
+        trim = std::make_shared<Mesh>(architecturalDetails(p, b, k));
+      submit(frame, trim, transform, mat, {0.f, weight * levelWeight});
       for (size_t i = 0; i < p.rooms.size(); ++i)
         if (p.rooms[i].floor == k) {
           submit(frame, house.rooms[i], transform, mat,
@@ -187,11 +202,23 @@ void HomeScene::building(Frame &frame, Neighborhood &game, const Address &lot,
     auto &d = p.doors[i];
     if (cut >= 0 && std::abs(d.closed.lo.z - p.levels[cut].inside.lo.z) > .001)
       continue;
-    double q = s ? s->doors[i] : double(d.from != 0);
-    if (d.from && q >= 1.)
+    double dz = std::abs(e.z - std::clamp(e.z, d.closed.lo.z, d.closed.hi.z));
+    float factor = d.from && cut < 0
+                       ? detail * (1.f - glm::smoothstep(5.f, 8.f, float(dz)))
+                       : 1.f;
+    if (factor <= 0.f)
       continue;
-    submit(frame, cache.panels[i], translated(Vec(d.slide * q, 0.)), mat,
-           coverage);
+    auto &leaf = cache.panels[i];
+    if (!leaf)
+      leaf = std::make_shared<DoorLeaf>(buildDoor(d, b.designKey()));
+    auto pose = doorPose(d, s ? s->doors[i] : double(initiallyOpen(p, d)));
+    auto part = [&](const Mesh &m, const M &matrix) {
+      submit(frame, std::shared_ptr<const Mesh>(leaf, &m), transform * matrix,
+             mat, {0.f, weight * factor});
+    };
+    part(leaf->panel, pose.panel);
+    part(leaf->levers, pose.levers);
+    part(leaf->latch, pose.latch);
   }
 }
 

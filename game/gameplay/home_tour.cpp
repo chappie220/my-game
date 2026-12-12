@@ -9,7 +9,9 @@ Tour::Tour(Neighborhood &game, std::string_view destination)
     : address_(game.start()) {
   if (destination != "home" && destination != "living" &&
       destination != "window" && destination != "lights-out" &&
-      destination != "upstairs")
+      destination != "upstairs" && destination != "door" &&
+      destination != "entrance" && destination != "foyer" &&
+      destination != "hardware" && destination != "bedroom-door")
     throw std::invalid_argument("unknown walking itinerary");
   auto &p = game.residence(address_).plan;
   auto &pose = game.session();
@@ -17,7 +19,7 @@ Tour::Tour(Neighborhood &game, std::string_view destination)
   auto street = at;
   auto yaw = pose.yaw, pitch = pose.pitch;
   auto visit = [&](Point q, Point look, double tilt, double pause = 0.,
-                   bool use = false, bool light = false) {
+                   Id use = 0, bool light = false) {
     auto face = p.x * look.x + p.y * look.y;
     double angle =
         std::remainder(std::atan2(face.y, face.x) - yaw, 2. * std::numbers::pi);
@@ -31,14 +33,39 @@ Tour::Tour(Neighborhood &game, std::string_view destination)
     yaw += angle;
     pitch = tilt;
   };
-  auto x = p.doors.front().closed.center().x;
+  auto &front = p.doors.front();
+  auto x = front.closed.center().x;
   Point ahead{0, 1}, back{0, -1};
   Point pavement = Point(p.local(Vec(game.sidewalk(), 0.)));
   Point facade = Point(x, 0.) - street;
   visit(pavement, Point(x, 0.) - pavement, .053);
-  visit({x, -1.26}, ahead, -.10);
-  visit(at, ahead, -.10, .91, true);
+  visit({x - .21, -2.30}, {.21, 2.48}, -.157);
+  if (destination == "entrance")
+    return;
+  const bool doorway = destination == "door";
+  if (doorway)
+    visit(at, {.21, 2.48}, -.157, .95);
+  if (destination == "hardware") {
+    visit({x - .12, -.495}, {-.274, .665}, -.656, 1.9);
+    return;
+  }
+  visit({x - .10, -1.55}, {.10, 1.55}, -.205, doorway ? 1.04 : .54);
+  visit(at, {.10, 1.55}, -.205, doorway ? 1.9 : 1.04, front.id);
   visit({x, .63}, ahead, -.075);
+  // Step to the latch side, out of the leaf's sweep, before pulling it shut.
+  auto clear = Point(x - .42, 1.15);
+  auto lookDoor = Point(x, .18) - clear;
+  visit(clear, ahead, -.05);
+  visit(at, lookDoor, -.29);
+  visit(at, lookDoor, -.29, doorway ? 1.66 : 1.04, front.id);
+  if (doorway) {
+    visit({x - .12, 2.21}, {.12, -2.03}, -.217, 1.2);
+    visit(at, {.12, -2.03}, -.217, .87);
+    return;
+  }
+  visit({x, .66}, ahead, -.095);
+  if (destination == "foyer")
+    return;
   auto roomVisit = [&](unsigned k, bool final) {
     auto door = std::ranges::find_if(p.doors, [&](auto &d) {
       if (!d.from)
@@ -53,13 +80,17 @@ Tour::Tour(Neighborhood &game, std::string_view destination)
     auto center = Point(x, q.y);
     Point across{side, .36};
     visit(center, k ? back : ahead, -.06);
-    visit(at, {side, .1}, -.14);
+    visit(at, {side, 0.}, -.205);
+    if (k && destination == "bedroom-door")
+      return;
+    if (!initiallyOpen(p, *door))
+      visit(at, {side, 0.}, -.205, 1.05, door->id);
     // Leave a clear line behind the jamb and in front of the furniture.
     auto entry = q + Point(.54 * side, 0);
     auto &room = *std::ranges::find(p.rooms, door->to, &Room::id);
     auto vantage = entry;
-    vantage.y = std::min(room.clear.hi.y - .58,
-                         room.clear.center().y + room.clear.size().y * .29);
+    vantage.y =
+        std::min(q.y, room.clear.center().y + room.clear.size().y * .29);
     Point focus = Point(room.clear.center()) - vantage;
     focus.x = side * std::max(.6, room.clear.size().x - .84);
     visit(entry, across, -.19);
@@ -68,7 +99,7 @@ Tour::Tour(Neighborhood &game, std::string_view destination)
     if (destination == "lights-out") {
       if (!p.powered)
         throw std::invalid_argument("address has no power");
-      visit(at, focus, -.265, .92, false, true);
+      visit(at, focus, -.265, .92, 0, true);
       return;
     }
     if (destination == "window") {
@@ -83,21 +114,22 @@ Tour::Tour(Neighborhood &game, std::string_view destination)
       double y = room.clear.lo.y + .94;
       visit({entry.x, y}, back, -.12);
       visit({target.x, y}, back, .035);
-      visit(at, back, .035, 1.45, true);
+      visit(at, back, .035, 1.45, pane->id);
       return;
     }
     if (!final) {
-      visit(at, focus, -.265, .88, false, true);
-      visit(at, focus, -.265, .64, false, true);
+      visit(at, focus, -.265, .88, 0, true);
+      visit(at, focus, -.265, .64, 0, true);
       visit(entry, {side, 0}, -.15, .7);
       visit(center, {side, -.01}, -.12);
     }
   };
-  bool firstRoom = destination != "home" && destination != "upstairs";
+  bool upstairs = destination == "upstairs" || destination == "bedroom-door";
+  bool firstRoom = destination != "home" && !upstairs;
   roomVisit(0, firstRoom);
   if (firstRoom)
     return;
-  if (p.stairs.empty() && destination == "upstairs")
+  if (p.stairs.empty() && upstairs)
     throw std::invalid_argument("address has no second floor");
   if (!p.stairs.empty()) {
     auto &stairs = p.stairs.front();
@@ -112,8 +144,8 @@ Tour::Tour(Neighborhood &game, std::string_view destination)
     visit(left, {-1, 0}, -.075);
     visit(at, back, .16);
     visit(top, back, .11);
-    roomVisit(1, destination == "upstairs");
-    if (destination == "upstairs")
+    roomVisit(1, upstairs);
+    if (upstairs)
       return;
     visit(at, ahead, -.12);
     visit(top, ahead, -.37);
@@ -122,10 +154,13 @@ Tour::Tour(Neighborhood &game, std::string_view destination)
     visit(at, back, -.46);
     visit(foot, back, -.37);
   }
-  visit({x, .62}, back, -.05);
-  visit({x, -1.31}, back, -.13);
-  visit(at, ahead, -.13);
-  visit(at, ahead, -.13, .83, true);
+  visit({x, 1.15}, back, -.05);
+  visit(clear, lookDoor, -.29);
+  visit(at, lookDoor, -.29, 1.05, front.id);
+  visit({x, .63}, back, -.09);
+  visit({x, -1.55}, back, -.13);
+  visit(at, ahead, -.18);
+  visit(at, ahead, -.18, 1.06, front.id);
   visit(pavement, Point(x, 0.) - pavement, .06);
   visit(street, facade, .186);
 }
@@ -156,8 +191,16 @@ void Tour::advance(Neighborhood &game, unsigned frame, unsigned frames) {
     in.tilt = leg.pitch + leg.tilt * alpha - pose.pitch;
     in.use = leg.use && !step;
     in.light = leg.light && !step;
-    if (in.use && game.action().target == Target::None)
-      throw std::runtime_error("walking itinerary cannot reach the control");
+    if (in.use) {
+      auto a = game.action();
+      auto id = a.target == Target::Door     ? p.doors.at(a.index).id
+                : a.target == Target::Window ? p.windows.at(a.index).id
+                                             : 0;
+      if (game.nearby() != p.building || id != leg.use)
+        throw std::runtime_error(
+            std::format("walk at building {} leg {} targeted {} instead of {}",
+                        p.building, leg_, id, leg.use));
+    }
     game.step(in, 1. / 60.);
     ++time_;
     if (step + 1 == leg.ticks) {
