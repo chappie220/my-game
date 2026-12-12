@@ -12,7 +12,15 @@ struct HudInfo {
   double hour{}, celsius{}, humidity{}, co2{}; // RH fraction and ppm
   Target target{};
   bool open{}, powered{}, lit{};
-  enum class Notice { None, Saved, Recovered, NoSlot, Loaded, Blocked };
+  enum class Notice {
+    None,
+    Saved,
+    Recovered,
+    NoSlot,
+    Loaded,
+    Blocked,
+    SaveFailed
+  };
   Notice notice{};
   bool operator==(const HudInfo &) const = default;
 };

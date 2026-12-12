@@ -408,6 +408,9 @@ class Layout {
     case Notice::Saved:
       text = tr(U"进度已保存", U"SAVED");
       break;
+    case Notice::SaveFailed:
+      text = tr(U"保存失败，请检查存档", U"SAVE FAILED");
+      break;
     case Notice::Loaded:
       text = tr(U"已载入进度", U"LOADED");
       break;
