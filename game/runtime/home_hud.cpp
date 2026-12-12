@@ -13,8 +13,8 @@ using hud::Font;
 using Notice = HudInfo::Notice;
 
 constexpr Color color(unsigned rgb, unsigned alpha = 255) {
-  return ((rgb >> 16) & 255) | (rgb & 0xff00) | ((rgb & 255) << 16) |
-         (alpha << 24);
+  return ((rgb >> 16u) & 255u) | (rgb & 0xff00u) | ((rgb & 255u) << 16u) |
+         (alpha << 24u);
 }
 constexpr auto ink = color(0x0b181b, 221), paper = color(0xfff8e8),
                muted = color(0xcad7d3), jade = color(0x8cedc8),
@@ -28,25 +28,43 @@ void pixel(Patch &p, int x, int y, Color c, float opacity) {
       opacity <= 0)
     return;
   auto &d = p.pixels[y * p.width + x];
-  unsigned a = unsigned((c >> 24) * std::min(opacity, 1.f) + .5f);
+  unsigned a = unsigned(std::round(float(c >> 24u) * std::min(opacity, 1.f)));
   if (!a)
     return;
-  unsigned b = ((d >> 24) * (255 - a) + 127) / 255;
-  auto blend = [&](int n) {
-    return ((((c >> n) & 255) * a + ((d >> n) & 255) * b + (a + b) / 2) /
+  if (a == 255 || !d) {
+    d = (a << 24u) | (c & 0xffffffu);
+    return;
+  }
+  unsigned b = ((d >> 24u) * (255 - a) + 127) / 255;
+  auto blend = [&](unsigned n) {
+    return ((((c >> n) & 255u) * a + ((d >> n) & 255u) * b + (a + b) / 2) /
             (a + b))
            << n;
   };
-  d = blend(0) | blend(8) | blend(16) | ((a + b) << 24);
+  d = blend(0) | blend(8) | blend(16) | ((a + b) << 24u);
 }
-void box(Patch &p, int x, int y, int w, int h, int r, Color c) {
+void box(Patch &p, int x, int y, int w, int h, int r, Color c,
+         bool background = false) {
+  if (x < 0 || y < 0 || w <= 0 || h <= 0 || unsigned(x + w) > p.width ||
+      unsigned(y + h) > p.height)
+    return;
   r = std::min({r, w / 2, h / 2});
+  // A new panel and solid keycaps need blending only at rounded edges.
   for (int j = 0; j < h; ++j) {
     int dy = r - std::min(j, h - 1 - j);
-    for (int i = 0; i < w; ++i) {
-      int dx = r - std::min(i, w - 1 - i);
-      pixel(p, x + i, y + j, c,
-            dx > 0 && dy > 0 ? r + .5f - std::hypot(dx - .5f, dy - .5f) : 1.f);
+    int inset = dy > 0 ? r : 0;
+    if (background || (c >> 24u) == 255u)
+      std::fill_n(p.pixels.begin() + std::ptrdiff_t(y + j) * p.width + x +
+                      inset,
+                  w - 2 * inset, c);
+    else
+      for (int i = inset; i < w - inset; ++i)
+        pixel(p, x + i, y + j, c, 1.f);
+    for (int i = 0; i < inset; ++i) {
+      float coverage =
+          float(r) + .5f - std::hypot(float(r - i) - .5f, float(dy) - .5f);
+      pixel(p, x + i, y + j, c, coverage);
+      pixel(p, x + w - 1 - i, y + j, c, coverage);
     }
   }
 }
@@ -80,7 +98,7 @@ void line(Patch &p, float x, float y, float a, float b, float weight, Color c) {
     }
 }
 
-enum class Icon { Address, Clock, Drop };
+enum class Icon : std::uint8_t { Address, Clock, Drop };
 void pictogram(Patch &p, Icon icon, int x, int y, int size, Color c) {
   float d = size / 20.f;
   auto path = [&](float a, float b, float u, float v) {
@@ -126,8 +144,8 @@ struct Strip {
   Strip(Font &f, Scale scale, int width, int height, int margin)
       : font(f), px(scale), p{0, 0, unsigned(width), unsigned(height), {}},
         cursor(margin), center(height / 2) {
-    p.pixels.resize(p.width * p.height);
-    box(p, 0, 0, width, height, px(5), ink);
+    p.pixels.resize(std::size_t(p.width) * p.height);
+    box(p, 0, 0, width, height, px(5), ink, true);
   }
   void text(View s, int size, Color c = paper) {
     label(p, font, cursor, center, s, px(size), c);
@@ -302,7 +320,7 @@ class Layout {
   void reticle() {
     int n = px(7);
     Patch p{0, 0, unsigned(2 * n), unsigned(2 * n), {}};
-    p.pixels.resize(p.width * p.height);
+    p.pixels.resize(std::size_t(p.width) * p.height);
     bool focus = info.target != Target::None;
     disc(p, n, n, px(3), color(0x041319, 138));
     disc(p, n, n, px(2), focus ? jade : paper);
