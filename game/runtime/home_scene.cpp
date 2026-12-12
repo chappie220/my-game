@@ -134,21 +134,25 @@ void HomeScene::building(Frame &frame, Neighborhood &game, const Address &lot,
   if (detail > 0.)
     house.fit();
   auto e = p.local(Vec(frame.eyeWorld));
-  if (cut < 0 && p.powered) {
+  auto porchLights = [&](const Shell &ground) {
+    if (cut >= 0 || !p.powered)
+      return;
     // Porch light responds to the same local solar position as the sky.
     float dusk = 1.f - glm::smoothstep(-.08f, .21f, frame.light.direction.z);
     if (dusk > 0.f) {
-      Vec sconce{p.doors.front().closed.lo.x - .33, -.19, 2.13};
-      auto center = p.world(sconce);
       LightVolume porch;
-      porch.offsetCountWeight = {0.f, -1.28f, 0.f, 0.f};
-      doorway(porch, p, s, b.use, sconce, 0);
-      lamps_.push_back({{{V(center), 3.95f},
-                         {1.f, .64f, .33f, dusk * weight * 4.6f},
-                         {p.x, 0., -3.},
-                         {2.3f, 1.69f, b.base - .45, b.base + 2.46}},
-                        porch,
-                        glm::distance(e, sconce)});
+      if (ground.sconce) {
+        auto sconce = *ground.sconce;
+        auto center = p.world(sconce);
+        porch.offsetCountWeight = {0.f, -1.28f, 0.f, 0.f};
+        doorway(porch, p, s, b.use, sconce, 0);
+        lamps_.push_back({{{V(center), 3.95f},
+                           {1.f, .64f, .33f, dusk * weight * 4.6f},
+                           {p.x, 0., -3.},
+                           {2.3f, 1.69f, b.base - .45, b.base + 2.46}},
+                          porch,
+                          glm::distance(e, sconce)});
+      }
       auto lens = porchBulb(p);
       // Limit spill to the outer reveal even on thick masonry walls.
       auto edge = float(p.thickness - lens.y);
@@ -161,7 +165,7 @@ void HomeScene::building(Frame &frame, Neighborhood &game, const Address &lot,
                         porch,
                         glm::distance(e, lens)});
     }
-  }
+  };
   auto pane = [&](const std::shared_ptr<const Mesh> &mesh, const M &matrix,
                   Coverage mask) {
     auto first = frame.draws.size();
@@ -182,6 +186,7 @@ void HomeScene::building(Frame &frame, Neighborhood &game, const Address &lot,
     submit(frame, share(asset->structure), transform, mat, coverage);
     submit(frame, share(asset->fittings), transform, mat, coverage);
     if (!k) {
+      porchLights(*asset);
       auto press = game.bellPress(b.id);
       Material button = mat;
       button.emissive = V(.302f, .154f, .043f) * float(press);
@@ -265,9 +270,9 @@ void HomeScene::building(Frame &frame, Neighborhood &game, const Address &lot,
     if (!leaf)
       leaf = std::make_shared<DoorLeaf>(buildDoor(d, b.designKey(), b.use));
     bool locked = !d.from && s && s->locked();
-    auto pose = doorPose(d, s ? s->doors[i] : double(initiallyOpen(p, d)),
-                         locked ? s->deadbolt : 0.,
-                         locked ? game.rattle(b.id) : 0.);
+    auto pose =
+        doorPose(d, s ? s->doors[i] : double(initiallyOpen(p, d)),
+                 locked ? s->deadbolt : 0., locked ? game.rattle(b.id) : 0.);
     auto part = [&](const Mesh &m, const M &matrix) {
       submit(frame, std::shared_ptr<const Mesh>(leaf, &m), transform * matrix,
              mat, {0.f, weight * factor});
