@@ -107,7 +107,8 @@ Id fingerprint(const Plan &p) {
     w.put(d.from);
     w.put(d.to);
     w.box(d.closed);
-    w.point(d.slide);
+    w.point(d.hinge);
+    w.number(d.sweep);
   }
   w.put(p.windows.size());
   for (auto &pane : p.windows) {

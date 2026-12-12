@@ -251,7 +251,7 @@ TEST_F(HomeSlot, RejectChangedWorldMissingPlanAndIncompatibleGeometry) {
   a.rooms[1].id = 1234;
   EXPECT_THROW(loadHome(path, world, find), std::runtime_error);
   a = samplePlan(id);
-  a.doors[0].slide.x -= .1;
+  a.doors[0].hinge.x -= .1;
   EXPECT_THROW(loadHome(path, world, find), std::runtime_error);
   EXPECT_THROW(saveHome(path, world, find, s), std::runtime_error);
   EXPECT_EQ(contents(path), original);

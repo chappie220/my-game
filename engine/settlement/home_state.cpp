@@ -115,12 +115,12 @@ void ventilate(const Plan &p, State &s, env::Outdoor outside, double seconds,
   links.reserve(p.doors.size() + p.stairs.size());
   for (size_t i = 0; i < p.doors.size(); ++i) {
     auto &door = p.doors[i];
-    auto d = door.closed.size();
+    auto d = door.passage().size();
     auto area = d.z * std::max(d.x, d.y);
     require(area > 0 && std::isfinite(area) && s.doors[i] >= 0 &&
             s.doors[i] <= 1);
     auto to = zone(p, door.to);
-    double flow = .10 * area * s.doors[i];
+    double flow = .10 * area * std::sin(std::abs(door.angle(s.doors[i])));
     if (door.from)
       links.push_back({zone(p, door.from), to, flow});
     else
