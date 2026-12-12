@@ -30,11 +30,10 @@ class MeshUpload {
     }
 
     void write(VkPhysicalDevice adapter, VkDevice device, VkCommandBuffer cmd, VkBuffer geometry,
-               const Mesh &mesh) {
+               const Mesh &mesh, VkDeviceSize destination = 0) {
         static_assert(sizeof(Vertex) % 4 == 0);
         auto vertices = std::as_bytes(std::span(mesh.vertices));
         auto indices = std::as_bytes(std::span(mesh.indices));
-        VkDeviceSize destination = 0;
         while (!vertices.empty() || !indices.empty()) {
             const auto index = cursor / chunkSize;
             const auto offset = cursor % chunkSize;
