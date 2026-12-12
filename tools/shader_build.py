@@ -12,8 +12,8 @@ VARYINGS = [3, 3, 3, 4, 2, 4, 2]
 CONTRACT = {
     "triangle.vert": ([], [3], [], False),
     "triangle.frag": ([3], [4], [], False),
-    "shadow.vert": ([3], [], [0], True),
-    "coverage.frag": ([], [], [], True),
+    "shadow.vert": ([3], [3], [0], True),
+    "coverage.frag": ([3], [], [0], True),
     "transition.frag": (VARYINGS, [4], [0, 1, 2, 3], True),
     "mesh.vert": ([3, 3, 3, 2, 2, 4], VARYINGS, [0], True),
     "mesh.frag": (VARYINGS, [4], [0, 1, 2, 3], True),
@@ -88,7 +88,7 @@ def reflect(name, assembly):
             bindings.append(binding)
             if binding == 0:
                 require(storage == "Uniform", "scene uniform")
-                block(t, [0, 64, 128, 144, 160, 176, 192, 208, 224], matrices=2, array=True)
+                block(t, [0, 64, 128, 144, 160, 176, 192, 208, 224, 240], matrices=2, array=True)
             else:
                 require(storage == "UniformConstant" and ops[t][0] == "OpTypeSampledImage", "sampler")
                 image = ops[ops[t][1]]
@@ -107,7 +107,7 @@ def build(output, compiler, validator, disassembler, radius, *sources):
     out.mkdir(exist_ok=True)
     target = "--target-env=vulkan1.3"
     version = subprocess.check_output([compiler, "--version"], text=True).strip()
-    manifest = {"abi": 2, "compiler": version, "target": target, "modules": {}}
+    manifest = {"abi": 3, "compiler": version, "target": target, "modules": {}}
     with TemporaryDirectory(dir=out) as temp:
         for source in (*sources, "material/transition.frag"):
             name = Path(source).name
@@ -119,7 +119,7 @@ def build(output, compiler, validator, disassembler, radius, *sources):
             if name in ("mesh.frag", "transition.frag"):
                 flags.append(f"-DPCF_RADIUS={radius}")
             expanded = subprocess.check_output([compiler, *flags, "-E", source])
-            key = sha256(json.dumps([2, version, source, flags]).encode() + expanded).hexdigest()
+            key = sha256(json.dumps([3, version, source, flags]).encode() + expanded).hexdigest()
             cached = cache / (key + ".spv")
             staged = Path(temp) / (name + ".spv")
             if cached.exists():

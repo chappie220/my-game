@@ -4,6 +4,9 @@
 
 layout(location = 0) in vec3 position;
 
+layout(location = 0) out vec3 world;
 void main() {
-    gl_Position = scene.lightVP * (drawData.model * vec4(position, 1));
+    vec4 relative = drawData.model * vec4(position, 1);
+    world = relative.xyz;
+    gl_Position = scene.lightVP * relative;
 }
