@@ -72,9 +72,12 @@ View::View(const RuntimeConfig &config, ResourceManager &catalog, Entity camera,
   if (config.cityView == "skyline" || motion_)
     mode_ = Mode::Skyline;
   if (g) {
-    auto key = std::format("world/{}/{}", g->id, place);
+    auto options = config.metroOptions;
+    auto key = std::format("world/{}/{}/{}/{}/{}/{}", g->id, place,
+                           options.target, options.development,
+                           options.jurisdiction, options.extraCenters);
     display_.emplace(
-        catalog, key, [g, place] { return plan(*g, place); },
+        catalog, key, [g, place, options] { return plan(*g, place, options); },
         config.cityChanges);
   } else {
     auto s = study(std::string_view(config.settlement).substr(6));

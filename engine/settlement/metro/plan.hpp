@@ -2,10 +2,10 @@
 
 #include "engine/planet/coordinates.hpp"
 #include "engine/settlement/global.hpp"
+#include "engine/settlement/metro/options.hpp"
 #include <limits>
 
 namespace omg::city::metro {
-inline constexpr unsigned version = 1;
 inline constexpr unsigned none = std::numeric_limits<unsigned>::max();
 using Quad = std::array<Point, 4>; // CCW from the local south-west corner
 using Segment = std::array<Point, 2>;
@@ -21,13 +21,6 @@ struct Band {
   double minimum, maximum; // km² of gross urban fabric
 };
 Band band(Scale);
-struct Options {
-  // Zero selects demand-driven area. Explicit requests still require enough
-  // land, population and a reachable site. All area inputs are in km².
-  double target{}, development{}, jurisdiction{};
-  unsigned extraCenters{};
-  unsigned generator{version};
-};
 struct Study {
   std::string_view key;
   unsigned region;
