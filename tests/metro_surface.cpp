@@ -1,6 +1,7 @@
 #include "game/runtime/metro_surface.hpp"
 #include "engine/settlement/metro/stream.hpp"
 #include "game/runtime/metro_groves.hpp"
+#include "game/runtime/metro_streetscape.hpp"
 #include <algorithm>
 #include <gtest/gtest.h>
 #include <map>
@@ -440,6 +441,44 @@ TEST(MetroSurface, OrchardsAndWoodlandUseStableRootsOnDrySubmittedTriangles) {
   }
 }
 
+TEST(MetroSurface, DistrictParksRetainTheirPathsAndNeighborhoodTreeRoots) {
+  CityModel city(plan(study("xiangzhou")), {}, false);
+  const auto &p = city.plan;
+  unsigned parks = 0, trees = 0;
+  for (unsigned i = 0; i < p.cells.size() && parks < 18; ++i) {
+    auto &c = p.cells[i];
+    if (!c.built() || !c.totals.publicSpace)
+      continue;
+    auto page = generate(p, i);
+    Mesh garden, streets;
+    Canopy far, local;
+    streetscape(garden, p, page, {}, {}, 0., far);
+    if (far.trees.empty())
+      continue;
+    streetscape(streets, p, page, city.index.streets[i], {}, 0., local);
+    for (auto &tree : far.trees) {
+      auto match = std::ranges::find(local.trees, tree.id, &Canopy::Tree::id);
+      ASSERT_NE(match, local.trees.end());
+      EXPECT_EQ(match->root, tree.root);
+      EXPECT_EQ(match->height, tree.height);
+      EXPECT_EQ(match->leaves, tree.leaves);
+    }
+    // Check the published mesh too. A flat green quad would drop both
+    // paths and planting even if the planting helper alone agreed.
+    auto district = geometry(city, {i, Lod::District});
+    EXPECT_GE(district.trees, far.trees.size());
+    ASSERT_FALSE(garden.vertices.empty());
+    for (auto &v : garden.vertices) {
+      auto position = glm::vec3(project(p, Point(v.position), v.position.z));
+      ASSERT_TRUE(std::ranges::contains(district.mesh.vertices, position,
+                                        &Vertex::position));
+    }
+    trees += far.trees.size();
+    ++parks;
+  }
+  EXPECT_EQ(parks, 18u);
+  EXPECT_GT(trees, 80u);
+}
 TEST(MetroSurface, DryRiverMarginsRecruitAcrossTheSurveyWithoutTakingLand) {
   for (auto key : {"guangzhou", "xiangzhou"}) {
     SCOPED_TRACE(key);

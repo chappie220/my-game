@@ -38,9 +38,6 @@ float random01(Id id, Id tag) {
 Point uv(const Quad &q, double u, double v) {
   return glm::mix(glm::mix(q[0], q[1], u), glm::mix(q[3], q[2], u), v);
 }
-Quad patch(const Quad &q, double x, double y, double w, double h) {
-  return {uv(q, x, y), uv(q, x + w, y), uv(q, x + w, y + h), uv(q, x, y + h)};
-}
 void finish(Mesh &m, const Plan &p) {
   if (m.indices.empty())
     return;
@@ -106,17 +103,18 @@ void arterial(Mesh &m, const Plan &p, const Street &s) {
   quad(m, q(a, -v), q(b, -v), q(b, v), q(a, v), s.farmTrack ? gravel : asphalt);
 }
 V coverColor(const Block &b) {
+  // At metropolitan distances integrate grass, paths and the court surround.
   if (b.space == Space::Plaza)
-    return {.49, .408, .32};
+    return {.46, .435, .385};
   if (b.space == Space::Sports)
-    return {.055, .35, .185};
-  return glm::mix(V{.033, .154, .073}, V{.112, .258, .056}, random01(b.id, 1));
+    return {.25, .204, .092};
+  return {.14, .242, .085};
 }
 void aggregate(Mesh &m, const Plan &p, unsigned k) {
   auto &b = p.blocks[k];
   auto &c = p.cells[b.cell];
   if (b.space != Space::None) {
-    pavedQuad(m, c, patch(p.outline(b), .046, .046, .908, .908), coverColor(b));
+    pavedQuad(m, c, publicSpaceOutline(p, b), coverColor(b), .071);
     return;
   }
   if (!b.buildings)
@@ -267,14 +265,15 @@ GeometryPage geometry(const CityModel &city, const Selection &selection) {
   bool near = selection.lod == Lod::Building;
   bool district = selection.lod == Lod::District;
   Canopy canopy;
-  if (!district)
-    streetscape(m, p, page, streets, selection.focus, near ? 260. : 0., canopy);
-  else {
+  if (district) {
     for (auto s : streets)
       arterial(m, p, p.streets[s]);
-    for (unsigned k = c.firstBlock; k < c.firstBlock + c.blockCount; ++k)
-      if (p.blocks[k].space != Space::None)
-        aggregate(m, p, k);
+    // Keep the same paths, pitches and every neighborhood tree. Do not
+    // duplicate road surfaces or add street-level furniture at this LOD.
+    if (c.totals.publicSpace > 0.)
+      streetscape(m, p, page, {}, selection.focus, 0., canopy);
+  } else {
+    streetscape(m, p, page, streets, selection.focus, near ? 260. : 0., canopy);
   }
   groves(m, canopy, city, page, selection);
   yards(m, p, page, selection, canopy);
