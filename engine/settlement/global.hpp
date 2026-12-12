@@ -61,6 +61,8 @@ struct GlobalConfig {
   std::map<unsigned, Identity> identities{};
 };
 struct RegionalBlend {
+  Architecture architecture;
+  Preferences demand;
   Blend climate{}, geography{}, agroEcology{}, settlement{}, morphology{},
       culture{}, geological{}, industrial{}, ecological{};
 };
@@ -81,6 +83,7 @@ struct GlobalPlan {
   RegionalBlend sample(glm::dvec3 up) const;
   Config local(Id center) const;
 };
+Id planId(const GlobalConfig &);
 void populate(GlobalPlan &);
 GlobalPlan planSettlements(const GlobalConfig & = {});
 } // namespace omg::city

@@ -152,13 +152,11 @@ void allocateLand(GlobalPlan &plan) {
 }
 } // namespace
 
-GlobalPlan planSettlements(const GlobalConfig &config) {
+Id planId(const GlobalConfig &config) {
   config.world.validate();
   if (config.level < 1 || config.level > 6 ||
       config.population > 1000000000000ULL)
     throw std::invalid_argument("unsupported global settlement configuration");
-  GlobalPlan plan;
-  plan.config = config;
   auto &world = config.world;
   Id key = derive(world.id, 600, world.seed);
   for (Id value : std::array<Id, 7>{
@@ -170,6 +168,14 @@ GlobalPlan planSettlements(const GlobalConfig &config) {
       throw std::invalid_argument("invalid regional override");
     key = derive(key, i, unsigned(identity));
   }
+  return key;
+}
+
+GlobalPlan planSettlements(const GlobalConfig &config) {
+  GlobalPlan plan;
+  Id key = planId(config);
+  auto &world = config.world;
+  plan.config = config;
   plan.id = key;
   using Clock = std::chrono::steady_clock;
   auto start = Clock::now();
@@ -220,7 +226,8 @@ RegionalBlend GlobalPlan::sample(glm::dvec3 up) const {
   RegionalBlend out;
   double total = 0;
   double support = std::ldexp(2.5, -int(config.level));
-  for (auto &p : regions) {
+  for (size_t i = 0; i < regions.size(); ++i) {
+    auto &p = regions[i];
     double d = glm::distance(up, p.up) / support;
     if (d >= 1.)
       continue;
@@ -238,6 +245,26 @@ RegionalBlend GlobalPlan::sample(glm::dvec3 up) const {
     add(out.geological, p.geological);
     add(out.industrial, p.industrial);
     add(out.ecological, p.ecological);
+    // Only soft preferences cross boundaries. Hard vetoes stay local.
+    auto &policy = policies.at(i);
+    double ratio = w / (total + w);
+    auto mix = [ratio](auto &a, const auto &b, auto fields) {
+      for (auto field : fields)
+        a.*field = std::lerp(a.*field, b.*field, ratio);
+    };
+    using A = Architecture;
+    using P = Preferences;
+    mix(out.demand, policy.demand,
+        std::array{&P::urban, &P::agriculture, &P::industry, &P::commerce,
+                   &P::housing, &P::green, &P::protection});
+    mix(out.architecture, policy.architecture,
+        std::array{&A::pitched, &A::timber, &A::lightness, &A::shade,
+                   &A::coastal, &A::insulation, &A::balcony, &A::courtyard});
+    for (auto field : {&A::height, &A::footprint})
+      for (size_t k = 0; k < 3; ++k) {
+        auto &value = (out.architecture.*field)[k];
+        value = std::lerp(value, (policy.architecture.*field)[k], ratio);
+      }
     total += w;
   }
   if (!total)
@@ -253,7 +280,13 @@ RegionalBlend GlobalPlan::sample(glm::dvec3 up) const {
 Config GlobalPlan::local(Id center) const {
   auto place = std::ranges::find(places, center, &Place::id);
   if (place != places.end() && place->parent) {
-    auto c = local(place->parent);
+    auto hub = std::ranges::find(centers, place->region, &Center::region);
+    if (hub == centers.end())
+      throw std::logic_error("satellite missing its regional center");
+    auto c = local(hub->id);
+    auto blend = sample(place->up);
+    c.region->architecture = blend.architecture;
+    c.region->zoning.demand = blend.demand;
     c.settlement = center;
     c.anchor = place->up;
     c.rings = place->type <= SettlementType::SmallTown ? 2 : 1;
@@ -308,6 +341,11 @@ Config GlobalPlan::local(Id center) const {
       design.spacing + 8. * (a.blockSize[2] - a.blockSize[0]), 55., 85.);
   design.aspect = 1.05 + .42 * p.morphology[1] + .18 * p.geography[2];
   design.farming = allocation(i, false);
+  if (design.farming.share > 0) {
+    auto farm = landscape(i);
+    if (farm.region->farming.share > 0)
+      design.farmReserve = farm.anchor;
+  }
   c.weights.transport += p.roads[0] + p.roads[1];
   c.weights.resources += p.settlement[2] + p.agriculture;
   c.weights.ecology += 2. * p.features.protection;

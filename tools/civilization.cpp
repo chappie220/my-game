@@ -1,6 +1,7 @@
 #include "tools/civilization.hpp"
 #include "engine/settlement/access.hpp"
 #include "engine/settlement/global.hpp"
+#include "engine/settlement/replay.hpp"
 #include "engine/settlement/scenarios.hpp"
 #include "engine/settlement/traversal.hpp"
 #include "tools/inspector.hpp"
@@ -34,7 +35,11 @@ void regions(const GlobalPlan &plan) {
          "per_person,"
          "power_W_per_person,drainage_mm_h,urban_m2,rural_m2,farmland_m2,"
          "transport_m2,"
-         "reserve_m2,center,tier,population\n";
+         "reserve_m2,center,tier,population,bedrock,sediment,sand,glacial,"
+         "manufacturing,logistics,processing,constrained,vegetated,wet,dry,"
+         "protected,"
+         "identity,confidence,source_year,policy_version,province,prefecture,"
+         "county,functional_zone\n";
   std::vector<const Center *> byRegion(plan.regions.size());
   for (auto &c : plan.centers)
     byRegion[c.region] = &c;
@@ -68,6 +73,14 @@ void regions(const GlobalPlan &plan) {
       values(c->id, tiers[unsigned(c->tier)], c->population);
     else
       values("", "", 0);
+    array(r.geological);
+    array(r.industrial);
+    array(r.ecological);
+    auto &policy = plan.policies[i];
+    values(name(policy.identity), policy.confidence, policy.year,
+           policy.version);
+    for (auto &level : policy.levels)
+      values(level.id);
     std::cout << '\n';
   }
 }
@@ -123,10 +136,15 @@ int main(int argc, char **argv) {
       return 0;
     }
     GlobalConfig config;
+    std::filesystem::path recipe, save;
+    bool customized = false, fixed = false;
     std::string_view mode = "summary";
     for (int i = 1; i < argc; ++i) {
       std::string_view arg(argv[i]);
       auto parse = [&](auto &value) {
+        if (fixed)
+          throw std::invalid_argument("study selects the whole plan");
+        customized = true;
         if (++i == argc)
           throw std::invalid_argument("missing option value");
         std::string_view s(argv[i]);
@@ -134,7 +152,18 @@ int main(int argc, char **argv) {
         if (err != std::errc{} || end != s.end())
           throw std::invalid_argument("invalid numeric option");
       };
-      if (arg == "--seed")
+      if (arg == "--save" || arg == "--replay" || arg == "--study") {
+        if (++i == argc || !argv[i][0])
+          throw std::invalid_argument("missing plan argument");
+        if (arg == "--study") {
+          if (customized)
+            throw std::invalid_argument("study selects the whole plan");
+          config = study(argv[i]).config();
+          fixed = true;
+          customized = true;
+        } else
+          (arg == "--save" ? save : recipe) = argv[i];
+      } else if (arg == "--seed")
         parse(config.world.seed);
       else if (arg == "--region-level")
         parse(config.level);
@@ -150,11 +179,16 @@ int main(int argc, char **argv) {
             "[summary|regions|corridors|map|audit|inspect|roads] "
             "[--seed "
             "N] "
-            "[--region-level 1..6] [--population N]");
+            "[--region-level 1..6] [--population N] [--study KEY|--replay "
+            "FILE] [--save FILE]");
     }
     using Clock = std::chrono::steady_clock;
     auto start = Clock::now();
-    auto plan = planSettlements(config);
+    if (!recipe.empty() && customized)
+      throw std::invalid_argument("a saved plan cannot be overridden");
+    auto plan = recipe.empty() ? planSettlements(config) : replay(recipe);
+    if (!save.empty())
+      saveRecipe(save, plan);
     auto ms =
         std::chrono::duration<double, std::milli>(Clock::now() - start).count();
     std::cout.precision(17);

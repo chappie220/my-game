@@ -110,7 +110,12 @@ std::vector<CrossingSite> refineTransport(GlobalPlan &p, unsigned limit) {
         auto ds = glm::distance(from, pos);
         path.grade = std::max(path.grade, std::abs(from.z - z) / 10.);
         path.meters += ds;
-        path.cost += ds + 2. * std::abs(z - g.height);
+        // Every alternative shares both approaches and their earthworks.
+        double approach = ds + 2. * std::abs(z - g.height);
+        path.cost += approach;
+        path.surfaceCost += approach;
+        path.bridgeCost += approach;
+        path.tunnelCost += approach;
         AlignmentNode n{derive(end.id, 850, j), pos, entry ? 0. : path.meters,
                         g.height};
         if (entry) {

@@ -38,12 +38,31 @@ void join(AccessNetwork &n, Id id, Id corridor, unsigned a, unsigned b,
     throw std::invalid_argument("invalid access link");
   n.links.push_back({id, corridor, a, b, road, length, cost, ramp});
 }
-D sharedPort(const RegionProfile &a, const RegionProfile &b) {
-  // Use the canonical face edge, even where a normalized chord midpoint
-  // would land strictly inside one tile.
-  constexpr unsigned k = planet::cells, m = k / 2;
-  for (auto edge : {planet::Left, planet::Right, planet::Bottom, planet::Top})
-    if (planet::neighbor(a.tile, edge) == b.tile)
+// Coarse clearance test along a real link, including its destination.
+bool dry(const planet::Definition &world, D up) {
+  auto s = planet::sample(world, glm::normalize(up));
+  return s.water < .5 && s.ice < .65;
+}
+bool clear(const planet::Definition &world, D a, D b) {
+  for (unsigned i = 1; i <= 4; ++i)
+    if (!dry(world, glm::mix(a, b, i * .25)))
+      return false;
+  return true;
+}
+} // namespace
+// Shared by the graph search and access construction. The centre chord does
+// not generally intersect the exact middle of a curved cube-face seam.
+namespace detail {
+std::optional<glm::dvec3> accessPort(const planet::Definition &world,
+                                     const RegionProfile &a,
+                                     const RegionProfile &b) {
+  constexpr int k = planet::cells, mid = k / 2;
+  for (auto edge : {planet::Left, planet::Right, planet::Bottom, planet::Top}) {
+    if (planet::neighbor(a.tile, edge) != b.tile)
+      continue;
+    // Move both ends of a regional connection together, alternating along
+    // the shared edge. A rejected port never enters the spanning forest.
+    auto at = [&](int m) {
       return planet::direction(a.tile,
                                edge == planet::Left    ? 0
                                : edge == planet::Right ? k
@@ -51,8 +70,20 @@ D sharedPort(const RegionProfile &a, const RegionProfile &b) {
                                edge == planet::Bottom ? 0
                                : edge == planet::Top  ? k
                                                       : m);
+    };
+    for (int i = 0; i < 2 * k - 1; ++i) {
+      int delta = ((i % 2) ? -(i + 1) / 2 : i / 2);
+      int m = (2 * mid + delta) / 2;
+      auto up = delta % 2 == 0 ? at(m) : glm::normalize(at(m) + at(m + 1));
+      if (!a.worldKey || (clear(world, a.up, up) && clear(world, b.up, up)))
+        return up;
+    }
+    return {};
+  }
   throw std::invalid_argument("non-adjacent access port");
 }
+} // namespace detail
+namespace {
 template <class T> auto sorted(const std::vector<T> &items) {
   std::vector<const T *> order;
   order.reserve(items.size());
@@ -118,7 +149,11 @@ AccessNetwork buildAccess(const GlobalPlan &plan) {
   for (auto e : sorted(plan.transport.corridors)) {
     auto i = std::min(e->a, e->b), j = std::max(e->a, e->b);
     auto &a = plan.regions.at(i), &b = plan.regions.at(j);
-    D gate = sharedPort(a, b);
+    auto &world = plan.config.world;
+    auto portUp = detail::accessPort(world, a, b);
+    if (!portUp)
+      throw std::invalid_argument("no dry shared port");
+    D gate = *portUp;
     auto port = node(n, derive(e->id, 821), gate, AccessKind::Boundary);
     RoadClass road =
         e->road == Road::Highway
@@ -138,36 +173,86 @@ AccessNetwork buildAccess(const GlobalPlan &plan) {
         // One shared interchange per region, offset towards the first
         // canonical trunk. Other trunks continue without leaving the motorway.
         auto &ix = interchange[region];
-        if (ix == none) {
+        auto facilities = [&](D up) -> std::optional<unsigned> {
+          unsigned stops =
+              unsigned(planet::arcDistance(up, gate, n.radius) / 75000.);
+          if (!r.worldKey)
+            return stops;
+          D prev = up;
+          for (unsigned k = 0; k < stops; ++k) {
+            auto v =
+                glm::normalize(glm::mix(up, gate, double(k + 1) / (stops + 1)));
+            if (!clear(world, prev, v))
+              return {};
+            prev = v;
+          }
+          if (!clear(world, prev, gate))
+            return {};
+          return stops;
+        };
+        // If a shared interchange cuts across the sea, try a separate ramp
+        // towards this port. Keep shortening its offset until the road is
+        // dry. As a last resort omit the optional intermediate facilities.
+        std::optional<unsigned> count;
+        if (ix != none) {
+          start = ix;
+          count = facilities(n.nodes[ix].up);
+        }
+        if (!count) {
           double urban =
               region < plan.land.size() ? plan.land[region].urban : 0.;
           double setback = std::clamp(std::sqrt(urban) * .6, 500., 20000.);
-          auto up = glm::normalize(
-              glm::mix(r.up, gate,
-                       std::min(.25, setback / planet::arcDistance(r.up, gate,
-                                                                   n.radius))));
-          ix = node(n, derive(r.id, 824), up, AccessKind::Interchange);
+          double fraction = std::min(
+              .25, setback / planet::arcDistance(r.up, gate, n.radius));
+          D up{};
+          for (unsigned trial = 0; trial < 20; ++trial, fraction *= .5) {
+            up = glm::normalize(glm::mix(r.up, gate, fraction));
+            D toll = glm::normalize(r.up + up);
+            if (r.worldKey &&
+                (!clear(world, r.up, toll) || !clear(world, toll, up) ||
+                 !clear(world, r.up, up)))
+              continue;
+            count = facilities(up);
+            if (count)
+              break;
+            if (trial >= 4 && clear(world, up, gate)) {
+              count = 0;
+              break;
+            }
+          }
+          if (!count)
+            throw std::invalid_argument("no dry interchange ramp");
+          Id owner = ix == none ? r.id : side;
+          start = node(n, derive(owner, 824), up, AccessKind::Interchange);
+          if (ix == none)
+            ix = start;
           auto approach = v;
           if (road == Motorway) {
-            approach = node(n, derive(r.id, 825), r.up + up, AccessKind::Toll);
-            join(n, derive(r.id, 826), 0, v, approach, Secondary, true);
+            approach = node(n, derive(owner, 825), r.up + up, AccessKind::Toll);
+            join(n, derive(owner, 826), 0, v, approach, Secondary, true);
           }
-          join(n, derive(r.id, 827), 0, approach, ix, Secondary, true);
+          join(n, derive(owner, 827), 0, approach, start, Secondary, true);
         }
-        start = ix;
-        D up = n.nodes[ix].up;
-        double meters = planet::arcDistance(up, gate, n.radius);
-        // Each facility lies off the mainline, with an access ramp.
-        unsigned stops = unsigned(meters / 75000.);
+        D up = n.nodes[start].up;
+        unsigned stops = *count;
         for (unsigned k = 0; k < stops; ++k) {
           D along =
               glm::normalize(glm::mix(up, gate, double(k + 1) / (stops + 1)));
           D offset = glm::normalize(glm::cross(up, gate)) * 120. / n.radius;
           unsigned exit =
               node(n, derive(side, 828, k), along, AccessKind::Interchange);
-          unsigned layby = node(n, derive(side, 829, k), along + offset,
-                                k % 2 ? AccessKind::Rest : AccessKind::Service);
-          join(n, derive(side, 830, k), e->id, exit, layby, Local, true);
+          bool usable = !r.worldKey ||
+                        clear(world, along, glm::normalize(along + offset));
+          if (!usable) {
+            offset = -offset;
+            usable = clear(world, along, glm::normalize(along + offset));
+          }
+          if (usable) {
+            unsigned layby =
+                node(n, derive(side, 829, k), along + offset,
+                     k % 2 ? AccessKind::Rest : AccessKind::Service);
+            join(n, derive(side, 830, k), e->id, exit, layby, Local, true);
+          }
           join(n, derive(side, 831, k), e->id, start, exit, road, false,
                e->cost / e->meters);
           start = exit;

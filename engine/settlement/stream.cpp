@@ -11,6 +11,10 @@ std::string Request::key() const {
     throw std::invalid_argument("invalid settlement request or change layer");
   auto key = std::format("city/{}/{}/{}/{}", base, layers,
                          block ? std::to_string(*block) : "*", edits.revision);
+  if (config.region && config.region->farmReserve) {
+    auto up = *config.region->farmReserve;
+    key += std::format("/farm/{}/{}/{}", up.x, up.y, up.z);
+  }
   if (deferPavement)
     key += "/paged";
   for (auto &[id, e] : edits.parcels)
