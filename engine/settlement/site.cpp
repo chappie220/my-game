@@ -214,6 +214,15 @@ Id Config::key() const {
               1.) > 1.e-10)
         throw std::invalid_argument("unnormalized architectural distribution");
     }
+    if (!(r.farming.rain >= 0 && std::isfinite(r.farming.rain)))
+      throw std::invalid_argument("invalid effective rainfall");
+    h = derive(h, 614, std::bit_cast<Id>(r.farming.rain));
+    if (!(r.farming.supply >= 0 && std::isfinite(r.farming.supply)))
+      throw std::invalid_argument("invalid daily water supply");
+    h = derive(h, 612 + r.farming.independent,
+               std::bit_cast<Id>(r.farming.supply));
+    for (auto v : r.farming.suitability)
+      fraction(v);
     for (auto v : r.farming.crops)
       fraction(v);
   }

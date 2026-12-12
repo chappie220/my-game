@@ -7,6 +7,8 @@ namespace omg::city {
 namespace {
 using V = glm::vec3;
 bool contains(const Polygon &outline, Point p, double pad = 0.) {
+  if (outline.size() < 3)
+    return false;
   for (size_t i = 0; i < outline.size(); ++i) {
     auto d = outline[(i + 1) % outline.size()] - outline[i];
     if (glm::dot(Point(-d.y, d.x), p - outline[i]) < pad * glm::length(d))
@@ -137,19 +139,18 @@ bool onField(const Snapshot &s, Point p) {
       s.fields, [&](const Field &f) { return contains(f.boundary, p, -1.); });
 }
 void surfaceLots(Mesh &m, const Snapshot &s, bool parcels, bool footprints) {
-  constexpr V crops[] = {
-      {.64, .45, .12}, {.16, .37, .20}, {.28, .43, .06}, {.55, .52, .17}};
-  for (auto &field : s.fields)
+  for (auto &field : s.fields) {
+    if (field.boundary.size() < 3)
+      continue;
+    auto rows = cropRows(*s.grid, field);
     shade(m, *s.grid, field.boundary, [&](Point q, V base) {
-      V crop = crops[unsigned(field.crop)];
       if (parcels)
-        return crop;
-      bool east = glm::length(field.boundary[1] - field.boundary[0]) >
-                  glm::length(field.boundary[3] - field.boundary[0]);
-      double row = east ? q.y : q.x;
-      float stripe = std::cos(row * 1.2) > 0 ? 1.f : .84f;
-      return glm::mix(base, crop * stripe, .78f);
+        return rows.tint;
+      double offset = glm::dot(q, Point{-rows.axis.y, rows.axis.x});
+      float stripe = std::cos(offset * 6.2831853 / rows.pitch) > 0 ? 1.f : .84f;
+      return glm::mix(base, rows.tint * stripe, .78f);
     });
+  }
   for (auto &p : s.parcels) {
     if (p.form == Form::Standard && !parcels && !footprints)
       continue;

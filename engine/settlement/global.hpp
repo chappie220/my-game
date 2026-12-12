@@ -1,4 +1,5 @@
 #pragma once
+#include "engine/settlement/agronomy.hpp"
 #include "engine/settlement/land.hpp"
 #include "engine/settlement/site.hpp"
 #include <map>
@@ -69,10 +70,12 @@ struct GlobalPlan {
   std::shared_ptr<const PlanningClimate> climate;
   std::vector<RegionProfile> regions;
   std::vector<Policy> policies;
+  std::vector<Agronomy> agriculture;
   std::vector<Center> centers; // aggregate catchment totals
   std::vector<Place> places;   // non-overlapping local populations
   PlanningTimes ms;
   Config landscape(unsigned region) const;
+  Farming allocation(unsigned region, bool independent) const;
   TransportNetwork transport;
   std::vector<LandUse> land;
   RegionalBlend sample(glm::dvec3 up) const;

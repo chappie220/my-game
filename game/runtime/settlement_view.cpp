@@ -249,6 +249,7 @@ void SettlementView::prepare() {
     yaw_ = .68;
   }
   planting_ = plantStreets(s);
+  farms_ = farmMesh(s);
   auto &best = s.site.candidates[*s.site.chosen];
   if (config_.region && config_.region->alignment) {
     auto &p = *config_.region->alignment;
@@ -282,6 +283,8 @@ void SettlementView::prepare() {
             << " outer_strips=" << strips << " parcels=" << s.parcels.size()
             << " fields=" << s.fields.size()
             << " buildings=" << s.buildings.size() << '\n';
+  std::cout << "irrigation_L_day=" << s.irrigation.delivered
+            << " supply_L_day=" << s.irrigation.capacity << "\n";
   for (auto &n : s.utilities.networks)
     std::cout << "network=" << int(n.kind) << " served=" << n.served
               << " demand=" << n.demand << " capacity=" << n.capacity << '\n';
@@ -348,6 +351,15 @@ void SettlementView::debug() {
       stroke(p[i], p[(i + 1) % p.size()], width, tint, lift);
   };
   auto &site = s.site;
+  for (auto &e : s.irrigation.links) {
+    auto a = s.irrigation.nodes[e.from].p, b = s.irrigation.nodes[e.to].p;
+    if (e.kind == WaterLink::Canal || e.kind == WaterLink::Drainage ||
+        (layers_ & UtilitiesView))
+      stroke(a, b, (layers_ & UtilitiesView) ? 1.6 : .58,
+             e.kind == WaterLink::Drainage ? V{.12, .32, .34}
+                                           : V{.04, .42, .65},
+             .12);
+  }
   if (!(layers_ & (Hierarchy | Footprints | Parcels)))
     for (const auto &lot : s.parcels)
       if (lot.form == Form::Park) {
@@ -540,6 +552,8 @@ void SettlementView::update(Frame &frame, Scene &scene, const Window &window,
     }
   }
   if (!layers_) {
+    if (farms_)
+      submitInstance(frame, Geometry{farms_, {}}, glm::mat4(1), materials);
     for (auto &tree : planting_.trees)
       submitInstance(frame, tree.palm ? planting_.palm : planting_.crown,
                      tree.transform, materials);

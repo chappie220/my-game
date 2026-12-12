@@ -13,5 +13,6 @@ struct Field {
   Id farm{};
 };
 std::vector<Field> cultivate(const Layout &, const Grid &, const Graph &,
-                             std::span<const Parcel>, const Farming &);
+                             std::span<const Parcel>, const Farming &,
+                             std::span<const Block> blocks = {});
 } // namespace omg::city

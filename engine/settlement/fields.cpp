@@ -1,4 +1,5 @@
 #include "engine/settlement/fields.hpp"
+#include "engine/settlement/agronomy.hpp"
 #include <algorithm>
 #include <cmath>
 #include <stdexcept>
@@ -34,18 +35,41 @@ bool assess(Patch &p, const Grid &grid, unsigned first) {
 void plant(Field &result, const Patch &land, const Farming &farm) {
   // Daily design depths (mm) in Crop order. One mm applied to one m²
   // needs one litre. Limit external draw by available regional water.
-  constexpr Blend demand{3., 5., 4., 2.5};
-  const double stored = farm.water * (1.5 + 3. * land.groundwater);
-  for (unsigned i = 0; i < demand.size(); ++i) {
-    const double deficit = std::max(0., demand[i] - stored);
+  bool extended = std::ranges::max(farm.suitability) > 0.;
+  const double stored =
+      farm.water * (1.5 + 3. * land.groundwater) +
+      (extended ? std::min(farm.rain, .5 * dailyWater(Crop::Rice)) : 0.);
+  double total = 0;
+  // Weighted reservoir sampling uses field identity only to resolve viable
+  // alternatives. Water and slope vetoes happen before a crop can compete.
+  for (unsigned i = 0;
+       i < (extended ? farm.suitability.size() : farm.crops.size()); ++i) {
+    const double deficit = std::max(0., dailyWater(Crop(i)) - stored);
     if (deficit > 6. * farm.water ||
         (Crop(i) == Crop::Rice && land.slope > .045))
       continue;
-    const double score = farm.crops[i] * land.fertility *
-                         (1. - 4. * land.slope) * (1. - .1 * deficit);
-    if (score > result.suitability) {
+    if (extended && land.slope > needs(Crop(i)).slope)
+      continue;
+    const double fit = extended ? farm.suitability[i] : farm.crops[i];
+    const double relief = (Crop(i) == Crop::Timber || Crop(i) == Crop::Tea ||
+                           Crop(i) == Crop::Forage)
+                              ? 1. + 4. * land.slope
+                              : 1. - 4. * land.slope;
+    const double score = fit * land.fertility * relief * (1. - .1 * deficit);
+    if (score <= 0)
+      continue;
+    if (extended) {
+      if (fit < .22 * std::ranges::max(farm.suitability))
+        continue;
+      const double weight = score * score * score;
+      total += weight;
+      if ((derive(result.id, 519, i) >> 11) * 0x1p-53 * total >= weight)
+        continue;
+    } else if (score <= result.suitability)
+      continue;
+    {
       result.crop = Crop(i);
-      result.suitability = score;
+      result.suitability = std::min(score, 1.);
       result.irrigation = result.area * deficit;
     }
   }
@@ -55,12 +79,15 @@ void plant(Field &result, const Patch &land, const Farming &farm) {
 std::vector<Field> cultivate(const Layout &layout, const Grid &grid,
                              const Graph &graph,
                              std::span<const Parcel> parcels,
-                             const Farming &farm) {
+                             const Farming &farm,
+                             std::span<const Block> blocks) {
   auto unit = [](double x) { return x >= 0 && x <= 1; };
   if (!unit(farm.share) || !unit(farm.water) ||
-      !std::ranges::all_of(farm.crops, unit))
+      !std::ranges::all_of(farm.crops, unit) ||
+      !std::ranges::all_of(farm.suitability, unit))
     throw std::invalid_argument("invalid farming profile");
-  if (!farm.share || !farm.water || !std::ranges::max(farm.crops))
+  if (!farm.share || !farm.water ||
+      (!std::ranges::max(farm.crops) && !std::ranges::max(farm.suitability)))
     return {};
 
   const unsigned n = (grid.side() - 1) / stride;
@@ -88,6 +115,12 @@ std::vector<Field> cultivate(const Layout &layout, const Grid &grid,
            ++x)
         patches[y * n + x].occupied = true;
   };
+  for (auto &b : blocks) {
+    double pad = b.zone == Zone::Industrial ? 35.
+                 : b.form == Form::Tower    ? 32.
+                                            : 0.;
+    reserve(b.boundary, pad);
+  }
   for (auto &p : parcels)
     reserve(p.boundary);
   for (auto &edge : graph.edges)
@@ -113,7 +146,8 @@ std::vector<Field> cultivate(const Layout &layout, const Grid &grid,
     const bool core = std::abs(glm::dot(center, layout.axis)) <
                           half * layout.aspect + margin &&
                       std::abs(glm::dot(center, cross)) < half + margin;
-    patch.occupied = core || !assess(patch, grid, first(k));
+    patch.occupied =
+        (!farm.independent && core) || !assess(patch, grid, first(k));
     if (!patch.occupied)
       available += pitch * pitch;
   }
@@ -159,9 +193,61 @@ std::vector<Field> cultivate(const Layout &layout, const Grid &grid,
     Field f;
     f.id = derive(layout.id, 500, first(k));
     f.area = (hi.x - lo.x) * (hi.y - lo.y);
+    f.boundary = {lo, {hi.x, lo.y}, hi, {lo.x, hi.y}};
+    if (std::ranges::max(farm.suitability) > 0.) {
+      // Clip a graded headland against the estimated contour. Keep the
+      // entire convex parcel inside previously accepted survey triangles.
+      auto m = (lo + hi) * .5;
+      auto dx = Point(2., 0.), dy = Point(0., 2.);
+      Point gradient{grid(m + dx).height - grid(m - dx).height,
+                     grid(m + dy).height - grid(m - dy).height};
+      if (glm::length(gradient) > .018) {
+        auto normal = glm::normalize(gradient);
+        double range = glm::dot(glm::abs(normal), hi - lo) * .5;
+        f.terrace = land.slope > .055;
+        double band =
+            std::min(range * .84,
+                     f.terrace ? .55 / (glm::length(gradient) * .25) : range);
+        for (double sign : {1., -1.}) {
+          Polygon clipped;
+          auto prev = f.boundary.back();
+          auto dist = [&](Point p) {
+            return sign * glm::dot(p - m, normal) - band;
+          };
+          for (auto curr : f.boundary) {
+            double a = dist(prev), b = dist(curr);
+            if ((a > 0) != (b > 0))
+              clipped.push_back(glm::mix(prev, curr, a / (a - b)));
+            if (b <= 0)
+              clipped.push_back(curr);
+            prev = curr;
+          }
+          f.boundary = std::move(clipped);
+        }
+        f.area = 0;
+        auto prev = f.boundary.back() - m;
+        for (auto q : f.boundary) {
+          auto r = q - m;
+          f.area += .5 * (prev.x * r.y - prev.y * r.x);
+          prev = r;
+        }
+        if (f.area < 38)
+          continue;
+      }
+    }
     plant(f, land, farm);
     if (f.suitability > 0) {
-      f.boundary = {lo, {hi.x, lo.y}, hi, {lo.x, hi.y}};
+      f.practice = f.crop == Crop::Rice        ? Practice::Paddy
+                   : f.crop == Crop::Tea       ? Practice::Tea
+                   : f.crop == Crop::Fruit     ? Practice::Orchard
+                   : f.crop == Crop::Sugarcane ? Practice::Plantation
+                   : f.crop == Crop::Timber    ? Practice::Forestry
+                   : f.crop == Crop::Vegetables && land.slope < .04
+                       ? Practice::Greenhouse
+                   : f.crop == Crop::Forage
+                       ? (f.area > 900 ? Practice::Ranch : Practice::Pasture)
+                   : f.irrigation > 0 ? Practice::Irrigated
+                                      : Practice::Dryland;
       fields.push_back(std::move(f));
     }
   }

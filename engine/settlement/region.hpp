@@ -61,6 +61,7 @@ struct Farming {
   Scores suitability{};
   double supply{}; // L per day in the current survey
   bool independent{};
+  double rain{};
 };
 struct RegionProfile {
   Id id{};
