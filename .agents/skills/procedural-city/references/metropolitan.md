@@ -4,7 +4,7 @@
 
 读取 [Study 与 Options](../../../../engine/settlement/metro/plan.hpp) 和 [CLI](../../../../tools/metropolitan.cpp)。固定样区使用自己的种子、人口与区域配置，自选参数走 global。模型按地点和区域画像生成，现实地名只用于说明样区参数。核对真实数据时查原始公报、规划或统计年鉴，记录发布者、链接、基准日期、单位、包含的行政单元和人口范围。无法核实的数值保留为未知。不要用现实路网底图替代生成。
 
-- 分别核对行政范围 jurisdiction、开发边界 development、建成目标 target，单位 km²。零值表示采用模型。广州有三种口径。香洲全区和本部范围不同，全区土地不能直接填作建成区。跨省样本还需区分市区、城区和建成区。
+- 分别核对行政范围 jurisdiction、开发边界 development、建成目标 target，单位 km²。C++ Options 以零值选择模型推算。global 命令行省略对应选项即可推算，显式面积必须为正。广州有三种口径。香洲全区和本部范围不同，全区土地不能直接填作建成区。跨省样本还需区分市区、城区和建成区。
 - 拿 [球面勘测](../../../../engine/settlement/metro/survey.cpp) 和 [面积及连通分析](../../../../engine/settlement/metro/analysis.cpp) 独立复算。地块轮廓使用实际球面点，核算街道分摊、公共空间和空洞。检查 m² 与 km² 换算。禁止把整个分区面积、预算、像素或建筑投影相加当作建成区。
 - 对照 [规划顺序](../../../../engine/settlement/metro/plan.cpp)。先核实地形、候选地及 [增长路径](../../../../engine/settlement/metro/growth.cpp)，再查 [城区分配](../../../../engine/settlement/metro/districts.cpp)、[风貌和强度](../../../../engine/settlement/metro/transition.cpp)、[街网](../../../../engine/settlement/metro/network.cpp)、[用地](../../../../engine/settlement/metro/land_use.cpp) 与 [地块容量](../../../../engine/settlement/metro/detail.cpp)。修改上游后复算下游，明确缺地、容量不足或无法连通的处理。
 
