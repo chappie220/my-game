@@ -142,7 +142,7 @@ if(BUILD_TESTING)
   if(OMG_GRAPHICS_TESTS)
     add_test(NAME runtime.metropolitan COMMAND "${Python3_EXECUTABLE}" "${PROJECT_SOURCE_DIR}/tests/metro_graphics.py"
         $<TARGET_FILE:omg_runtime> $<TARGET_FILE:omg_metropolitan> "${CMAKE_BINARY_DIR}/metropolitan-captures")
-    set_tests_properties(runtime.metropolitan PROPERTIES TIMEOUT 540 LABELS gpu RUN_SERIAL ON)
+    set_tests_properties(runtime.metropolitan PROPERTIES TIMEOUT 900 LABELS gpu RUN_SERIAL ON)
     add_test(NAME runtime.civilization COMMAND "${Python3_EXECUTABLE}" "${PROJECT_SOURCE_DIR}/tests/planet_civilization.py" $<TARGET_FILE:omg_runtime> "${CMAKE_BINARY_DIR}/civilization-captures")
     set_tests_properties(runtime.civilization PROPERTIES TIMEOUT 360 LABELS gpu RUN_SERIAL ON)
     add_test(NAME runtime.settlement COMMAND "${Python3_EXECUTABLE}" "${PROJECT_SOURCE_DIR}/tests/settlement_graphics.py" $<TARGET_FILE:omg_runtime> "${CMAKE_BINARY_DIR}/settlement-captures")

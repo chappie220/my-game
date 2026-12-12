@@ -2,6 +2,7 @@
 #include <algorithm>
 #include <format>
 #include <iostream>
+#include <stdexcept>
 
 namespace omg::city::metro {
 namespace {
@@ -11,6 +12,8 @@ using V = glm::vec3;
 // The warped survey has a margin beyond the administrative polygon. Use
 // the inscribed circle of the actual outer contour, not an assumed grid.
 double inscribed(const Plan &p) {
+  if (!p.side || p.cells.size() != size_t(p.side) * p.side)
+    throw std::invalid_argument("invalid metropolitan survey dimensions");
   double r = std::numeric_limits<double>::max();
   for (unsigned i = 0; i < p.cells.size(); ++i) {
     if (i >= p.side && i + p.side < p.cells.size() && i % p.side &&

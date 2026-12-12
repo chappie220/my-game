@@ -5,6 +5,7 @@
 #include <chrono>
 
 namespace omg::city::metro {
+enum class Paging { Live, Recorded, Endpoint };
 // One owner-thread stream per active metropolitan identity. Workers capture
 // immutable leases, so eviction cannot invalidate a mesh under construction.
 class Display {
@@ -18,7 +19,8 @@ public:
   std::shared_ptr<const CityModel> snapshot() const { return data_; }
   bool draw(Frame &, const glm::mat4 &model, Point eye, double altitude,
             double seconds, float opacity = 1.f,
-            const std::optional<glm::mat4> &destination = {});
+            const std::optional<glm::mat4> &destination = {},
+            Paging pacing = Paging::Live);
 
 private:
   using Clock = std::chrono::steady_clock;
@@ -41,7 +43,7 @@ private:
   double highLatency_{}, accumulated_{};
   unsigned requests_{}, published_{}, evicted_{}, cancelled_{};
   void release(Slot &);
-  bool stream(Point, double, double);
+  bool stream(Point, double, double, bool recorded);
   void report() const;
 };
 } // namespace omg::city::metro

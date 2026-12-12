@@ -23,6 +23,7 @@ View::View(const RuntimeConfig &config, ResourceManager &catalog, Entity camera,
            std::shared_ptr<const GlobalPlan> g, Id place)
     : camera_(camera), ortho_(config.orthographic), motion_(config.moveCamera),
       shadows_(config.shadows), interactive_(!config.frames),
+      recording_(!config.sequence.empty()),
       traverseFrames_(config.route == "metro" ? config.frames : 0),
       descentFrames_(config.route == "metro-descent" ? config.frames : 0),
       fringeFrames_(config.route == "metro-fringe" ? config.frames : 0),
@@ -419,11 +420,15 @@ bool View::update(Frame &frame, Scene &scene, const Window &window,
   frame.light = {sun, shadow * glm::lookAtRH(shift + sun * (3 * radius + 200.f),
                                              shift, up)};
   frame.light.intensity = 5.1f;
+  auto pacing = Paging::Live;
+  if (recording_ && descentFrames_)
+    pacing =
+        frameIndex + 1 == descentFrames_ ? Paging::Endpoint : Paging::Recorded;
   return display.draw(
       frame, glm::translate(glm::mat4{1}, -V(eye)), Point(eye), altitude,
       (traverseFrames_ || descentFrames_ || fringeFrames_) && frameIndex
           ? 1. / 30.
           : timing.elapsed,
-      1.f, arrival_);
+      1.f, arrival_, pacing);
 }
 } // namespace omg::city::metro
