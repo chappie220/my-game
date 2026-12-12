@@ -181,6 +181,36 @@ void aperture(Shell &part, const Window &w) {
 } // namespace
 namespace {
 using namespace detail;
+void intercom(Shell &part, Vec button, bool powered) {
+  Builder m{part.fittings}, cap{part.bell};
+  auto frame = button + Y * .039 + Z * .034;
+  m.trim(frame, {.149, .044, .246}, black);
+  m.trim(frame - Y * .025, {.142, .009, .235},
+         {V{.074, .083, .085}, Finish::Steel, .39f});
+  // Chamfered bezel with a light pipe around the spring-loaded button.
+  auto face = button + Y * .009;
+  Paint rim{{.62, .367, .142}, Finish::Brushed, .22f};
+  Paint ring{
+      {.77, .522, .29}, powered ? Finish::Luminous : Finish::Ceramic, .34f};
+  m.tube(face, face - Y * .005, .037, .034, rim, 28);
+  m.tube(face - Y * .005, face - Y * .0055, .034, .029, ring, 28);
+  m.tube(face - Y * .0055, face - Y * .005, .029, .0001, black, 28);
+  for (int i = 0; i < 6; ++i) {
+    auto q = face + Z * (.071 + i * .009);
+    m.trim(q, {.087, .002, .004}, {{.009, .007, .006}});
+    m.trim(q + Z * .002 - Y * .001, {.086, .002, .001}, brass);
+  }
+  for (double sign : {-1., 1.}) {
+    auto q = face + X * (.054 * sign) - Z * .064;
+    m.tube(q, q - .002 * Y, .0038, .0001, brass, 10);
+    m.trim(q - Y * .002, {.005, .001, .001}, black);
+  }
+  cap.tube(button + Y * .004, button - Y * .003, .026, .025, black, 28);
+  cap.tube(button - Y * .003, button - Y * .005, .025, .022, rim, 28);
+  cap.tube(button - Y * .005, button - Y * .006, .022, .0001,
+           {{.113, .121, .115}, Finish::Steel, .34f}, 28);
+}
+
 void walls(Shell &part, const Plan &plan, const Building &building,
            unsigned k) {
   auto &level = plan.levels[k];
@@ -273,19 +303,10 @@ void walls(Shell &part, const Plan &plan, const Building &building,
       joinery.rod(bulb, bulb + .020 * Z, .085, black, 32);
       joinery.tube(bulb, bulb + .001 * Z, .068, .085, brass, 32);
       Paint lens{{.96, .795, .56},
-                 plan.powered ? Finish::Luminous : Finish::Ceramic, .31f};
+                 plan.powered ? Finish::Luminous : Finish::Ceramic,
+                 .31f};
       joinery.tube(bulb, bulb - .003 * Z, .068, .0001, lens, 32);
-      // The intercom sits over the slatted backing, below the number.
-      joinery.trim({l.x - .33, -.046, 1.343}, {.134, .044, .239}, black);
-      joinery.trim({l.x - .33, -.07, 1.35}, {.124, .009, .212},
-                   {V{.062, .065, .060}, Finish::Steel, .43f});
-      for (int j = 0; j < 5; ++j)
-        joinery.trim({l.x - .33, -.076, 1.394 + j * .010}, {.078, .003, .003},
-                     {iron});
-      joinery.tube({l.x - .33, -.074, 1.309}, {l.x - .33, -.084, 1.309}, .029,
-                   .027, brass, 16);
-      joinery.tube({l.x - .33, -.084, 1.309}, {l.x - .33, -.085, 1.309}, .027,
-                   .0001, black, 16);
+      intercom(part, d.bellPosition(), plan.powered);
     }
   }
 }
@@ -329,6 +350,7 @@ Shell buildShell(const Plan &p, const Building &b, unsigned k) {
   seal(shell.structure);
   seal(shell.fittings);
   seal(shell.panes);
+  seal(shell.bell);
   seal(shell.ceiling);
   return shell;
 }

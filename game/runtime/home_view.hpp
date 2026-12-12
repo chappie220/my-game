@@ -3,7 +3,7 @@
 #include "engine/platform/window.hpp"
 #include "engine/scene/scene.hpp"
 #include "game/gameplay/home_tour.hpp"
-#include "game/runtime/door_audio.hpp"
+#include "game/runtime/door_recording.hpp"
 #include "game/runtime/home_hud.hpp"
 #include "game/runtime/home_scene.hpp"
 #include "game/runtime/runtime.hpp"
@@ -12,6 +12,7 @@ namespace omg::city::home {
 class View {
   Neighborhood game_;
   std::unique_ptr<DoorAudio> audio_;
+  std::optional<DoorRecording> track_;
   HomeScene renderer_;
   Hud hud_;
   std::optional<Tour> route_;

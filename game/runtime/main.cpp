@@ -1,6 +1,7 @@
 #include "engine/logging/log.hpp"
 #include "engine/rhi/device.hpp"
 #include "game/runtime/runtime.hpp"
+#include "game/gameplay/home_tour.hpp"
 #include "engine/environment/paths.hpp"
 #include <charconv>
 #include <cmath>
@@ -20,7 +21,7 @@ omg::RuntimeConfig parse(int argc, char **argv) {
         if (arg == "--settlement" || arg == "--city-view" || arg == "--route" ||
             arg == "--center" || arg == "--district" || arg == "--home-state" ||
             arg == "--play" || arg == "--cutaway" || arg == "--hour" || arg == "--building" ||
-            arg == "--no-hud")
+            arg == "--no-hud" || arg == "--capture-audio")
             repeatedSceneOption |= !sceneOptions.insert(arg).second;
         if (arg == "--settlement" && i+1<argc)
             config.settlement=argv[++i];
@@ -28,6 +29,11 @@ omg::RuntimeConfig parse(int argc, char **argv) {
             play = true;
         else if (arg == "--no-hud")
             config.hideHud = true;
+        else if (arg == "--capture-audio" && i + 1 < argc) {
+            config.captureAudio = argv[++i];
+            if (config.captureAudio.empty() || std::filesystem::exists(config.captureAudio))
+                throw std::invalid_argument("audio capture requires a new WAV file");
+        }
         else if (arg == "--home-state" && i + 1 < argc) {
             config.homeState = argv[++i];
             if (config.homeState.empty())
@@ -202,11 +208,9 @@ omg::RuntimeConfig parse(int argc, char **argv) {
         if (config.settlement.empty()) config.settlement = "plain";
     }
     const bool walk = config.cityView == "walk";
-    const bool homeTour = config.route == "home" || config.route == "living" ||
-                          config.route == "upstairs" || config.route == "window" ||
-                          config.route == "lights-out" || config.route == "entrance" ||
-                          config.route == "door" || config.route == "foyer" ||
-                          config.route == "hardware" || config.route == "bedroom-door";
+    const bool homeTour = omg::city::home::Tour::supports(config.route);
+    if (!config.captureAudio.empty() && !(walk && homeTour && config.headless))
+        throw std::invalid_argument("audio capture requires a headless walking itinerary");
     if (walk) {
         if (!config.worldState.empty())
             throw std::invalid_argument("use --home-state for walking sessions");
@@ -285,7 +289,7 @@ omg::RuntimeConfig parse(int argc, char **argv) {
     if (config.planet && config.center && (config.route!="fixed" || !config.worldState.empty()))
         throw std::invalid_argument("planetary center conflicts with route or checkpoint");
     std::vector<std::filesystem::path> paths{config.cityPlan, config.cityChanges,
-                                            config.capture, config.graph, config.profile};
+                                            config.capture, config.graph, config.profile, config.captureAudio};
     if (config.planet || !config.sequence.empty()) {
         paths.insert(paths.end(), {config.environmentLog, config.planetStats, config.tileLog});
         if (!config.tileLog.empty())

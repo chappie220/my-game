@@ -5,6 +5,7 @@ import re
 import subprocess
 import sys
 import tempfile
+import wave
 
 
 runtime, root = map(Path, sys.argv[1:])
@@ -13,6 +14,7 @@ env = os.environ.copy()
 for key in ('DISPLAY', 'WAYLAND_DISPLAY', 'WAYLAND_SOCKET', 'XAUTHORITY'):
     env.pop(key, None)
 env['SDL_VIDEO_DRIVER'] = 'dummy'
+env['SDL_AUDIO_DRIVER'] = 'dummy'
 size = '401x269'  # exercise partial quads in the post process
 house = '16419026036488439445'  # same facade at both times of day
 options = ['--play', '--building', house, '--no-hud']
@@ -74,6 +76,36 @@ floor2, _ = shot('section-2', '--cutaway', '2')
 assert change(floor1, floor2) > .02
 
 with tempfile.TemporaryDirectory(dir=root) as work:
+    # No audio device. The same control inputs must produce the same
+    # mechanically timed sound regardless of how many pictures we read back.
+    visit = Path(work) / 'visit.wav'
+    other = Path(work) / 'other.wav'
+    closed, log = shot('doorstep', '--route', 'doorstep', '--capture-audio', visit, frames=19)
+    once, _ = shot('single', '--route', 'doorstep', '--capture-audio', other)
+    assert change(once, closed, 4) < .005 and 'room=0 ' not in log
+    assert visit.read_bytes() == other.read_bytes()
+    ticks = int(re.search(r'sequence_ticks=(\d+)', log)[1])
+    with wave.open(str(visit), 'rb') as sound:
+        assert sound.getparams()[:4] == (2, 2, 48000, ticks*800)
+        active = [i for i in range(ticks) if any(sound.readframes(800))]
+        assert len(active) > 60 and active[0] > 120 and active[-1] < ticks-30
+        assert sum(b-a > 10 for a, b in zip(active, active[1:])) >= 3
+    run('existing-track', *options, '--route', 'door', '--capture-audio', visit, ok=False)
+    assert visit.read_bytes() == other.read_bytes()
+    run('silent-fixed', *options, '--capture-audio', Path(work)/'unused.wav', ok=False)
+    run('same-output', *options, '--route', 'door', '--capture-audio', Path(work)/'both',
+        '--capture', Path(work)/'both', ok=False)
+    entrance, midday = shot('entrance', '--route', 'entrance')
+    dusk, evening = shot('porch', '--route', 'entrance', '--hour', '21')
+    assert pose(midday) == pose(evening) and change(entrance, dusk) > .35
+    # Top half of the recessed leaf must stay lit at night.
+    assert sum(dusk[((y*401+x)*3)] for y in range(59,121) for x in range(175,225)) > 3100*45
+    hardware, _ = shot('hardware', '--route', 'hardware')
+    assert change(hardware, entrance) > .25
+    angled, a = shot('ajar', '--route', 'ajar', '--home-state', Path(work)/'hinge')
+    restored, b = shot('ajar-load', '--paused', '--home-state', Path(work)/'hinge')
+    assert pose(a) == pose(b) and change(angled, restored, 4) < .005
+    assert change(angled, closed) > .25
     slot = Path(work) / 'progress'
     previous = Path(str(slot) + '.prev')
     flags = ['--home-state', slot]
@@ -115,4 +147,4 @@ for name, args in [('unknown-address', ['--play', '--building', '1']),
                    ('conflicting-slot', [*options, '--world-state', root / 'other']),
                    ('wrong-view', ['--settlement', 'plain', '--route', 'home'])]:
     run(name, *args, ok=False)
-print('Walk, lighting, two sections, stairs and checkpoint recovery verified.')
+print('Walk, hinged doors, offline sound, lighting, two sections, stairs and checkpoint recovery verified.')

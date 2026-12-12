@@ -72,6 +72,7 @@ class Neighborhood {
   std::vector<DoorEvent> events_;
   std::set<Id> blocked_, swinging_;
   double bellReady_{};
+  Id lastBell_{};
   void doors(double dt);
   void climate();
   void choose(std::optional<Id>);
@@ -98,6 +99,7 @@ public:
   const HomeSave &session() const { return session_; }
   const Weather &weather() const { return weather_; }
   const auto &events() const { return events_; }
+  double bellPress(Id building) const;
   double streetHeight(Point p) const { return ground_.height(p); }
   bool persistent() const { return !slot_.empty(); }
   Action action() const;

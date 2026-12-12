@@ -5,13 +5,15 @@
 #include <numbers>
 
 namespace omg::city::home {
+bool Tour::supports(std::string_view destination) {
+  constexpr std::string_view names[]{
+      "home",     "living", "window",   "lights-out",   "upstairs", "door",
+      "entrance", "foyer",  "hardware", "bedroom-door", "ajar",     "doorstep"};
+  return std::ranges::find(names, destination) != std::end(names);
+}
 Tour::Tour(Neighborhood &game, std::string_view destination)
     : address_(game.start()) {
-  if (destination != "home" && destination != "living" &&
-      destination != "window" && destination != "lights-out" &&
-      destination != "upstairs" && destination != "door" &&
-      destination != "entrance" && destination != "foyer" &&
-      destination != "hardware" && destination != "bedroom-door")
+  if (!supports(destination))
     throw std::invalid_argument("unknown walking itinerary");
   auto &p = game.residence(address_).plan;
   auto &pose = game.session();
@@ -19,15 +21,15 @@ Tour::Tour(Neighborhood &game, std::string_view destination)
   auto street = at;
   auto yaw = pose.yaw, pitch = pose.pitch;
   auto visit = [&](Point q, Point look, double tilt, double pause = 0.,
-                   Id use = 0, bool light = false) {
+                   Trigger control = {}) {
     auto face = p.x * look.x + p.y * look.y;
     double angle =
         std::remainder(std::atan2(face.y, face.x) - yaw, 2. * std::numbers::pi);
     double seconds = std::max(
         {pause, glm::distance(q, at) / 1.68, std::abs(angle) / 1.92, .05});
-    unsigned ticks = unsigned(std::ceil(seconds * 60.));
+    unsigned ticks = unsigned(std::ceil(seconds * rate));
     path_.push_back(
-        {at, q, yaw, pitch, angle, tilt - pitch, last_, ticks, use, light});
+        {at, q, yaw, pitch, angle, tilt - pitch, last_, ticks, control});
     last_ += ticks;
     at = q;
     yaw += angle;
@@ -42,22 +44,47 @@ Tour::Tour(Neighborhood &game, std::string_view destination)
   visit({x - .21, -2.30}, {.21, 2.48}, -.157);
   if (destination == "entrance")
     return;
-  const bool doorway = destination == "door";
+  const bool doorstep = destination == "doorstep";
+  const bool doorway = destination == "door" || doorstep;
   if (doorway)
     visit(at, {.21, 2.48}, -.157, .95);
   if (destination == "hardware") {
     visit({x - .12, -.495}, {-.274, .665}, -.656, 1.9);
     return;
   }
-  visit({x - .10, -1.55}, {.10, 1.55}, -.205, doorway ? 1.04 : .54);
-  visit(at, {.10, 1.55}, -.205, doorway ? 1.9 : 1.04, front.id);
+  if (doorstep) {
+    // Look at the intercom, then the lever. Crack the door first and push it
+    // the rest of the way only after seeing the hall through the gap.
+    if (p.powered) {
+      auto finger = front.bellPosition();
+      auto stance = Point(x - .36, -.98);
+      auto ring = Point(finger) - stance;
+      visit(stance, ring, -.247, 1.34);
+      visit(at, ring, -.247, .43);
+      visit(at, ring, -.247, 1.18, {front.id, Target::Bell});
+    }
+    Point handle{-.25, .89};
+    visit({x - .12, -.76}, handle, -.554, .94);
+    visit(at, handle, -.554, .5);
+    visit(at, handle, -.554, .94, {front.id, Target::Door, 3});
+    visit({x - .10, -1.41}, {.12, 1.55}, -.22, 1.06);
+    visit(at, {.12, 1.55}, -.22, 1.31, {front.id, Target::Door, 6});
+  } else {
+    visit({x - .10, -1.55}, {.10, 1.55}, -.205, doorway ? 1.04 : .54);
+    if (destination == "ajar") {
+      visit(at, {.10, 1.55}, -.205, 1.45, {front.id, Target::Door, 4});
+      return;
+    }
+    visit(at, {.10, 1.55}, -.205, doorway ? 1.9 : 1.04,
+          {front.id, Target::Door});
+  }
   visit({x, .63}, ahead, -.075);
   // Step to the latch side, out of the leaf's sweep, before pulling it shut.
   auto clear = Point(x - .42, 1.15);
   auto lookDoor = Point(x, .18) - clear;
   visit(clear, ahead, -.05);
   visit(at, lookDoor, -.29);
-  visit(at, lookDoor, -.29, doorway ? 1.66 : 1.04, front.id);
+  visit(at, lookDoor, -.29, doorway ? 1.66 : 1.04, {front.id, Target::Door});
   if (doorway) {
     visit({x - .12, 2.21}, {.12, -2.03}, -.217, 1.2);
     visit(at, {.12, -2.03}, -.217, .87);
@@ -84,7 +111,7 @@ Tour::Tour(Neighborhood &game, std::string_view destination)
     if (k && destination == "bedroom-door")
       return;
     if (!initiallyOpen(p, *door))
-      visit(at, {side, 0.}, -.205, 1.05, door->id);
+      visit(at, {side, 0.}, -.205, 1.05, {door->id, Target::Door});
     // Leave a clear line behind the jamb and in front of the furniture.
     auto entry = q + Point(.54 * side, 0);
     auto &room = *std::ranges::find(p.rooms, door->to, &Room::id);
@@ -99,7 +126,7 @@ Tour::Tour(Neighborhood &game, std::string_view destination)
     if (destination == "lights-out") {
       if (!p.powered)
         throw std::invalid_argument("address has no power");
-      visit(at, focus, -.265, .92, 0, true);
+      visit(at, focus, -.265, .92, {.light = true});
       return;
     }
     if (destination == "window") {
@@ -114,12 +141,12 @@ Tour::Tour(Neighborhood &game, std::string_view destination)
       double y = room.clear.lo.y + .94;
       visit({entry.x, y}, back, -.12);
       visit({target.x, y}, back, .035);
-      visit(at, back, .035, 1.45, pane->id);
+      visit(at, back, .035, 1.45, {pane->id, Target::Window});
       return;
     }
     if (!final) {
-      visit(at, focus, -.265, .88, 0, true);
-      visit(at, focus, -.265, .64, 0, true);
+      visit(at, focus, -.265, .88, {.light = true});
+      visit(at, focus, -.265, .64, {.light = true});
       visit(entry, {side, 0}, -.15, .7);
       visit(center, {side, -.01}, -.12);
     }
@@ -156,15 +183,16 @@ Tour::Tour(Neighborhood &game, std::string_view destination)
   }
   visit({x, 1.15}, back, -.05);
   visit(clear, lookDoor, -.29);
-  visit(at, lookDoor, -.29, 1.05, front.id);
+  visit(at, lookDoor, -.29, 1.05, {front.id, Target::Door});
   visit({x, .63}, back, -.09);
   visit({x, -1.55}, back, -.13);
   visit(at, ahead, -.18);
-  visit(at, ahead, -.18, 1.06, front.id);
+  visit(at, ahead, -.18, 1.06, {front.id, Target::Door});
   visit(pavement, Point(x, 0.) - pavement, .06);
   visit(street, facade, .186);
 }
-void Tour::advance(Neighborhood &game, unsigned frame, unsigned frames) {
+void Tour::advance(Neighborhood &game, unsigned frame, unsigned frames,
+                   const Observer &afterTick) {
   if (!frames || frame >= frames)
     throw std::invalid_argument("invalid walking tour frame");
   auto target = frames == 1
@@ -180,28 +208,40 @@ void Tour::advance(Neighborhood &game, unsigned frame, unsigned frames) {
     auto alpha = glm::smoothstep(0., 1., fraction);
     auto &pose = game.session();
     double yaw = leg.yaw + leg.turn * alpha;
-    auto desired = glm::mix(leg.start, leg.end, fraction);
+    // Ramp velocity at the ends of each move without exceeding walking speed.
+    double ramp = std::min(.07, .145 * rate / leg.ticks);
+    auto distance = [&](double f) {
+      return (f < ramp ? .5 * f * f / ramp : f - .5 * ramp) / (1. - ramp);
+    };
+    auto blend =
+        fraction < .5 ? distance(fraction) : 1. - distance(1. - fraction);
+    auto desired = glm::mix(leg.start, leg.end, blend);
     auto delta = desired - Point(p.local(pose.feet));
-    auto velocity = (p.x * delta.x + p.y * delta.y) * (60. / 1.82);
+    auto velocity = (p.x * delta.x + p.y * delta.y) * (rate / 1.82);
     Point forward{std::cos(yaw), std::sin(yaw)};
     Intent in;
     in.move = {glm::dot(velocity, Point(forward.y, -forward.x)),
                glm::dot(velocity, forward)};
     in.turn = std::remainder(yaw - pose.yaw, 2. * std::numbers::pi);
     in.tilt = leg.pitch + leg.tilt * alpha - pose.pitch;
-    in.use = leg.use && !step;
-    in.light = leg.light && !step;
-    if (in.use) {
-      auto a = game.action();
-      auto id = a.target == Target::Door     ? p.doors.at(a.index).id
-                : a.target == Target::Window ? p.windows.at(a.index).id
-                                             : 0;
-      if (game.nearby() != p.building || id != leg.use)
-        throw std::runtime_error(
-            std::format("walk at building {} leg {} targeted {} instead of {}",
-                        p.building, leg_, id, leg.use));
+    if (!step) {
+      const auto &control = leg.control;
+      if (control.id) {
+        auto a = game.action();
+        if (game.nearby() != p.building || a.target != control.type ||
+            (a.target == Target::Window ? p.windows.at(a.index).id
+                                        : p.doors.at(a.index).id) != control.id)
+          throw std::runtime_error(
+              std::format("walk at building {} leg {} cannot reach control {}",
+                          p.building, leg_, control.id));
+        in.doorNotches = control.notches;
+        in.use = !control.notches;
+      }
+      in.light = control.light;
     }
-    game.step(in, 1. / 60.);
+    game.step(in, 1. / rate);
+    if (afterTick)
+      afterTick(game);
     ++time_;
     if (step + 1 == leg.ticks) {
       auto error = glm::distance(leg.end, Point(p.local(pose.feet)));
