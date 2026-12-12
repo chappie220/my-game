@@ -6,6 +6,7 @@
 #include "common/draw.glsl"
 #ifdef OMG_TRANSITION
 #include "common/coverage.glsl"
+#include "common/walk_coverage.glsl"
 #endif
 #include "lighting/brdf.glsl"
 #include "shadow/filter.glsl"
@@ -316,7 +317,10 @@ void main() {
     }
 #ifdef OMG_TRANSITION
     // Glazing shares this path for both full and partial coverage.
-    if (drawData.factors.w<0. && !covered(world)) terminateInvocation;
+    if (drawData.factors.w<0.) {
+        if (!covered(world)) terminateInvocation;
+        if (alpha==1.) alpha=detailTag+(1.-float(uint(-drawData.factors.w)&2047u)/2047.);
+    }
 #endif
     outColor=vec4(clamp(hdr,0.,65504.),alpha);
 }

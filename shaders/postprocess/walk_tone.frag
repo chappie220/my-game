@@ -1,5 +1,6 @@
 #version 450
 #include "common/scene.glsl"
+#include "common/walk_coverage.glsl"
 
 layout(set = 0, binding = 4) uniform sampler2D hdrImage;
 layout(set = 0, binding = 6) uniform sampler2D depthImage;
@@ -120,11 +121,13 @@ vec3 film(vec3 radiance) {
     vec3 display = x*(1.65*x+.19)/(x*(1.65*x+.74)+.227);
     return clamp(mix(vec3(luma(display)),display,1.045),0.,1.);
 }
-vec3 sampleColor(ivec2 p,vec3 sky) {
-    vec4 s = texelFetch(hdrImage,p,0);
+vec3 composite(vec4 s,vec3 sky) {
     // Empty pixels clear to transparent so a pane in front of the sky keeps
     // its reflection even though it does not contribute a depth sample.
-    return s.rgb + sky*(1.-s.a);
+    return s.rgb + sky*max(0.,1.-s.a);
+}
+vec3 sampleColor(ivec2 p,vec3 sky) {
+    return composite(texelFetch(hdrImage,p,0),sky);
 }
 // Estimate coverage from both endpoints of a high-contrast edge, measuring
 // luminance in roughly perceptual space. Flat areas never enter this search.
@@ -145,8 +148,46 @@ float endPoint(ivec2 px,ivec2 stepDir,ivec2 across,float mid,float threshold,
     }
     return 16.;
 }
+// Reconstruct the two sides of a coverage transition separately, in the
+// same perceptual space as the edge resolve. Solid foreground and clear
+// sky never enter this filter. A pane over sky belongs to the detailed side.
+vec4 transitionColor(ivec2 px,ivec2 limit,vec3 sky,float density,vec3 air,
+                     float alpha,vec3 sharp) {
+    vec4 detail=vec4(0.), shell=vec4(0.), background=vec4(0.);
+    float fraction=0.;
+    for (int j=-1;j<=1;++j)
+        for (int i=-1;i<=1;++i) {
+            ivec2 q=clamp(px+ivec2(i,j),ivec2(0),limit);
+            vec4 tap=texelFetch(hdrImage,q,0);
+            vec3 color=film(composite(tap,sky)*density+air);
+            float weight=float((2-abs(i))*(2-abs(j)));
+            vec4 sampleSum=vec4(sqrt(color),1.)*weight;
+            if (shellSample(tap.a)) {
+                shell+=sampleSum;
+                fraction+=weight*(tap.a-shellTag);
+            } else if (tap.a>0. && tap.a!=1.) detail+=sampleSum;
+            else background+=sampleSum;
+        }
+    bool reduced=shellSample(alpha);
+    vec4 own=reduced?shell:detail;
+    vec4 other=reduced?detail:shell;
+    // Trim can fade onto a full-coverage surface without a shell. Prefer
+    // the shell interval when present, as glazing attenuates the detail tag.
+    if (other.a==0.) other=background;
+    if (other.a==0. || (alpha<1. && shell.a==0.)) return vec4(0.);
+    float nearWeight=shell.a>0. ? fraction/shell.a : 1.-(alpha-detailTag);
+    float t=clamp(reduced ? nearWeight : 1.-nearWeight,0.,1.);
+    vec3 here=mix(sqrt(sharp),own.rgb/own.a,2.*t*(1.-t));
+    vec3 blended=mix(here,other.rgb/other.a,t);
+    return vec4(blended*blended,smoothstep(0.,.12,t));
+}
 vec3 resolve(ivec2 px,ivec2 limit,vec3 sky,float density,vec3 air) {
-    vec3 c = film(sampleColor(px,sky)*density+air);
+    vec4 center = texelFetch(hdrImage,px,0);
+    vec3 c = film(composite(center,sky)*density+air);
+    vec4 transition = vec4(0.);
+    if (center.a>0. && center.a!=1.)
+        transition = transitionColor(px,limit,sky,density,air,center.a,c);
+    if (transition.a>=1.) return transition.rgb;
     vec3 n = film(sampleColor(max(px-ivec2(0,1),ivec2(0)),sky)*density+air);
     vec3 s = film(sampleColor(min(px+ivec2(0,1),limit),sky)*density+air);
     vec3 w = film(sampleColor(max(px-ivec2(1,0),ivec2(0)),sky)*density+air);
@@ -155,7 +196,7 @@ vec3 resolve(ivec2 px,ivec2 limit,vec3 sky,float density,vec3 air) {
     float yc = sqrt(luma(c));
     vec4 delta = abs(y-yc);
     float edge = max(max(delta.x,delta.y),max(delta.z,delta.w));
-    if (edge<.052) return c;
+    if (edge<.052) return mix(c,transition.rgb,transition.a);
 
     // Orient the tangent perpendicular to the Sobel gradient. The adjacent
     // row (or column) at the steepest gradient provides the opposite color.
@@ -184,7 +225,7 @@ vec3 resolve(ivec2 px,ivec2 limit,vec3 sky,float density,vec3 air) {
     vec3 diagonal = .25*(sqrt(n)+sqrt(s)+sqrt(w)+sqrt(e));
     vec3 display = mix(sqrt(c),sqrt(farColor),amount*coverage);
     display = mix(display,diagonal,amount*max(0.,.48*corner-.95*coverage));
-    return display*display;
+    return mix(display*display,transition.rgb,transition.a);
 }
 // Sample the live perspective image at theta = radius * halfAngle.
 // Rectilinear sources use tan(theta), including at portrait aspect ratios.
