@@ -37,6 +37,6 @@ public:
   SettlementView(const RuntimeConfig &, ResourceManager &, Scene &);
   bool ready() const { return ready_; }
   void update(Frame &, Scene &, const Window &, const FrameTiming &,
-              float aspect);
+              float aspect, unsigned index);
 };
 } // namespace omg::city

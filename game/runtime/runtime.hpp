@@ -20,11 +20,13 @@ struct RuntimeConfig {
     std::string site{"globe"}, route{"fixed"};
     std::uint64_t seed{74821};
     std::filesystem::path worldState, tileLog, planetStats;
+    int width{960}, height{640};
+    bool hidden{};
     unsigned frames{}, fps{}, objects{12}, lights{2};
     bool visibilityTest{}, materialTest{}, farOrigin{}, moveCamera{}, stressResources{};
     double timeScale{1.0};
     bool paused{}, orthographic{}, triangle{}, validation{}, checkWindow{}, shadows{true};
-    std::filesystem::path capture, profile, graph;
+    std::filesystem::path capture, sequence, profile, graph;
 };
 void runRuntime(const RuntimeConfig &config);
 } // namespace omg

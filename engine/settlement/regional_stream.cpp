@@ -58,6 +58,8 @@ struct RegionalStream::Index {
       p.corridors.push_back(plan.transport.corridors[i]);
 
     p.access.radius = network.radius;
+    p.access.source = network.source;
+    p.access.worldKey = network.worldKey;
     std::map<unsigned, unsigned> offsets;
     auto add = [&](unsigned index) {
       auto [entry, inserted] =

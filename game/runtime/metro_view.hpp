@@ -2,6 +2,7 @@
 #include "engine/core/frame_clock.hpp"
 #include "engine/platform/window.hpp"
 #include "engine/scene/scene.hpp"
+#include "game/runtime/metro_camera.hpp"
 #include "game/runtime/metro_display.hpp"
 #include "game/runtime/runtime.hpp"
 
@@ -11,17 +12,22 @@ public:
   View(const RuntimeConfig &, ResourceManager &, Entity camera,
        std::shared_ptr<const GlobalPlan> = {}, Id place = 0);
   bool update(Frame &, Scene &, const Window &, const FrameTiming &,
-              float aspect);
+              float aspect, unsigned frameIndex);
 
 private:
-  enum class Mode { Overview, Skyline, Junction, Street };
+  enum class Mode { Overview, Skyline, Junction, Street, Bridge };
   std::optional<Display> display_;
   Entity camera_;
   Mode mode_{Mode::Overview};
-  bool initialized_{}, ortho_{}, motion_{}, shadows_{};
-  unsigned center_{};
+  bool initialized_{}, ortho_{}, motion_{}, shadows_{}, interactive_{};
+  unsigned center_{}, traverseFrames_{}, routeDistrict_{none};
   Point target_{};
-  double range_{}, yaw_{}, pitch_{}, extent_{};
-  void frameSite(const Plan &, float aspect);
+  double range_{}, desiredRange_{}, yaw_{}, pitch_{};
+  Shot current_{};
+  std::optional<Flight> flight_;
+  std::optional<Traverse> traverse_;
+  void frameSite(const CityModel &, float aspect);
+  Shot pose(const CityModel &) const;
+  Shot travel(const CityModel &, unsigned index);
 };
 } // namespace omg::city::metro

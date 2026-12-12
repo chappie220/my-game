@@ -503,9 +503,9 @@ void SettlementView::debug() {
   std::cout << "Settlement layers=" << layers_ << "\n";
 }
 void SettlementView::update(Frame &frame, Scene &scene, const Window &window,
-                            const FrameTiming &timing, float aspect) {
+                            const FrameTiming &timing, float aspect, unsigned index) {
   if(metro_){
-    ready_=metro_->update(frame,scene,window,timing,aspect);
+    ready_=metro_->update(frame,scene,window,timing,aspect,index);
     return;
   }
   if (!data_) {

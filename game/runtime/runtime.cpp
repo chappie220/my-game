@@ -30,11 +30,11 @@ using Clock = Application::Clock;
 // Declaration order establishes the lifetime of every borrowed service, also
 // when constructing the device or loading the first scene fails.
 struct Services {
-  Services(bool validation, bool planet)
-      : workers(
-            planet ? std::clamp(std::thread::hardware_concurrency() / 2, 2u, 6u)
+  explicit Services(const RuntimeConfig &c)
+      : window(c.width, c.height, c.sequence.empty(), c.hidden), workers(
+            c.planet ? std::clamp(std::thread::hardware_concurrency() / 2, 2u, 6u)
                    : 2u),
-        device(window.native(), validation) {}
+        device(window.native(), c.validation) {}
   ~Services() { workers.shutdown(); }
   Window window;
   CountingResource memory;
@@ -50,7 +50,7 @@ class Runtime final : public ApplicationHooks {
 public:
   explicit Runtime(const RuntimeConfig &config) : config_(config) {}
   void initialize() override {
-    services_.emplace(config_.validation, config_.planet);
+    services_.emplace(config_);
     subscription_.emplace(
         services_->windowEvents.subscribe(this, [this](WindowEvent event) {
           if (check_)
@@ -83,6 +83,8 @@ public:
         scene.entities().get<Camera>(camera_)->mode = Projection::Orthographic;
       s.frame.setTriangle(config_.triangle);
     }
+    if (!config_.sequence.empty() && !std::filesystem::create_directories(config_.sequence))
+      throw std::runtime_error("cannot create sequence directory");
     if (!config_.graph.empty()) {
       std::ofstream out(config_.graph);
       out << s.frame.graph().dot();
@@ -140,7 +142,7 @@ public:
     ZoneScopedN("Simulation and visibility");
 #endif
     if(city_){
-      city_->update(s.frame,scene,s.window,timing,aspect_);
+      city_->update(s.frame,scene,s.window,timing,aspect_,frames_);
       if(city_->ready()&&!frames_&&!config_.capture.empty())
         s.device.captureNext(config_.capture);
       return;
@@ -175,6 +177,9 @@ public:
 #ifdef OMG_TRACY
     ZoneScopedN("Record, submit and present");
 #endif
+    if (!config_.sequence.empty() && (!planet_ || planet_->ready()) &&
+        (!city_ || frames_ || city_->ready()))
+      s.device.captureNext(config_.sequence / std::format("{:05}.ppm", frames_));
     const auto beforeDraw = Clock::now();
     if (s.device.draw(s.frame)) {
       if (planet_) {
