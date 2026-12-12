@@ -47,6 +47,10 @@ std::pair<int, int> Window::pixels() const {
     return {width, height};
 }
 void Window::selectGamepad(SDL_JoystickID id) {
+    // Tests may enable the gamepad subsystem for SDL's virtual joystick.
+    // Ignore connected hardware both on initial discovery and on fallback.
+    if (headless_ && !SDL_IsJoystickVirtual(id))
+        return;
     pad_.reset(SDL_OpenGamepad(id));
     if (pad_)
         input_.setGamepad(id);
