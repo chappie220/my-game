@@ -143,6 +143,11 @@ if(BUILD_TESTING)
     add_test(NAME runtime.metropolitan COMMAND "${Python3_EXECUTABLE}" "${PROJECT_SOURCE_DIR}/tests/metro_graphics.py"
         $<TARGET_FILE:omg_runtime> $<TARGET_FILE:omg_metropolitan> "${CMAKE_BINARY_DIR}/metropolitan-captures")
     set_tests_properties(runtime.metropolitan PROPERTIES TIMEOUT 900 LABELS gpu RUN_SERIAL ON)
+    if(CMAKE_BUILD_TYPE STREQUAL "Debug")
+      # Unoptimized, low-priority surveys can take two minutes per camera.
+      # Preserve the per-process watchdog in metro_graphics.py.
+      set_tests_properties(runtime.metropolitan PROPERTIES TIMEOUT 2100)
+    endif()
     add_test(NAME runtime.civilization COMMAND "${Python3_EXECUTABLE}" "${PROJECT_SOURCE_DIR}/tests/planet_civilization.py" $<TARGET_FILE:omg_runtime> "${CMAKE_BINARY_DIR}/civilization-captures")
     set_tests_properties(runtime.civilization PROPERTIES TIMEOUT 360 LABELS gpu RUN_SERIAL ON)
     add_test(NAME runtime.settlement COMMAND "${Python3_EXECUTABLE}" "${PROJECT_SOURCE_DIR}/tests/settlement_graphics.py" $<TARGET_FILE:omg_runtime> "${CMAKE_BINARY_DIR}/settlement-captures")
