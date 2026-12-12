@@ -227,6 +227,9 @@ def check(folder):
 
 def check_census():
     world = ('global', '--region-level', '2', '--population', '750000')
+    run(*world, '--target', '20', '--development', '20.00001',
+        '--jurisdiction', '60', valid=False)
+    run(*world, '--target', '20', '--development', '20.2', '--jurisdiction', '60')
     table = list(csv.DictReader(run(*world, '--census').splitlines()))
     assert len(table) == len({r['place_id'] for r in table}) > 1
     assert len({r['metro_id'] for r in table}) == len(table)
