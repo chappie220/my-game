@@ -166,9 +166,9 @@ Id revision(const Plan &p) {
     real(c.influence);
   }
   for (auto &c : p.cells) {
-    add(c.id, c.terrain, c.pattern, c.rural, c.development, c.waterfront,
-        c.frozenSoil, c.district, c.farmService, c.farmParent, c.throughRoad,
-        c.totals.assigned.residents);
+    add(c.id, c.terrain, c.pattern, c.rural, c.preferredPairs, c.development,
+        c.waterfront, c.frozenSoil, c.district, c.farmService, c.farmParent,
+        c.throughRoad, c.totals.assigned.residents);
     for (auto jobs : c.totals.assigned.jobs)
       add(jobs);
     real(c.center.x, c.center.y, c.elevation, c.slope, c.soil, c.incision,

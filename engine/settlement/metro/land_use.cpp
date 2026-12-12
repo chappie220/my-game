@@ -31,8 +31,19 @@ Zone designation(const Plan &p, const Neighborhood &c, const Block &b,
     return roll < .12 && c.urban() ? Zone::Commercial : Zone::Industrial;
   if (function == Agriculture)
     return Zone::Agricultural;
-  if (function == Village)
+  if (function == Village) {
+    // A shop, service building and loading yard each have an address on
+    // the actual market junction. Keep the remaining frontage for homes.
+    if (p.centers[p.districts[c.district].center].cell == b.cell) {
+      if (b.nodes[3] == c.node)
+        return Zone::Commercial;
+      if (b.nodes[0] == c.node)
+        return Zone::Public;
+      if (b.nodes[1] == c.node)
+        return Zone::Agricultural;
+    }
     return roll < .18 ? Zone::Agricultural : Zone::Residential;
+  }
   auto &d = p.districts[c.district];
   auto &f = p.fabric[c.fabric];
   if (p.centers[d.center].cell == b.cell &&
@@ -97,8 +108,9 @@ struct OpenSpace {
     auto &center = p.centers[d.center];
     if (c.pattern == Pattern::Farm || p.scale == Scale::Village)
       return Space::None;
-    if (i == center.cell && ordinal == 0 && c.blockCount >= 4 &&
-        d.role != Industry && d.role != Logistics)
+    if (i == center.cell && c.blockCount >= 4 && d.role != Industry &&
+        d.role != Logistics &&
+        (d.role == Village ? b.nodes[2] == c.node : ordinal == 0))
       return Space::Plaza;
     if (c.waterfront)
       for (unsigned j = 0; j < 4; ++j) {
@@ -114,6 +126,14 @@ struct OpenSpace {
     if (d.role == Industry || d.role == Logistics)
       return ordinal == 2 && i == center.cell ? Space::DistrictPark
                                               : Space::None;
+    if (d.role == Village) {
+      if (i == center.cell)
+        return ordinal == c.blockCount - 1 ? Space::NeighborhoodGreen
+                                           : Space::None;
+      return ordinal == unsigned(derive(c.id, 966) % c.blockCount)
+                 ? Space::NeighborhoodGreen
+                 : Space::None;
+    }
     auto pos = (p.nodes[b.nodes[0]].point + p.nodes[b.nodes[2]].point) * .5;
     if (c.urban() && i != p.core && glm::distance(pos, central) < parkRadius)
       return Space::CentralPark;

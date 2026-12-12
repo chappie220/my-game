@@ -1,5 +1,5 @@
-#include "engine/settlement/building_profile.hpp"
 #include "engine/settlement/metro/detail.hpp"
+#include "engine/settlement/building_profile.hpp"
 #include "engine/settlement/metro/farming.hpp"
 #include "engine/settlement/metro/stages.hpp"
 #include <algorithm>
@@ -122,7 +122,8 @@ std::optional<Mass> mass(const Plan &p, const Plot &lot) {
   bool store = b.use == Zone::Agricultural && lot.side >= 2;
   if (store)
     use = Use::Factory;
-  if (p.scale == Scale::Village && b.use == Zone::Commercial)
+  bool village = p.scale == Scale::Village || role == Function::Village;
+  if (village && b.use == Zone::Commercial)
     use = Use::Shop;
   double intensity = b.density;
   double step = rand01(lot.id, 969);
@@ -202,7 +203,7 @@ std::optional<Mass> mass(const Plan &p, const Plot &lot) {
     levels = std::lerp(levels, 1. + 1.7 * step, f.fringe * .64);
   if (use == Use::Office)
     levels = std::min(108., levels);
-  if (p.scale == Scale::Village && (use == Use::Shop || use == Use::Civic))
+  if (village && (use == Use::Shop || use == Use::Civic))
     levels = std::min(2., levels);
   double horizontal = std::pow(std::min(scale, 1.), (1. - vertical) * .5);
   depth = std::max(8., depth * horizontal);

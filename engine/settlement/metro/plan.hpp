@@ -68,22 +68,22 @@ inline constexpr std::array studies{
     Study{"satellites", 1378, Identity::Shenzhen, 300000000, {}},
     Study{"farms", 1364, Identity::Guangdong, 300000000, {}},
     Study{"xiangzhou",
-          1515,
+          1393,
           Identity::Xiangzhou,
           300000000,
           {.jurisdiction = 539.76, .rural = zhuhaiHoldings(5561, 340, 4098, 0)},
           1443500,
-          74821,
+          99278,
           99.93},
     Study{"zhuhai",
-          1515,
+          1393,
           Identity::Zhuhai,
           300000000,
           {.development = 525.16,
            .jurisdiction = 1725.07,
            .rural = zhuhaiHoldings(230644, 93111, 71789, 206)},
           2543100,
-          74821,
+          99278,
           90.96},
     Study{"jinwan",
           373,
@@ -104,7 +104,7 @@ inline constexpr std::array studies{
           74821,
           66.59},
     Study{"shenzhen",
-          1519,
+          388,
           Identity::Shenzhen,
           300000000,
           {.target = 987.31,
@@ -113,7 +113,7 @@ inline constexpr std::array studies{
            .rural = {RuralBasis::Survey, 2019, 28.4474, 113.4551, 643.2361,
                      .4923 / 28.4474, .1733 / 113.4551}},
           18248500,
-          74833,
+          152350,
           99.79},
     Study{"guilin",
           367,
@@ -237,6 +237,7 @@ struct Neighborhood {
   Pattern pattern{};
   RuralUse rural{};
   float canopy{}; // closure from the surrounding forest stand, [0,1]
+  unsigned char preferredPairs{}; // four strip pairs per crop holding
   bool development{}, waterfront{}, frozenSoil{};
   unsigned district{none}, node{none}, fabric{none};
   double density{}, access{}, transit{};

@@ -123,6 +123,7 @@ void fabric(const Plan &p) {
          largestCell = 0., arable = 0., gardens = 0., woods = 0.;
   const auto &land = p.budget.rural;
   bool measured = land.basis != RuralBasis::Model;
+  double paddy = 0., tea = 0.;
   double innerArea = 0., outerArea = 0., innerFloors = 0., outerFloors = 0.;
   double radius = std::sqrt(p.budget.target * km2 / std::numbers::pi);
   std::set<Zone> uses;
@@ -158,11 +159,18 @@ void fabric(const Plan &p) {
         ASSERT_TRUE(c.rural == RuralUse::Cropland ||
                     c.rural == RuralUse::Garden);
         (c.rural == RuralUse::Garden ? gardens : arable) += area;
+        ASSERT_LE(c.preferredPairs, 4u);
+        unsigned pairs = 0;
         for (auto &strip : farmLayout(p, c)) {
           ASSERT_GT(strip.suitability, 0.);
           ASSERT_EQ(strip.crop == Crop::Fruit || strip.crop == Crop::Tea,
                     c.rural == RuralUse::Garden);
+          if (strip.crop == Crop::Rice || strip.crop == Crop::Tea) {
+            ++pairs;
+            (strip.crop == Crop::Tea ? tea : paddy) += area / 8.;
+          }
         }
+        ASSERT_EQ(2u * c.preferredPairs, pairs);
       }
     } else if (c.rural == RuralUse::Woodland) {
       ASSERT_EQ(c.pattern, Pattern::Natural);
@@ -237,6 +245,8 @@ void fabric(const Plan &p) {
     EXPECT_NEAR(farm, arable + gardens, 1.);
     EXPECT_NEAR(arable, land.cropland * km2, .5 * largestCell);
     EXPECT_NEAR(gardens, land.garden * km2, .5 * largestCell);
+    EXPECT_NEAR(paddy, arable * land.paddyShare, .125 * largestCell);
+    EXPECT_NEAR(tea, gardens * land.teaShare, .125 * largestCell);
     if (land.woodland > 0.)
       EXPECT_NEAR(woods, land.woodland * km2, .5 * largestCell);
   }
@@ -364,6 +374,28 @@ void districts(const Plan &p) {
     employers += center.secondary && total.assigned.employment() > 0;
     if (d.role == Function::Waterfront)
       EXPECT_TRUE(p.cells[center.cell].waterfront);
+    if (d.role == Function::Village && p.pitch >= 320.) {
+      auto &c = p.cells.at(center.cell);
+      std::set<Zone> junction;
+      unsigned plazas = 0;
+      for (auto &b : p.blocksOf(center.cell)) {
+        if (!std::ranges::contains(b.nodes, c.node))
+          continue;
+        if (b.space == Space::Plaza)
+          ++plazas;
+        else if (b.space == Space::None)
+          junction.insert(b.use);
+      }
+      EXPECT_EQ(plazas, 1u);
+      EXPECT_TRUE(junction.contains(Zone::Commercial));
+      EXPECT_TRUE(junction.contains(Zone::Agricultural));
+      EXPECT_TRUE(junction.contains(Zone::Public));
+      EXPECT_EQ(c.blockCount, 16u);
+      EXPECT_GT(c.totals.services, 0u);
+      EXPECT_GT(c.totals.assigned.residents, 0u);
+      if (!c.waterfront)
+        EXPECT_LT(c.totals.publicSpace, .2 * c.area);
+    }
     if (d.role == Function::Industry)
       EXPECT_GT(total.assigned.jobs[unsigned(Sector::Industrial)], 0u);
     if (d.role == Function::Logistics)
@@ -872,6 +904,21 @@ TEST(MetroPlanning, Xiangzhou) {
   banks(p);
   EXPECT_GT(p.continuity.bridges, 0u);
   EXPECT_GT(p.continuity.farmHaul.contacts, 0u);
+  EXPECT_GT(p.crops[unsigned(Crop::Rice)].area, 0.);
+  EXPECT_GT(p.crops[unsigned(Crop::Fruit)].area, 0.);
+  EXPECT_GT(p.region.features.temperature, 293.);
+  double shore = 0.;
+  for (unsigned i = 0; i < p.cells.size(); ++i) {
+    auto &c = p.cells[i];
+    if (c.pattern == Pattern::Outside)
+      continue;
+    for (unsigned dir = 0; dir < 4; ++dir) {
+      auto j = p.neighbor(i, dir);
+      if (j != none && p.cells[j].terrain == GroundType::Ocean)
+        shore += glm::distance(c.corners[dir], c.corners[(dir + 1) % 4]);
+    }
+  }
+  EXPECT_GT(shore, 40000.);
   EXPECT_EQ(p.continuity.unreachableFields, 0u);
   auto [valley, ridge] =
       std::ranges::minmax_element(p.cells, {}, &Neighborhood::position);
@@ -893,6 +940,11 @@ TEST(MetroPlanning, Shenzhen) {
   EXPECT_NEAR(p.continuity.built / km2, 987.31, .3);
   EXPECT_EQ(p.budget.rural.basis, RuralBasis::Survey);
   EXPECT_EQ(p.budget.rural.year, 2019u);
+  EXPECT_GT(p.continuity.bridges, 0u);
+  EXPECT_GT(p.crops[unsigned(Crop::Rice)].area, 0.);
+  EXPECT_GT(p.crops[unsigned(Crop::Fruit)].area, 0.);
+  EXPECT_TRUE(std::ranges::contains(p.cells, GroundType::Mountain,
+                                    &Neighborhood::terrain));
   EXPECT_NEAR(p.continuity.cropland / km2, 2844.74 / 100., .14);
   EXPECT_NEAR(p.continuity.garden / km2, 11345.51 / 100., .14);
   EXPECT_NEAR(p.continuity.woodland / km2, 64323.61 / 100., .14);
