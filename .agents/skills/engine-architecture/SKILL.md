@@ -9,6 +9,8 @@ description: "设计或评审 OMG 引擎的模块边界、公开接口、所有�
 
 跨模块迁移、抽取公共接口、首次接入子系统时使用。局部函数修复交给对应专业技能。以 [架构与依赖](../../../docs/ARCHITECTURE.md) 和 [现有构建目标](../../../CMakeLists.txt) 为代码导航。保持自研 C++23 架构，SDL3 限于平台接合处，Vulkan 1.3 类型留在后端；用原生 CachyOS 的 Clang、CMake 与 Ninja 验证。
 
+从 [命令行](../../../game/runtime/main.cpp) 追到 [运行循环](../../../game/runtime/runtime.cpp)。地表会话、环境和聚落各有入口。跨层需求需要检查 [CivilizationSession](../../../game/runtime/civilization_session.cpp)、[都市圈接入](../../../game/runtime/metro_world.cpp) 和独立 [查看器](../../../game/runtime/settlement_view.cpp) 是否消费相同身份、坐标和源数据。规划、流送与绘制各保留一个权威所有者。用命令行导出和运行时分别检验公共接口。
+
 ## 工作流程和实现指导
 
 1. 从 Runtime 的调用处画出当前数据流。沿构建依赖与头文件追踪到实现，标明每个对象何时创建、发布、可变、取消和销毁。记录调用线程、数据所有者、错误传播、时间步和坐标单位。

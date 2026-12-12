@@ -1,13 +1,15 @@
 ---
 name: climate-simulation
-description: 设计 OMG 区域温湿场、季节和降水，连接天体辐照、海陆、地形与水量收支，验证固定步输运和跨区通量。
+description: 处理 OMG 分时气候、天气、日照、温湿、水量收支和局地环境查询，验证重启、区域交界与时间倍率。
 ---
 
 # 区域气候与季节
 
 ## 使用场景和约束
 
-需要从太阳、海洋、地形推导温度、湿度、积雪、径流输入及季节变化时使用。局部室内温湿度、短时天气表现和大气着色各自沿用其领域接口。按 [世界生成设计](../../../docs/WORLD_GENERATION.md) 在粗网格先验证气候基线，地块读取带时间、版本及单位的不可变气候快照，地块驻留变化与气候步进解耦。
+适用于昼夜、温湿、降水、积雪、天气与局地取样。以 [World](../../../engine/environment/world.hpp) 和 [场量与预算](../../../engine/environment/fields.hpp) 为基准。`advance` 按小时推进，`tick` 接收秒、倍率和暂停，`local` 按方向与高程返回局地值。确认读者消费的时刻和单位。规划气候与区域农业见 [区域输入](../../../engine/settlement/region.hpp)，室内传递见 [建筑环境](../../../engine/environment/indoor.hpp)。
+
+从 [天气](../../../engine/environment/weather.cpp) 和 [水文](../../../engine/environment/hydrology.cpp) 确认通量归属。保持同一初态，比较逐时、分段、暂停重启与 [整年运行](../../../tests/environment_year.py) 的水量残差、极值和季节相位。修改格网时按真实球面面积重算守恒量。下列模型用于评估扩展，先核实当前字段的温标和表示。
 
 ## 工作流程和实现
 

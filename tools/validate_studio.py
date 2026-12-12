@@ -144,6 +144,32 @@ def check_board(cards, roles):
         visit(task_id, set())
 
 
+def check_routes(markdown, skills, roles):
+    """Only the primary skill column counts as coverage, never examples or prose."""
+    rows = [line.strip().strip("|").split("|") for line in markdown.splitlines()
+            if line.strip().startswith("|")]
+    require(len(rows) > 2, "missing route table")
+    primary = set()
+    for row in rows[2:]:
+        require(len(row) == 4 and all(cell.strip() for cell in row), "invalid route row")
+        for column, catalog, label in ((1, roles, "role"), (2, skills, "skill"),
+                                       (3, roles | skills, "optional reference")):
+            # Plain descriptions are valid for tasks without a dedicated skill.
+            cell = row[column]
+            names = set(re.findall(r"`([^`]+)`", cell))
+            require(cell.count("`") == 2 * len(re.findall(r"`[^`]+`", cell)),
+                    f"unpaired route marker: {cell}")
+            for name in sorted(names):
+                require(name in catalog, f"unknown route {label}: {name}")
+            plain = re.sub(r"`[^`]+`", "", cell)
+            require(not re.search(r"[a-z0-9]+(?:-[a-z0-9]+)+", plain),
+                    f"unmarked route identifier: {cell}")
+            if column == 2:
+                primary.update(names)
+    missing = skills - {"omg-skill-router"} - primary
+    require(not missing, f"skill omitted from routing table: {sorted(missing)}")
+
+
 def repository(root):
     skills = {}
     skill_root = root / ".agents/skills"
@@ -165,9 +191,7 @@ def repository(root):
     require(roles == documented_roles and "studio-cto" in roles,
             "organization table and agent roles differ")
     routes = (skill_root / "omg-skill-router/references/routes.md").read_text(encoding="utf-8")
-    for slug in sorted(skills.keys() - {"omg-skill-router"}):
-        require(re.search(rf"(?<![\w-]){re.escape(slug)}(?![\w-])", routes),
-                f"skill omitted from routing table: {slug}")
+    check_routes(routes, set(skills), roles)
 
     for directory in (skill_root, root / ".agent-team", root / "docs/studio"):
         for path in sorted(directory.rglob("*.md")):

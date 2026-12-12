@@ -7,7 +7,9 @@ description: 将 OMG 的地形与水域数据转换为一致的网格、LOD、�
 
 ## 使用场景和约束
 
-相邻地表裂缝、跨区碰撞台阶、混合 LOD 接缝、岸线与水域触发漂移、编辑后数据失配时使用。地形骨架和水流由 [terrain-geology](../terrain-geology/SKILL.md) 生成，块的上传与激活由 [world-streaming](../world-streaming/SKILL.md) 管理。采用共享的规范高程、水面或水体体积、米制坐标、表面材料 ID 与数据版本。单值高度场只能作为无悬垂区域的表示。
+适用于混合 LOD 裂缝、接地台阶、桥下净空、法线与岸线漂移。区分 [行星地表](../../../engine/terrain/surface.cpp)、[地表射线](../../../engine/terrain/collision.cpp)、[局部聚落铺装](../../../engine/settlement/pavement.cpp) 和 [都市圈地表](../../../game/runtime/metro_surface.cpp)。基础地貌见 [terrain-geology](../terrain-geology/SKILL.md)，上传激活见 [world-streaming](../world-streaming/SKILL.md)。
+
+[Patch](../../../engine/planet/types.hpp) 在 Tile 外另带 stitch 掩码。固定 Tile 切换 stitch 并复验三角形和射线。都市圈沿共享边对照两侧剖分、河道加密与桥头横坡，分别检查桥面、河床及侧坡。用 [地表测试](../../../tests/metro_surface.cpp) 核对几何，再看真实斜视和近景。绘制变淡时先核对 [覆盖权重](../../../shaders/common/coverage.glsl)，避免通过改高程补显示缝。
 
 ## 工作流程和实现
 

@@ -9,6 +9,8 @@ description: "用可复现采样定位 OMG 的 CPU、GPU、内存和流送瓶颈
 
 用于定位慢帧、吞吐降低、GPU 饱和、内存或流送回归，以及制定验收预算。单纯实现视觉修复或验证确定性时先使用对应技能。CachyOS 原生测量，保留 Clang/CMake 预设、设备/驱动、窗口后端、分辨率和场景配置，每组只改变一个相关变量。
 
+按工作负载选入口。行星看 [planet_bench](../../../tools/planet_bench.py)，环境看 [整年基准](../../../tools/environment_bench.cpp)，区域看 [settlement_bench](../../../tools/settlement_bench.cpp)，都市圈用 [规划导出](../../../tools/metropolitan.cpp) 与 [绘制](../../../game/runtime/metro_display.cpp) 分开测。`previous_shadow_ms` 与 `previous_pbr_ms` 属于已有 GPU 区间。`mesh_upload_ms`、`uploads` 结合页面就绪时间定位换区尖峰。`device_local_bytes` 只覆盖受追踪的设备本地分配，不能替代显卡总占用。按块数、字节和延迟分别报驻留与周转成本。
+
 ## 工作流程和实现指导
 
 1. 写明怀疑的量和验证条件。固定提交、驱动、随机种子、镜头、窗口尺寸、呈现模式和加载阶段；运行至少数轮相同负载。声明预热样本数与冷加载场景，记录原始 CSV 和环境。显著波动时排查 CPU 调频、后台负载、磁盘缓存、合成器和回读。
