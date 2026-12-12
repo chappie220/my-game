@@ -399,6 +399,11 @@ void grow(Plan &p, const GlobalPlan &world, Options requested,
   if (housing < target)
     throw LandShortfall(
         "insufficient connected buildable terrain for metropolitan target");
+  // Whole neighborhoods can overshoot the target. A caller-supplied
+  // development limit also applies to the last occupied neighborhood.
+  if (requested.development && housing > requested.development * 1.e6 + 1.e-4)
+    throw std::invalid_argument(
+        "whole neighborhoods exceed the development limit");
   site.publishLinks();
 
   // Allocate reserve land from existing approaches and settlement edges.
