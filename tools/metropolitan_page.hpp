@@ -146,7 +146,7 @@ aside details p{margin:8px 0}
       <details><summary>就业结构</summary><div id="jobs"></div></details>
     </section>
     <section id="network"></section>
-    <details id="farm" hidden><summary>农田、运输与需水量</summary><div id="crops"></div>
+    <details id="farm" hidden><summary>农林用地、运输与需水量</summary><div id="holdings"></div><div id="crops"></div>
       <a href="farm_routes.csv" download>从农田到市场的分段路线 CSV ↓</a></details>
     <section id="seams"></section>
     <section id="regional" hidden></section>
@@ -181,6 +181,8 @@ const terrain=['自然用地','海域','河流','湿地','山地','保护区'];
 const earth=['#c9d9bf','#8ebccc','#64aac2','#7db5a0','#87a389','#93b882'];
 const patterns=['范围外','自然用地','农田','主城区','卫星城','村庄','农场','产业园','物流枢纽'];
 const land=['','#c9d9bf','#dbd08c','#7d9392','#e49857','#bb8257','#a5b165','#9d85b6','#67649a'];
+const rural=['','耕地','园地','林地'],ruralInk=['','#e5c96d','#8cb647','#32765b'];
+const ref=S.rural_reference;
 const spaces=['一般街廓','中央公园','城区公园','社区公园','邻里绿地','滨水公园','绿色廊道','公共广场','体育设施'];
 const parks=['#e2e4d5','#106542','#409259','#82bc70','#b5cc7b','#188c96','#6ab4a1','#d38959','#5678b5'];
 const roadNames=['都市快速路','城市快速路','主干道','次干道','集散路','支路','住宅街道','匝道','桥梁','隧道','公交走廊','轨道预留','货运通道','机耕道'];
@@ -207,6 +209,8 @@ el('areas').innerHTML='<b>模型建成区</b><div class="hero">'+fmt(A.built,2)+
     '<tr><td>'+title+'<br><small>'+sources[S.budget_source[key]]+'</small></td><td>'+fmt(S.budget_km2[key],2)+'</td><td>'+fmt(A[key],2)+'</td></tr>').join('')+'</table>'+
   '<div class="facts">'+[['城区',N.districts],['次中心',N.secondary_centers],['街廓',N.blocks]].map(
     ([title,n])=>'<div><small>'+title+'</small><strong>'+fmt(n)+'</strong></div>').join('')+'</div>';
+if(S.initial_target_km2>S.budget_km2.built+1e-6)el('areas').insertAdjacentHTML('beforeend',
+  '<p class="muted">初始需求为 '+fmt(S.initial_target_km2,2)+' km²，已按可达的建设用地调整。</p>');
 if(S.reference_urban_percent!=null)el('areas').insertAdjacentHTML('beforeend',
   '<p class="muted">2025 年末常住人口 '+fmt(S.reference_population/1e4,2)+' 万，城镇化率 '+fmt(S.reference_urban_percent,2)+'%。'+
   (S.study==='shenzhen'?'土地和建成区范围不含深汕。面积与人口各自取自独立来源。':
@@ -220,7 +224,19 @@ el('network').innerHTML='<b>连续性分析</b>'+
   pair('陆地连片数',fmt(C.dry_components))+pair('接桥后连片数',fmt(C.main_components))+
   pair('道路连通分量',fmt(C.road_components))+pair('未接入中心',fmt(C.unreachable_centers))+
   pair('跨行星分块路段',fmt(C.cross_tile_edges))+pair('路网总长',fmt(C.road_length_km,1)+' km')+
-  pair('农田',fmt(A.farmland,2)+' km²')+pair('河道与湿地',fmt(A.water,2)+' km²');
+  pair('农业用地',fmt(A.farmland,2)+' km²')+pair('林地',fmt(A.woodland,2)+' km²')+
+  pair('河道与湿地',fmt(A.water,2)+' km²');
+if(A.woodland||A.farmland||ref.year){
+  el('farm').hidden=false;
+  const scope=ref.basis==='survey'?ref.year+' 年国土调查':
+    ref.basis==='protection_and_orchards'?'按 '+ref.year+' 年播种面积分配全市耕地保有量，园地仅计年末果园、茶园':'按气候、地形与农业需求推算';
+  el('holdings').innerHTML='<p class="muted">'+scope+'。没有参考值的林地由生境推算。面积按整块地统计。</p>'+
+    '<table><tr><th>用地 · km²</th><th>参考</th><th>球面实算</th></tr>'+
+    [['cropland','耕地'],['garden','园地'],['woodland','林地']].filter(([key])=>ref.year||key==='woodland').map(([key,title])=>{
+      const target=ref[key+'_km2'];
+      return '<tr><td>'+title+'</td><td>'+(target==null?'—':fmt(target,2))+'</td><td>'+fmt(A[key],2)+'</td></tr>';
+    }).join('')+'</table>';
+}
 if(S.crops.length){
   el('farm').hidden=false;
   const cropNames={wheat:'小麦',rice:'水稻',maize:'玉米',barley:'大麦',sugarcane:'甘蔗',fruit:'果树',vegetables:'蔬菜',tea:'茶树',forage:'牧草',timber:'用材林'};
@@ -306,8 +322,10 @@ function legend(){
   }else if(layer===5){
     spaces.forEach((t,i)=>items.push([parks[i],t]));
   }else{
-    patterns.forEach((t,i)=>{if(i>=2)items.push([land[i],t]);});
+    rural.forEach((t,i)=>{if(i&&cells.some(c=>c[17]===i))items.push([ruralInk[i],t]);});
+    patterns.forEach((t,i)=>{if(i>2||i===2&&!ref.year)items.push([land[i],t]);});
     terrain.forEach((t,i)=>items.push([earth[i],t]));
+    note.push('林地按用途着色。悬停可查看渐变的树冠覆盖度。');
   }
   el('legendTitle').textContent=layerNames[layer]+'图例';
   el('legendBody').innerHTML='<div class="keys">'+items.map(([color,t])=>'<div class="key"><i style="background:'+color+'"></i>'+t+'</div>').join('')+
@@ -379,6 +397,7 @@ function polygon(path,a,b,c,d,e,f,g,h){
 }
 function baseColor(c){
   const district=districts[c[8]],type=c[10];
+  if(layer===6&&c[17])return ruralInk[c[17]];
   if(layer===6&&type>=2)return land[type];
   if(!district||type<3)return type===2&&layer===0?'#d1d7a4':earth[c[9]];
   if(layer===0)return districtsInk[district.role];
@@ -519,8 +538,9 @@ function pick(e){
   const x=cx+(e.offsetX-width/2)/scale,y=cy-(e.offsetY-height/2)/scale;
   const cell=cells.find(c=>hit(x,y,c));
   if(!cell)return null;
-  const id=cell[8], title=id>=0?dName(id):cell[10]===2?'农田':terrain[cell[9]];
+  const id=cell[8], title=id>=0?dName(id):rural[cell[17]]||(cell[10]===2?'农田':terrain[cell[9]]);
   let text=title+' · '+(cell[10]===0?'行政范围外':cell[11]?'开发边界内':'开发边界外');
+  if(cell[10]===1)text+='\n'+terrain[cell[9]]+' · 林冠覆盖 '+pct(cell[18]/1000);
   if(id>=0){
     text+='\n邻里人口 '+fmt(cell[15])+'　岗位 '+fmt(cell[16]);
     if(scale>.018){

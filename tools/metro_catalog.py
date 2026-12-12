@@ -5,7 +5,7 @@ r"""Build an offline atlas from OMG's fixed studies and optional Vulkan captures
     python3 tools/metro_catalog.py --output build/atlas --reindex
 
 Reindex reads the original exports, optional top/street/skyline PNGs, associated
-logs and descent/crossing MP4s. Only the root index is replaced. Images without
+logs and descent/crossing/fringe MP4s. Only the root index is replaced. Images without
 matching capture provenance are explicitly labelled as external previews.
 """
 import argparse
@@ -234,7 +234,17 @@ def read_plan(folder):
     numbers(plan['totals'], 'residents resident_capacity jobs job_capacity buildings')
     numbers(plan['budget_km2'], 'built development jurisdiction')
     area = plan['area_km2']
-    numbers(area, 'built development jurisdiction main largest_dry farmland public_space')
+    numbers(area, 'built development jurisdiction main largest_dry farmland public_space '
+            'cropland garden woodland')
+    rural = plan['rural_reference']
+    if rural['basis'] not in ('survey', 'protection_and_orchards', 'model'):
+        raise ValueError(f'{folder}: unknown rural reference')
+    if rural['basis'] != 'model':
+        numbers(rural, 'year cropland_km2 garden_km2 paddy_preference tea_preference')
+        if not math.isclose(area['farmland'], area['cropland'] + area['garden'], abs_tol=1e-6):
+            raise ValueError(f'{folder}: inconsistent rural areas')
+    if 'woodland_km2' in rural:
+        numbers(rural, 'woodland_km2')
     if not 0 < area['built'] <= area['development'] <= area['jurisdiction']:
         raise ValueError(f'{folder}: invalid built, development or scope area')
     if any(plan['budget_source'][k] not in ('model', 'reference', 'user')
@@ -263,7 +273,8 @@ def read_plan(folder):
     # Keep the catalog identical across repeat runs, regardless of CPU timings.
     return {key: plan[key] for key in (
         'study', 'seed', 'generator', 'metro_id', 'revision', 'place_id', 'totals', 'counts',
-        'continuity', 'area_km2', 'budget_km2', 'budget_source', 'place_residents', 'place_jobs'
+        'continuity', 'area_km2', 'budget_km2', 'budget_source', 'place_residents', 'place_jobs',
+        'rural_reference'
     )} | {key: plan.get(key) for key in ('reference_population', 'reference_urban_percent')}
 
 
@@ -279,7 +290,7 @@ def entry(args, folder):
             capture(args, folder, view, plan)
     images = {view: preview(folder, view, plan) for view in CAMERAS
               if (folder / (view + '.png')).is_file()}
-    videos = [name for name in ('descent.mp4', 'crossing.mp4')
+    videos = [name for name in ('descent.mp4', 'crossing.mp4', 'fringe.mp4', 'districts.mp4')
               if (folder / name).is_file() and (folder / name).stat().st_size]
     return dict(plan, labels=LABELS.get(key, ('其他', key, '', '')), outline=data,
                 images=images, videos=videos)
@@ -528,7 +539,7 @@ const views={top:'俯视',street:'街景',skyline:'天际线',map:'规划图'};
 const colors=['#add9bf','#74b7a3','#349083','#16645d','#0d413e'];
 const modes=Object.keys(views).filter(k=>k==='map'||studies.some(s=>s.images[k]));
 const link=(path,label)=>`<a href="${path}" target="_blank" rel="noopener">${label} ↗</a>`;
-const film={'descent.mp4':'▶ 俯冲至街道','crossing.mp4':'▶ 穿越城区'};
+const film={'descent.mp4':'▶ 俯冲至街道','crossing.mp4':'▶ 穿越城区','fringe.mp4':'▶ 田间到城里','districts.mp4':'▶ 城区切换'};
 let primary, partner, view;
 
 function map(s){
@@ -603,6 +614,11 @@ function summary(s){
         <tbody><tr><td>人口</td><td>${format(s.place_residents)}</td><td>${format(t.residents)}</td><td>${format(t.resident_capacity)}</td></tr>
         <tr><td>岗位</td><td>${format(s.place_jobs)}</td><td>${format(t.jobs)}</td><td>${format(t.job_capacity)}</td></tr></tbody></table>
         ${row('公共空间',km2(a.public_space))}${row('农业用地',km2(a.farmland))}
+        ${s.rural_reference.year?row('其中耕地 / 园地',format(a.cropland,2)+' / '+format(a.garden,2)+' km²'):''}
+        ${row('林地',km2(a.woodland))}
+        <p class="notes">${s.rural_reference.basis==='survey'?s.rural_reference.year+' 年国土调查提供农林用地基准。':
+          s.rural_reference.year?'耕地按全市保有量与 2024 年播种面积推算，园地仅计果园和茶园。林地按生境推算。':
+          '农业用地与林地按本地生境和农业需求推算。'}</p>
         ${row('路网总长',format(c.road_length_km,1)+' km')}
         ${row('其中机耕道',format(c.farm_track_km,1)+' km')}
         ${row('到市场的路程 · P95',c.farm_haul_m.contacts ? format(c.farm_haul_m.p95/1000,2)+' km' : '—')}
