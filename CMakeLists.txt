@@ -104,6 +104,8 @@ add_library(omg_home engine/settlement/furnishing.cpp engine/persistence/home_sa
     game/runtime/home_scene.cpp game/runtime/home_hud.cpp game/runtime/home_garden.cpp game/runtime/home_view.cpp
     game/runtime/door_audio.cpp game/runtime/door_recording.cpp)
 target_link_libraries(omg_home PUBLIC omg_settlement PRIVATE omg_platform)
+set_property(SOURCE game/runtime/home_view.cpp APPEND PROPERTY
+    COMPILE_DEFINITIONS OMG_SHADOW_SIZE=${OMG_SHADOW_SIZE})
 find_package(Freetype QUIET)
 find_package(Fontconfig QUIET)
 if(Freetype_FOUND AND Fontconfig_FOUND)
