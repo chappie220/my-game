@@ -12,6 +12,7 @@ class HomeScene {
     std::vector<std::shared_ptr<const Mesh>> details;
     std::vector<std::shared_ptr<const Shell>> levels;
     std::map<Id, double> windowTravel;
+    StreetState exterior;
     bool fitted{};
     void unload();
   };

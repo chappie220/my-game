@@ -232,11 +232,8 @@ DoorLeaf buildDoor(const Door &d, Id design, Use use) {
     boards(m, j, design);
   } else {
     bool six = !d.from && design % 3 == 1;
-    if (six) {
-      constexpr Color paint[] = {
-          {.029, .116, .091}, {.036, .076, .123}, {.216, .039, .028}};
-      j.timber = {paint[(design >> 9) % 3], Finish::Lacquer, .36f};
-    }
+    if (six)
+      j.timber = sixPanelFinish(design);
     join(m, j, six);
   }
   hardware(j, m, j.make(handles), j.make(latch));

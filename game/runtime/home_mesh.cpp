@@ -227,12 +227,16 @@ void intercom(Shell &part, Vec button, bool powered) {
            {{.113, .121, .115}, Finish::Steel, .34f}, 28);
 }
 
-void walls(Shell &part, const Plan &plan, const Building &building,
-           unsigned k) {
+} // namespace
+
+void detail::exteriorWalls(Shell &part, const Plan &plan,
+                           const Building &building, unsigned k,
+                           const StreetState *reduced) {
   auto &level = plan.levels[k];
   auto [a, b] = level.inside;
   double t = plan.thickness;
-  Builder skin{part.structure}, joinery{part.fittings};
+  Builder skin{part.structure},
+      joinery{reduced ? part.structure : part.fittings};
   for (unsigned side = 0; side < 4; ++side) {
     unsigned u = side % 2, v = 1 - u;
     bool high = side == 1 || side == 2;
@@ -251,7 +255,10 @@ void walls(Shell &part, const Plan &plan, const Building &building,
     double left = a[u] - (u ? 0 : t), right = b[u] + (u ? 0 : t);
     auto wall = [&](double x0, double x1, double z0, double z1) {
       auto l = bounds(x0, x1, 0., t, z0, z1);
-      skin.face(l, v, high, {building.facade, Finish::Plaster, .75f});
+      Paint paint{building.facade, Finish::Plaster, .75f};
+      skin.face(l, v, high, paint);
+      if (reduced)
+        return;
       // Room-side limewash and skirting share all the jamb cutouts.
       l.lo[u] = std::max(l.lo[u], a[u]);
       l.hi[u] = std::min(l.hi[u], b[u]);
@@ -263,12 +270,17 @@ void walls(Shell &part, const Plan &plan, const Building &building,
                     {chalk * .86f});
     };
     std::vector<Box> cuts;
-    for (auto &w : plan.windows)
+    for (size_t i = 0; i < plan.windows.size(); ++i) {
+      auto &w = plan.windows[i];
       if (w.wall == side && w.opening.lo.z >= a.z - .001 &&
           w.opening.hi.z <= b.z + .001) {
         cuts.push_back(w.opening);
-        aperture(part, w);
+        if (reduced)
+          streetWindow(part.structure, plan, i, *reduced);
+        else
+          aperture(part, w);
       }
+    }
     if (!side && !k)
       cuts.push_back(plan.doors.front().closed);
     std::ranges::sort(cuts, {}, [u](auto &w) { return w.lo[u]; });
@@ -291,6 +303,15 @@ void walls(Shell &part, const Plan &plan, const Building &building,
     joinery.box(bounds(left, right, t, t + .085, b.z - .046, b.z + .20),
                 {limestone, Finish::Stone, .73f});
   }
+}
+
+namespace {
+void partitions(Shell &part, const Plan &plan, const Building &building,
+                unsigned k) {
+  auto &level = plan.levels[k];
+  auto a = level.inside.lo;
+  double t = plan.thickness;
+  Builder skin{part.structure}, joinery{part.fittings};
   for (auto i = level.firstPartition; i < level.endPartition; ++i) {
     auto &wall = plan.barriers[i];
     skin.box(wall, plaster);
@@ -361,7 +382,8 @@ Shell buildShell(const Plan &p, const Building &b, unsigned k) {
     throw std::invalid_argument("invalid building shell");
   Shell shell;
   floors(shell, p, k);
-  walls(shell, p, b, k);
+  detail::exteriorWalls(shell, p, b, k, nullptr);
+  partitions(shell, p, b, k);
   if (!k)
     shell.sconce = detail::appendEntrance(shell.fittings, p, b);
   lighting(shell, p, k);

@@ -103,15 +103,7 @@ void rebate(const Maker &m, const Joinery &j, double depth) {
 }
 } // namespace
 
-void doorFrame(Mesh &trim, Mesh &panes, const Door &d, double depth,
-               const Building &b) {
-  joinery::Joinery j(d, b.designKey());
-  Fitout frame, glass;
-  std::swap(frame.mesh, trim);
-  std::swap(glass.mesh, panes);
-  auto m = j.make(frame);
-  auto w = d.closed.size()[d.from ? 1 : 0] * .5;
-  auto h = d.closed.size().z;
+joinery::Paint joinery::casingFinish(const Building &b) {
   auto surround = darkOak;
   if (b.use == Use::Office || b.use == Use::Factory)
     surround = {{.08, .102, .117}, Finish::Steel, .33f};
@@ -123,6 +115,19 @@ void doorFrame(Mesh &trim, Mesh &panes, const Door &d, double depth,
     surround = casing;
   else if (b.designKey() % 3 == 2)
     surround = graphite;
+  return surround;
+}
+
+void doorFrame(Mesh &trim, Mesh &panes, const Door &d, double depth,
+               const Building &b) {
+  joinery::Joinery j(d, b.designKey());
+  Fitout frame, glass;
+  std::swap(frame.mesh, trim);
+  std::swap(glass.mesh, panes);
+  auto m = j.make(frame);
+  auto w = d.closed.size()[d.from ? 1 : 0] * .5;
+  auto h = d.closed.size().z;
+  auto surround = joinery::casingFinish(b);
   casingFace(m, w, h, j.half - depth, -1, !d.from, surround);
   casingFace(m, w, h, j.half, 1, false, casing);
   if (!d.from)

@@ -183,7 +183,7 @@ double pier(const Maker &m, const Building &building, double side, double span,
 }
 
 std::optional<Vec> portal(const Maker &base, const Plan &plan,
-                          const Building &building) {
+                          const Building &building, bool reduced) {
   std::optional<Vec> sconce;
   auto [l, h] = plan.doors.front().closed;
   auto end = plan.levels.front().inside.hi.x + plan.thickness;
@@ -209,10 +209,20 @@ std::optional<Vec> portal(const Maker &base, const Plan &plan,
     double depth = pier(m, building, side, span, top);
     if (side > 0 || span < .344)
       continue;
-    plaque(m.at({-.33, -depth, 1.72}), building.id, 4, .068);
+    if (reduced) {
+      m.panel({-.33, -depth - .02, 1.72}, X * .31, Z * .125, iron);
+      m.panel({-.33, -depth - .08, 1.35}, X * .15, Z * .246, iron);
+    } else
+      plaque(m.at({-.33, -depth, 1.72}), building.id, 4, .068);
     auto light = m.at({-.33, -depth, 2.13});
     // Keep the point source just outside the housing on the street side.
     sconce = light.position({0., -.165, 0.});
+    if (reduced) {
+      light.box({0., -.067, 0.}, {.13, .134, .29},
+                plan.powered ? Paint{{.95, .665, .321}, Finish::Luminous, .53f}
+                             : china);
+      continue;
+    }
     if (building.use == Use::Office || building.use == Use::Factory) {
       light.box({0, -.051, 0}, {.124, .102, .352}, iron);
       light.box({0, -.104, 0}, {.080, .009, .30},
@@ -356,7 +366,8 @@ void validate(const Plan &plan, const Building &building, unsigned floor) {
 } // namespace
 
 std::optional<Vec> detail::appendEntrance(Mesh &fittings, const Plan &plan,
-                                          const Building &building) {
+                                          const Building &building,
+                                          bool reduced) {
   validate(plan, building, 0);
   if (!fittings.subsets.empty())
     throw std::invalid_argument("cannot extend finalized shell fittings");
@@ -365,7 +376,7 @@ std::optional<Vec> detail::appendEntrance(Mesh &fittings, const Plan &plan,
       throw std::invalid_argument("invalid entrance opening");
   Fitout result;
   result.mesh = std::move(fittings);
-  auto sconce = portal(Maker{result}, plan, building);
+  auto sconce = portal(Maker{result}, plan, building, reduced);
   fittings = std::move(result.mesh);
   return sconce;
 }

@@ -98,7 +98,7 @@ target_compile_options(omg_settlement PRIVATE -ffp-contract=off)
 add_library(omg_home engine/settlement/furnishing.cpp engine/persistence/home_save.cpp
     engine/physics/interior_motion.cpp game/gameplay/neighborhood.cpp
     game/gameplay/home_tour.cpp game/gameplay/door_controls.cpp
-    game/gameplay/ground_map.cpp game/runtime/home_mesh.cpp
+    game/gameplay/ground_map.cpp game/runtime/home_mesh.cpp game/runtime/home_street.cpp
     game/runtime/home_door.cpp game/runtime/home_door_frame.cpp
     game/runtime/home_door_glazing.cpp game/runtime/home_details.cpp
     game/runtime/home_scene.cpp game/runtime/home_hud.cpp game/runtime/home_garden.cpp game/runtime/home_view.cpp
@@ -147,7 +147,7 @@ if(BUILD_TESTING)
   target_link_libraries(omg_settlement_tests PRIVATE omg_settlement GTest::gtest_main)
   gtest_discover_tests(omg_settlement_tests DISCOVERY_MODE PRE_TEST)
   add_executable(omg_home_tests tests/interior.cpp tests/interior_motion.cpp
-      tests/home_state.cpp tests/home_hud.cpp tests/furnishing.cpp tests/home_garden.cpp tests/home_details.cpp
+      tests/home_state.cpp tests/home_hud.cpp tests/furnishing.cpp tests/home_garden.cpp tests/home_details.cpp tests/home_street.cpp
       tests/door_audio.cpp tests/home_doors.cpp tests/home_glazing.cpp tests/home_controls.cpp)
   target_link_libraries(omg_home_tests PRIVATE omg_home GTest::gtest_main omg_platform)
   gtest_discover_tests(omg_home_tests DISCOVERY_MODE PRE_TEST)
