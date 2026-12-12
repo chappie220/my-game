@@ -169,6 +169,7 @@ struct Totals {
 struct Fabric {
   Architecture architecture;
   double core{}, historic{}, retail{}, high{}, low{}, fringe{}, skyline{};
+  double waterfront{}, civic{}, hub{}, freight{};
 };
 struct Neighborhood {
   Id id{};
@@ -264,7 +265,10 @@ struct Continuity {
   double nearestCenter{}, farthestCenter{}, coreDensity{}, fringeDensity{},
       roadLength{}, adjacentShare{};
   unsigned incompleteFrontages{};
-  Gradient adjacentDensity, districtDensity;
+  Gradient adjacentDensity, districtDensity, withinDensity;
+  // Each pair straddles one shared street. Exclude parks with no buildings
+  // from height and floor-area contrasts, but retain them in density.
+  Gradient withinHeight, districtHeight, coreHeight, withinFar, districtFar;
   std::vector<double> componentAreas; // m², descending
 };
 struct Plan {

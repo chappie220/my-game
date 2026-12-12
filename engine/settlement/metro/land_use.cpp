@@ -9,48 +9,41 @@ namespace {
 using enum Function;
 using Clock = std::chrono::steady_clock;
 
-Zone designation(const Plan &p, const Neighborhood &c, const Block &b) {
+Zone designation(const Plan &p, const Neighborhood &c, const Block &b,
+                 unsigned ordinal) {
   auto function = p.districts[c.district].role;
   auto roll = double(derive(b.id, 965) % 1000) / 1000.;
   if (p.scale == Scale::Village)
     return roll < .18 ? Zone::Mixed : Zone::Residential;
-  switch (function) {
-  case Core:
-    return roll < .56 ? Zone::Commercial : Zone::Mixed;
-  case Industry:
-  case Logistics:
+  // Freight access and agricultural land are hard constraints. Elsewhere,
+  // apply the same probability law on both sides of a district boundary.
+  if (function == Industry || function == Logistics)
     return roll < .12 && c.urban() ? Zone::Commercial : Zone::Industrial;
-  case Agriculture:
+  if (function == Agriculture)
     return Zone::Agricultural;
-  case Village:
+  if (function == Village)
     return roll < .18 ? Zone::Agricultural : Zone::Residential;
-  case Education:
-  case Health:
-  case Government:
-    if (roll < .39)
-      return Zone::Public;
-    break;
-  case Transit:
-    return roll < .24  ? Zone::Public
-           : roll < .7 ? Zone::Commercial
-                       : Zone::Mixed;
-  case Commercial:
-    return roll < .67 ? Zone::Commercial : Zone::Mixed;
-  case Historic:
-    return roll < .62 ? Zone::Mixed : Zone::Residential;
-  case Waterfront:
-    if (roll < .21)
-      return Zone::Commercial;
-    break;
-  default:
-    break;
-  }
+  auto &d = p.districts[c.district];
   auto &f = p.fabric[c.fabric];
-  double mix = .07 + .22 * c.transit + .13 * p.policy.demand.commerce +
-               .24 * f.retail - .07 * f.fringe;
-  if (roll < .05)
+  if (p.centers[d.center].cell == b.cell &&
+      ordinal == (c.blockCount > 1 ? 1u : 0u)) {
+    if (function == Education || function == Health || function == Government ||
+        function == Transit)
+      return Zone::Public;
+    if (function == Core || function == Commercial)
+      return Zone::Commercial;
+  }
+  double services = .035 + .34 * f.civic + .18 * f.hub;
+  double shops = .43 * f.retail + .31 * f.hub + .09 * f.waterfront +
+                 .09 * f.freight + .06 * c.transit;
+  double mixed = .065 + .18 * c.transit + .12 * p.policy.demand.commerce +
+                 .26 * f.retail + .33 * f.historic + .15 * f.hub -
+                 .08 * f.fringe;
+  if (roll < services)
     return Zone::Public;
-  if (roll < mix)
+  if (roll < services + shops)
+    return Zone::Commercial;
+  if (roll < services + shops + mixed)
     return Zone::Mixed;
   return Zone::Residential;
 }
@@ -157,15 +150,21 @@ void allocateLots(const Plan &p, const Neighborhood &c, Block &b) {
       l * (1. + merit(1) + merit(3)) > w * (1. + merit(0) + merit(2)) ? 1 : 0;
   if (std::abs(l - w) < .14 * w && b.id % 4 == 1)
     b.axis = 1 - b.axis;
-  double target = b.use == Zone::Industrial     ? 76.
-                  : b.use == Zone::Agricultural ? 86.
-                  : b.use == Zone::Public       ? 57.
-                  : role == Historic            ? 21.
-                  : b.use == Zone::Commercial   ? 39.
-                  : role == LowDensity || role == Village
-                      ? 33.
-                      : 34. + 8. * b.density;
-  auto &a = p.fabric[c.fabric].architecture;
+  auto &f = p.fabric[c.fabric];
+  double target = 34. + 8. * b.density;
+  if (b.use == Zone::Industrial)
+    target = 76.;
+  else if (b.use == Zone::Agricultural)
+    target = 86.;
+  else if (b.use == Zone::Public)
+    target = 57.;
+  else {
+    if (b.use == Zone::Commercial)
+      target = 39. + 6. * f.skyline;
+    target = std::lerp(target, 33., role == Village ? 1. : f.low);
+    target = std::lerp(target, 21., f.historic);
+  }
+  auto &a = f.architecture;
   target *= 1. + .16 * (a.footprint[2] - a.footprint[0]);
   for (unsigned j = 0; j < 2; ++j) {
     unsigned side = b.axis + 2 * j;
@@ -198,7 +197,7 @@ void program(Plan &p) {
         c.totals.publicSpace += b.area;
         continue;
       }
-      b.use = designation(p, c, b);
+      b.use = designation(p, c, b, k);
       double service = 0.;
       for (auto j : b.frontage) {
         auto &s = p.streets[j];

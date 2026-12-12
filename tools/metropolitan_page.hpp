@@ -114,6 +114,7 @@ aside details p{margin:8px 0}
       <label><input type="radio" name="measure" value="0" checked>建筑数</label>
       <label><input type="radio" name="measure" value="1">覆盖率</label>
       <label><input type="radio" name="measure" value="2">规划强度</label>
+      <label><input type="radio" name="measure" value="3">平均楼高</label>
     </div>
     <div class="tools" id="overlays" hidden>
       <label><input type="checkbox" value="2">公交走廊</label>
@@ -144,6 +145,9 @@ aside details p{margin:8px 0}
       <details><summary>就业结构</summary><div id="jobs"></div></details>
     </section>
     <section id="network"></section>
+    <section id="seams"></section>
+    <section id="regional" hidden></section>
+    <a href="core_lots.csv" download>核心街坊地块 CSV ↓</a>
     <details><summary>统计口径与生成记录</summary>
       <p class="muted">本图取自 OMG 生成的行星。地名表示规模或风格参考，图上位置和人口分布由引擎生成。面积由引擎按球面计算，屏幕坐标仅用于显示。</p>
       <p class="muted">主城区计入桥梁接通的街廓，卫星和外围组团单独规划。海岸图保留行政范围外的海域采样。人口与就业按容量分配，尚未开展逐人模拟。</p>
@@ -190,20 +194,39 @@ let layer=0, selected=-1;
 el('heading').textContent=studies[S.study]||'全球聚落 · 区域 '+S.region;
 el('meta').textContent='SEED '+S.seed+'   /   REGION '+S.region;
 el('place').textContent=S.identity+'  ·  v'+S.generator;
-el('areas').innerHTML='<b>建成区</b><div class="hero">'+fmt(A.built,2)+' <small>km²</small></div>'+
+const sources={model:'模型推算',reference:'参考值',user:'自定义'};
+el('areas').innerHTML='<b>模型建成区</b><div class="hero">'+fmt(A.built,2)+' <small>km²</small></div>'+
   '<div class="strip"><i style="background:#9cbba4;width:'+pct(A.development/A.jurisdiction)+'"></i>'+
   '<i style="background:#206759;width:'+pct(A.built/A.jurisdiction)+'"></i></div>'+
   '<table><tr><th>面积 · km²</th><th>规划目标</th><th>球面实算</th></tr>'+
   [['built','建成区'],['development','开发边界内'],['jurisdiction','行政范围']].map(([key,title])=>
-    '<tr><td>'+title+'</td><td>'+fmt(S.budget_km2[key],2)+'</td><td>'+fmt(A[key],2)+'</td></tr>').join('')+'</table>'+
+    '<tr><td>'+title+'<br><small>'+sources[S.budget_source[key]]+'</small></td><td>'+fmt(S.budget_km2[key],2)+'</td><td>'+fmt(A[key],2)+'</td></tr>').join('')+'</table>'+
   '<div class="facts">'+[['城区',N.districts],['次中心',N.secondary_centers],['街廓',N.blocks]].map(
     ([title,n])=>'<div><small>'+title+'</small><strong>'+fmt(n)+'</strong></div>').join('')+'</div>';
+if(S.study==='xiangzhou')el('areas').insertAdjacentHTML('beforeend','<p class="muted">香洲全区土地面积 539.76 km²。这里的开发和建成面积由模型估算。</p>');
 el('network').innerHTML='<b>连续性分析</b>'+
   pair('含桥连通主城',fmt(A.main,2)+' km²')+pair('最大陆地连片',fmt(A.largest_dry,2)+' km²')+
   pair('陆地连片数',fmt(C.dry_components))+pair('接桥后连片数',fmt(C.main_components))+
   pair('道路连通分量',fmt(C.road_components))+pair('未接入中心',fmt(C.unreachable_centers))+
   pair('跨行星分块路段',fmt(C.cross_tile_edges))+pair('路网总长',fmt(C.road_length_km,1)+' km')+
   pair('农田',fmt(A.farmland,2)+' km²')+pair('河道与湿地',fmt(A.water,2)+' km²');
+el('seams').innerHTML='<b>街道两侧的变化</b><p class="muted">比较共用街边的相邻街坊。表格显示绝对差的第 95 百分位。楼高、容积率只比较两侧都有建筑的街坊。</p>'+
+  '<table><tr><th>指标</th><th>同城区</th><th>跨城区</th></tr>'+
+  [['density_delta','规划强度',3],['height_delta_m','均高（米）',1],['far_delta','容积率',2]].map(([key,title,digits])=>
+    '<tr><td>'+title+'</td>'+['within_','district_'].map(prefix=>{
+      const metric=C[prefix+key];return '<td>'+(metric.contacts?fmt(metric.p95,digits):'—')+'</td>';
+    }).join('')+'</tr>').join('')+'</table>'+
+  pair('跨区相邻街边',fmt(C.district_density_delta.contacts))+
+  pair('不完整临街边界',fmt(C.incomplete_frontages));
+const journey=S.external_route;
+if(journey){
+  el('regional').hidden=false;
+  el('regional').innerHTML='<b>通往邻区的车行路线</b>'+
+    pair('目的区域',fmt(journey.region))+pair('行驶距离',fmt(journey.meters/1000,1)+' km')+
+    pair('无拥堵估时',fmt(journey.seconds/3600,2)+' 小时')+
+    '<p class="muted">始于城内中心，沿实际街路和跨区走廊抵达相邻区域。层级间地址交接不计里程。</p>'+
+    '<a href="access.csv" download>沿途路段 CSV ↓</a>';
+}
 el('identity').textContent='都市 ID '+S.metro_id+'　修订 '+S.revision+'　规划耗时 '+fmt(S.timing_ms.planning,1)+' ms';
 districts.forEach((d,i)=>select.add(new Option(dName(i),String(i))));
 function stats(){
@@ -224,7 +247,7 @@ stats();
 // Block densities derive from the spherical area field, not projected pixels.
 const perKm=(count,area)=>count*1e6/Math.max(area,1);
 let measure=0;
-const byBlock=b=>measure===0?perKm(b[5],b[4]):b[measure===1?6:8];
+const byBlock=b=>measure===0?perKm(b[5],b[4]):b[measure===1?6:measure===2?8:9];
 const byCell=(c,id)=>perKm(c[id===3?15:16],c[12]);
 function ramp(id){
   const a=(id===1?blocks.map(byBlock):cells.map(c=>byCell(c,id))).filter(x=>x>0).sort((a,b)=>a-b);
@@ -245,9 +268,9 @@ function legend(){
   const ramp=ramps[layer];
   const items=[], note=[];
   if(ramp){
-    const label=v=>layer!==1||measure===0?fmt(v):measure===1?pct(v/1000):fmt(v/1000,3);
+    const label=v=>layer!==1||measure===0?fmt(v):measure===1?pct(v/1000):measure===2?fmt(v/1000,3):fmt(v)+' m';
     ramp.stops.forEach((v,i)=>items.push([ramp.colors[i],'≥ '+label(v)]));
-    note.push(layer===1?['每平方千米规划建筑数，按街廓统计。','建筑基底占街廓总面积的比例。','按街廓显示规划开发强度。'][measure]:
+    note.push(layer===1?['每平方千米规划建筑数，按街廓统计。','建筑基底占街廓总面积的比例。','按街廓显示规划开发强度。','街廓内规划建筑的平均高度，含屋顶。'][measure]:
       layer===3?'每平方千米分配人口，按邻里统计。':'每平方千米分配岗位，按邻里统计。');
   }else if(layer===0){
     roles.forEach((t,i)=>{if(present.has(i))items.push([districtsInk[i],t]);});

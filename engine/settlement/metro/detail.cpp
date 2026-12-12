@@ -3,6 +3,8 @@
 #include <algorithm>
 #include <chrono>
 #include <cmath>
+#include <format>
+#include <map>
 #include <numeric>
 
 namespace omg::city::metro {
@@ -35,28 +37,46 @@ Quad interior(const Plan &p, const Block &b) {
   }
   return patch(q, offset[3], offset[0], 1. - offset[1], 1. - offset[2]);
 }
+void validateBase(const Plan &p, const Changes &edits) {
+  if ((edits.base && edits.base != p.id) ||
+      (!edits.base && !edits.parcels.empty()))
+    throw std::invalid_argument("metropolitan edits belong to another plan");
+}
+
 struct Plot {
   Id id;
   unsigned block, side;
   Quad q;
 };
+// Keep ID enumeration independent of the ground survey. Loading a sparse
+// journal only needs the physical outlines of parcels it actually touches.
+struct Address {
+  Id id;
+  unsigned side, slot, count;
+  Plot split(const Quad &q, unsigned block) const {
+    Quad front{q[side], q[(side + 1) % 4], q[(side + 2) % 4],
+               q[(side + 3) % 4]};
+    return {
+        id, block, side,
+        patch(front, double(slot) / count, 0., double(slot + 1) / count, .5)};
+  }
+};
+template <class Emit> void addresses(const Block &b, Emit emit) {
+  if (b.space != Space::None)
+    return;
+  for (unsigned row = 0; row < 2; ++row) {
+    auto side = b.axis + row * 2;
+    auto count = b.lots[row];
+    for (unsigned j = 0; j < count; ++j)
+      emit(Address{derive(b.id, 968, side * 16 + j), side, j, count});
+  }
+}
 template <class Emit> void parcels(const Plan &p, unsigned k, Emit emit) {
   auto &b = p.blocks[k];
   if (b.space != Space::None)
     return;
   auto q = interior(p, b);
-  for (unsigned row = 0; row < 2; ++row) {
-    unsigned side = b.axis + row * 2;
-    auto count = b.lots[row];
-    Quad front{q[side], q[(side + 1) % 4], q[(side + 2) % 4],
-               q[(side + 3) % 4]};
-    for (unsigned j = 0; j < count; ++j) {
-      Id key = derive(b.id, 968, side * 16 + j);
-      emit(
-          Plot{key, k, side,
-               patch(front, double(j) / count, 0., double(j + 1) / count, .5)});
-    }
-  }
+  addresses(b, [&](Address address) { emit(address.split(q, k)); });
 }
 struct Mass {
   Quad shape;
@@ -65,7 +85,7 @@ struct Mass {
   Roof roof;
   unsigned floors;
 };
-Use activity(const Block &b, Function role, Id id) {
+Use activity(const Block &b, Function role, Id id, const Fabric &f) {
   switch (b.use) {
   case Zone::Industrial:
     return Use::Factory;
@@ -74,11 +94,13 @@ Use activity(const Block &b, Function role, Id id) {
   case Zone::Public:
     return Use::Civic;
   case Zone::Commercial:
-    return id % 6 == 0 && role != Function::Core ? Use::Shop : Use::Office;
+    return rand01(id, 993) < .19 - .13 * f.core ? Use::Shop : Use::Office;
   case Zone::Mixed:
     return id % 4 == 0 ? Use::Shop : Use::Apartment;
   case Zone::Residential:
-    return (b.density < .42 && id % 4 != 0) || role == Function::Village
+    return rand01(id, 994) <
+                       .77 * (1. - glm::smoothstep(.27, .55, b.density)) ||
+                   role == Function::Village
                ? Use::House
                : Use::Apartment;
   }
@@ -91,8 +113,8 @@ std::optional<Mass> mass(const Plan &p, const Plot &lot) {
   auto &b = p.blocks[lot.block];
   auto &c = p.cells[b.cell];
   auto role = p.districts[c.district].role;
-  auto use = activity(b, role, lot.id);
   auto &f = p.fabric[c.fabric];
+  auto use = activity(b, role, lot.id, f);
   double intensity = b.density;
   double step = rand01(lot.id, 969);
   double market = std::clamp(
@@ -112,8 +134,7 @@ std::optional<Mass> mass(const Plan &p, const Plot &lot) {
     levels += 4. * f.high;
     levels = std::lerp(levels, 3. + 4. * step, f.historic);
     levels = std::lerp(levels, 2. + 3. * step, f.low);
-    if (role == Function::Waterfront)
-      levels *= .8;
+    levels *= 1. - .20 * f.waterfront;
     if (p.place.type >= SettlementType::Town)
       levels = 2. + step * 2.;
     depth = 17. + 9. * intensity + step * 4.;
@@ -121,15 +142,15 @@ std::optional<Mass> mass(const Plan &p, const Plot &lot) {
     gap = 2.8 + intensity * 1.8;
     break;
   case Use::Office:
-    levels = 3. + jobs * intensity * intensity * (8. + 20. * step);
+    levels = 3. + jobs * intensity * intensity * (5. + 17. * step * step);
     // Large floor plates on accessible core lots support a small number of
     // much taller office towers. Keep the distribution continuous across CBD
     // edges instead of handing every lot the same height bonus.
     if (p.scale >= Scale::MediumCity) {
-      double premium = std::pow(rand01(lot.id, 970), 4.);
+      double premium = std::pow(rand01(lot.id, 970), 6.);
       double floorDemand =
           std::clamp(std::sqrt(double(p.place.jobs) / 3500000.), .35, 1.35);
-      levels += f.core * (5. + 8. * step) + f.skyline * (6. + premium * 72.) *
+      levels += f.core * (3. + 5. * step) + f.skyline * (3. + premium * 79.) *
                                                 floorDemand *
                                                 (.67 + .33 * c.access);
     }
@@ -173,10 +194,14 @@ std::optional<Mass> mass(const Plan &p, const Plot &lot) {
     levels = std::min(108., levels);
   double horizontal = std::pow(std::min(scale, 1.), (1. - vertical) * .5);
   depth = std::max(8., depth * horizontal);
-  if (c.slope > .052)
-    levels = std::min(levels, 6.);
-  if (c.waterfront)
-    levels = std::min(levels, 14.);
+  // Approach the local caps before the first restricted parcel.
+  levels = std::lerp(levels, std::min(levels, 6.),
+                     glm::smoothstep(.025, .052, c.slope));
+  levels =
+      std::lerp(levels, std::min(levels, 14.),
+                c.waterfront ? 1. : glm::smoothstep(.01, .5, f.waterfront));
+  if (home)
+    levels = std::lerp(levels, std::min(levels, 5.), f.freight);
   auto &q = lot.q;
   auto origin = q[0];
   auto u = glm::normalize(q[1] - origin), v = left(u);
@@ -198,13 +223,22 @@ std::optional<Mass> mass(const Plan &p, const Plot &lot) {
   }
   if (!(hi - lo >= 5. && back - front >= 5.))
     return {};
-  double width = (hi - lo) * (.83 + .16 * rand01(lot.id, 971));
+  // Compact sites can take up spare frontage inside the side setbacks
+  // without growing into neighboring lots or lifting the height limit.
+  double fill = .83 + .16 * rand01(lot.id, 971);
+  if (use == Use::Apartment)
+    fill = std::lerp(fill, 1., glm::smoothstep(1.5, 4., p.housingScale));
+  double width = (hi - lo) * fill;
   if (use == Use::House)
     width = std::min(width, 14. + 10. * step);
   width = std::max(width * horizontal, 5.);
   double shift = lo + (hi - lo - width) * rand01(lot.id, 972);
-  if (width < 12. || back - front < 12.)
-    levels = std::min(levels, 5.);
+  double shortSide = std::min(width, back - front);
+  // A slim lot cannot take the same tower as an entire commercial podium.
+  double slenderness = 4. + 3.35 * rand01(lot.id, 995) + f.skyline;
+  levels = std::min(
+      levels, 5. + glm::smoothstep(12., 21., shortSide) *
+                       std::max(0., shortSide * slenderness / storey - 5.));
   auto floors = std::max(1u, unsigned(std::round(levels)));
   Roof roof =
       use == Use::House ? (lot.id % 2 ? Roof::Gable : Roof::Hip) : Roof::Flat;
@@ -482,9 +516,7 @@ void balance(Plan &p) {
 }
 
 Page generate(const Plan &p, unsigned i, const Changes &edits) {
-  if ((edits.base && edits.base != p.id) ||
-      (!edits.base && !edits.parcels.empty()))
-    throw std::invalid_argument("metropolitan edits belong to another plan");
+  validateBase(p, edits);
   auto &c = p.cells.at(i);
   if (c.pattern == Pattern::Outside)
     throw std::out_of_range("outside metropolitan jurisdiction");
@@ -535,13 +567,15 @@ Page generate(const Plan &p, unsigned i, const Changes &edits) {
   page.lots.reserve(plots.size());
   for (auto &plot : plots) {
     auto it = edits.parcels.find(plot.id);
-    if (it != edits.parcels.end() && it->second.demolished)
-      continue;
+    if (it != edits.parcels.end()) {
+      if (it->second.rgb > 0xffffff)
+        throw std::invalid_argument("invalid metropolitan facade color");
+      if (it->second.demolished)
+        continue;
+    }
     auto lot = materialize(p, plot, mass(p, plot).value());
     if (it != edits.parcels.end()) {
       auto rgb = it->second.rgb;
-      if (rgb > 0xffffff)
-        throw std::invalid_argument("invalid metropolitan facade color");
       lot.building.facade =
           glm::vec3(rgb >> 16, (rgb >> 8) & 255, rgb & 255) / 255.f;
     }
@@ -550,5 +584,46 @@ Page generate(const Plan &p, unsigned i, const Changes &edits) {
   page.buildingMs =
       std::chrono::duration<double, std::milli>(Clock::now() - split).count();
   return page;
+}
+
+std::vector<unsigned> affectedBlocks(const Plan &p, const Changes &edits) {
+  validateBase(p, edits);
+  if (edits.parcels.empty())
+    return {};
+
+  // A revision may have changed the subdivision without changing Plan::id.
+  // Keep state only for edited parcels. Scan the entire plan to detect an
+  // ambiguous address even when all requested IDs were seen in earlier cells.
+  std::map<Id, bool> matched;
+  for (auto &[id, edit] : edits.parcels) {
+    if (edit.rgb > 0xffffff)
+      throw std::invalid_argument(
+          std::format("invalid metropolitan facade color for parcel {}", id));
+    matched.emplace(id, false);
+  }
+  std::vector<unsigned> blocks;
+  for (unsigned k = 0; k < p.blocks.size(); ++k) {
+    auto &b = p.blocks[k];
+    addresses(b, [&](Address address) {
+      auto it = matched.find(address.id);
+      if (it == matched.end())
+        return;
+      if (it->second)
+        throw std::invalid_argument(
+            std::format("duplicate metropolitan parcel {}", address.id));
+      if (!mass(p, address.split(interior(p, b), k)))
+        throw std::invalid_argument(
+            std::format("infeasible metropolitan parcel {}", address.id));
+      it->second = true;
+      if (blocks.empty() || blocks.back() != k)
+        blocks.push_back(k);
+    });
+  }
+  for (auto [id, found] : matched)
+    if (!found)
+      throw std::invalid_argument(
+          std::format("metropolitan parcel {} missing in plan revision {}", id,
+                      p.revision));
+  return blocks;
 }
 } // namespace omg::city::metro

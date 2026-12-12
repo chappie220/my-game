@@ -227,7 +227,11 @@ struct Lattice {
     auto fine = c.density +
                 .12 * (p.policy.blockSize[0] - p.policy.blockSize[2]) +
                 (double(h & 255) / 255. - .5) * .25;
-    if (role == Function::Historic || role == Function::Core || fine > .72)
+    if (c.fabric != none) {
+      auto &f = p.fabric.at(c.fabric);
+      fine += .24 * f.historic + .14 * f.core;
+    }
+    if (fine > .72)
       return 0b11111;
     if (fine < .33)
       return base;

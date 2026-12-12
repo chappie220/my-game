@@ -441,8 +441,41 @@ TEST(MetroPlanning, Guangzhou) {
   EXPECT_LT(g.mean, .05);
   EXPECT_LT(g.p95, .12);
   EXPECT_LT(g.maximum, .21);
+  // Compare built form as well as density. A uniform field can still hide
+  // a sudden step in office heights at an administrative line.
+  auto &c = p.continuity;
+  EXPECT_EQ(c.withinDensity.contacts + g.contacts, c.adjacentDensity.contacts);
+  EXPECT_GT(c.coreHeight.contacts, 20u);
+  EXPECT_LT(c.coreHeight.mean, 11.);
+  EXPECT_LT(c.coreHeight.p95, 27.);
+  EXPECT_LT(c.districtHeight.p95, 13.);
+  EXPECT_LT(c.districtFar.mean, .34);
+  EXPECT_EQ(c.districtHeight.contacts, c.districtFar.contacts);
   banks(p);
   river(p);
+}
+TEST(MetroPlanning, CompactUrbanMarketHonorsTheMeasuredHousingDemand) {
+  auto world = planSettlements();
+  auto p = plan(world, 11197220857968007347ULL);
+  ASSERT_EQ(p.place.type, SettlementType::SmallCity);
+  ASSERT_LT(p.budget.target, 5.);
+  EXPECT_EQ(p.place.residents, 56378u);
+  EXPECT_EQ(p.totals.assigned.residents, p.place.residents);
+  EXPECT_EQ(p.totals.assigned.employment(), p.place.jobs);
+  EXPECT_GE(p.totals.capacity.residents, p.place.residents);
+  EXPECT_LE(p.budget.target, world.land.at(p.place.region).urban * 1.e-6);
+  Id homes = 0;
+  for (auto &d : p.districts)
+    for (auto i : d.cells)
+      for (auto &lot : generate(p, i).lots) {
+        auto &b = lot.building;
+        if (b.use != Use::Apartment && b.use != Use::House)
+          continue;
+        auto &q = b.footprint;
+        auto area = glm::distance(q[0], q[1]) * glm::distance(q[1], q[2]);
+        homes += Id(area * b.floors * (b.floors < 5 ? .82 : .67) / 32.);
+      }
+  EXPECT_EQ(homes, p.totals.capacity.residents);
 }
 TEST(MetroPlanning, Delta) {
   auto p = plan(study("river"));
