@@ -6,4 +6,6 @@ Runtime 用按声明顺序构造的 Services 管理相互借用的对象。SDL �
 
 `FrameClock` 以秒为单位。elapsed 是相邻帧开始时的实际间隔，realTime 是累加的单调时间，variableDelta 是缩放后进入模拟预算的帧间隔。默认 60 Hz，每帧最多推进 8 步；丢弃的缩放时间记入 droppedTime，保留不到一步的余量。simulationTime 只累计已调度的固定步。暂停、窗口挂起和时间比例为零时，模拟时间保持原值。调用方可读取 alpha 实现插值，目前相机使用最近的模拟结果。帧率上限按单调时钟睡到本帧截止时间，超预算帧直接进入下一帧。
 
-可在桌面通过 `omg_runtime --time-scale 0.5 --fps 60 --frames 120` 运行半速模拟。用 `--paused` 在保持窗口响应和呈现的同时暂停固定步更新。用 `--profile path.csv` 采样更新、提交和 GPU 时间。图形回归以 Vulkan 验证层、交换链回读、窗口缩放/恢复/关闭确认真实呈现。
+使用 `omg_runtime --headless --time-scale 0.5 --fps 60 --frames 120` 离屏运行半速模拟。加 `--paused` 可暂停固定步更新并保持事件处理和绘制。用 `--profile path.csv` 采样更新、提交和 GPU 时间。
+
+自动回归强制 SDL 使用 dummy 驱动，启动时检查驱动名。SDL 提供内存中的窗口尺寸和事件队列，Vulkan 向独立颜色附件绘制。输入用例只选用虚拟手柄。尺寸变化触发附件重建，挂起、恢复和退出由队列注入。图形验收记录验证层日志和回读像素。真实窗口系统的焦点、合成器和呈现时序需要单独验证。

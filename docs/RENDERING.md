@@ -27,7 +27,7 @@ ctest --preset debug -R runtime.graphics --output-on-failure
 1. ResourceManager 将程序化网格任务派给 TaskSystem。主线程创建场景和相机，等待共用网格就绪。CPU 网格发布前固定索引、子集和局部包围盒。
 2. ReferenceScene 按实体提取世界变换。CPU 在双精度下减相机位置。相机和方向光分别用 Vulkan 深度区间测试包围盒，Render World 将一个可见实例拆为一个或多个 Draw。接收者与投影者可见集合彼此独立。
 3. 设备等待上一提交，获取图像，上传变化的网格与参数。图按依赖给出 Shadow → Opaque → Tone。Opaque 同时完成深度测试和线性 HDR 光照，Tone 完成曝光与显示映射。没有独立深度预通道或天空几何。
-4. 后端使用 Vulkan 动态渲染、Synchronization2、管线共享和每次绘制的推送常量。设备在图外处理交换链布局、可选截图和呈现。计时与回读分别等待，CSV 的 GPU 样本属于上一完成提交。
+4. 后端使用 Vulkan 动态渲染、Synchronization2、管线共享和每次绘制的推送常量。设备在图外处理最终颜色附件和可选截图。窗口路径另有交换链获取和呈现。计时与回读分别等待，CSV 的 GPU 样本属于上一完成提交。
 
 | 主题 | 设计与证据 |
 |---|---|

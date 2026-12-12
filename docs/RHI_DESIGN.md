@@ -4,9 +4,14 @@
 
 ## Vulkan 1.3
 
-检查图形和呈现队列、交换链扩展与 sRGB 表面、动态渲染、synchronization2、D32 采样与深度写、RGBA16F 采样与颜色写、线性和 sRGB RGBA8 上传及滤波。缺少必需项会跳过设备。时间戳与交换链回读分别检测。队列族不同时交换链采用并发共享。每个通道只有一个独立的动态附件集合，无子通道输入，选用 [Dynamic Rendering](https://docs.vulkan.org/samples/latest/samples/extensions/dynamic_rendering/README.html) 避免按窗口图像组合创建 framebuffer。管线创建仍须声明匹配的附件格式。
+两种输出都检查图形队列、动态渲染、synchronization2、D32 采样与深度写、RGBA16F 采样与颜色写、线性和 sRGB RGBA8 上传及滤波。缺少必需项会跳过设备。时间戳单独探测。
 
-图状态映射为 stage、access、layout。以 ShadowMap 为例，早晚深度测试的附件读写转换至片元采样只读。Hdr 从颜色附件写转换至片元采样。整图以同一图形队列实现，模板见 [Khronos 同步示例](https://docs.vulkan.org/guide/latest/synchronization_examples.html)。获取信号量等待颜色输出，完成信号量在全部命令后发出。
+- `Presentation::Window` 还要求呈现队列、交换链扩展与 sRGB 表面。按表面能力判断能否回读。若队列族不同，交换链采用并发共享。
+- `Presentation::Offscreen` 不创建表面和交换链。要求 `R8G8B8A8_SRGB` 支持颜色写入和传输读取。设备检查图像和帧缓冲尺寸上限，维护一张设备本地颜色图像。[离屏回归](RENDERING.md#自动化图形测试)无需窗口系统或无头表面扩展。
+
+每个通道只有一个独立的动态附件集合，无子通道输入，选用 [Dynamic Rendering](https://docs.vulkan.org/samples/latest/samples/extensions/dynamic_rendering/README.html) 避免按窗口图像组合创建 framebuffer。管线创建仍须声明匹配的附件格式。
+
+图状态映射为 stage、access、layout。以 ShadowMap 为例，早晚深度测试的附件读写转换至片元采样只读。Hdr 从颜色附件写转换至片元采样。整图以同一图形队列实现，模板见 [Khronos 同步示例](https://docs.vulkan.org/guide/latest/synchronization_examples.html)。窗口路径在颜色输出阶段等待图像获取，全部命令完成后发出呈现信号。离屏路径不提交这两个信号量。单帧在途，围栏保护附件、命令和回读缓冲的复用。
 
 ## 大规模绘制的后续设计
 

@@ -4,7 +4,7 @@
 
 ![广州级样区的河道与连续城区，Vulkan 俯视回读](images/metro/guangzhou-top.png)
 
-## 从地图进入街道
+## 先用无头模式核对结果
 
 在仓库根目录[构建 Release](../README.md#cachyos-构建与运行)。首次导出请给出新目录或空目录，已有成果不会被覆盖。
 
@@ -12,12 +12,19 @@
 cmake --preset release -DOMG_GRAPHICS_TESTS=ON
 cmake --build --preset release --target omg_runtime omg_metropolitan
 build/release/omg_metropolitan guangzhou build/gz
-build/release/omg_runtime --settlement metro-guangzhou
-build/release/omg_runtime --settlement metro-xiangzhou --city-view bridge
-build/release/omg_runtime --settlement metro-guilin --city-view street
+build/release/omg_runtime --headless --fps 30 --frames 6 --settlement metro-guangzhou \
+  --orthographic --capture build/guangzhou-top.ppm
+build/release/omg_runtime --headless --fps 30 --frames 6 --settlement metro-xiangzhou \
+  --city-view bridge --capture build/xiangzhou-bridge.ppm
+build/release/omg_runtime --headless --fps 30 --frames 6 --settlement metro-guilin \
+  --city-view street --capture build/guilin-street.ppm
 ```
 
-打开 `build/gz/index.html`，在城区分区、建筑密度、道路层级、人口、就业、公共空间和城乡腹地间切换。选择城区可定位中心，复制对应的启动命令。规划工具无需 GPU，实景由运行时单独渲染。
+打开 `build/gz/index.html`，在城区分区、建筑密度、道路层级、人口、就业、公共空间和城乡腹地间切换。选择城区可定位中心，复制对应的交互启动命令。规划工具无需 GPU，实景由运行时单独渲染。`--headless` 使用 Vulkan 离屏附件和 SDL 虚拟事件队列。自动回归和批量回读均无需桌面。
+
+### 手动巡览
+
+手动巡览可用 `build/release/omg_runtime --settlement metro-guangzhou` 打开交互窗口。以下按键仅适用于交互模式。
 
 | 操作 | 行为 |
 |---|---|
@@ -30,7 +37,8 @@ build/release/omg_runtime --settlement metro-guilin --city-view street
 
 ```sh
 district=$(awk -F, 'NR==2 {print $1}' build/gz/districts.csv)
-build/release/omg_runtime --settlement metro-guangzhou --district "$district" --city-view street
+build/release/omg_runtime --headless --fps 30 --frames 6 --settlement metro-guangzhou \
+  --district "$district" --city-view street --capture build/gz-street.ppm
 python3 tools/metro_catalog.py --planner build/release/omg_metropolitan \
   --runtime build/release/omg_runtime --size 1280x720 --validation --output build/metro-atlas
 ```
@@ -49,7 +57,8 @@ python3 tools/metro_catalog.py --planner build/release/omg_metropolitan \
 ```sh
 build/release/omg_metropolitan global --seed 74821 --census > build/places.csv
 build/release/omg_metropolitan global --region-level 2 --population 750000 --target 20 build/town
-build/release/omg_runtime --settlement metro --region-level 2 --population 750000 --target 20
+build/release/omg_runtime --headless --fps 30 --frames 6 --settlement metro --region-level 2 \
+  --population 750000 --target 20 --capture build/town.ppm
 ```
 
 `--target` 指建成区，`--development` 指开发上限，`--jurisdiction` 指辖区，单位均为 km²。没有指定的量由模型求解。必须按这三个量从小到大排列，且具备足够用地、市场需求和可达土地。`--extra-centers` 增加次中心需求，上限 32。面积档位为村落 0.04–4、小镇 5–30、小型城市 30–50、中型城市 50–200、大型城市 200–600、超大都市 600–1,500。全球规划的人口等级与这些面积档位分别判断。自动模式受真实用地额度约束，可低于档位下限。
@@ -118,6 +127,38 @@ build/release/omg_runtime --settlement metro --region-level 2 --population 75000
 
 广州级样区的辖区、开发范围和建成区实算为 7,434.41、2,134.88、1,431.99 km²。纯陆地最大连续片区 813.01 km²。保留河流，用 19 处桥梁连接两岸后，连续主城占建成区约 98.07%。共有 82 个功能城区、12 个标记为次中心的节点、55,796 个街廓和 193,023 段道路。路网覆盖 1,180 个 L12 行星瓦片，跨瓦片路段 13,271 条。住房可容纳 24,028,056 人，岗位容量 9,378,195 个。主城核心和外围平均规划强度分别为 0.822、0.202。1,185 对跨城区相邻街坊的平均楼高绝对差均值 2.31 m，P95 为 6.61 m。
 
+### 穿过边界
+
+在共享道路两侧各取一个有建筑的街坊，分别按栋数加权求平均楼高。14 个样区共找到 6,603 对跨城区的相邻街坊，其中 6,601 对两侧都有建筑。下表在这批有建筑的街坊上比较楼高和规划密度的绝对差。楼高差允许因用途和地形而变化，切换行政归属时不能直接换掉整组建筑参数。
+
+| 样区 | 跨区相邻对 | 楼高差中位数 | 楼高差 P95 | 最大楼高差 | 规划密度差 P95 |
+|---|---:|---:|---:|---:|---:|
+| 广州 | 1,185 | 1.71 m | 6.61 m | 15.71 m | 0.082 |
+| 深圳 | 816 | 3.24 m | 13.00 m | 29.88 m | 0.103 |
+| 珠海 | 144 | 1.97 m | 12.27 m | 28.94 m | 0.090 |
+| 香洲 | 106 | 4.20 m | 12.58 m | 26.40 m | 0.105 |
+| 金湾 | 108 | 4.52 m | 11.37 m | 17.10 m | 0.109 |
+| 斗门 | 72 | 4.98 m | 15.63 m | 20.77 m | 0.142 |
+| 桂林 | 104 | 4.84 m | 15.41 m | 35.37 m | 0.097 |
+| 柳州 | 201 | 2.31 m | 6.22 m | 8.73 m | 0.092 |
+| 南宁 | 341 | 3.09 m | 9.46 m | 20.00 m | 0.095 |
+| 沿江多中心 | 1,075 | 1.46 m | 5.27 m | 8.77 m | 0.085 |
+| 沿海城市 | 650 | 1.35 m | 11.47 m | 19.73 m | 0.082 |
+| 山地边缘 | 254 | 3.77 m | 18.59 m | 28.70 m | 0.088 |
+| 卫星城 | 1,113 | 1.53 m | 4.62 m | 11.43 m | 0.090 |
+| 农业腹地 | 432 | 2.02 m | 6.69 m | 10.75 m | 0.090 |
+
+地面接缝另用运行时的 [SurveySurface](../game/runtime/metro_surface.cpp) 检查。逐格独立生成 14 个样区的 692,710 个地面网格，覆盖城市、腹地、河岸与海面。对 1,379,604 条内部共享边分别提取两侧顶点，按沿边投影排序。3,778,544 对顶点的位置、法线、切线、基色、水值、表面标记和纹理坐标逐分量相同。2,398,940 段边界线在两侧各有一个三角形相接。这里按边计数，多个边共享的角点会重复出现。该检查不包含图幅外的地平线。
+
+在种子 74821 和 99278 的两个世界里，分别检查全部 3,072 条 L4 共享边，包含 192 条跨立方球面接缝的边。通过每条边的中点沿垂直大圆取样，核对区域归属。两点相距 1、100、1,000、10,000 m，共 24,576 对。间距 1 m 时，建筑参数、用地偏好和区域画像权重的最大分量差分别为 0.00000439、0.00000487、0.00000441。这里比较的是归一化的生成参数。
+
+用下方命令可查看一个自然跨越 L5 区域边界的全球样本。建成区 363.69 km²，主城 347.81 km²。全部 42,494 个道路节点互相可达，56,541 条路段中 3,704 条跨 L12 瓦片。跨 L5 大区的是两条农路，长 116.26 m 和 121.12 m，均归属都市 `18372487945902647825`。它们验证了同一片农业腹地的跨区连通性。
+
+```sh
+build/release/omg_metropolitan global --seed 74821 --region-level 5 \
+  --population 1200000000 --center 10699157962654490816 build/region-border
+```
+
 ### 导出数据和复测
 
 - `summary.json` 含输入来源、规划身份、面积、中心与街段计数、用地、容量、分行业分配、连通性、跨界差值、外部路线、阶段计时和进程峰值内存。`floor_fit` 记录住宅与就业校准倍率以及住宅地块的紧凑程度。
@@ -128,13 +169,24 @@ build/release/omg_runtime --settlement metro --region-level 2 --population 75000
 ```sh
 cmake --build --preset release
 ctest --preset release --no-tests=error -R '^(Metro[^.]*|metropolitan|PlanetFlight)[.]|^runtime[.]metropolitan$' --output-on-failure
-build/release/omg_runtime --headless --settlement metro-guangzhou --size 1280x720 \
+build/release/omg_runtime --headless --fps 30 --settlement metro-guangzhou --size 1280x720 \
   --route metro-descent --frames 420 --capture-sequence build/descent --profile build/descent.csv --validation
 ```
 
 `--route metro` 从空中穿越共享街道的相邻城区，`metro-descent` 从全貌降至街面，`metro-fringe` 从有路可达的田地经市场进入城区。序列独占一个新目录，日志、存档和性能文件放在目录外。单张 `--capture` 取首个就绪帧。通过 [Vulkan 测试](../tests/metro_graphics.py)可复核路线、几何、修改与连续帧。
 
-录制降落时每个采样步最多发起 18 个细页请求，等这一批完成后按 30 Hz 推进渐变。极短序列若只够取起终点，最后一帧会先完成余下的细化，日志以 `Metro endpoint extra_steps` 报告额外步数。完整降落建议至少 181 帧。等待时间计入 `update_ms`，逐帧 PPM 回读也会增加耗时。交互模式始终异步加载。独立测性能时去掉回读和验证，仅保留 `--profile`。
+录制降落时先按全城范围取景，从第一帧就用同一支透视镜头。前 4% 保持静止，随后连续改变视场、俯仰与高度。每个采样步最多发起 18 个细页请求，等这一批完成后按 30 Hz 推进渐变。极短序列若只够取起终点，最后一帧会先完成余下的细化，日志以 `Metro endpoint extra_steps` 报告额外步数。完整降落建议至少 181 帧。等待时间计入 `update_ms`，逐帧 PPM 回读也会增加耗时。交互模式始终异步加载。独立测性能时去掉回读和验证，仅保留 `--profile`。
+
+### 跨区实录
+
+在同一台 GTX 1050 Ti 上用 `--route metro --frames 480 --size 1280x720` 分别录制广州和香洲。两条航线均在帧号 274 切换城区。按未压缩的 Vulkan 回读计算本帧与前一帧所有 RGB 通道绝对差的均值，原始色阶 0 至 255。帧号从 0 开始，性能 CSV 从 1 开始。
+
+| 过界方向 | 航程 | 帧 273 | 帧 274 | 帧 275 | 整段最大值和帧号 |
+|---|---:|---:|---:|---:|---:|
+| 广州，核心区到旧城 | 1,650.83 m | 18.29 | 18.33 | 18.32 | 19.10，帧 381 |
+| 香洲，旧城到教育区 | 1,648.58 m | 15.86 | 15.81 | 15.71 | 17.04，帧 323 |
+
+这些样本中城区标签改变时没有出现孤立的变化峰值。运动速度、遮挡和近景建筑也会改变差值。该值只用于定位值得逐帧查看的时刻，几何接缝和规划梯度单独检查。
 
 ## 独立重建与玩家修改
 
@@ -144,7 +196,8 @@ build/release/omg_runtime --headless --settlement metro-guangzhou --size 1280x72
 parcel=$(awk -F, 'NR==2 {print $1}' build/gz/core_lots.csv)
 build/release/omg_metropolitan guangzhou --city-edits build/gz.city --parcel "$parcel" --paint B56042
 build/release/omg_metropolitan guangzhou --city-edits build/gz.city
-build/release/omg_runtime --settlement metro-guangzhou --city-edits build/gz.city --city-view street
+build/release/omg_runtime --headless --fps 30 --frames 6 --settlement metro-guangzhou \
+  --city-edits build/gz.city --city-view street --capture build/gz-edit.ppm
 ```
 
 用 `--demolish` 代替上色可记录拆除。日志使用独立的普通文件，勿与[全球配方](REPLAY.md)混用。读入或追加前校验整份日志。原地块消失、重复或使用无法解析的试验版编号时，报告冲突并保留文件。远景也解析被改动的街廓，避免拆除的建筑再次出现。导出统计描述基础规划。当前不自动计算拆除后的搬迁、企业变动与税收。
