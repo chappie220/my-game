@@ -28,16 +28,27 @@ bool contains(const Mesh &mesh, Finish type) {
   });
 }
 
+Mesh entrance(const Plan &p, const Building &b) {
+  Mesh mesh;
+  detail::appendEntrance(mesh, p, b);
+  if (!mesh.indices.empty())
+    mesh.finalize();
+  return mesh;
+}
+
 TEST(HomeDetails, StreetNumberAndPowerComeFromTheAddress) {
   auto p = smallHouse();
   Building b{};
   b.id = p.building;
   b.designSeed = 3;
-  auto original = architecturalDetails(p, b, 0);
+  auto original = entrance(p, b);
   ASSERT_TRUE(contains(original, Finish::Luminous));
-  ASSERT_TRUE(contains(original, Finish::Linen));
+  auto rooms = architecturalDetails(p, b, 0);
+  ASSERT_TRUE(contains(rooms, Finish::Linen));
+  EXPECT_FALSE(contains(rooms, Finish::Luminous));
+  EXPECT_FALSE(contains(original, Finish::Linen));
   b.id = p.building = 98;
-  auto same = architecturalDetails(p, b, 0);
+  auto same = entrance(p, b);
   EXPECT_EQ(original.indices, same.indices);
   ASSERT_EQ(original.vertices.size(), same.vertices.size());
   for (size_t i = 0; i < same.vertices.size(); ++i) {
@@ -47,25 +58,54 @@ TEST(HomeDetails, StreetNumberAndPowerComeFromTheAddress) {
     ASSERT_EQ(a.albedo, c.albedo);
   }
   b.id = p.building = 11;
-  auto different = architecturalDetails(p, b, 0);
+  auto different = entrance(p, b);
   EXPECT_NE(original.indices.size(), different.indices.size());
   p.powered = false;
-  auto dark = architecturalDetails(p, b, 0);
+  auto dark = entrance(p, b);
   EXPECT_FALSE(contains(dark, Finish::Luminous));
   EXPECT_EQ(different.indices, dark.indices);
   EXPECT_TRUE(architecturalDetails(p, b, 1).indices.empty());
 }
 
+TEST(HomeDetails, TheLampAndAddressStayOnTheGroundFloorFittings) {
+  auto p = smallHouse();
+  Building b{};
+  b.id = p.building;
+  auto trim = entrance(p, b);
+  auto floor = buildShell(p, b, 0);
+  ASSERT_TRUE(floor.sconce);
+  EXPECT_NEAR(floor.sconce->x, p.doors[0].bellPosition().x, 1.e-6);
+  EXPECT_LT(floor.sconce->y, trim.bounds.minimum.y);
+  EXPECT_FALSE(buildShell(p, b, 1).sconce);
+  // The complete pier belongs to the same immutable draw as the door
+  // casing, even when all interior dressings are unloaded.
+  auto &mesh = floor.fittings;
+  ASSERT_EQ(mesh.subsets.size(), 1u);
+  EXPECT_EQ(mesh.subsets[0].count, mesh.indices.size());
+  ASSERT_GT(mesh.vertices.size(), trim.vertices.size());
+  auto start = mesh.vertices.size() - trim.vertices.size();
+  for (size_t i = 0; i < trim.vertices.size(); ++i)
+    ASSERT_EQ(mesh.vertices[start + i].position, trim.vertices[i].position);
+  EXPECT_THROW(detail::appendEntrance(mesh, p, b), std::invalid_argument);
+  // A nearby street window leaves too little masonry for a fixture.
+  p.windows[0].opening.hi.x = p.doors[0].closed.lo.x - .55;
+  EXPECT_FALSE(buildShell(p, b, 0).sconce);
+  EXPECT_FALSE(contains(entrance(p, b), Finish::Luminous));
+}
+
 TEST(HomeDetails, InvalidInputsNeverPublishPartialMesh) {
   auto p = smallHouse();
   Building b{};
+  EXPECT_THROW(entrance(p, b), std::invalid_argument);
   EXPECT_THROW(architecturalDetails(p, b, 0), std::invalid_argument);
   b.id = p.building;
   EXPECT_THROW(architecturalDetails(p, b, 2), std::invalid_argument);
   p.windows.front().wall = 4;
+  EXPECT_THROW(entrance(p, b), std::invalid_argument);
   EXPECT_THROW(architecturalDetails(p, b, 0), std::invalid_argument);
   p.windows.front().wall = 0;
   p.windows.front().opening.lo.z = NAN;
+  EXPECT_THROW(entrance(p, b), std::invalid_argument);
   EXPECT_THROW(architecturalDetails(p, b, 0), std::invalid_argument);
   p.doors.clear();
   EXPECT_THROW(architecturalDetails(p, b, 0), std::invalid_argument);
@@ -123,31 +163,40 @@ TEST(HomeDetails, SurveyedStoreysPreserveSashesDoorCasingsAndFurniture) {
     for (unsigned k = 0; k < b.floors; ++k) {
       SCOPED_TRACE(testing::Message() << b.id << " floor " << k);
       auto mesh = architecturalDetails(*plan, b, k);
-      EXPECT_EQ(contains(mesh, Finish::Luminous), !k && plan->powered);
-      if (mesh.indices.empty())
-        continue;
-      ASSERT_EQ(mesh.subsets.size(), 1u);
-      EXPECT_EQ(mesh.indices.size(), mesh.subsets.front().count);
-      auto &level = plan->levels[k].inside;
-      EXPECT_GE(mesh.bounds.minimum.z, level.lo.z - 1.e-5);
-      EXPECT_LE(mesh.bounds.maximum.z, level.hi.z + 1.e-5);
+      EXPECT_FALSE(contains(mesh, Finish::Luminous));
       auto free = paths(*plan, k);
-      for (size_t i = 0; i < mesh.indices.size(); i += 3) {
-        auto &a = mesh.vertices.at(mesh.indices[i]),
-             &v = mesh.vertices.at(mesh.indices[i + 1]),
-             &c = mesh.vertices.at(mesh.indices[i + 2]);
-        auto normal =
-            glm::cross(v.position - a.position, c.position - a.position);
-        if (!(glm::dot(normal, a.normal + v.normal + c.normal) > 1.e-12f))
-          FAIL() << "invalid normals on triangle " << i / 3;
-        auto lo = Vec(glm::min(a.position, glm::min(v.position, c.position)));
-        auto hi = Vec(glm::max(a.position, glm::max(v.position, c.position)));
-        for (auto &region : free)
-          if (glm::all(glm::greaterThan(hi, region.lo + 1.e-5)) &&
-              glm::all(glm::lessThan(lo, region.hi - 1.e-5)))
-            FAIL() << "obstructed region on triangle " << i / 3;
+      auto check = [&](const Mesh &part) {
+        if (part.indices.empty())
+          return;
+        ASSERT_EQ(part.subsets.size(), 1u);
+        EXPECT_EQ(part.indices.size(), part.subsets.front().count);
+        auto &level = plan->levels[k].inside;
+        EXPECT_GE(part.bounds.minimum.z, level.lo.z - 1.e-5);
+        EXPECT_LE(part.bounds.maximum.z, level.hi.z + 1.e-5);
+        for (size_t i = 0; i < part.indices.size(); i += 3) {
+          auto &a = part.vertices.at(part.indices[i]),
+               &v = part.vertices.at(part.indices[i + 1]),
+               &c = part.vertices.at(part.indices[i + 2]);
+          auto normal =
+              glm::cross(v.position - a.position, c.position - a.position);
+          if (!(glm::dot(normal, a.normal + v.normal + c.normal) > 1.e-12f))
+            FAIL() << "invalid normals on triangle " << i / 3;
+          auto lo = Vec(glm::min(a.position, glm::min(v.position, c.position)));
+          auto hi = Vec(glm::max(a.position, glm::max(v.position, c.position)));
+          for (auto &region : free)
+            if (glm::all(glm::greaterThan(hi, region.lo + 1.e-5)) &&
+                glm::all(glm::lessThan(lo, region.hi - 1.e-5)))
+              FAIL() << "obstructed region on triangle " << i / 3;
+        }
+      };
+      check(mesh);
+      if (!k) {
+        auto trim = entrance(*plan, b);
+        EXPECT_EQ(contains(trim, Finish::Luminous), plan->powered);
+        check(trim);
       }
-      ++count;
+      if (!mesh.indices.empty())
+        ++count;
     }
   }
   EXPECT_GT(count, s.buildings.size());

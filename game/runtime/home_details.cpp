@@ -182,7 +182,9 @@ double pier(const Maker &m, const Building &building, double side, double span,
   return depth;
 }
 
-void portal(const Maker &base, const Plan &plan, const Building &building) {
+std::optional<Vec> portal(const Maker &base, const Plan &plan,
+                          const Building &building) {
+  std::optional<Vec> sconce;
   auto [l, h] = plan.doors.front().closed;
   auto end = plan.levels.front().inside.hi.x + plan.thickness;
   for (double side : {-1., 1.}) {
@@ -209,6 +211,8 @@ void portal(const Maker &base, const Plan &plan, const Building &building) {
       continue;
     plaque(m.at({-.33, -depth, 1.72}), building.id, 4, .068);
     auto light = m.at({-.33, -depth, 2.13});
+    // Keep the point source just outside the housing on the street side.
+    sconce = light.position({0., -.165, 0.});
     if (building.use == Use::Office || building.use == Use::Factory) {
       light.box({0, -.051, 0}, {.124, .102, .352}, iron);
       light.box({0, -.104, 0}, {.080, .009, .30},
@@ -227,6 +231,7 @@ void portal(const Maker &base, const Plan &plan, const Building &building) {
     for (double x : {-.068, .068})
       light.rod({x, -.080, -.116}, {x, -.080, .115}, .007, iron);
   }
+  return sconce;
 }
 
 // A botanical block print in a shallow walnut frame. Each leaf pair opens
@@ -339,21 +344,37 @@ void corridor(const Maker &base, const Plan &p, const Room &hall) {
     }
   }
 }
-} // namespace
 
-Mesh architecturalDetails(const Plan &plan, const Building &building,
-                          unsigned floor) {
+void validate(const Plan &plan, const Building &building, unsigned floor) {
   if (!plan.building || plan.building != building.id ||
       floor >= plan.levels.size() || plan.doors.empty() ||
       !(plan.thickness > 0. && plan.thickness <= .5) ||
       plan.doors.front().from || !valid(plan.doors.front().closed) ||
       !valid(plan.levels[floor].inside))
     throw std::invalid_argument("invalid architectural detail address");
+}
+} // namespace
 
+std::optional<Vec> detail::appendEntrance(Mesh &fittings, const Plan &plan,
+                                          const Building &building) {
+  validate(plan, building, 0);
+  if (!fittings.subsets.empty())
+    throw std::invalid_argument("cannot extend finalized shell fittings");
+  for (auto &w : plan.windows)
+    if (w.wall >= 4 || (!w.wall && !valid(w.opening)))
+      throw std::invalid_argument("invalid entrance opening");
+  Fitout result;
+  result.mesh = std::move(fittings);
+  auto sconce = portal(Maker{result}, plan, building);
+  fittings = std::move(result.mesh);
+  return sconce;
+}
+
+Mesh architecturalDetails(const Plan &plan, const Building &building,
+                          unsigned floor) {
+  validate(plan, building, floor);
   Fitout result;
   Maker m{result};
-  if (!floor)
-    portal(m, plan, building);
   for (auto &room : plan.rooms) {
     if (room.floor != floor)
       continue;

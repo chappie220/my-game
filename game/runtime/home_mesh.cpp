@@ -362,6 +362,8 @@ Shell buildShell(const Plan &p, const Building &b, unsigned k) {
   Shell shell;
   floors(shell, p, k);
   walls(shell, p, b, k);
+  if (!k)
+    shell.sconce = detail::appendEntrance(shell.fittings, p, b);
   lighting(shell, p, k);
   seal(shell.structure);
   seal(shell.fittings);
