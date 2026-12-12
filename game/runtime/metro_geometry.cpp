@@ -229,41 +229,6 @@ void arrival(Mesh &m, const Plan &p, const Lot &lot) {
     surface(m, c, bay, {.27, .255, .24}, .14);
   }
 }
-void mass(Mesh &m, const Building &b, bool medium) {
-  Quad q;
-  std::ranges::copy(b.footprint, q.begin());
-  double top = b.base + b.height;
-  auto color = b.facade;
-  auto roof = glm::mix(color, V{.245, .25, .24}, .58f);
-  auto glass = b.use == Use::Office ? V{.074, .18, .245} : V{.082, .128, .156};
-  if (!medium)
-    color = glm::mix(color, glass, b.use == Use::Office ? .58f : .27f);
-  if (b.floors > 9 && medium) {
-    // A compact podium and inset tower preserve the street wall at mid LOD.
-    auto step = b.base + b.height * .21;
-    volume(m, q, b.base - b.foundation, step, color, roof);
-    q = patch(q, .045, .045, .91, .91);
-    volume(m, q, step, top, color, roof);
-  } else
-    volume(m, q, b.base - b.foundation, top, color, roof);
-  if (!medium)
-    return;
-  // Glazing bands remain readable at block distance. Individual mullions,
-  // balconies and entrances are part of the full procedural envelope.
-  for (unsigned j = 0; j < 4; ++j) {
-    auto a = q[j], z = q[(j + 1) % 4];
-    auto v = -left(glm::normalize(z - a)) * .1;
-    auto start = glm::mix(a, z, .065) + v, end = glm::mix(a, z, .935) + v;
-    double storey = (b.height - 1.) / b.floors;
-    for (unsigned i = 0; i < b.floors; ++i) {
-      double low = b.base + storey * (i + .23);
-      if (b.floors > 9 && low < b.base + .21 * b.height)
-        continue;
-      double high = low + storey * (b.use == Use::Office ? .64 : .48);
-      quad(m, {start, low}, {end, low}, {end, high}, {start, high}, glass);
-    }
-  }
-}
 void append(Mesh &out, const Mesh &in) {
   unsigned first = out.vertices.size();
   out.vertices.insert(out.vertices.end(), in.vertices.begin(),
@@ -341,7 +306,7 @@ GeometryPage geometry(const CityModel &city, const Selection &selection) {
       arrival(m, p, lot);
       ++out.facades;
     } else {
-      mass(m, b, !district);
+      appendBuildingProxy(m, b, !district);
       ++out.proxies;
     }
   }

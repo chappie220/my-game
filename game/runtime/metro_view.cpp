@@ -110,7 +110,7 @@ void View::frameSite(const Plan &p, float aspect) {
     break;
   case Mode::Junction:
     target_ = stand.at + stand.forward * (p.pitch * .145);
-    range_ = 305.;
+    range_ = 164.;
     pitch_ = .86;
     yaw_ = -std::atan2(stand.forward.x, stand.forward.y) - .39;
     break;
@@ -203,8 +203,8 @@ bool View::update(Frame &frame, Scene &scene, const Window &window,
                       : float(std::min(.00011, .071 / std::max(1., altitude)))};
   frame.exposure = 1.08f;
   auto sun = glm::normalize(V{-.54, -.68, .76});
-  float radius = std::clamp(float(range_ * .88), 170.f, 2700.f);
-  auto shift = V(look) * std::min(.59f * radius, float(range_ * .79 + 72.));
+  float radius = std::clamp(float(range_ * .88), walking ? 91.f : 145.f, 2700.f);
+  auto shift = V(look) * std::min(.59f * radius, float(range_ * .79 + 28.));
   auto shadow = glm::orthoRH_ZO(-radius, radius, -radius, radius, 1.f,
                                 6 * radius + 450.f);
   shadow[1][1] *= -1;

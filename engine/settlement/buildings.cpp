@@ -533,8 +533,9 @@ std::vector<Building> construct(const Layout &layout,
 namespace {
 // Oriented faces with a metric tangent basis. Colors are linear reflectance.
 struct Shell {
-  Mesh m;
+  Mesh &m;
   Envelope *capture{};
+  bool proxy{};
   void face(D a, D b, D c, V color) {
     if (capture)
       return;
@@ -857,6 +858,22 @@ struct Wall {
     int count = std::max(1, int(length / bayWidth));
     if (front && count % 2 == 0)
       ++count;
+    if(shell.proxy) {
+      // One quad per facade tier. Match the exact bays and floor pitch
+      // of the full envelope. A negative second channel selects glazing.
+      auto &m=shell.m;
+      unsigned first=m.vertices.size();
+      double plinth=ground?b.foundation:0.;
+      const glm::vec2 material{float((seed>>17)&255)/255.f,retail?-2.f:
+        b.use==Use::Factory?-3.f:balcony?-4.f:-1.f};
+      for(auto xy:{Point{0,-plinth},Point{length,-plinth},Point{length,storey*levels},Point{0,storey*levels}}) {
+        auto pos=origin+u*xy.x+up*xy.y;
+        m.vertices.push_back({V(pos),V(out),b.facade,material,
+          {float(xy.x*count/length),float(level+xy.y/storey)},{V(u),1}});
+      }
+      m.indices.insert(m.indices.end(),{first,first+1,first+2,first,first+2,first+3});
+      return;
+    }
     double span = length / count;
     if (front && retail && ground) {
       constexpr V canvas[] = {{.59, .09, .04},
@@ -918,13 +935,12 @@ struct Wall {
     }
   }
 };
-// Both outputs traverse the same profile. A capture skips mesh allocation.
-Mesh emit(const Building &b, bool detailed, Envelope *capture) {
+// Every output traverses the same profile. A capture skips mesh allocation.
+void emit(const Building &b,bool detailed,Envelope *capture,Mesh &mesh,bool proxy=false) {
   if (b.footprint.size() != 4 || !b.floors ||
       !(b.height > 0 && b.foundation > 0))
     throw std::invalid_argument("invalid building envelope");
-  Shell shell;
-  shell.capture = capture;
+  Shell shell{mesh,capture,proxy};
   std::array<D, 4> p;
   for (unsigned i = 0; i < 4; ++i)
     p[i] = D(b.footprint[i], b.base);
@@ -976,7 +992,7 @@ Mesh emit(const Building &b, bool detailed, Envelope *capture) {
       auto edge = p[(i + 1) % 4] - p[i];
       auto u = glm::normalize(edge);
       Wall wall{shell, p[i], u, glm::cross(u, up), start, i};
-      if (!part)
+      if (!part && !proxy)
         wall.panel(0, -b.foundation, glm::length(edge), b.foundation, stone);
       wall.facade(b, glm::length(edge), storey, end - start, i, !part, detailed,
                   profile.seed);
@@ -985,7 +1001,8 @@ Mesh emit(const Building &b, bool detailed, Envelope *capture) {
       q += up * (storey * (end - start));
     if (end < b.floors) {
       auto upper = profile.upper(p, part);
-      terrace(shell, p, upper, covering);
+      if(proxy) shell.quad(p[0],p[1],p[2],p[3],covering);
+      else terrace(shell, p, upper, covering);
       p = upper;
     }
     start = end;
@@ -995,8 +1012,8 @@ Mesh emit(const Building &b, bool detailed, Envelope *capture) {
   V roofColor =
       b.use == Use::Factory ? tiles[3] : tiles[profile.seed % std::size(tiles)];
   if (b.roof == Roof::Flat) {
-    auto edge = inset(p, .031, .031, .031, .031);
-    terrace(shell, p, edge, trim);
+    auto edge = proxy?p:inset(p, .031, .031, .031, .031);
+    if(!proxy)terrace(shell, p, edge, trim);
     if (court) {
       auto rim = inset(p, wing, wing, wing, wing);
       terrace(shell, edge, rim, covering);
@@ -1008,7 +1025,7 @@ Mesh emit(const Building &b, bool detailed, Envelope *capture) {
     } else {
       shell.quad(edge[0], edge[1], edge[2], edge[3], covering);
     }
-    if (roofHeight > 0)
+    if (roofHeight > 0 && (!proxy || detailed))
       equipment(shell, court ? inset(p, .03, .69, .08, .08) : p, roofHeight,
                 profile.seed, b.facade);
   } else {
@@ -1021,14 +1038,17 @@ Mesh emit(const Building &b, bool detailed, Envelope *capture) {
     shell.face(p[0], p[1], a, hip ? roofColor : b.facade);
     shell.face(p[2], p[3], b2, hip ? roofColor : b.facade);
   }
-  if (!capture)
-    shell.m.finalize();
-  return std::move(shell.m);
 }
 } // namespace
 
 Mesh buildingMesh(const Building &b, bool detailed) {
-  return emit(b, detailed, nullptr);
+  Mesh mesh;
+  emit(b,detailed,nullptr,mesh);
+  mesh.finalize();
+  return mesh;
+}
+void appendBuildingProxy(Mesh &mesh,const Building &b,bool roofEquipment){
+  emit(b,roofEquipment,nullptr,mesh,true);
 }
 
 Envelope envelope(const Building &b, const Utilities &utilities) {
@@ -1053,7 +1073,8 @@ Envelope envelope(const Building &b, const Utilities &utilities) {
                  : out.structure == StructureType::Timber ? Cladding::Boards
                                                           : Cladding::Render;
   out.wallThickness = .21 + .15 * style.insulation + .04 * style.coastal;
-  emit(b, true, &out);
+  Mesh unused;
+  emit(b,true,&out,unused);
   for (const auto &net : utilities.networks)
     for (const auto &node : net.nodes)
       if (node.building && node.building == b.id)
