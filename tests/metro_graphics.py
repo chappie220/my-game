@@ -83,6 +83,11 @@ def capture(name, *scene, sequence=0):
     # Check both full-screen flashes and localized jumps compared with the
     # moving camera on either side. An eased endpoint can legitimately stop.
     assert max(abs(a-b) for a, b in zip(brightness, brightness[1:])) < 13
+    if 'metro-descent' in scene and n >= 181:
+        # The initial 4% hold and the first eased step share a lens. A
+        # projection switch here shifts roofs even at nearly zero velocity.
+        start = int(.04 * (n-1))
+        assert max(deltas[:start+1]) < 1.1, (name, deltas[:start+2])
     for i in range(4, n-5):
         baseline = mean(deltas[i-4:i] + deltas[i+1:i+5])
         assert deltas[i] < max(8., 1.85 * baseline), (name, i, deltas[i], baseline)
