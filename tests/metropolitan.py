@@ -40,6 +40,14 @@ def check(folder):
     assert 1431.8 < area['built'] < area['development'] < area['jurisdiction']
     assert 0 <= stats['core_offset_m'] < 5000
     assert 0 < area['farmland'] <= stats['farmland_budget_km2']
+    assert math.isclose(area['farmland'], area['cropland'] + area['garden'])
+    ref = stats['rural_reference']
+    assert ref['basis'] == 'survey' and ref['year'] == 2025
+    for key, expected in [('cropland', 520.196586), ('garden', 1001.625366), ('woodland', 2594.655469)]:
+        assert abs(ref[key + '_km2'] - expected) < 1e-6
+        assert abs(area[key] - expected) < .14
+    assert math.isclose(ref['paddy_preference'] * ref['cropland_km2'], 322.291131)
+    assert math.isclose(ref['tea_preference'] * ref['garden_km2'], .54289)
     assert 0 < sum(c['planted_km2'] for c in stats['crops']) < area['farmland']
     assert len({c['crop'] for c in stats['crops']}) == len(stats['crops']) >= 3
     assert all(c['plots'] > 0 and c['irrigation_l_day'] >= 0 for c in stats['crops'])
@@ -132,6 +140,12 @@ def check(folder):
     assert sum(b[5] for b in data['blocks']) == totals['buildings']
     assert sum(c[15] for c in data['cells']) == totals['residents']
     assert sum(c[16] for c in data['cells']) == totals['jobs']
+    assert all(0 <= c[18] <= 1000 for c in data['cells'])
+    for tag, key in enumerate(('cropland', 'garden', 'woodland'), 1):
+        parcels = [c for c in data['cells'] if c[17] == tag]
+        assert parcels and all(c[10] == (1 if tag == 3 else 2) for c in parcels)
+        assert abs(sum(c[12] for c in parcels) - area[key] * 1e6) <= .5 * len(parcels)
+    assert len({c[18] for c in data['cells'] if c[17] == 3}) > 100
     # Each map block was rounded to the nearest square metre for serialization.
     occupied = [b[4] for b in data['blocks'] if b[5] or b[7]]
     assert abs(sum(occupied) - area['built'] * 1e6) <= 0.5 * len(occupied)
@@ -174,6 +188,12 @@ with TemporaryDirectory() as tmp:
     coast = json.loads((other / 'summary.json').read_text(encoding='utf-8'))
     assert coast['budget_source'] == {'built': 'model', 'development': 'model', 'jurisdiction': 'reference'}
     assert coast['budget_km2']['jurisdiction'] == 539.76
+    ref = coast['rural_reference']
+    assert ref['basis'] == 'protection_and_orchards' and ref['year'] == 2024
+    assert 'woodland_km2' not in ref and coast['area_km2']['woodland'] > 0
+    assert math.isclose(ref['cropland_km2'], 59.06 * 5561 / 230644)
+    assert math.isclose(ref['garden_km2'], 4098 / 1500)
+    assert math.isclose(ref['paddy_preference'], 340 / 5561)
     assert coast['reference_population'] == 1443500 and coast['reference_urban_percent'] == 99.93
     journal = Path(tmp) / 'changes.city'
     lot = rows(other / 'core_lots.csv')[0]['parcel_id']

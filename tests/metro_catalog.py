@@ -100,6 +100,9 @@ with TemporaryDirectory() as tmp:
         assert all(re.fullmatch('[M0-9Z, -]+Z', path) for _, path in outline['districts'])
     assert data['guangzhou']['budget_source']['built'] == 'reference'
     assert data['xiangzhou']['budget_source']['built'] == 'model'
+    assert data['xiangzhou']['rural_reference']['basis'] == 'protection_and_orchards'
+    assert data['guangzhou']['rural_reference']['basis'] == 'survey'
+    assert abs(data['guangzhou']['area_km2']['woodland'] - 2594.655469) < .14
     run(output, *generate, 'xiangzhou', valid=False)
     assert index.read_bytes() == original
 
@@ -122,7 +125,7 @@ with TemporaryDirectory() as tmp:
     # Side-loaded test data must never be certified as an engine capture.
     png = site / 'top.png'
     rgb_fixture(base).rename(png)
-    movies = [site / name for name in ('descent.mp4', 'crossing.mp4')]
+    movies = [site / name for name in ('descent.mp4', 'crossing.mp4', 'fringe.mp4', 'districts.mp4')]
     for movie in movies:
         movie.write_bytes(b'link fixture')
     run(output, '--reindex')

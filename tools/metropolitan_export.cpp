@@ -65,7 +65,9 @@ void summary(Output &out, const Report &report) {
       << R"(,"development":)" << c.development / km2 << R"(,"jurisdiction":)"
       << c.jurisdiction / km2 << R"(,"protected":)" << c.protectedArea / km2
       << R"(,"water":)" << c.water / km2 << R"(,"farmland":)"
-      << c.farmland / km2 << R"(,"public_space":)" << c.publicSpace / km2
+      << c.farmland / km2 << R"(,"cropland":)" << c.cropland / km2
+      << R"(,"garden":)" << c.garden / km2 << R"(,"woodland":)"
+      << c.woodland / km2 << R"(,"public_space":)" << c.publicSpace / km2
       << R"(,"components":[)";
   for (size_t i = 0; i < c.componentAreas.size(); ++i) {
     if (i)
@@ -79,8 +81,19 @@ void summary(Output &out, const Report &report) {
   for (const auto &b : p.blocks)
     if (b.space != Space::None)
       publicAreas.at(unsigned(b.space)) += b.area;
-  out << R"(]},"farmland_budget_km2":)" << p.farmBudget / km2
-      << R"(,"crops":[)";
+  const auto &rural = p.budget.rural;
+  constexpr std::array basis{"model", "survey", "protection_and_orchards"};
+  out << R"(]},"rural_reference":{"basis":")" << basis.at(unsigned(rural.basis))
+      << '"';
+  if (rural.basis != RuralBasis::Model) {
+    out << R"(,"year":)" << rural.year << R"(,"cropland_km2":)"
+        << rural.cropland << R"(,"garden_km2":)" << rural.garden
+        << R"(,"paddy_preference":)" << rural.paddyShare
+        << R"(,"tea_preference":)" << rural.teaShare;
+    if (rural.woodland > 0.)
+      out << R"(,"woodland_km2":)" << rural.woodland;
+  }
+  out << R"(},"farmland_budget_km2":)" << p.farmBudget / km2 << R"(,"crops":[)";
   bool first = true;
   for (unsigned i = 0; i < p.crops.size(); ++i) {
     auto &crops = p.crops[i];
@@ -310,6 +323,7 @@ void page(Output &out, const Report &report) {
         << n.development << ',' << std::lround(n.area) << ','
         << std::lround(n.density * 1000.) << ',' << n.totals.buildings << ','
         << n.totals.assigned.residents << ',' << n.totals.assigned.employment()
+        << ',' << unsigned(n.rural) << ',' << std::lround(n.canopy * 1000.f)
         << ']';
   }
   out << R"(],"nodes":)";
@@ -357,6 +371,9 @@ void printSummary(Output &out, const Report &report) {
       << " jurisdiction_km2=" << c.jurisdiction / km2
       << "\npublic_space_km2=" << c.publicSpace / km2
       << " water_km2=" << c.water / km2 << " farmland_km2=" << c.farmland / km2
+      << " cropland_km2=" << c.cropland / km2
+      << " garden_km2=" << c.garden / km2
+      << " woodland_km2=" << c.woodland / km2
       << " protected_km2=" << c.protectedArea / km2
       << "\ndistricts=" << p.districts.size() << " centers=" << p.centers.size()
       << " secondary_centers=" << secondary(p) << " blocks=" << p.blocks.size()
