@@ -50,7 +50,8 @@ struct TransportNetwork {
 };
 TransportNetwork connectRegions(const planet::Definition &,
                                 std::span<const RegionProfile>,
-                                std::span<const Center>);
+                                std::span<const Center>,
+                                std::span<const LandUse> = {});
 struct GlobalConfig {
   planet::Definition world;
   unsigned level{4};

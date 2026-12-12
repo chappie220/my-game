@@ -1,5 +1,8 @@
 #include "tools/civilization.hpp"
+#include "engine/settlement/access.hpp"
 #include "engine/settlement/global.hpp"
+#include "engine/settlement/traversal.hpp"
+#include "tools/inspector.hpp"
 #include <algorithm>
 #include <charconv>
 #include <chrono>
@@ -133,11 +136,13 @@ int main(int argc, char **argv) {
       else if (arg == "--population")
         parse(config.population);
       else if (arg == "audit" || arg == "regions" || arg == "corridors" ||
-               arg == "map" || arg == "summary")
+               arg == "inspect" || arg == "roads" || arg == "map" ||
+               arg == "summary")
         mode = arg;
       else
         throw std::invalid_argument(
-            "usage: omg_civilization [summary|regions|corridors|map|audit] "
+            "usage: omg_civilization "
+            "[summary|regions|corridors|map|audit|inspect|roads] "
             "[--seed "
             "N] "
             "[--region-level 1..6] [--population N]");
@@ -148,9 +153,27 @@ int main(int argc, char **argv) {
     auto ms =
         std::chrono::duration<double, std::milli>(Clock::now() - start).count();
     std::cout.precision(17);
-    if (mode == "audit")
+    if (mode == "inspect" || mode == "roads") {
+      auto sections = refineTransport(plan);
+      if (mode == "inspect")
+        inspect(std::cout, plan);
+      else {
+        std::cout << "corridor,region,alignment,structure,class,kind,meters,"
+                     "grade,clearance,cover,span,spans,exits,fans,drains,cost,"
+                     "surface_cost\n";
+        for (auto &s : sections)
+          for (auto &x : s.path.structures)
+            std::cout << s.corridor << ',' << s.region << ',' << s.path.id
+                      << ',' << x.id << ',' << int(s.path.road) << ','
+                      << int(x.kind) << ',' << x.meters << ',' << x.grade << ','
+                      << x.clearance << ',' << x.cover << ',' << x.span << ','
+                      << x.spans << ',' << x.exits.size() << ',' << x.fans
+                      << ',' << x.drains << ',' << s.path.cost << ','
+                      << s.path.surfaceCost << '\n';
+      }
+    } else if (mode == "audit")
       return auditCenters(plan);
-    if (mode == "regions")
+    else if (mode == "regions")
       regions(plan);
     else if (mode == "map")
       writeMap(std::cout, plan);

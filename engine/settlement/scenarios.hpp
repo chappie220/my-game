@@ -26,12 +26,13 @@ inline constexpr std::array studies{
     Study{"fringe", 1380, Identity::Guangdong, 40000000},
     Study{"north", 1326, Identity::North, 40000000},
     Study{"xiangzhou", 373, Identity::Xiangzhou, 4000000000},
-    Study{"pass", 1326, Identity::Auto},
-    Study{"crossing", 161, Identity::Auto},
+    Study{"pass", 57, Identity::Auto},
+    Study{"crossing", 160, Identity::Auto},
     Study{"oasis", 382, Identity::Auto, 4000000},
     Study{"tropical", 393, Identity::Auto},
     Study{"polar", 904, Identity::Auto},
     Study{"world", 1394, Identity::Auto}};
+Config localStudy(const Study &, GlobalPlan &);
 inline const Study &study(std::string_view key) {
   for (const auto &s : studies)
     if (s.key == key)

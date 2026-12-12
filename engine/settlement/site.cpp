@@ -177,6 +177,15 @@ Id Config::key() const {
       throw std::invalid_argument("invalid regional survey");
     h = derive(h, 602, r.plan);
     h = derive(h, 607 + r.landscape, r.residents);
+    if (r.alignment) {
+      if (!r.landscape || r.alignment->nodes.empty() ||
+          r.alignment->id != settlement)
+        throw std::invalid_argument("invalid road section");
+      h = derive(h, 610, r.alignment->id);
+      for (auto &n : r.alignment->nodes)
+        for (auto x : {n.position.x, n.position.y, n.position.z})
+          h = derive(h, 611, std::bit_cast<Id>(x));
+    }
     h = derive(h, 603, r.climate->level);
     for (auto v : {r.corridor.x, r.corridor.y, r.density, r.spacing, r.aspect,
                    r.drainage})

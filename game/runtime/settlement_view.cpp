@@ -1,6 +1,9 @@
 #include "game/runtime/settlement_view.hpp"
 #include "engine/planet/coordinates.hpp"
 #include "engine/settlement/global.hpp"
+#include "engine/settlement/scenarios.hpp"
+#include "engine/settlement/traversal.hpp"
+#include "game/runtime/crossing.hpp"
 #include <algorithm>
 #include <glm/gtc/matrix_transform.hpp>
 #include <glm/gtc/quaternion.hpp>
@@ -144,7 +147,14 @@ SettlementView::SettlementView(const RuntimeConfig &c, ResourceManager &catalog,
       camera_(scene.createCamera({1, -1, 1}, {})), layers_(c.layers),
       view_(c.cityView) {
   Request r{};
-  if (c.settlement == "global") {
+  if (c.settlement.starts_with("study-")) {
+    auto &s = study(std::string_view(c.settlement).substr(6));
+    auto plan = planSettlements(s.config());
+    r.config = localStudy(s, plan);
+    std::cout << "study=" << s.key << " plan=" << plan.id
+              << " region=" << s.region << " profile=" << name(s.identity)
+              << "\n";
+  } else if (c.settlement == "global") {
     GlobalConfig spec;
     spec.world.seed = c.seed;
     spec.level = c.regionLevel.value_or(spec.level);
@@ -240,6 +250,27 @@ void SettlementView::prepare() {
   }
   planting_ = plantStreets(s);
   auto &best = s.site.candidates[*s.site.chosen];
+  if (config_.region && config_.region->alignment) {
+    auto &p = *config_.region->alignment;
+    auto d = glm::normalize(
+        Point(p.nodes.back().position - p.nodes.front().position));
+    yaw_ = std::atan2(-d.x, d.y) + .48;
+    distance_ = 475;
+    pitch_ = .49;
+    if (p.structures.front().kind == Crossing::Tunnel) {
+      center_ = Point(p.nodes[p.structures.front().first].position) + d * 7.;
+      yaw_ = std::atan2(-d.x, d.y) + .095;
+      pitch_ = .18;
+      distance_ = 35.;
+    } else {
+      yaw_ += .71;
+      distance_ = 338.;
+      pitch_ = .29;
+    }
+    std::cout << "route=" << p.id << " meters=" << p.meters
+              << " structures=" << p.structures.size() << " grade=" << p.grade
+              << "\n";
+  }
   if (config_.rings > 1)
     pages_.init(s, key_);
   horizon_ = surroundings(g, config_, best.up);
@@ -283,6 +314,9 @@ void SettlementView::debug() {
   auto &s = *data_;
   auto &grid = *s.grid;
   terrain_ = terrain(grid, layers_);
+  if (config_.region && config_.region->alignment)
+    crossing_ = std::make_shared<Mesh>(
+        buildCrossing(*config_.region->alignment, grid, *terrain_));
   if (!(layers_ & (Slope | Flood | Hierarchy)) ||
       (layers_ & (Parcels | Footprints)))
     surfaceLots(*terrain_, s, layers_ & Parcels, layers_ & Footprints);
@@ -480,6 +514,8 @@ void SettlementView::update(Frame &frame, Scene &scene, const Window &window,
     submitInstance(frame, Geometry{horizon_, {}}, glm::mat4(1), materials,
                    false);
   submitInstance(frame, Geometry{terrain_, {}}, glm::mat4(1), materials, false);
+  if (crossing_)
+    submitInstance(frame, Geometry{crossing_, {}}, glm::mat4(1), materials);
   draw(s.pavement.streets, false);
   draw(s.pavement.sidewalks);
   draw(s.pavement.junctions, false);

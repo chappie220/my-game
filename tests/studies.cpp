@@ -32,3 +32,19 @@ TEST(Studies, FixedTilesAreActualPlanetarySamples) {
   EXPECT_THROW(planSettlements(c), std::invalid_argument);
 }
 } // namespace omg::city
+namespace omg::city {
+TEST(Studies, RouteSectionsAreOnTheSelectedLink) {
+  for (auto key : {"pass", "crossing"}) {
+    auto &s = study(key);
+    auto p = planSettlements(s.config());
+    auto c = localStudy(s, p);
+    ASSERT_TRUE(c.region->alignment);
+    auto &path = *c.region->alignment;
+    EXPECT_GT(c.key(), 0u);
+    EXPECT_GT(path.meters, 500.);
+    EXPECT_FALSE(path.structures.empty());
+    EXPECT_LE(path.grade, .1);
+    EXPECT_LT(path.cost, path.surfaceCost);
+  }
+}
+} // namespace omg::city

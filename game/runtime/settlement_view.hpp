@@ -23,6 +23,7 @@ class SettlementView {
   env::Foliage plants_;
   std::vector<glm::mat4> trees_;
   std::shared_ptr<Mesh> terrain_, horizon_, backdrop_, overlay_;
+  std::shared_ptr<Mesh> crossing_;
   std::map<Id, Geometry> homes_;
   void prepare();
   void debug();

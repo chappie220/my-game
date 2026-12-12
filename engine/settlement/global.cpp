@@ -190,7 +190,7 @@ GlobalPlan planSettlements(const GlobalConfig &config) {
   plan.ms.land = lap();
   populate(plan);
   plan.ms.placement = lap();
-  plan.transport = connectRegions(world, plan.regions, plan.centers);
+  plan.transport = connectRegions(world, plan.regions, plan.centers, plan.land);
   plan.ms.routing = lap();
   allocateLand(plan);
   plan.ms.land += lap();
