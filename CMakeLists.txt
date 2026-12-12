@@ -100,9 +100,9 @@ add_library(omg_home engine/settlement/furnishing.cpp engine/persistence/home_sa
     game/gameplay/ground_map.cpp game/runtime/home_mesh.cpp
     game/runtime/home_door.cpp game/runtime/home_door_frame.cpp
     game/runtime/home_door_glazing.cpp game/runtime/home_details.cpp
-    game/runtime/home_scene.cpp game/runtime/home_hud.cpp game/runtime/home_garden.cpp
+    game/runtime/home_scene.cpp game/runtime/home_hud.cpp game/runtime/home_garden.cpp game/runtime/home_view.cpp
     game/runtime/door_audio.cpp game/runtime/door_recording.cpp)
-target_link_libraries(omg_home PUBLIC omg_settlement PRIVATE SDL3::SDL3)
+target_link_libraries(omg_home PUBLIC omg_settlement PRIVATE omg_platform)
 find_package(Freetype QUIET)
 find_package(Fontconfig QUIET)
 if(Freetype_FOUND AND Fontconfig_FOUND)
@@ -118,7 +118,7 @@ add_executable(omg_settlement_bench tools/settlement_bench.cpp)
 target_link_libraries(omg_settlement_bench PRIVATE omg_settlement)
 add_executable(omg_settlement_audit tools/settlement_audit.cpp)
 target_link_libraries(omg_settlement_audit PRIVATE omg_settlement)
-add_executable(omg_runtime game/runtime/home_view.cpp game/runtime/metro_geometry.cpp game/runtime/metro_surface.cpp game/runtime/metro_camera.cpp game/runtime/metro_view.cpp
+add_executable(omg_runtime game/runtime/metro_geometry.cpp game/runtime/metro_surface.cpp game/runtime/metro_camera.cpp game/runtime/metro_view.cpp
     game/runtime/metro_display.cpp game/runtime/metro_streetscape.cpp game/runtime/metro_yards.cpp game/runtime/metro_world.cpp
     game/runtime/metro_groves.cpp
     game/runtime/civilization_overlay.cpp game/runtime/civilization_session.cpp game/runtime/crossing.cpp game/runtime/cultivation.cpp game/runtime/settlement_landscape.cpp game/runtime/settlement_pages.cpp game/runtime/settlement_view.cpp game/runtime/environment_view.cpp game/runtime/foliage.cpp game/runtime/planet_session.cpp game/runtime/main.cpp game/runtime/runtime.cpp game/runtime/window_check.cpp)
@@ -147,8 +147,8 @@ if(BUILD_TESTING)
   gtest_discover_tests(omg_settlement_tests DISCOVERY_MODE PRE_TEST)
   add_executable(omg_home_tests tests/interior.cpp tests/interior_motion.cpp
       tests/home_state.cpp tests/home_hud.cpp tests/furnishing.cpp tests/home_garden.cpp tests/home_details.cpp
-      tests/door_audio.cpp tests/home_doors.cpp tests/home_glazing.cpp)
-  target_link_libraries(omg_home_tests PRIVATE omg_home GTest::gtest_main SDL3::SDL3)
+      tests/door_audio.cpp tests/home_doors.cpp tests/home_glazing.cpp tests/home_controls.cpp)
+  target_link_libraries(omg_home_tests PRIVATE omg_home GTest::gtest_main omg_platform)
   gtest_discover_tests(omg_home_tests DISCOVERY_MODE PRE_TEST)
   add_executable(omg_environment_tests tests/weather.cpp tests/hydrology.cpp tests/indoor.cpp tests/environment.cpp)
   target_link_libraries(omg_environment_tests PRIVATE omg_environment_core GTest::gtest_main)
