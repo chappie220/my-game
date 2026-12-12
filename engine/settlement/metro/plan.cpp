@@ -157,18 +157,23 @@ Id revision(const Plan &p) {
   real(p.initialTarget, p.budget.target, p.budget.development,
        p.budget.jurisdiction, p.pitch, p.housingScale, p.workplaceScale);
   add(p.budget.extraCenters, p.core, p.side, p.place.residents, p.place.jobs);
+  auto &land = p.budget.rural;
+  add(land.basis, land.year);
+  real(land.cropland, land.garden, land.woodland, land.paddyShare,
+       land.teaShare);
   for (auto &c : p.centers) {
     add(c.id, c.role, c.cell, c.district, c.secondary);
     real(c.influence);
   }
   for (auto &c : p.cells) {
-    add(c.id, c.terrain, c.pattern, c.development, c.waterfront, c.frozenSoil,
-        c.district, c.farmService, c.farmParent, c.throughRoad,
+    add(c.id, c.terrain, c.pattern, c.rural, c.development, c.waterfront,
+        c.frozenSoil, c.district, c.farmService, c.farmParent, c.throughRoad,
         c.totals.assigned.residents);
     for (auto jobs : c.totals.assigned.jobs)
       add(jobs);
     real(c.center.x, c.center.y, c.elevation, c.slope, c.soil, c.incision,
-         c.position, c.relief, c.density, c.access, c.transit);
+         c.position, c.relief, c.vegetation, c.canopy, c.density, c.access,
+         c.transit);
     for (unsigned i = 0; i < 4; ++i)
       real(c.corners[i].x, c.corners[i].y, c.heights[i]);
   }
@@ -206,6 +211,20 @@ void resolve(Plan &p, const LandUse &land) {
       throw std::invalid_argument("invalid metropolitan area");
   if (o.generator != version || o.extraCenters > 32)
     throw std::invalid_argument("unsupported metropolitan options");
+  auto &reference = o.rural;
+  for (double share : {reference.paddyShare, reference.teaShare})
+    if (!(share >= 0. && share <= 1.))
+      throw std::invalid_argument("invalid crop share");
+  for (double area : {reference.cropland, reference.garden, reference.woodland})
+    if (!(std::isfinite(area) && area >= 0. && area <= 12000.))
+      throw std::invalid_argument("invalid rural area");
+  if (reference.basis < RuralBasis::Model ||
+      reference.basis > RuralBasis::ProtectionAndOrchards ||
+      (reference.basis != RuralBasis::Model) != (reference.year != 0) ||
+      (!reference.year &&
+       (reference.cropland || reference.garden || reference.woodland ||
+        reference.paddyShare || reference.teaShare)))
+    throw std::invalid_argument("invalid rural reference");
   auto &s = p.place;
   auto &d = p.policy.demand;
   // A jobs-rich regional hub needs more non-residential floor space, but can

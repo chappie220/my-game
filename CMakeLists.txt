@@ -88,7 +88,8 @@ add_library(omg_settlement engine/settlement/site.cpp engine/settlement/roads.cp
     engine/settlement/metro/network.cpp engine/settlement/metro/land_use.cpp
     engine/settlement/metro/detail.cpp engine/settlement/metro/analysis.cpp
     engine/settlement/metro/stream.cpp engine/settlement/metro/transition.cpp
-    engine/settlement/metro/courtyard.cpp engine/settlement/metro/farming.cpp)
+    engine/settlement/metro/courtyard.cpp engine/settlement/metro/farming.cpp
+    engine/settlement/metro/woodland.cpp)
 target_link_libraries(omg_settlement PUBLIC omg_environment_core)
 target_compile_options(omg_settlement PRIVATE -ffp-contract=off)
 add_executable(omg_civilization tools/civilization.cpp tools/world_atlas.cpp tools/civilization_map.cpp tools/civilization_audit.cpp tools/inspector.cpp tools/study.cpp tools/study_maps.cpp)

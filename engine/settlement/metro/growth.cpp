@@ -466,5 +466,6 @@ void grow(Plan &p, const GlobalPlan &world, Options requested) {
     }
   }
   cultivate(p);
+  woodland(p);
 }
 } // namespace omg::city::metro

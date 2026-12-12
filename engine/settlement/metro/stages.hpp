@@ -10,6 +10,7 @@ inline constexpr double compactTownArea = 180.;
 // Run in dependency order, before publishing a const plan.
 void survey(Plan &, Point approach);
 void grow(Plan &, const GlobalPlan &, Options requested);
+void woodland(Plan &);
 void divide(Plan &);
 void transition(Plan &, const GlobalPlan &);
 void streetDensity(Plan &);

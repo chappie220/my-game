@@ -120,15 +120,28 @@ void fabric(const Plan &p) {
   Graph touching(p.cells.size());
   std::vector<unsigned> owner(p.streets.size(), none);
   double jurisdiction = 0., development = 0., built = 0., open = 0., farm = 0.,
-         largestCell = 0.;
+         largestCell = 0., arable = 0., gardens = 0., woods = 0.;
+  const auto &land = p.budget.rural;
+  bool measured = land.basis != RuralBasis::Model;
   double innerArea = 0., outerArea = 0., innerFloors = 0., outerFloors = 0.;
   double radius = std::sqrt(p.budget.target * km2 / std::numbers::pi);
   std::set<Zone> uses;
   std::set<Space> spaces;
   for (unsigned i = 0; i < p.cells.size(); ++i) {
     auto &c = p.cells[i];
-    if (c.pattern == Pattern::Outside)
+    ASSERT_GE(c.canopy, 0.f);
+    ASSERT_LE(c.canopy, 1.f);
+    if (c.canopy > 0.f) {
+      ASSERT_TRUE(c.pattern == Pattern::Natural ||
+                  c.pattern == Pattern::Outside);
+      ASSERT_TRUE(c.terrain == GroundType::Land ||
+                  c.terrain == GroundType::Mountain);
+      ASSERT_FALSE(c.frozenSoil);
+    }
+    if (c.pattern == Pattern::Outside) {
+      ASSERT_EQ(c.rural, RuralUse::None);
       continue;
+    }
     double area = measure(c.corners, p.world.radius);
     ASSERT_NEAR(area, c.area, .001) << c.id;
     jurisdiction += area;
@@ -141,7 +154,22 @@ void fabric(const Plan &p) {
       ASSERT_NE(c.node, none);
       ASSERT_NE(c.farmParent, none);
       farm += area;
-    }
+      if (measured) {
+        ASSERT_TRUE(c.rural == RuralUse::Cropland ||
+                    c.rural == RuralUse::Garden);
+        (c.rural == RuralUse::Garden ? gardens : arable) += area;
+        for (auto &strip : farmLayout(p, c)) {
+          ASSERT_GT(strip.suitability, 0.);
+          ASSERT_EQ(strip.crop == Crop::Fruit || strip.crop == Crop::Tea,
+                    c.rural == RuralUse::Garden);
+        }
+      }
+    } else if (c.rural == RuralUse::Woodland) {
+      ASSERT_EQ(c.pattern, Pattern::Natural);
+      ASSERT_GT(c.canopy, 0.f);
+      woods += area;
+    } else
+      ASSERT_EQ(c.rural, RuralUse::None);
     if (!c.built()) {
       ASSERT_EQ(c.blockCount, 0u);
       continue;
@@ -199,6 +227,19 @@ void fabric(const Plan &p) {
   EXPECT_NEAR(development, v.development, 1.);
   EXPECT_NEAR(built, v.built, 1.);
   EXPECT_NEAR(farm, v.farmland, 1.);
+  EXPECT_LE(v.farmland, p.farmBudget);
+  EXPECT_NEAR(arable, v.cropland, 1.);
+  EXPECT_NEAR(gardens, v.garden, 1.);
+  EXPECT_NEAR(woods, v.woodland, 1.);
+  EXPECT_GT(woods, 0.);
+  EXPECT_LE(built + farm + woods, jurisdiction);
+  if (measured) {
+    EXPECT_NEAR(farm, arable + gardens, 1.);
+    EXPECT_NEAR(arable, land.cropland * km2, .5 * largestCell);
+    EXPECT_NEAR(gardens, land.garden * km2, .5 * largestCell);
+    if (land.woodland > 0.)
+      EXPECT_NEAR(woods, land.woodland * km2, .5 * largestCell);
+  }
   EXPECT_EQ(v.unreachableFields, 0u);
   EXPECT_EQ(v.farmHaul.contacts, std::ranges::count(p.cells, Pattern::Farmland,
                                                     &Neighborhood::pattern));
@@ -227,10 +268,10 @@ void fabric(const Plan &p) {
   for (unsigned i = 0; i < p.cells.size(); ++i) {
     if (dry[i] || !p.cells[i].urban())
       continue;
-    double land = 0.;
+    double island = 0.;
     for (auto j : flood(touching, i, dry))
-      land += p.cells[j].area;
-    largest = std::max(largest, land);
+      island += p.cells[j].area;
+    largest = std::max(largest, island);
     ++components;
   }
   EXPECT_EQ(components, v.dryComponents);
@@ -459,6 +500,11 @@ TEST(MetroPlanning, Guangzhou) {
   EXPECT_NEAR(p.continuity.development / km2, 2135., .3);
   EXPECT_NEAR(p.continuity.built / km2, 1431.83, .3);
   EXPECT_GE(p.continuity.main / km2, 1300.);
+  EXPECT_EQ(p.budget.rural.basis, RuralBasis::Survey);
+  EXPECT_EQ(p.budget.rural.year, 2025u);
+  EXPECT_NEAR(p.continuity.cropland / km2, 78.0294879 * 20. / 3., .14);
+  EXPECT_NEAR(p.continuity.garden / km2, 150.2438049 * 20. / 3., .14);
+  EXPECT_NEAR(p.continuity.woodland / km2, 389.19832035 * 20. / 3., .14);
   verify(p);
   seamParcels(p);
   auto &g = p.continuity.districtDensity;
@@ -478,6 +524,22 @@ TEST(MetroPlanning, Guangzhou) {
   EXPECT_EQ(c.districtHeight.contacts, c.districtFar.contacts);
   banks(p);
   river(p);
+}
+TEST(MetroPlanning, RejectsInconsistentRuralReferencesBeforeSurveying) {
+  auto world = planSettlements();
+  auto id = world.places.at(0).id;
+  for (auto reference : {
+           RuralReference{.cropland = 1.},
+           RuralReference{.teaShare = .5},
+           RuralReference{.basis = RuralBasis::Survey},
+           RuralReference{.year = 2025},
+           RuralReference{RuralBasis::Survey, 2025, -1.},
+           RuralReference{RuralBasis::Survey, 2025, 0., NAN},
+           RuralReference{RuralBasis::Survey, 2025, 1., 1., INFINITY},
+           RuralReference{RuralBasis::Survey, 2025, 1., 1., 0., 1.2},
+           RuralReference{RuralBasis(-1), 2025},
+       })
+    EXPECT_THROW(plan(world, id, {.rural = reference}), std::invalid_argument);
 }
 TEST(MetroPlanning, CompactUrbanMarketHonorsTheMeasuredHousingDemand) {
   auto world = planSettlements();
@@ -829,19 +891,29 @@ TEST(MetroPlanning, Shenzhen) {
   EXPECT_NEAR(p.continuity.jurisdiction / km2, 1997.47, .3);
   EXPECT_NEAR(p.continuity.development / km2, 1130.74, .3);
   EXPECT_NEAR(p.continuity.built / km2, 987.31, .3);
+  EXPECT_EQ(p.budget.rural.basis, RuralBasis::Survey);
+  EXPECT_EQ(p.budget.rural.year, 2019u);
+  EXPECT_NEAR(p.continuity.cropland / km2, 2844.74 / 100., .14);
+  EXPECT_NEAR(p.continuity.garden / km2, 11345.51 / 100., .14);
+  EXPECT_NEAR(p.continuity.woodland / km2, 64323.61 / 100., .14);
   verify(p);
 }
 TEST(MetroPlanning, ZhuhaiAndItsThreeDistrictsUseSeparateCatchments) {
   auto &all = study("zhuhai");
   Id residents = 0;
   double land = 0., urban = 0.;
+  double cropland = 0., garden = 0.;
   std::set<Id> revisions;
   for (auto key : {"xiangzhou", "doumen", "jinwan", "zhuhai"}) {
     SCOPED_TRACE(key);
     auto &ref = study(key);
     ASSERT_TRUE(ref.referenceUrbanPercent);
     EXPECT_EQ(ref.options.target, 0.);
+    EXPECT_EQ(ref.options.rural.basis, RuralBasis::ProtectionAndOrchards);
+    EXPECT_EQ(ref.options.rural.year, 2024u);
     if (&ref != &all) {
+      cropland += ref.options.rural.cropland;
+      garden += ref.options.rural.garden;
       residents += ref.catchment;
       land += ref.options.jurisdiction;
       urban += ref.catchment * *ref.referenceUrbanPercent / 100.;
@@ -860,7 +932,8 @@ TEST(MetroPlanning, ZhuhaiAndItsThreeDistrictsUseSeparateCatchments) {
       EXPECT_GT(p.continuity.bridges, 0u);
     }
     if (ref.key == "doumen") {
-      EXPECT_GT(p.continuity.farmland, .35 * p.continuity.jurisdiction);
+      EXPECT_NEAR(p.continuity.cropland / km2, 59.06 * 123530. / 230644., .14);
+      EXPECT_NEAR(p.continuity.garden / km2, 31341. / 1500., .14);
       EXPECT_GT(p.continuity.bridges, 0u);
     }
     if (ref.key == "jinwan")
@@ -870,6 +943,10 @@ TEST(MetroPlanning, ZhuhaiAndItsThreeDistrictsUseSeparateCatchments) {
   EXPECT_EQ(residents, all.catchment);
   EXPECT_NEAR(land, 1725.07, 1.e-6);
   EXPECT_NEAR(land, all.options.jurisdiction, 1.e-6);
+  EXPECT_NEAR(cropland, 59.06, 1.e-8);
+  EXPECT_NEAR(cropland, all.options.rural.cropland, 1.e-8);
+  EXPECT_NEAR(garden, (71789. + 206.) / 1500., 1.e-8);
+  EXPECT_NEAR(garden, all.options.rural.garden, 1.e-8);
   // The district-level rates are published rounded to hundredths.
   EXPECT_NEAR(urban, 2313300., 150.);
 }
