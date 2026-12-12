@@ -147,7 +147,12 @@ public:
     }
     if (planet_) {
       planet_->update(s.frame, scene, s.window, timing, frames_);
-      if (planet_->ready() && !frames_ && !config_.capture.empty())
+      // A bounded settlement tour captures its final requested destination.
+      // Other scenes keep their first ready frame capture convention.
+      const auto captureFrame = config_.route == "settlements" && config_.frames
+                                    ? config_.frames - 1
+                                    : 0u;
+      if (planet_->ready() && frames_ == captureFrame && !config_.capture.empty())
         s.device.captureNext(config_.capture);
       return;
     }
