@@ -349,10 +349,8 @@ static GlobalPlan planOnce(const GlobalConfig &config,
         return c.population >= 1000000 && !served[c.region];
       })) {
     for (auto &bid : bids)
-      if (!served[bid.region]) {
-        bid.capacity = std::min<Id>(bid.capacity, 199999);
-        plan.regions[bid.region].capacity = bid.capacity;
-      }
+      if (!served[bid.region])
+        bid.capacity = std::min<Id>(bid.capacity, 999999);
     plan.centers.clear();
     distribute(plan, std::move(bids));
     plan.ms.population += lap();

@@ -67,7 +67,10 @@ void populate(GlobalPlan &plan, GenerationQueue &queue) {
     const double core =
         std::min(inscribed(p.up),
                  std::max(430., .4 * std::sqrt(land.urban + .1 * land.rural)));
-    add(c.id, 0, p.up, c.population, role, core, p.capacity);
+    // Service limits affect the settlement, not the physical profile.
+    Id capacity =
+        land.transport ? p.capacity : std::min<Id>(p.capacity, 999999);
+    add(c.id, 0, p.up, c.population, role, core, capacity);
     if (land.farmland < 40000 || c.population < 400)
       return;
     // Use the actual rural land boundary. A site failing terrain checks stays

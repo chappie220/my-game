@@ -133,7 +133,10 @@ TEST(GlobalSettlement, ReproducibleDemandAndSaturation) {
   ASSERT_GT(full.unallocated, 0u);
   Id sum = full.unallocated;
   for (auto &c : full.centers) {
-    EXPECT_EQ(c.population, full.regions[c.region].capacity);
+    auto physical = full.regions[c.region].capacity;
+    EXPECT_EQ(c.population, full.land[c.region].transport
+                                ? physical
+                                : std::min<Id>(physical, 999999));
     sum += c.population;
   }
   EXPECT_EQ(sum, config.population);
