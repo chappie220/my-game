@@ -103,6 +103,8 @@ TEST(Environment, PersistenceClockAndOccupantEvents) {
     fs::create_directory_symlink(frames, alias);
     auto linked = fs::path(alias) / "unmade" / "00000.ppm";
     EXPECT_THROW(distinctOutputs({linked}, frames), std::invalid_argument);
+    auto futureLink = frames / ".." / fs::path(alias).filename() / "00000.ppm";
+    EXPECT_THROW(distinctOutputs({futureLink}, frames), std::invalid_argument);
     EXPECT_FALSE(fs::exists(frames));
     fs::remove(alias);
     fs::create_directory_symlink(frames.parent_path(), alias);

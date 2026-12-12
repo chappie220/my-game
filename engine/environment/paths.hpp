@@ -10,15 +10,26 @@ inline void distinctOutputs(const std::vector<std::filesystem::path> &paths,
     auto canonicalName = [](const fs::path &path) {
         if (fs::is_symlink(path))
             throw std::invalid_argument("symlink environment output");
-        // weakly_canonical leaves the missing suffix unchanged. A dangling
-        // parent link could start resolving into a sequence as soon as its
-        // directory is created. Existing directory links remain supported.
-        for (auto parent = path.parent_path(); parent.has_relative_path() && !fs::exists(parent);
-             parent = parent.parent_path()) {
-            if (fs::is_symlink(parent))
+        // A missing directory can be created by the capture itself. Keep
+        // resolving links even after 'missing/..', beyond the prefix that
+        // weakly_canonical inspects. Resolve each live link before any '..'.
+        const auto full = fs::absolute(path);
+        auto name = full.root_path();
+        for (const auto &part : full.relative_path()) {
+            if (part.empty() || part == ".")
+                continue;
+            if (part == "..") {
+                name = name.parent_path();
+                continue;
+            }
+            name /= part;
+            if (!fs::is_symlink(name))
+                continue;
+            if (!fs::exists(name))
                 throw std::invalid_argument("dangling output directory symlink");
+            name = fs::canonical(name);
         }
-        return fs::weakly_canonical(fs::absolute(path));
+        return name;
     };
     auto contains = [](const fs::path &parent, const fs::path &path) {
         const auto relative = path.lexically_relative(parent);
