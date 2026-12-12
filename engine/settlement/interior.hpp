@@ -56,6 +56,7 @@ struct Stair {
 struct Level {
   Id id{};
   Box inside; // clear of exterior walls, slab and ceiling
+  std::size_t firstPartition{}, endPartition{}; // half-open indices in barriers
   bool operator==(const Level &) const = default;
 };
 struct Plan {
