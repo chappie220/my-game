@@ -20,7 +20,7 @@ layout(std140, set = 0, binding = 0) uniform Scene {
     vec4 eye;
     vec4 lightDirection;
     vec4 sunColor;
-    vec4 settings;
+    vec4 settings; // exposure, light count, projection (+1 ortho, -half angle equidistant), reverse near
     vec4 fog;
     vec4 sky;
     vec4 blendSphere;

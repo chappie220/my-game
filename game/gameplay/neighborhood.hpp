@@ -48,6 +48,10 @@ struct Intent {
   double turn{}, tilt{}; // radians since last update
   bool use{}, light{}, run{};
   int doorNotches{};
+  bool lookThrough{};
+};
+struct DoorViewer {
+  Vec eyepiece, lens, direction;
 };
 struct Weather {
   env::Outdoor outside;
@@ -72,6 +76,7 @@ class Neighborhood {
   std::vector<DoorEvent> events_;
   std::set<Id> blocked_, swinging_;
   double bellReady_{};
+  double peering_{};
   Id lastBell_{};
   void doors(double dt);
   void climate();
@@ -100,6 +105,9 @@ public:
   const Weather &weather() const { return weather_; }
   const auto &events() const { return events_; }
   double bellPress(Id building) const;
+  std::optional<DoorViewer> viewer() const;
+  double peering() const { return peering_; }
+  void stopPeering() { peering_ = 0.; }
   double streetHeight(Point p) const { return ground_.height(p); }
   bool persistent() const { return !slot_.empty(); }
   Action action() const;

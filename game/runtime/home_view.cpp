@@ -59,6 +59,7 @@ void View::inspect(unsigned floor) {
     throw std::invalid_argument("cutaway floor above this building");
   floor_ = floor ? floor - 1 : here != p.rooms.end() ? here->floor : 0u;
   inspect_ = id;
+  game_.stopPeering();
   intent_ = {};
   wheel_ = 0.;
 }
@@ -107,6 +108,7 @@ void View::controls(const omg::Window &window, const FrameTiming &time) {
     return;
   }
   if (!keys.focused()) {
+    game_.stopPeering();
     intent_ = {};
     wheel_ = 0.;
     return;
@@ -117,6 +119,7 @@ void View::controls(const omg::Window &window, const FrameTiming &time) {
   intent_.run = down(Key::leftShift) || down(Key::rightShift);
   intent_.use |= pressed(Key::e);
   intent_.light |= pressed(Key::l);
+  intent_.lookThrough = keys.button(MouseButton::right).down;
   wheel_ = std::clamp(wheel_ + keys.mouseWheel().y, -9., 9.);
   for (unsigned i = 0; i < time.fixedSteps; ++i) {
     auto step = intent_;
@@ -139,7 +142,7 @@ void View::controls(const omg::Window &window, const FrameTiming &time) {
   }
 }
 void View::overlay(Frame &frame, unsigned width, unsigned height) {
-  if (hidden_) {
+  if (hidden_ || game_.peering() > 0.) {
     frame.overlay.reset();
     return;
   }
@@ -171,6 +174,7 @@ void View::overlay(Frame &frame, unsigned width, unsigned height) {
     if (a.target == Target::Door) {
       info.open = state.targetDegrees[a.index] != 0;
       info.degrees = state.targetDegrees[a.index];
+      info.viewer = a.index == 0 && game_.viewer().has_value();
     }
     if (a.target == Target::Window)
       info.open = state.windows[a.index];
@@ -205,10 +209,32 @@ void View::camera(Frame &frame, Scene &scene, Entity camera,
   auto &lens = *scene.entities().get<Camera>(camera);
   auto eye = game_.eye(), look = game_.facing();
   auto focus = eye;
+  frame.equidistantHalfAngle = 0.f;
+  float transmission = 1.f;
   lens.nearPlane = .052f;
   lens.verticalFov = glm::radians(67.f);
   lens.mode = Projection::Perspective;
-  if (inspect_) {
+  if (auto q = game_.peering(); q > 0.) {
+    auto viewer = game_.viewer().value();
+    // Approach the eyepiece from the inside. A brief optical blackout
+    // spans the change of entrance pupil. Never fly through the slab.
+    lens.nearPlane = .016f;
+    if (q < .5) {
+      double blend = Door::ease(q * 2.);
+      eye = glm::mix(eye, viewer.eyepiece - viewer.direction * .057, blend);
+      look = glm::normalize(glm::mix(look, viewer.direction, blend));
+      transmission = float(1. - glm::smoothstep(.27, .48, q));
+    } else {
+      eye = viewer.lens;
+      look = viewer.direction;
+      float angle = glm::radians(63.f);
+      frame.equidistantHalfAngle = angle;
+      lens.verticalFov =
+          2.f * std::atan(std::tan(angle) / std::min(aspect, 1.f));
+      transmission = float(glm::smoothstep(.52, .90, q));
+    }
+    focus = eye;
+  } else if (inspect_) {
     auto &p = game_.residence(inspect_).plan;
     auto &box = p.levels.at(floor_).inside;
     auto dir = p.x * std::sin(angle_) + p.y * std::cos(angle_);
@@ -239,7 +265,7 @@ void View::camera(Frame &frame, Scene &scene, Entity camera,
   frame.fog = {sky, 0.f};
   frame.sky = {up, -1};
   frame.clear = inspect_ ? V{.03, .047, .053} : sky * 1.72f;
-  frame.exposure = inspect_ ? 1.22f : 1.17f;
+  frame.exposure = (inspect_ ? 1.22f : 1.17f) * transmission;
   auto direction = inspect_ ? glm::normalize(V{-.55, -.49, .85}) : sun;
   V right = glm::normalize(
       glm::cross(direction, std::abs(direction.z) > .95f ? V{0, 1, 0} : up));

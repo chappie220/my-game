@@ -227,6 +227,15 @@ void Neighborhood::step(Intent in, double dt) {
   if (!(dt > 0 && dt <= .1) || !std::isfinite(glm::length(in.move)) ||
       !std::isfinite(in.turn) || !std::isfinite(in.tilt))
     throw std::invalid_argument("invalid walk input");
+  // The viewer is optical. Keep the physical body, save pose and air
+  // exchange inside the closed entrance for the entire look and return.
+  if (in.lookThrough || peering_ > 0.) {
+    bool engage = in.lookThrough && viewer().has_value();
+    if (engage || peering_ > 0.) {
+      peering_ = std::clamp(peering_ + dt * (engage ? 2.25 : -3.), 0., 1.);
+      in = {};
+    }
+  }
   session_.yaw = std::remainder(session_.yaw + in.turn, turn);
   session_.pitch = std::clamp(session_.pitch + in.tilt, -1.40, 1.40);
   events_.clear();
@@ -250,6 +259,9 @@ void Neighborhood::step(Intent in, double dt) {
   }
   eyeHeight_ +=
       (session_.feet.z + 1.62 - eyeHeight_) * (-std::expm1(-dt * 14.));
+  // The head can still be settling after stepping onto the threshold.
+  if (peering_ > 0. && !viewer())
+    stopPeering();
   session_.seconds += dt;
   // Sun position is continuous at every pose, including fractional seconds
   // restored from disk. The air solver can still run at its slower cadence.

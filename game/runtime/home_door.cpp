@@ -117,7 +117,7 @@ void join(const Maker &m, const Joinery &j, bool six) {
     if (!j.d.from) {
       // A fine brass drip strip protects the foot of the entry.
       m.box({0., s * (j.half + .0015), .045}, {w - .027, .003, .019}, bronze);
-      auto eye = m.at({0., s * j.half, 1.563}, X, s * Y);
+      auto eye = m.at({0., s * j.half, Door::viewerHeight}, X, s * Y);
       eye.turn({}, {{.018, 0.}, {.018, .004}, {.012, .007}}, bronze, 16);
       eye.turn({0., 0., .007}, {{.009, 0.}, {.008, .003}}, graphite, 16);
     }
@@ -149,7 +149,7 @@ void boards(const Maker &m, const Joinery &j, Id design) {
       for (auto n = first; n < m.start(); ++n)
         m.fit.mesh.vertices[n].uv.y += float(i) * .79f;
     }
-    auto eye = m.at({0., side * j.half, 1.563}, X, side * Y);
+    auto eye = m.at({0., side * j.half, Door::viewerHeight}, X, side * Y);
     eye.turn({}, {{.017, 0.}, {.016, .005}, {.011, .006}}, bronze, 16);
     eye.turn({0., 0., .006}, {{.009, 0.}, {.008, .002}}, graphite, 16);
     m.box({0., side * (j.half + .0015), .041}, {w - .028, .003, .015},
@@ -212,7 +212,7 @@ DoorLeaf buildDoor(const Door &d, Id design, Use use) {
   joinery::Joinery j(d, design);
   Fitout panel, handles, bolt, glass;
   auto m = j.make(panel);
-  if (!d.from && use != Use::House && use != Use::Apartment) {
+  if (!d.from && !d.hasViewer(use)) {
     glazedEntry(j, m, j.make(glass), use, design);
   } else if (!d.from && design % 3 == 2) {
     boards(m, j, design);

@@ -197,6 +197,8 @@ HudInfo displayed(HudInfo h) {
     h.lit = false;
   if (h.target == Target::None)
     h.open = false;
+  if (h.target != Target::Door || h.open || !h.inside)
+    h.viewer = false;
   if (!h.help)
     h.persistent = false;
   return h;
@@ -344,6 +346,7 @@ class Layout {
           U"LOOK OR ARROW KEYS");
       add(U"E", U"开关门窗或按门铃", U"DOOR, WINDOW OR BELL");
       add(tr(U"滚轮", U"WHEEL"), U"调节开门角度", U"ADJUST DOOR ANGLE");
+      add(tr(U"按住右键", U"HOLD RMB"), U"从屋内看猫眼", U"LOOK THROUGH VIEWER");
       add(U"L", U"开关灯光", U"LIGHTS");
       add(U"TAB", U"楼层剖面", U"SECTION");
       add(U"[  ]", U"切换楼层", U"CHANGE FLOOR");
@@ -433,7 +436,9 @@ class Layout {
       if (info.target == Target::Door) {
         door =
             info.open ? tr(U"关门", U"CLOSE DOOR") : tr(U"开门", U"OPEN DOOR");
-        if (w >= px(540)) {
+        if (info.viewer)
+          door += tr(U"     按住右键  看猫眼", U"     HOLD RMB  PEEPHOLE");
+        else if (w >= px(540)) {
           door += tr(U"     滚轮  ", U"     WHEEL  ");
           door += ascii(std::to_string(info.degrees));
           door += tr(U"度", U" DEG");

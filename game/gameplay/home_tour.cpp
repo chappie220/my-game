@@ -7,8 +7,9 @@
 namespace omg::city::home {
 bool Tour::supports(std::string_view destination) {
   constexpr std::string_view names[]{
-      "home",     "living", "window",   "lights-out",   "upstairs", "door",
-      "entrance", "foyer",  "hardware", "bedroom-door", "ajar",     "doorstep"};
+      "home", "living",   "window",  "lights-out", "upstairs",
+      "door", "entrance", "foyer",   "hardware",   "bedroom-door",
+      "ajar", "doorstep", "peephole"};
   return std::ranges::find(names, destination) != std::end(names);
 }
 Tour::Tour(Neighborhood &game, std::string_view destination)
@@ -44,7 +45,11 @@ Tour::Tour(Neighborhood &game, std::string_view destination)
   visit({x - .21, -2.30}, {.21, 2.48}, -.157);
   if (destination == "entrance")
     return;
-  const bool doorstep = destination == "doorstep";
+  const bool viewer = front.hasViewer(game.lots().at(address_).building->use);
+  const bool peephole = destination == "peephole";
+  if (peephole && !viewer)
+    throw std::invalid_argument("address has no door viewer");
+  const bool doorstep = destination == "doorstep" || peephole;
   const bool doorway = destination == "door" || doorstep;
   if (doorway)
     visit(at, {.21, 2.48}, -.157, .95);
@@ -85,6 +90,14 @@ Tour::Tour(Neighborhood &game, std::string_view destination)
   visit(clear, ahead, -.05);
   visit(at, lookDoor, -.29);
   visit(at, lookDoor, -.29, doorway ? 1.66 : 1.04, {front.id, Target::Door});
+  if (doorstep && viewer) {
+    visit({x, p.thickness + .48}, back, -.091, 1.18);
+    visit(at, back, -.091, .44);
+    visit(at, back, -.091, 2.31, {.lookThrough = true});
+    if (peephole)
+      return;
+    visit(at, back, -.091, .71);
+  }
   if (doorway) {
     // Short lots have a balustrade directly behind the viewer. Use only
     // the space in front of it, including clearance for the player's body.
@@ -231,8 +244,11 @@ void Tour::advance(Neighborhood &game, unsigned frame, unsigned frames,
                glm::dot(velocity, forward)};
     in.turn = std::remainder(yaw - pose.yaw, 2. * std::numbers::pi);
     in.tilt = leg.pitch + leg.tilt * alpha - pose.pitch;
+    in.lookThrough = leg.control.lookThrough;
     if (!step) {
       const auto &control = leg.control;
+      if (control.lookThrough && !game.viewer())
+        throw std::runtime_error("unable to reach the door viewer");
       if (control.id) {
         auto a = game.action();
         if (game.nearby() != p.building || a.target != control.type ||

@@ -132,6 +132,60 @@ void aim(Neighborhood &game, const Plan &p, Vec target) {
   game.step(in, tick);
 }
 
+TEST(HomeDoors, ViewerFollowsTheClosedResidentialEntryWithoutMovingTheBody) {
+  auto r = survey();
+  auto s = generate(r);
+  Neighborhood game(s, r.config, {}, r.key(), 16419026036488439445ULL);
+  auto &p = game.residence(game.start()).plan;
+  auto &d = p.doors.front();
+  ASSERT_TRUE(d.hasViewer(Use::House));
+  ASSERT_TRUE(d.hasViewer(Use::Apartment));
+  auto off = 0u, held = 0u;
+  Tour(game, "peephole").advance(game, 0, 1, [&](const Neighborhood &g) {
+    auto state = g.session().homes.find(p.building);
+    if (!g.room() || state == g.session().homes.end() ||
+        state->second.targetDegrees[0] || state->second.doors[0]) {
+      ++off;
+      EXPECT_FALSE(g.viewer());
+    }
+    held += g.peering() == 1.;
+  });
+  EXPECT_GT(off, 100u);
+  EXPECT_GT(held, 60u);
+  auto &state = game.session().homes.at(p.building);
+  auto view = game.viewer();
+  ASSERT_TRUE(view);
+  EXPECT_LT(glm::distance(p.local(view->eyepiece), d.eyepiece()), 1.e-7);
+  EXPECT_LT(p.local(view->lens).y, d.panel().lo.y);
+  EXPECT_LT(glm::distance(view->direction, Vec(-p.y, 0.)), 1.e-7);
+  auto start = game.session().feet;
+  auto yaw = game.session().yaw;
+  EXPECT_FALSE(game.use());
+  for (int i = 0; i < 30; ++i)
+    game.step({.move = {0., 1.}, .turn = .13, .use = true, .lookThrough = true},
+              tick);
+  EXPECT_EQ(game.peering(), 1.);
+  EXPECT_EQ(game.session().feet, start);
+  EXPECT_EQ(game.session().yaw, yaw);
+  EXPECT_EQ(state.targetDegrees.front(), 0u);
+  game.step({}, tick);
+  EXPECT_LT(game.peering(), 1.);
+  EXPECT_GT(game.peering(), 0.);
+  for (int i = 0; i < 24; ++i)
+    game.step({}, tick);
+  EXPECT_EQ(game.peering(), 0.);
+  game.step({.turn = 1.8, .lookThrough = false}, tick);
+  EXPECT_FALSE(game.viewer());
+  aim(game, p, d.eyepiece());
+  ASSERT_TRUE(game.viewer());
+  ASSERT_TRUE(game.use());
+  EXPECT_FALSE(game.viewer());
+  game.step({.lookThrough = true}, tick);
+  EXPECT_EQ(game.peering(), 0.);
+  Neighborhood shop(s, r.config, {}, r.key(), 6420633451704098691ULL);
+  EXPECT_THROW(Tour(shop, "peephole"), std::invalid_argument);
+}
+
 TEST(HomeDoors, MidSwingSaveRestoresAHalfOpenStopAndAnUnpassableGap) {
   auto r = survey();
   auto s = generate(r);
