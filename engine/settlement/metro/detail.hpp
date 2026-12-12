@@ -1,0 +1,24 @@
+#pragma once
+
+#include "engine/settlement/edits.hpp"
+#include "engine/settlement/fields.hpp"
+#include "engine/settlement/metro/plan.hpp"
+
+namespace omg::city::metro {
+struct Lot {
+  Id id{}; // journal key, equal to building.parcel
+  unsigned block{}, street{};
+  Quad boundary{};
+  Point access{};
+  Building building;
+};
+struct Page {
+  Id id{};
+  unsigned cell{};
+  std::vector<Lot> lots;
+  std::vector<Field> fields;
+  double parcelMs{}, buildingMs{};
+};
+Page generate(const Plan &, unsigned cell, const Changes & = {});
+double ground(const Neighborhood &, Point);
+} // namespace omg::city::metro
