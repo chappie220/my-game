@@ -39,6 +39,11 @@ TEST(Regions, ReplaysFeaturesFromTheSameEnvironmentalEpoch) {
     EXPECT_EQ(f.precipitation, b.rain);
     EXPECT_EQ(f.humidity, c.rh);
     EXPECT_EQ(f.receiver, c.receiver);
+    EXPECT_EQ(f.wind, c.wind);
+    EXPECT_EQ(f.watershed, c.basin);
+    EXPECT_GE(f.geologicalRisk, 0.);
+    EXPECT_LE(f.geologicalRisk, 1.);
+    EXPECT_NEAR(f.accessibility, p.terms[4] / .14, 1.e-12);
     EXPECT_EQ(f.flow, c.flow);
     EXPECT_EQ(f.cover == Cover::Ocean, c.ocean);
     EXPECT_TRUE(f.seasonality >= 0 && f.seasonality <= 1);
@@ -64,8 +69,9 @@ TEST(Regions, ScoresAreExplainableAndExclusionsRemainHard) {
   for (const auto &p : profiles) {
     EXPECT_TRUE(ids.insert(p.id).second);
     EXPECT_EQ(p.version, regionalVersion);
-    for (const auto &blend : {p.climate, p.geography, p.agroEcology,
-                              p.settlement, p.morphology, p.culture, p.roads})
+    for (const auto &blend :
+         {p.climate, p.geography, p.agroEcology, p.settlement, p.morphology,
+          p.culture, p.roads, p.geological, p.industrial, p.ecological})
       checkBlend(blend);
     checkBlend(p.architecture.height);
     checkBlend(p.architecture.footprint);
