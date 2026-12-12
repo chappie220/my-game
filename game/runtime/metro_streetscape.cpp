@@ -63,7 +63,7 @@ struct Geometry {
         double angle = phase + (j + .38 * ring) * 2. * std::numbers::pi / sides;
         Point dir{std::cos(angle), std::sin(angle)};
         auto k = 2 + ring * sides + j;
-        auto width = radius * (.71 + .37 * sample(seed, k));
+        auto width = radius * (.79 + .21 * sample(seed, k));
         auto z = height * (.29 * sample(seed, 50 + k) + .78 * ring - .55);
         auto n = D(dir * .8, ring ? .6 : -.6);
         auto tint = float(.56 + .29 * ring + .24 * sample(seed, 100 + k));
@@ -98,137 +98,147 @@ struct Geometry {
       m.indices.insert(m.indices.end(), {p, q, q + 1, p, q + 1, p + 1});
     }
   }
-  // A terminal shoot carries small, irregular groups of leaves. Golden-angle
-  // placement spreads the clusters over the branch tip without a radial grid.
-  void shoot(D center, double width, double vertical, Id seed, V color,
-             unsigned sprays) {
-    if (sprays > 12) {
-      for (unsigned i = 0; i < 4; ++i) {
-        auto key = derive(seed, 3117, i);
-        auto angle = i * 1.57 + sample(key, 1);
-        auto axis = D(std::cos(angle), std::sin(angle), sample(key, 2) - .5);
-        crown(center + axis * width * .342, width * .32, vertical * .414, key,
-              color * .741f, 4);
-      }
-    } else
-      crown(center, width * .65, vertical * .62, seed, color * .76f, 5);
-    constexpr double turn = 2.399963229728653;
-    for (unsigned j = 0; j < sprays; ++j) {
-      auto key = derive(seed, 3114, j);
-      double h = 2. * (j + .1 + .8 * sample(key, 1)) / sprays - 1.;
-      double theta = turn * j + 6.28 * sample(seed, 1);
-      auto hdir = D(std::cos(theta), std::sin(theta), 0.);
-      auto outward = hdir * std::sqrt(1. - h * h) + up * h;
-      auto drift = .45 + .59 * sample(key, 2);
-      auto root = center + drift * D(Point(outward) * width, vertical * h);
-      auto n =
-          glm::normalize(outward * .73 + up * (.25 + .44 * sample(key, 3)));
-      auto u = glm::cross(up, hdir), v = glm::cross(n, u);
-      auto shade = float(.94 + .235 * h + .49 * sample(key, 4));
-      auto hue =
-          glm::mix(color, V{.36, .47, .059}, float(.47 * sample(key, 5)));
-      auto tint = hue * shade;
+  // Paired, folded blades share a petiole. Orient the midribs towards
+  // the outside of the shoot and vary their droop and roll independently.
+  void leaves(D base, double direction, double length, Id seed, V color,
+              D outward) {
+    auto out = D(std::cos(direction), std::sin(direction), 0.);
+    auto u = glm::cross(up, out);
+    auto n =
+        glm::normalize(outward * .56 + out * (.47 + .78 * sample(seed, 0)) +
+                       u * (1.1 * sample(seed, 1) - .55) + .76 * up);
+    auto v = glm::normalize(glm::cross(n, u));
+    u = glm::cross(v, n);
+    auto tint =
+        glm::mix(color, V{.312, .435, .051}, float(.32 * sample(seed, 2)));
+    tint *= float(.86 + .41 * sample(seed, 3));
+    auto root = unsigned(m.vertices.size());
+    vertex(base, n, u, tint * .63f);
+    double angle = -2.17 + (sample(seed, 4) - .5) * 2.7;
+    for (unsigned j = 0; j < 2; ++j) {
+      double phi = angle + j * (1.09 + .81 * sample(seed, 5));
+      auto dir = u * std::cos(phi) + v * std::sin(phi);
+      auto side = glm::cross(n, dir);
+      double span = length * (.81 + .19 * sample(seed, 6 + j));
+      double half = .268 + .169 * sample(seed, 8 + j);
+      auto mid = base + span * (dir * .47 + n * (.21 - j * .24));
+      auto tip = base + span * (dir - up * (.24 * sample(seed, 10 + j)));
       auto first = unsigned(m.vertices.size());
-      vertex(root, n, u, tint * .65f);
-      double radius =
-          width * (sprays > 18 ? .257 : .42) * (.83 + .41 * sample(key, 6));
-      double start = sample(key, 7) * 6.28;
-      for (unsigned k = 0; k < 6; ++k) {
-        double a =
-            start + std::numbers::pi / 3. * (k + .24 * sample(key, 8 + k));
-        auto dir = u * std::cos(a) + v * std::sin(a);
-        double span =
-            radius * (k % 2 ? .58 : 1.0) * (.78 + .55 * sample(key, 20 + k));
-        auto tip = root + span * (dir - .26 * up);
-        auto norm = glm::normalize(n + dir * (.09 + .22 * sample(key, 30 + k)));
-        auto tangent = glm::normalize(glm::cross(norm, dir));
-        vertex(tip, norm, tangent,
-               tint * float(.76 + .69 * sample(key, 40 + k)));
-      }
-      for (unsigned k = 0; k < 6; ++k)
-        m.indices.insert(m.indices.end(),
-                         {first, first + 1 + k, first + 1 + (k + 1) % 6});
+      vertex(mid - side * (span * half), glm::normalize(n - side * .34), dir,
+             tint * .79f);
+      vertex(tip, glm::normalize(n + dir * .25), side, tint * 1.22f);
+      vertex(mid + side * (span * half * .83), glm::normalize(n + side * .34),
+             dir, tint);
+      m.indices.insert(m.indices.end(),
+                       {root, first, first + 1, root, first + 1, first + 2});
     }
   }
-  struct Plant {
-    D root;
-    Id id;
-    double size, distance;
-    unsigned detail{};
-  };
-  void grow(const Plant &plant, double spread) {
-    auto &[base, id, size, distance, detail] = plant;
-    constexpr std::array colors{V{.084, .213, .038}, V{.176, .285, .059},
-                                V{.104, .227, .087}, V{.171, .315, .057},
-                                V{.046, .162, .052}};
-    auto color = colors[id % colors.size()];
-    auto radius = size * (.297 + .084 * sample(id, 0)) * spread;
+  // Stagger leaves along three short branchlets. Refinement adds more
+  // pairs at the same attachments without moving the existing foliage.
+  void shoot(D center, double width, double height, Id seed, V color,
+             unsigned detail, D outward) {
+    crown(center, width * .243, height * .32, seed, color * .71f, 4);
+    for (unsigned j = 0; j < 3; ++j)
+      leaves(center, sample(seed, 1) * 6.28 + 2.4 * j,
+             std::min({detail == 2 ? .94 : .58, width, height}),
+             derive(seed, 3114, j), color * .85f, outward);
+    if (detail == 2)
+      return;
+    for (unsigned i = 0; i < 3; ++i) {
+      auto key = derive(seed, 3117, i);
+      double phi = i * 2.0944 + sample(seed, 1) * 6.28 + .32 * sample(key, 1);
+      auto tip =
+          center + D(.53 * width * std::cos(phi), .53 * width * std::sin(phi),
+                     (.83 * sample(key, 2) - .4) * height);
+      auto tint = color * float(.74 + .57 * sample(key, 3));
+      taper(center, tip, width * .025, width * .008, color * .7f, 3);
+      unsigned pairs = detail == 4 ? 10 : 4;
+      for (unsigned j = 0; j < pairs; ++j) {
+        auto branch = derive(key, 3114, j);
+        double t = 1. - .092 * (j * 7 % 10);
+        double angle = phi + j * 2.39996 + sample(branch, 20);
+        leaves(glm::mix(center, tip, t), angle,
+               std::min({.515, .70 * width, .82 * height}), branch, tint,
+               outward);
+      }
+    }
+  }
+  void grow(const Canopy::Tree &plant) {
+    auto &[base, id, size, radius, distance, color, clearance, detail] = plant;
     auto bark = glm::mix(V{.137, .093, .061}, V{.301, .246, .183},
                          float(sample(id, 3)));
     auto phase = 6.28 * sample(id, 5);
     auto radial = [](double a) { return D(std::cos(a), std::sin(a), 0.); };
-    auto lean = radial(phase) * size * (.011 + .023 * sample(id, 6));
+    auto lean = radial(phase) * radius * (.025 + .044 * sample(id, 6));
     auto foot = base - up * .046;
-    auto fork = base + lean + up * (size * (.296 + .064 * sample(id, 7)));
+    double trunk = std::max(clearance, size * (.34 + .052 * sample(id, 7)));
+    double depth = size - trunk;
+    auto fork = base + lean + up * trunk;
     if (!detail) {
-      taper(foot, fork + size * .28 * up, size * .026, size * .013, bark, 3);
-      crown(base + up * (size * .708), radius, size * .328, id, color, 5);
+      taper(foot, fork + size * .22 * up, size * .026, size * .013, bark, 3);
+      crown(base + up * (size - .5 * depth), radius, depth * .5, id, color, 4);
       return;
     }
-    unsigned rings = detail > 2 ? 8 : 4;
     auto knuckle = base + size * .137 * up + lean * .76 +
                    radial(phase + 1.8) * (.012 * size);
     auto girth = size * (.017 + .006 * sample(id, 8));
-    taper(foot, knuckle + .014 * size * up, girth * 1.29, girth, bark, rings);
-    taper(knuckle - .012 * size * up, fork, girth, girth * .71, bark, rings);
+    if (detail == 1)
+      taper(foot, fork, girth * 1.29, girth * .71, bark, 3);
+    else {
+      unsigned sides = detail > 2 ? 6 : 4;
+      taper(foot, knuckle + .014 * size * up, girth * 1.29, girth, bark, sides);
+      taper(knuckle - .012 * size * up, fork, girth, girth * .71, bark, sides);
+    }
     if (detail > 2)
       for (unsigned i = 0; i < 4; ++i) {
         auto toe = foot + girth * 2.35 * radial(phase + 1.57 * i);
         taper(toe, glm::mix(base, knuckle, .35), girth * .45, girth * .69,
-              bark * .82f, 4);
+              bark * .82f, 3);
       }
-    auto leader = fork + up * size * .213 + radial(phase - 1.4) * (.024 * size);
-    if (detail > 1)
-      taper(fork - .012 * size * up, leader, girth * .73, girth * .37, bark, 5);
-    unsigned limbs = detail > 2 ? 6 : detail == 2 ? 5 : 3;
-    unsigned tips = detail >= 4 ? 3 : detail >= 2 ? 2 : 1;
-    for (unsigned i = 0; i < limbs; ++i) {
+    auto leader =
+        fork + up * depth * .48 + radial(phase - 1.4) * (.054 * radius);
+    taper(fork - .012 * size * up, leader, girth * .73, girth * .37, bark,
+          detail > 2 ? 5 : detail + 2);
+    for (unsigned i = 0; i < 6; ++i) {
       auto branch = derive(id, 3115, i);
-      double t = double(i) / limbs;
-      auto dir = radial(phase + 2.39996 * i + .42 * sample(branch, 1));
-      auto start = glm::mix(fork, leader, detail > 1 ? .91 * t : 0.) -
-                   size * .038 * up * sample(branch, 2);
-      auto bend = start +
-                  dir * radius * (.31 + .146 * sample(branch, 3) - .16 * t) +
-                  radial(phase - 1.2 + i) * (.035 * size) +
-                  up * size * (.091 + .041 * t + .056 * sample(branch, 4));
-      auto end = base + lean +
-                 dir * radius * (.681 + .131 * sample(branch, 5) - .32 * t) +
-                 up * size * (.577 + .236 * t + .067 * sample(branch, 6));
-      taper(start, detail == 1 ? end : bend, girth * .63, girth * .39, bark,
-            detail > 2 ? 5 : 3);
-      if (detail > 1)
-        taper(glm::mix(start, bend, .94), end, girth * .4, girth * .18, bark,
-              4);
+      double t = double(i) / 5.;
+      auto angle = phase + 2.39996 * i + .42 * sample(branch, 1);
+      auto dir = radial(angle);
+      auto start = glm::mix(fork, leader, .91 * t);
+      auto span = radius * (.462 + .061 * sample(branch, 2) - .29 * t * t);
+      // Carry the terminal leader through every branched tier. Without
+      // an apical shoot the distant proxy can tower above the close tree.
+      double level =
+          .365 + .242 * t + .060 * sample(branch, 3) + .073 * t * t * t;
+      auto end = base + lean * .52 + dir * span + up * (trunk + depth * level);
       if (detail == 1) {
-        crown(end, radius * .72, size * .221, branch, color, 4);
+        taper(start, end, girth * .63, girth * .27, bark, 3);
+        crown(end, radius * .4, depth * .259, branch, color, 3);
         continue;
       }
-      for (unsigned j = 0; j < tips; ++j) {
+      auto bend = glm::mix(start, end, .49) - up * (depth * .057) +
+                  radial(angle - 1.2) * (radius * .085);
+      unsigned sides = detail > 2 ? 4 : 3;
+      taper(start, bend, girth * .63, girth * .39, bark, sides);
+      taper(glm::mix(start, bend, .94), end, girth * .4, girth * .18, bark,
+            sides);
+      for (unsigned j = 0; j < 3; ++j) {
         auto twig = derive(branch, 3116, j);
-        auto toward =
-            radial(phase + 2.39 * i + 2.09 * j + .65 * sample(twig, 1));
-        auto point = end + radius * toward * (.26 + .115 * sample(twig, 2)) +
-                     up * size * (.105 * sample(twig, 3) - .016);
+        auto toward = radial(angle + 2.0944 * j + .65 * sample(twig, 1));
+        auto z = i == 5 && j == 0 ? .815 : level + .14 * sample(twig, 3) - .07;
+        auto point = end + radius * toward * (.126 + .048 * sample(twig, 2)) +
+                     up * depth * (z - level);
         auto joint = glm::mix(bend, end, .43 + .2 * sample(twig, 4));
         taper(joint, point, girth * .27, girth * .09, bark, 3);
-        auto tint = color * float(.72 + .38 * t + .32 * sample(twig, 5));
+        auto tint = color * float(.79 + .32 * t + .35 * sample(twig, 5));
+        // Leave room for the outer lobe and the full length of its leaves
+        // inside the surveyed radius, even beside an oblique garden path.
+        auto room = radius - glm::distance(Point(point), Point(base));
         auto width =
-            radius * (detail == 2 ? .58 : .425) * (.87 + .28 * sample(twig, 6));
-        shoot(point, width, width * (.67 + .28 * sample(twig, 7)), twig, tint,
-              detail == 4   ? 52
-              : detail == 3 ? 15
-                            : 5);
+            std::min(.8 * room, radius * (.36 + .061 * sample(twig, 6)));
+        auto height =
+            depth * std::min(.192 + .018 * sample(twig, 7), .79 * (1. - z));
+        shoot(point, width, height, twig, tint, detail, dir);
       }
     }
   }
@@ -488,49 +498,23 @@ struct Scene : Geometry {
   double radius;
   const Interchanges &interchanges;
   std::vector<std::pair<unsigned, Point>> entrances;
-  std::vector<Plant> plants;
-  void tree(D base, Id id, double height, bool close) {
+  Canopy &canopy;
+  void tree(D base, Id id, double height, bool close, double room,
+            double clearance) {
     double distance = close ? glm::distance(Point(base), focus)
                             : std::numeric_limits<double>::infinity();
-    plants.push_back({base, id, height, distance});
-  }
-  void forest(size_t first) {
-    // First protect the silhouettes and branches, then spend the rest
-    // on terminal shoots by distance. Each bound includes trunk and roots.
-    constexpr std::array<size_t, 5> cost{18, 64, 640, 2050, 7750};
-    constexpr size_t limit = 136000;
-    auto used = m.vertices.size() - first + plants.size() * cost[0];
-    if (radius > 0.) {
-      std::ranges::sort(plants, [](auto &a, auto &b) {
-        return std::tie(a.distance, a.id) < std::tie(b.distance, b.id);
-      });
-      for (auto &plant : plants) {
-        if (!std::isfinite(plant.distance) || used + cost[1] - cost[0] > limit)
-          break;
-        used += cost[1] - cost[0];
-        plant.detail = 1;
-      }
-      for (auto &plant : plants) {
-        if (!plant.detail || plant.distance > 124.)
-          break;
-        auto tier = plant.distance < 46. ? 4u : plant.distance < 82. ? 3u : 2u;
-        while (tier > 1 && used + cost[tier] - cost[1] > limit)
-          --tier;
-        used += cost[tier] - cost[1];
-        plant.detail = tier;
-      }
-      // Budgeted close pages hold many small sprays. Avoid repeated growth
-      // and copying of the entire vertex array in their worker jobs.
-      const auto vertices = first + used;
-      m.indices.reserve(m.indices.size() + 3 * (vertices - m.vertices.size()));
-      m.vertices.reserve(vertices);
-    }
     auto &climate = p.region.features;
     auto warmth = std::clamp((climate.temperature - 283.) / 14., 0., 1.);
     auto spread = .875 + .125 * p.policy.architecture.shade +
                   .09 * climate.moisture + .04 * warmth;
-    for (auto &plant : plants)
-      grow(plant, spread);
+    auto extent =
+        std::min(room, height * (.392 + .11 * sample(id, 0)) * spread);
+    auto green = .39 * climate.moisture + .18 * p.cells[page.cell].soil +
+                 .43 * sample(id, 9);
+    auto color =
+        glm::mix(V(.182, .261, .04), V(.026, .157, .065), float(green));
+    canopy.trees.push_back(
+        {base, id, height, extent, distance, color, clearance});
   }
   void protectEntrances() {
     // A shared sidewalk serves doors on both sides. Consult just those
@@ -838,8 +822,13 @@ struct Scene : Geometry {
                  r.at(x + .62, y * sign - .55, curb + .012),
                  r.at(x + .62, y * sign + .55, curb + .012),
                  r.at(x - .62, y * sign + .55, curb + .012), {.137, .1, .069});
+          // Keep low branches off the carriageway. Parcels start at least
+          // 1.2 m beyond the sidewalk, with another 2 m to the wall. Allow
+          // for a shop awning even where the planting strip is narrow.
           tree(root, seed,
-               (boulevard ? 7.6 : 5.4) * (.85 + .39 * sample(seed, 2)), close);
+               (boulevard ? 6.46 : 5.97) +
+                   (boulevard ? 2.96 : 1.63) * sample(seed, 2),
+               close, shoulder + 1.3, 3.9);
         }
       }
     }
@@ -1101,8 +1090,15 @@ struct Scene : Geometry {
           continue;
         if (detailed && plaza)
           box(parkPoint(point, .31), along, 2.3, 2.3, .48, cement);
+        double room = std::numeric_limits<double>::infinity();
+        for (unsigned edge = 0; edge < 4; ++edge) {
+          auto a = outline[edge];
+          auto n = left(glm::normalize(outline[(edge + 1) % 4] - a));
+          room = std::min(room, glm::dot(n, point - a) - block.halfWidth[edge]);
+        }
         tree(parkPoint(point, .065), id,
-             (plaza ? 6. : 7.4) * (1. + .49 * sample(id, 3)), detailed);
+             (plaza ? 6. : 7.4) * (1. + .49 * sample(id, 3)), detailed, room,
+             2.2);
       }
     for (double f : {.22, .78}) {
       auto point = xy(f, .5 + dy + 1. / depth);
@@ -1119,12 +1115,49 @@ struct Scene : Geometry {
 };
 } // namespace
 
+void Canopy::append(Mesh &mesh) {
+  if (trees.empty())
+    return;
+  for (auto &tree : trees)
+    tree.detail = 0;
+  // Static surfaces and all silhouettes come first. Each refinement pays
+  // for the full replacement, including bark, roots and leaf pairs.
+  constexpr auto proxy = cost.front();
+  auto used = mesh.vertices.size() + trees.size() * proxy;
+  if (std::ranges::any_of(trees,
+                          [](auto &t) { return std::isfinite(t.distance); })) {
+    std::ranges::sort(trees, [](auto &a, auto &b) {
+      return std::tie(a.distance, a.id) < std::tie(b.distance, b.id);
+    });
+    for (auto &tree : trees) {
+      if (!std::isfinite(tree.distance) || used + cost[1] - proxy > limit)
+        break;
+      used += cost[1] - proxy;
+      tree.detail = 1;
+    }
+    for (auto &tree : trees) {
+      if (!tree.detail || tree.distance > 132.)
+        break;
+      auto tier = tree.distance < 34. ? 4u : tree.distance < 65. ? 3u : 2u;
+      while (tier > 1 && used + cost[tier] - cost[1] > limit)
+        --tier;
+      used += cost[tier] - cost[1];
+      tree.detail = tier;
+    }
+    mesh.indices.reserve(mesh.indices.size() +
+                         3 * (used - mesh.vertices.size()));
+    mesh.vertices.reserve(used);
+  }
+  Geometry geometry{mesh};
+  for (auto &tree : trees)
+    geometry.grow(tree);
+}
+
 void streetscape(Mesh &mesh, const Plan &p, const Page &page,
                  std::span<const unsigned> streets, Point focus,
-                 double detailRadius) {
+                 double detailRadius, Canopy &canopy) {
   Interchanges interchanges(p, streets);
-  auto first = mesh.vertices.size();
-  Scene scene{{mesh}, p, page, focus, detailRadius, interchanges, {}, {}};
+  Scene scene{{mesh}, p, page, focus, detailRadius, interchanges, {}, canopy};
   scene.protectEntrances();
   Trims trims;
   auto nodes = junctions(p, page.cell, streets, trims);
@@ -1133,6 +1166,5 @@ void streetscape(Mesh &mesh, const Plan &p, const Page &page,
   for (auto &b : p.blocksOf(page.cell))
     if (b.space != Space::None)
       scene.space(b);
-  scene.forest(first);
 }
 } // namespace omg::city::metro

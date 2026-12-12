@@ -1,6 +1,9 @@
 #include "game/runtime/metro_yards.hpp"
 #include "engine/settlement/metro/courtyard.hpp"
+#include "game/runtime/metro_streetscape.hpp"
+#include <algorithm>
 #include <gtest/gtest.h>
+#include <limits>
 #include <set>
 
 namespace omg::city::metro {
@@ -28,6 +31,25 @@ struct MetroYards : testing::Test {
     lot.building.entrance = {21., 11.};
     lot.building.footprint = {{8., 11.}, {34., 11.}, {34., 30.}, {8., 30.}};
     lot.building.use = Use::Apartment;
+  }
+  void addStreetAndPark() {
+    p.side = 1;
+    auto &c = p.cells[0];
+    c.blockCount = 2;
+    c.corners = {Point{-20, -20}, {185, -20}, {185, 126}, {-20, 126}};
+    c.heights.fill(20.);
+    for (auto pt : {Point{-10, -7}, Point{170, -7}, Point{60, -7},
+                    Point{171, 115}, Point{64, 110}})
+      p.nodes.push_back({0, pt, 20.});
+    auto &b = p.blocks.emplace_back();
+    b.id = 92;
+    b.nodes = {2, 1, 3, 4};
+    b.halfWidth.fill(6.);
+    b.space = Space::CommunityPark;
+    auto &s = p.streets[0];
+    s.id = 88;
+    s.width = 12.;
+    s.b = 1;
   }
   Lot &lot() { return page.lots.front(); }
   void factory() {
@@ -196,13 +218,23 @@ TEST_F(MetroYards, DetailRefinesOneGroundedPatchWithinFixedBudgets) {
     Mesh district;
     for (auto lod : levels) {
       Mesh mesh;
-      yards(mesh, p, page, {0, lod, {20., 30.}});
+      Canopy canopy;
+      yards(mesh, p, page, {0, lod, {20., 30.}}, canopy);
+      // The original plot budget still covers all fixed details and tree
+      // proxies. Extra branches and foliage use the shared street budget.
+      EXPECT_LE(mesh.vertices.size() +
+                    canopy.trees.size() * Canopy::cost.front(),
+                lod == Lod::Building ? 380u : 32u);
+      canopy.append(mesh);
       ASSERT_NO_THROW(mesh.finalize());
       if (lod == Lod::District) {
         EXPECT_EQ(mesh.vertices.size(), 4u);
         district = mesh;
       }
-      EXPECT_LE(mesh.vertices.size(), lod == Lod::Building ? 380u : 32u);
+      EXPECT_LE(mesh.vertices.size(),
+                lod == Lod::Building
+                    ? 380u + Canopy::cost.back() * canopy.trees.size()
+                    : 32u);
       for (unsigned j = 0; j < 4; ++j) {
         EXPECT_EQ(mesh.vertices[j].position, district.vertices[j].position);
         EXPECT_EQ(mesh.vertices[j].albedo, district.vertices[j].albedo);
@@ -224,13 +256,163 @@ TEST_F(MetroYards, DetailRefinesOneGroundedPatchWithinFixedBudgets) {
       }
     }
     Mesh far;
-    yards(far, p, page, {0, Lod::Building, {500., 500.}});
+    Canopy canopy;
+    yards(far, p, page, {0, Lod::Building, {500., 500.}}, canopy);
+    canopy.append(far);
     EXPECT_LE(far.vertices.size(), 32u);
   }
   page.lots.clear();
   Mesh vacant;
-  yards(vacant, p, page, {0, Lod::Building, {}});
+  Canopy canopy;
+  yards(vacant, p, page, {0, Lod::Building, {}}, canopy);
+  canopy.append(vacant);
   EXPECT_TRUE(vacant.vertices.empty());
+}
+TEST_F(MetroYards, TreeRefinementKeepsPlannedRootsAndCrownEnvelopes) {
+  auto yard = courtyard(p, lot());
+  ASSERT_TRUE(yard);
+  ASSERT_GT(yard->treeCount, 0u);
+  auto collect = [&](Lod lod) {
+    Mesh mesh;
+    Canopy canopy;
+    yards(mesh, p, page, {0, lod, yard->trees[0].center}, canopy);
+    return canopy.trees;
+  };
+  auto close = collect(Lod::Building);
+  auto distant = collect(Lod::Neighborhood);
+  ASSERT_EQ(distant.size(), 1u);
+  ASSERT_EQ(close.size(), yard->treeCount);
+  EXPECT_EQ(distant[0].root, close[0].root);
+  EXPECT_EQ(distant[0].leaves, close[0].leaves);
+  EXPECT_EQ(distant[0].height, close[0].height);
+  EXPECT_EQ(distant[0].radius, close[0].radius);
+  for (size_t i = 0; i < close.size(); ++i) {
+    auto tree = close[i];
+    EXPECT_EQ(Point(tree.root), yard->trees[i].center);
+    EXPECT_EQ(tree.radius, yard->trees[i].radius);
+    EXPECT_NEAR(tree.root.z, ground(p.cells[0], Point(tree.root)) + .13, 1.e-7);
+    std::array distances{0., 50., 96., 148.,
+                         std::numeric_limits<double>::infinity()};
+    size_t previous = Canopy::limit;
+    Mesh closest;
+    for (double distance : distances) {
+      tree.distance = distance;
+      Canopy canopy{{tree}};
+      Mesh mesh;
+      canopy.append(mesh);
+      ASSERT_NO_THROW(mesh.finalize());
+      const auto level = canopy.trees.front().detail;
+      EXPECT_EQ(mesh.vertices.size(), Canopy::cost.at(level));
+      EXPECT_LT(mesh.vertices.size(), previous);
+      previous = mesh.vertices.size();
+      double span = 0., top = 0.;
+      for (auto &v : mesh.vertices) {
+        auto d = glm::dvec3(v.position) - tree.root;
+        span = std::max(span, glm::length(Point(d)));
+        top = std::max(top, d.z);
+      }
+      EXPECT_GE(span, .63 * tree.radius);
+      EXPECT_LE(span, tree.radius + 1.e-5);
+      EXPECT_GE(top, .90 * tree.height);
+      EXPECT_LE(top, tree.height + 1.e-5);
+      if (level == 4)
+        closest = std::move(mesh);
+      if (level == 3) {
+        // The closest tier only interleaves additional leaf pairs.
+        size_t found = 0;
+        for (auto &v : closest.vertices)
+          if (found < mesh.vertices.size() &&
+              v.position == mesh.vertices[found].position &&
+              v.albedo == mesh.vertices[found].albedo)
+            ++found;
+        EXPECT_EQ(found, mesh.vertices.size());
+      }
+    }
+    EXPECT_EQ(previous, Canopy::cost.front());
+  }
+}
+
+TEST_F(MetroYards, SidewalkAndParkCanopiesRespectAccessAndLocalClimate) {
+  addStreetAndPark();
+  auto collect = [&] {
+    Mesh mesh;
+    Canopy canopy;
+    std::array roads{0u};
+    streetscape(mesh, p, page, roads, {70., 30.}, 260., canopy);
+    return canopy.trees;
+  };
+  auto before = collect();
+  p.region.features.temperature += .1;
+  p.region.features.moisture += .01;
+  auto after = collect();
+  ASSERT_EQ(before.size(), after.size());
+  auto park = p.outline(p.blocks[1]);
+  unsigned alongRoad = 0, inPark = 0, widened = 0;
+  for (size_t i = 0; i < before.size(); ++i) {
+    auto &tree = before[i];
+    EXPECT_EQ(after[i].id, tree.id);
+    EXPECT_EQ(after[i].root, tree.root);
+    EXPECT_GT(after[i].leaves.b, tree.leaves.b);
+    EXPECT_LT(glm::length(after[i].leaves - tree.leaves), .001f);
+    EXPECT_GE(after[i].radius, tree.radius);
+    EXPECT_LT(after[i].radius - tree.radius, .01);
+    widened += after[i].radius > tree.radius;
+    auto root = Point(tree.root);
+    if (std::abs(root.y + 7.) < 6.) {
+      ++alongRoad;
+      EXPECT_GE(std::abs(root.x - lot().access.x), 2.2);
+      Canopy canopy{{tree}};
+      Mesh mesh;
+      canopy.append(mesh);
+      for (auto &v : mesh.vertices) {
+        // Road width 12 m, 1.74 m footway on each side.
+        if (v.position.z < tree.root.z + 3.75)
+          EXPECT_GT(std::abs(v.position.y + 7.), 4.26);
+      }
+    } else {
+      ++inPark;
+      EXPECT_GE(clearance(park, root), 6. + tree.radius - 1.e-6);
+    }
+  }
+  EXPECT_GT(alongRoad, 0u);
+  EXPECT_GT(inPark, 0u);
+  EXPECT_GT(widened, 0u);
+}
+
+TEST_F(MetroYards, ASharedBudgetIsIndependentOfPlantingOrder) {
+  addStreetAndPark();
+  std::array roads{0u};
+  Mesh mesh;
+  Canopy plants;
+  streetscape(mesh, p, page, roads, {70., 30.}, 260., plants);
+  auto publicCount = plants.trees.size();
+  ASSERT_GT(publicCount, 12u);
+  yards(mesh, p, page, {0, Lod::Building, {70., 30.}}, plants);
+  ASSERT_GT(plants.trees.size(), publicCount);
+  auto privateRoot = plants.trees.back().root;
+  auto fixed = mesh.vertices.size();
+  auto copy = plants;
+  auto replay = mesh;
+  std::ranges::reverse(copy.trees);
+  plants.append(mesh);
+  copy.append(replay);
+  ASSERT_NO_THROW(mesh.finalize());
+  ASSERT_NO_THROW(replay.finalize());
+  size_t required = fixed;
+  for (auto &tree : plants.trees)
+    required += Canopy::cost.at(tree.detail);
+  EXPECT_EQ(mesh.vertices.size(), required);
+  EXPECT_LE(mesh.vertices.size(), 136000u);
+  EXPECT_GT(mesh.vertices.size(), Canopy::limit / 2);
+  EXPECT_TRUE(std::ranges::any_of(plants.trees, [&](auto &tree) {
+    return tree.root == privateRoot && tree.detail > 1;
+  }));
+  EXPECT_EQ(mesh.indices, replay.indices);
+  EXPECT_TRUE(std::ranges::equal(
+      mesh.vertices, replay.vertices, [](const Vertex &a, const Vertex &b) {
+        return a.position == b.position && a.normal == b.normal &&
+               a.albedo == b.albedo;
+      }));
 }
 } // namespace
 } // namespace omg::city::metro
