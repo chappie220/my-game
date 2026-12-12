@@ -1,6 +1,10 @@
 #pragma once
 
 #include "engine/settlement/envelope.hpp"
+#include <algorithm>
+#include <array>
+#include <cmath>
+#include <numbers>
 
 namespace omg::city::home {
 // Metres in the building's right-handed frame. Origin at the left front
@@ -32,10 +36,65 @@ struct Room {
 };
 struct Door {
   Id id{}, from{}, to{}; // 0 = outdoors. Interior doors run from hall to room.
-  Box closed;
-  Point slide{}; // translation when fully open
-  Box leaf(double fraction) const {
-    return closed.translated(Vec(slide * fraction, 0.));
+  Box closed; // rough opening in width/height, depth of the closed slab
+  Point hinge{}; // fixed vertical pin in building coordinates
+  double sweep{std::numbers::pi / 2.}; // signed radians, +CCW
+
+  // The entrance has two fixed sidelights and a transom. The passage
+  // between them is the only part that moves or exchanges outdoor air.
+  Box passage() const {
+    auto b = closed;
+    if (!from) {
+      auto width = std::min(1.01, closed.size().x);
+      b.lo.x = closed.center().x - width * .5;
+      b.hi.x = b.lo.x + width;
+      b.hi.z = b.lo.z + std::min(2.17, closed.size().z);
+    }
+    return b;
+  }
+  Box panel() const {
+    auto b = passage();
+    b.lo[from ? 1 : 0] += .006;
+    b.hi[from ? 1 : 0] -= .006;
+    b.lo.z += .012;
+    b.hi.z -= .006;
+    return b;
+  }
+  Vec spindle() const {
+    auto b = panel();
+    auto c = b.center();
+    unsigned axis = from ? 1 : 0;
+    c[axis] = hinge[axis] < c[axis] ? b.hi[axis] - .081 : b.lo[axis] + .081;
+    c.z = closed.lo.z + 1.025;
+    return c;
+  }
+  std::array<Box, 2> bodies() const {
+    auto b = panel();
+    unsigned axis = from ? 1 : 0;
+    auto center = spindle();
+    center[axis] += hinge[axis] < center[axis] ? -.051 : .051;
+    auto half = b.size() * .5;
+    half[axis] = .083;
+    half[1 - axis] += .066;
+    half.z = .061;
+    return {b, Box{center - half, center + half}};
+  }
+  // Normalised traversal time includes latch release before rotation.
+  // Interactions, visibility, airflow and continuous collision share it.
+  static double ease(double u) {
+    u = std::clamp(u, 0., 1.);
+    return u * u * (3. - 2. * u);
+  }
+  double angle(double progress) const {
+    return sweep * ease((progress - .115) / .885);
+  }
+  static double depression(double progress) {
+    return ease(progress / .105) * (1. - ease((progress - .17) / .22));
+  }
+  Point rotate(Point p, double progress) const {
+    auto a = angle(progress);
+    auto v = p - hinge;
+    return hinge + std::cos(a) * v + std::sin(a) * Point{-v.y, v.x};
   }
   bool operator==(const Door &) const = default;
 };

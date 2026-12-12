@@ -4,7 +4,7 @@
 
 namespace omg::city::home {
 namespace {
-constexpr double partition = .14, doorWidth = 1.10, coreWidth = 2.40;
+constexpr double partition = .14, doorWidth = .81, coreWidth = 2.40;
 constexpr double tolerance = .00001;
 constexpr double going = .27;
 constexpr double maxRise = .18;
@@ -77,7 +77,7 @@ void skin(Plan &p, unsigned k, Box outer) {
     add(b, lo, {hi.x, lo.y + t, hi.z});
     return;
   }
-  auto door = p.doors.front().closed;
+  auto door = p.doors.front().passage();
   add(b, lo, {door.lo.x, lo.y + t, hi.z});
   add(b, {door.hi.x, lo.y, lo.z}, {hi.x, lo.y + t, hi.z});
   add(b, {door.lo.x, lo.y, door.hi.z}, {door.hi.x, lo.y + t, hi.z});
@@ -126,21 +126,24 @@ void wing(Plan &p, Use use, Room hall, bool right, double limit) {
     auto function = program(use, k, right, i, p.levels.size() == 1);
     p.rooms.push_back({id, k, function, {{a.x, y0, a.z}, {b.x, y1, b.z}}});
     auto edge = std::min(limit, y1);
-    double mid = glm::mix(y0, edge, i ? .40 : .46);
-    mid =
-        std::clamp(mid, y0 + doorWidth * .5 + .09, edge - doorWidth * .5 - .09);
+    // Park the open leaf along the short return wall, clear of the
+    // circulation lane. Back rooms hinge on the opposite end of the cut.
+    double mid = i ? y0 + .18 + doorWidth * .5 : edge - .18 - doorWidth * .5;
     double bottom = mid - doorWidth * .5, top = mid + doorWidth * .5;
     double l = x - partition * .5, r = x + partition * .5;
     // Partition extends across the end of the cross wall.
     add(p.barriers, {l, y0 - (i ? partition : 0.), a.z}, {r, bottom, b.z});
     add(p.barriers, {l, top, a.z}, {r, y1, b.z});
-    add(p.barriers, {l, bottom, a.z + 2.24}, {r, top, b.z});
-    double dir = y1 - top >= bottom - y0 ? 1. : -1.;
+    add(p.barriers, {l, bottom, a.z + 2.14}, {r, top, b.z});
+    auto side = right ? 1. : -1.;
+    auto face = x + side * (.5 * partition - .022);
     p.doors.push_back({derive(id, 972),
                        hall.id,
                        id,
-                       {{x - .023, bottom, a.z}, {x + .023, top, a.z + 2.24}},
-                       {0., dir * (doorWidth + .01)}});
+                       {{face - .022, bottom, a.z}, {face + .022, top, a.z + 2.14}},
+                       {x + side * (.5 * partition + .007),
+                        i ? bottom + .006 : top - .006},
+                       side * (i ? -1. : 1.) * std::numbers::pi / 2.});
   }
 }
 
@@ -225,13 +228,12 @@ std::optional<Plan> layout(const Envelope &e, double thresholdRise) {
   }
   if (l.x < mid - coreWidth * .5 + .04 || r.x > mid + coreWidth * .5 - .04)
     return {};
-  // The external sliding leaf runs in front of the cladding.
-  auto entry = Box{{l.x, -.112, 0.}, {r.x, -.054, r.z}};
-  p.doors.push_back({e.entrance.id,
-                     0,
-                     hallId(p.levels.front().id),
-                     entry,
-                     {r.x - l.x + .012, 0.}});
+  // Hang the main leaf on the inner reveal so it opens into the hall.
+  auto entry = Box{{l.x, t - .058, 0.}, {r.x, t, r.z}};
+  Door front{e.entrance.id, 0, hallId(p.levels.front().id), entry};
+  front.hinge = {front.panel().hi.x, t + .008};
+  front.sweep = -std::numbers::pi / 2.;
+  p.doors.push_back(front);
   // A flush porch and as many risers as the measured grade requires.
   auto count = std::max(1, int(std::ceil(thresholdRise / maxRise)));
   for (int i = 0; i < count; ++i) {
