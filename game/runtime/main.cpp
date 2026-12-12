@@ -214,8 +214,6 @@ omg::RuntimeConfig parse(int argc, char **argv) {
             throw std::invalid_argument("capture sequence requires a frame count and its own output directory");
         if (std::filesystem::exists(config.sequence))
             throw std::invalid_argument("capture sequence directory must be new");
-        omg::env::distinctOutputs({config.sequence, config.capture, config.graph, config.profile,
-                                   config.planetStats, config.tileLog, config.environmentLog});
     }
     if (metroStudy && explicitSeed)
         throw std::invalid_argument("fixed metropolitan studies select their own seed");
@@ -225,7 +223,6 @@ omg::RuntimeConfig parse(int argc, char **argv) {
         throw std::invalid_argument("global options require --settlement global");
     if(!config.settlement.empty()){
         if(config.planet||config.triangle)throw std::invalid_argument("conflicting scene modes");
-        omg::env::distinctOutputs({config.cityPlan, config.cityChanges, config.capture, config.graph, config.profile});
         if(!config.cityView.empty()&&(config.moveCamera||config.orthographic))
             throw std::invalid_argument("conflicting settlement cameras");
     }else if(!config.cityView.empty()||!config.cityChanges.empty()||config.layers||config.rings!=1)
@@ -244,15 +241,18 @@ omg::RuntimeConfig parse(int argc, char **argv) {
         throw std::invalid_argument("conflicting civilization options");
     if (config.planet && config.center && (config.route!="fixed" || !config.worldState.empty()))
         throw std::invalid_argument("planetary center conflicts with route or checkpoint");
-    if(config.planet){
-        std::vector<std::filesystem::path> paths{config.cityPlan,config.environmentLog,config.capture,config.planetStats,config.tileLog,config.graph,config.profile};
-        if(!config.tileLog.empty())paths.emplace_back(config.tileLog.string()+".events.csv");
-        if(!config.worldState.empty()){
-            paths.emplace_back(config.worldState.string()+".0");
-            paths.emplace_back(config.worldState.string()+".1");
+    std::vector<std::filesystem::path> paths{config.cityPlan, config.cityChanges,
+                                            config.capture, config.graph, config.profile};
+    if (config.planet || !config.sequence.empty()) {
+        paths.insert(paths.end(), {config.environmentLog, config.planetStats, config.tileLog});
+        if (!config.tileLog.empty())
+            paths.emplace_back(config.tileLog.string() + ".events.csv");
+        if (!config.worldState.empty()) {
+            paths.emplace_back(config.worldState.string() + ".0");
+            paths.emplace_back(config.worldState.string() + ".1");
         }
-        omg::env::distinctOutputs(paths);
     }
+    omg::env::distinctOutputs(paths, config.sequence);
     return config;
 }
 

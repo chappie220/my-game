@@ -153,6 +153,16 @@ with TemporaryDirectory(dir=outputs) as staging:
     log = run(runtime, '--settlement', 'global', '--route', 'metro-fringe',
               '--frames', '3', valid=False)
     assert 'metropolitan camera requires' in log
+    sequence = tmp / 'unused'
+    for arg in ('--graph', '--profile', '--city-edits'):
+        log = run(runtime, '--settlement', 'metro', '--frames', '2',
+                  '--capture-sequence', sequence, arg,
+                  sequence / 'unused' / '..' / '00000.ppm', valid=False)
+        assert 'conflicting capture sequence path' in log and not sequence.exists()
+    for arg in ('--tile-log', '--world-state'):
+        log = run(runtime, '--planet', '--frames', '2', '--capture-sequence', sequence,
+                  arg, sequence / 'output', valid=False)
+        assert 'conflicting capture sequence path' in log and not sequence.exists()
     for invalid in ('-1', '0', '4.5', '123x', '18446744073709551616'):
         log = run(runtime, '--settlement', 'metro', '--district', invalid, valid=False)
         assert '--district requires' in log
