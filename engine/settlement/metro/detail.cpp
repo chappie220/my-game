@@ -119,6 +119,12 @@ std::optional<Mass> mass(const Plan &p, const Plot &lot) {
   auto role = p.districts[c.district].role;
   auto &f = p.fabric[c.fabric];
   auto use = activity(b, role, lot.id, f);
+  // Under pressure convert the better served house plots first. Village
+  // housing, farmsteads and the market are independent of urban infill.
+  double infill = c.urban() && role != Function::Village ? p.infill : 0.;
+  if (infill > 0. && use == Use::House && b.use == Zone::Residential &&
+      rand01(lot.id, 997) < infill * (.72 + .28 * c.access))
+    use = Use::Apartment;
   bool store = b.use == Zone::Agricultural && lot.side >= 2;
   if (store)
     use = Use::Factory;
@@ -150,6 +156,10 @@ std::optional<Mass> mass(const Plan &p, const Plot &lot) {
     depth = 17. + 9. * intensity + step * 4.;
     front = 4. + 2. * step;
     gap = 2.8 + intensity * 1.8;
+    if (infill > 0.) {
+      depth = std::lerp(depth, 34., infill);
+      gap = std::lerp(gap, std::min(3., gap), infill);
+    }
     break;
   case Use::Office:
     levels = 3. + jobs * intensity * intensity * (5. + 17. * step * step);
@@ -590,6 +600,18 @@ void balance(Plan &p) {
     supplied = measure(p);
   }
   rezone(p, supplied);
+  // Limited land and slope caps can bind simultaneously. Use remaining
+  // depth inside existing plots, retaining both the front and rear setbacks.
+  // Stop at the first mix whose measured envelopes can house the population.
+  if (p.scale >= Scale::Town && supplied.residents < p.place.residents) {
+    Id homes = 0;
+    for (auto &c : p.cells)
+      homes += c.totals.capacity.residents;
+    while (homes < p.place.residents && p.infill < 1.) {
+      p.infill += .25;
+      homes = measure(p).residents;
+    }
+  }
   assignFarmJobs(p);
   Capacity all;
   for (auto &c : p.cells)

@@ -717,6 +717,60 @@ TEST(MetroPlanning, HighlandTerracesRespectMarketsAndExplicitAreaLimits) {
   }
   EXPECT_GT(cold, 0u);
 }
+TEST(MetroPlanning, ConnectedTerracesAndInfillRespectActualHousingEnvelopes) {
+  struct Sample {
+    Id seed;
+    std::vector<unsigned> regions;
+  };
+  for (const auto &sample :
+       {Sample{99278, {474, 1322, 88}}, Sample{2026, {373, 178}},
+        Sample{2024, {1453}}, Sample{42, {1418}}}) {
+    SCOPED_TRACE(sample.seed);
+    GlobalConfig config;
+    config.world.seed = sample.seed;
+    auto world = planSettlements(config);
+    for (auto region : sample.regions) {
+      SCOPED_TRACE(region);
+      auto center =
+          std::ranges::find(world.centers, region, &city::Center::region);
+      ASSERT_NE(center, world.centers.end());
+      auto p = plan(world, center->id);
+      EXPECT_EQ(p.continuity.roadComponents, 1u);
+      EXPECT_EQ(p.continuity.mainComponents, 1u);
+      EXPECT_EQ(p.continuity.unreachableCenters, 0u);
+      EXPECT_EQ(p.continuity.disconnectedBlocks, 0u);
+      EXPECT_GE(p.continuity.built, p.budget.target * km2 - 1.);
+      EXPECT_LE(p.continuity.built, p.budget.development * km2 + 1.);
+      EXPECT_EQ(p.totals.assigned.residents, p.place.residents);
+      EXPECT_EQ(p.totals.assigned.employment(), p.place.jobs);
+      EXPECT_GT(p.totals.publicSpace, 0.);
+      if (p.place.type < SettlementType::Town) {
+        EXPECT_DOUBLE_EQ(p.initialTarget, p.budget.target);
+        EXPECT_LE(p.budget.target, world.land.at(region).urban * 1.e-6);
+      } else {
+        EXPECT_LT(p.budget.target, p.initialTarget);
+      }
+      if (sample.seed == 42) {
+        auto limit = p.budget;
+        limit.jurisdiction = 400.;
+        EXPECT_THROW(plan(world, center->id, limit), std::runtime_error);
+      }
+      Id homes = 0;
+      for (auto &d : p.districts)
+        for (auto i : d.cells) {
+          ASSERT_EQ(p.cells.at(i).terrain, GroundType::Land);
+          for (auto &lot : generate(p, i).lots) {
+            auto &b = lot.building;
+            if (b.use == Use::Apartment || b.use == Use::House)
+              homes +=
+                  Id(measuredFloorArea(b) * (b.floors < 5 ? .82 : .67) / 32.);
+          }
+        }
+      EXPECT_EQ(homes, p.totals.capacity.residents);
+      EXPECT_GE(homes, p.place.residents);
+    }
+  }
+}
 TEST(MetroPlanning, RuralPlansProtectNeighboringSettlementsInBothDirections) {
   auto world = planSettlements();
   for (auto id : {7266004322987756697ULL, 10351492832682396564ULL}) {

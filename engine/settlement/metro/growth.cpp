@@ -21,9 +21,10 @@ struct CrossingPair {
   D start, end;
   double cost;
 };
+} // namespace
 // A river strip is a barrier even when the terrain has two flat banks. Reuse
 // the intercity grade/clearance solver with the actual street landing heights.
-std::vector<Link> crossings(const Plan &p) {
+std::vector<Link> surveyCrossings(const Plan &p) {
   std::vector<CrossingPair> candidates;
   for (unsigned i = 0; i < p.cells.size(); ++i) {
     auto &c = p.cells[i];
@@ -89,6 +90,7 @@ std::vector<Link> crossings(const Plan &p) {
   return result;
 }
 
+namespace {
 struct Reach {
   double cost{std::numeric_limits<double>::infinity()};
   unsigned via{none};
@@ -137,8 +139,8 @@ struct Catchment {
     }
   }
 
-  Catchment(Plan &plan, const GlobalPlan &world)
-      : p(plan), bridges(crossings(p)), reach(p.cells.size()),
+  Catchment(Plan &plan, const GlobalPlan &world, std::vector<Link> candidates)
+      : p(plan), bridges(std::move(candidates)), reach(p.cells.size()),
         road(p.cells.size()),
         mainRadius(std::sqrt(p.budget.target * 1.e6 / std::numbers::pi)),
         corridor(p.cells.size()) {
@@ -315,8 +317,9 @@ struct Catchment {
 };
 } // namespace
 
-void grow(Plan &p, const GlobalPlan &world, Options requested) {
-  Catchment site(p, world);
+void grow(Plan &p, const GlobalPlan &world, Options requested,
+          std::vector<Link> bridges) {
+  Catchment site(p, world, std::move(bridges));
   auto target = p.budget.target * 1.e6;
   auto &order = site.order;
   // A mountain town can trade a low-density fringe for a more compact
@@ -327,8 +330,11 @@ void grow(Plan &p, const GlobalPlan &world, Options requested) {
     double available = 0.;
     for (auto i : order)
       available += p.cells[i].area;
-    if (available < target &&
-        available >= compactTownArea * p.place.residents) {
+    // Permit a compact trial up to a gross FAR of one, using the same net
+    // residential and office requirements as the capacity ledger. Floor
+    // caps, open spaces and industrial employment are checked after fitting.
+    double minimum = (32. * p.place.residents + 24. * p.place.jobs) / .67;
+    if (available < target && .91 * available >= minimum) {
       target = .91 * available;
       if (!requested.development)
         p.budget.development = available * 1.e-6;
