@@ -427,6 +427,7 @@ namespace {
 struct SurveyedBlock {
   Totals totals{};
   double height{};
+  std::array<StreetRow, 2> rows{};
   unsigned failed{none};
 };
 
@@ -450,6 +451,13 @@ SurveyedBlock evaluate(const Plan &p, unsigned k, bool subdividing) {
     account(trial.totals, *shape, role, b.use, lot.id,
             p.fabric[c.fabric].architecture);
     trial.height += shape->height;
+    auto &r = trial.rows[lot.side / 2];
+    r.meanHeight += float(shape->height);
+    r.peakHeight = std::max(r.peakHeight, float(shape->height));
+    r.width += float(shape->width);
+    r.footprint += float(shape->width * shape->depth);
+    r.setback += float(shape->apron * shape->width);
+    r.facade += color(p.fabric[c.fabric], shape->use, lot.id);
   });
   return trial;
 }
@@ -477,6 +485,14 @@ Capacity measure(Plan &p, Pass pass = Pass::Calibrate) {
           b.buildings = unsigned(t.buildings);
           b.meanHeight = b.buildings ? trial.height / b.buildings : 0.;
           b.coverage = t.footprint / b.area;
+          b.rows = trial.rows;
+          if (b.buildings)
+            for (unsigned side = 0; side < b.rows.size(); ++side) {
+              auto &r = b.rows[side];
+              r.meanHeight /= float(b.lots[side]);
+              r.facade /= float(b.lots[side]);
+              r.setback /= r.width;
+            }
           break;
         }
         if (b.lots[trial.failed] <= 1)
@@ -605,6 +621,37 @@ void balance(Plan &p) {
   }
   p.ms.buildings =
       std::chrono::duration<double, std::milli>(Clock::now() - start).count();
+}
+
+Quad rowOutline(const Plan &p, const Block &b, unsigned row) {
+  auto &r = b.rows.at(row);
+  if (!b.lots[row] || !(r.width > 0))
+    throw std::invalid_argument("empty metropolitan street row");
+  auto q = interior(p, b);
+  std::rotate(q.begin(), q.begin() + b.axis + 2 * row, q.end());
+  auto edge = q[1] - q[0];
+  auto normal = left(glm::normalize(edge));
+  double depth = glm::dot(normal, (q[2] + q[3] - q[0] - q[1]) * .5);
+  // Use the same inset lot coordinates as subdivision. The apron starts
+  // beyond the sidewalk, and opposing rows cannot cross the block midpoint.
+  double front = std::min(.4, r.setback / depth);
+  double back = std::min(.5, front + r.footprint / (r.width * depth));
+  double half = std::min(.5, .5 * r.width / glm::length(edge));
+  return patch(q, .5 - half, front, .5 + half, back);
+}
+
+std::vector<Building> rowBuildings(const Plan &p, unsigned k, unsigned row) {
+  auto &b = p.blocks.at(k);
+  auto q = interior(p, b);
+  std::vector<Building> result;
+  result.reserve(b.lots.at(row));
+  addresses(b, [&](Address address) {
+    if (address.side / 2 != row)
+      return;
+    auto plot = address.split(q, k);
+    result.push_back(materialize(p, plot, mass(p, plot).value()).building);
+  });
+  return result;
 }
 
 Page generate(const Plan &p, unsigned i, const Changes &edits) {

@@ -62,6 +62,73 @@ Detail overview(const CityModel &model, unsigned cell) {
   throw std::logic_error("missing metropolitan section");
 }
 
+TEST(MetroGeometry, DistantTowersKeepTheirDistrictRoofOnTheCurvedSurface) {
+  CityModel model(plan(study("xiangzhou")), {}, false);
+  auto &p = model.plan;
+  unsigned landmarks = 0, rows = 0;
+  for (auto &chunk : model.overview)
+    for (auto &section : chunk.sections) {
+      auto cell = section.cell;
+      if (!p.cells[cell].urban())
+        continue;
+      auto page = generate(p, cell);
+      unsigned index = 0;
+      for (auto &block : p.blocksOf(cell)) {
+        if (!block.buildings)
+          continue;
+        double footprint = 0.;
+        for (unsigned side = 0; side < 2; ++side) {
+          auto &r = block.rows[side];
+          auto count = block.lots[side];
+          ASSERT_GT(count, 0u);
+          double sum = 0., peak = 0., area = 0.;
+          for (unsigned n = 0; n < count; ++n) {
+            auto &lot = page.lots.at(index++);
+            ASSERT_EQ(&block, &p.blocks.at(lot.block));
+            auto &b = lot.building;
+            sum += b.height;
+            peak = std::max(peak, b.height);
+            auto &q = b.footprint;
+            area += glm::distance(q[0], q[1]) * glm::distance(q[1], q[2]);
+            if (b.height < 125.)
+              continue;
+            ++landmarks;
+            Mesh proxy;
+            appendBuildingProxy(proxy, b, false);
+            // A rounded height alone cannot identify a stepped roof.
+            // All of its tier corners should survive the page eviction.
+            for (auto &v : proxy.vertices) {
+              auto target =
+                  glm::vec3(project(p, Point(v.position), v.position.z));
+              bool found = false;
+              for (unsigned j = section.first;
+                   j < section.first + section.count; ++j) {
+                auto &actual = chunk.mesh.vertices.at(chunk.mesh.indices.at(j));
+                if (actual.position == target && actual.albedo == v.albedo) {
+                  found = true;
+                  break;
+                }
+              }
+              ASSERT_TRUE(found) << lot.id;
+            }
+          }
+          ASSERT_NEAR(r.meanHeight, sum / count, .0001);
+          ASSERT_NEAR(r.peakHeight, peak, .0001);
+          ASSERT_NEAR(r.footprint, area, .01);
+          footprint += area;
+          auto q = rowOutline(p, block, side);
+          EXPECT_GT(p.area(q), 0.);
+          EXPECT_LT(p.area(q), .5 * block.area);
+          ++rows;
+        }
+        ASSERT_NEAR(footprint, block.coverage * block.area, .01);
+      }
+      ASSERT_EQ(index, page.lots.size());
+    }
+  EXPECT_GT(rows, 1000u);
+  EXPECT_GT(landmarks, 0u);
+}
+
 TEST_F(MetroEdits, OverviewAndFinerMeshesAgreeAfterUnload) {
   auto &p = city();
   auto page = generate(p, p.core);

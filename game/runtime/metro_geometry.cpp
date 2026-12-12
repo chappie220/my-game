@@ -112,17 +112,15 @@ V coverColor(const Block &b) {
     return {.055, .35, .185};
   return glm::mix(V{.033, .154, .073}, V{.112, .258, .056}, random01(b.id, 1));
 }
-void aggregate(Mesh &m, const Plan &p, const Block &b) {
-  auto q = p.outline(b);
+void aggregate(Mesh &m, const Plan &p, unsigned k) {
+  auto &b = p.blocks[k];
   auto &c = p.cells[b.cell];
   if (b.space != Space::None) {
-    pavedQuad(m, c, patch(q, .046, .046, .908, .908), coverColor(b));
+    pavedQuad(m, c, patch(p.outline(b), .046, .046, .908, .908), coverColor(b));
     return;
   }
   if (!b.buildings)
     return;
-  if (b.axis == 1)
-    std::rotate(q.begin(), q.begin() + 1, q.end());
   auto outline = std::minmax_element(c.heights.begin(), c.heights.end());
   double base = *outline.first - 1.;
   auto roof =
@@ -131,18 +129,29 @@ void aggregate(Mesh &m, const Plan &p, const Block &b) {
     roof = glm::mix(roof, V{.28, .45, .58}, .6f);
   if (b.use == Zone::Residential && b.meanHeight < 12.)
     roof = glm::mix(roof, V{.36, .126, .062}, random01(b.id, 3) * .72f);
-  V facade = b.use == Zone::Commercial ? V(.27, .35, .389) : V(.51, .465, .412);
-  // Preserve both frontage bands and measured roof coverage. No parcel,
-  // floor, window or facade assets are retained by this representation.
-  double span = std::clamp(.38 + .07 * b.buildings, .54, .85);
-  double depth = std::clamp(.5 * b.coverage / span, .018, .37);
-  double margin = std::min(.457 - depth, .062 + (.85 - span) * .17);
-  for (unsigned i = 0; i < 2; ++i) {
-    auto row = patch(q, .5 * (1. - span), i == 0 ? margin : 1. - margin - depth,
-                     span, depth);
-    double z = ground(c, uv(row, .5, .5)) +
-               b.meanHeight * (.82 + .36 * random01(b.id, 5 + i));
-    volume(m, row, base, z, facade,
+  for (unsigned i = 0; i < b.rows.size(); ++i) {
+    auto &r = b.rows[i];
+    // A single mean volume erases towers on the approach to a district.
+    // Resolve only the prominent rows. Reuse the district proxy and its
+    // stepped roof for the peaks, and the actual footprint for each neighbor.
+    if (r.peakHeight >= 125.f ||
+        (r.peakHeight >= 65.f && r.peakHeight - r.meanHeight > 22.f)) {
+      for (auto &house : rowBuildings(p, k, i)) {
+        if (house.height >= 125. || house.height >= r.peakHeight * .95 ||
+            house.height >= r.meanHeight + 22.) {
+          appendBuildingProxy(m, house, false);
+        } else {
+          Quad footprint;
+          std::ranges::copy(house.footprint, footprint.begin());
+          volume(m, footprint, house.base - house.foundation,
+                 house.base + house.height, house.facade, roof);
+        }
+      }
+      continue;
+    }
+    auto row = rowOutline(p, b, i);
+    double z = ground(c, uv(row, .5, .5)) + r.meanHeight;
+    volume(m, row, base, z, r.facade,
            roof * (.86f + .27f * random01(b.id, 8 + i)));
   }
 }
@@ -201,7 +210,7 @@ CityModel::CityModel(Plan input, const std::filesystem::path &edits,
       for (unsigned j = 0; j < c.blockCount; ++j) {
         auto k = c.firstBlock + j;
         if (edited.empty() || !std::ranges::binary_search(edited, k)) {
-          aggregate(m, plan, plan.blocks[k]);
+          aggregate(m, plan, k);
           continue;
         }
         if (!replacement)
@@ -248,9 +257,9 @@ GeometryPage geometry(const CityModel &city, const Selection &selection) {
   else {
     for (auto s : streets)
       arterial(m, p, p.streets[s]);
-    for (auto &b : p.blocksOf(page.cell))
-      if (b.space != Space::None)
-        aggregate(m, p, b);
+    for (unsigned k = c.firstBlock; k < c.firstBlock + c.blockCount; ++k)
+      if (p.blocks[k].space != Space::None)
+        aggregate(m, p, k);
   }
   groves(m, canopy, city, page, selection);
   yards(m, p, page, selection, canopy);

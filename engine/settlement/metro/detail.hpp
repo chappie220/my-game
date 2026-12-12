@@ -24,6 +24,10 @@ struct Page {
 // Page generation alone cannot detect edits that no longer have a target.
 std::vector<unsigned> affectedBlocks(const Plan &, const Changes &);
 Page generate(const Plan &, unsigned cell, const Changes & = {});
+// Coarse representations are only for untouched blocks. Resolve the complete
+// journal with affectedBlocks() before selecting a street row for display.
+Quad rowOutline(const Plan &, const Block &, unsigned row);
+std::vector<Building> rowBuildings(const Plan &, unsigned block, unsigned row);
 Point coordinates(const Neighborhood &, Point);
 double ground(const Neighborhood &, Point);
 double pavement(const Plan &, unsigned cell, Point);

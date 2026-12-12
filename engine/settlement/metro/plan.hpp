@@ -297,6 +297,12 @@ struct FarmLeg {
   unsigned cell{};
   std::array<unsigned, 4> streets{};
 };
+// Statistics of the built row along a single street, without parcel assets.
+// Width is the sum of occupied widths, omitting gates and side setbacks.
+struct StreetRow {
+  float meanHeight{}, peakHeight{}, footprint{}, width{}, setback{};
+  glm::vec3 facade{};
+};
 struct Block {
   Id id{};
   unsigned cell{};
@@ -312,6 +318,7 @@ struct Block {
   unsigned
       axis{}; // first street frontage, second row faces the opposite street
   std::array<unsigned, 2> lots{};
+  std::array<StreetRow, 2> rows{};
 };
 struct Times {
   double survey{}, growth{}, districts{}, roads{}, parcels{}, buildings{},
