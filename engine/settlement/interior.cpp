@@ -6,7 +6,7 @@ namespace omg::city::home {
 namespace {
 constexpr double partition = .14, doorWidth = 1.10, coreWidth = 2.40;
 constexpr double tolerance = .00001;
-constexpr double going = .27, landingDepth = 1.04;
+constexpr double going = .27;
 constexpr double maxRise = .18;
 void add(std::vector<Box> &out, Vec lo, Vec hi) {
   if (glm::all(glm::greaterThan(hi - lo, Vec(tolerance))))
@@ -17,7 +17,8 @@ Id hallId(Id floor) { return derive(floor, 971); }
 // A shared stairwell must clear the tightest setback on every storey.
 // The flights meet on a rear landing. Neither a plane under the upper
 // storey nor an invisible ramp spans the void.
-void flights(Plan &p, unsigned k, double mid, double rear, unsigned count) {
+void flights(Plan &p, unsigned k, double mid, double rear, unsigned count,
+             double landingDepth) {
   auto &a = p.levels[k], &b = p.levels[k + 1];
   double z = a.inside.lo.z, top = b.inside.lo.z;
   double rise = (top - z) / (2 * count);
@@ -239,12 +240,18 @@ std::optional<Plan> layout(const Envelope &e, double thresholdRise) {
     add(p.surfaces, {l.x - .34, -.78 - .32 * i, h - .20},
         {r.x + .34, start, h});
   }
-  auto steps = unsigned(std::ceil(height / (2 * maxRise)));
+  auto steps = unsigned(std::ceil((height - tolerance) / (2 * maxRise)));
+  double landingDepth = 1.12;
+  if (high.y - low.y < landingDepth + (steps - 1) * going + 1.32) {
+    // Compact walk-ups can still fit a full-width stair at 190 mm rise.
+    steps = unsigned(std::ceil((height - tolerance) / .38));
+    landingDepth = .97;
+  }
   double limit = high.y - landingDepth - (steps - 1) * going;
-  if (p.levels.size() > 1 && limit - low.y < 1.32)
+  if (p.levels.size() > 1 && limit - low.y < 1.28 - tolerance)
     return {};
   for (unsigned k = 1; k < p.levels.size(); ++k)
-    flights(p, k - 1, mid, high.y, steps);
+    flights(p, k - 1, mid, high.y, steps, landingDepth);
   for (unsigned k = 0; k < p.levels.size(); ++k) {
     auto &f = p.levels[k];
     auto [a, b] = f.inside;
@@ -272,6 +279,31 @@ std::optional<Plan> layout(const Envelope &e, double thresholdRise) {
   }
   glazing(p, e);
   return p;
+}
+
+std::optional<Plan> layout(const Building &b, const Utilities &utilities,
+                           const Survey &terrain) {
+  if (b.footprint.size() != 4 || !terrain)
+    return {};
+  auto out = glm::normalize(b.footprint[0] - b.footprint[3]);
+  // On a downhill approach each additional tread moves the toe farther
+  // from the facade. Never reduce the count again on a local grade change.
+  double rise = -.12;
+  for (int count = 1; count <= 7;) {
+    auto toe = b.entrance + out * (.78 + .32 * (count - 1) + .26);
+    auto height = b.base - terrain(toe).height - approachLift;
+    if (!(height >= -.12 && height <= 1.15))
+      return {};
+    rise = std::max(rise, height);
+    int required = std::max(1, int(std::ceil(rise / maxRise)));
+    if (required <= count) {
+      if (.78 + .32 * (count - 1) > b.apron)
+        return {};
+      return layout(envelope(b, utilities), rise);
+    }
+    count = required;
+  }
+  return {};
 }
 
 Id roomAt(const Plan &p, Vec feet) {
