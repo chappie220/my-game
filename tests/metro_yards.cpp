@@ -1,5 +1,6 @@
 #include "game/runtime/metro_yards.hpp"
 #include "engine/settlement/metro/courtyard.hpp"
+#include "engine/settlement/metro/stages.hpp"
 #include "game/runtime/metro_streetscape.hpp"
 #include <algorithm>
 #include <gtest/gtest.h>
@@ -66,6 +67,190 @@ double clearance(const Quad &q, Point point) {
     value = std::min(value, glm::dot(Point{-d.y, d.x}, point - q[i]));
   }
   return value;
+}
+
+// A whole separating edge is required. Testing vertices alone would miss
+// a narrow drive through the middle of the loading bay or arrival ribbon.
+void expectReservedSpace(const Lot &plot, const Courtyard &yard) {
+  const auto &b = plot.building;
+  auto heading = glm::normalize(b.entrance - plot.access);
+  auto side =
+      Point{-heading.y, heading.x} * (b.use == Use::Factory ? 2.9 : 1.31);
+  auto top = b.entrance + .08 * heading;
+  Quad arrival{plot.access - side, top - side, top + side, plot.access + side};
+  for (auto &part : {yard.approach, yard.boundary}) {
+    auto separate = [&](const auto &obstacle) {
+      for (unsigned j = 0; j < 4; ++j) {
+        auto edge = glm::normalize(part[(j + 1) % 4] - part[j]);
+        if (std::ranges::all_of(obstacle, [&](Point pt) {
+              return glm::dot(Point{-edge.y, edge.x}, pt - part[j]) < -.01;
+            }))
+          return true;
+      }
+      return false;
+    };
+    EXPECT_TRUE(separate(b.footprint));
+    EXPECT_TRUE(separate(arrival));
+    if (!b.serviceBay.empty())
+      EXPECT_TRUE(separate(b.serviceBay));
+  }
+}
+
+TEST_F(MetroYards, ShearedFreightYardRespectsBayDoorAndCrossSlope) {
+  factory();
+  auto &plot = lot();
+  plot.boundary = {Point{0., 0.}, {34., 0.}, {-9., 108.}, {-43., 107.}};
+  plot.access = {14., -6.};
+  plot.building.entrance = {14., 11.};
+  plot.building.footprint = {{8., 11.}, {20., 11.}, {20., 28.}, {8., 28.}};
+  plot.building.serviceBay = {{6., 2.}, {22., 2.}, {22., 8.}, {6., 8.}};
+  auto &cell = p.cells.front();
+  cell.corners = {Point{-50., -10.}, {50., -10.}, {50., 120.}, {-50., 120.}};
+  auto freight = courtyard(p, plot);
+  ASSERT_TRUE(freight);
+  EXPECT_EQ(freight->use, YardUse::Service);
+  ASSERT_GT(freight->bays, 0u);
+  expectReservedSpace(plot, *freight);
+  auto &pad = freight->activity;
+  EXPECT_NEAR(glm::distance(pad[1], pad[0]), 3.6 * freight->bays, 1.e-8);
+  EXPECT_NEAR(glm::distance(pad[3], pad[0]), 8., 1.e-8);
+  for (auto pt : pad)
+    EXPECT_GT(clearance(freight->boundary, pt), 0.);
+  auto across = glm::normalize(pad[1] - pad[0]);
+  EXPECT_NEAR(glm::dot(freight->approach[1] - freight->approach[0], across),
+              4.2, 1.e-8);
+
+  p.streets.front().railReserve = true;
+  auto walk = courtyard(p, plot);
+  ASSERT_TRUE(walk);
+  ASSERT_TRUE(walk->path);
+  EXPECT_EQ(walk->bays, 0u);
+  expectReservedSpace(plot, *walk);
+  // The side walk is level, but the final cross path climbs at 10%.
+  for (unsigned j = 0; j < 4; ++j)
+    cell.heights[j] = 20. + .1 * glm::dot(cell.corners[j], across);
+  EXPECT_FALSE(courtyard(p, plot));
+  cell.heights.fill(20.);
+  ASSERT_TRUE(courtyard(p, plot));
+  plot.building.serviceBay = {{1., 2.}, {31., 2.}, {30.5, 6.}, {-1., 6.}};
+  EXPECT_FALSE(courtyard(p, plot));
+}
+
+// Test the actual lot generator on both sides of a skewed village block.
+// There is no single frontage-normal line from the houses to the rear.
+TEST_F(MetroYards, SkewedVillageKeepsFrontageAndCapacityAcrossRegeneration) {
+  auto &cell = p.cells.front();
+  cell.pattern = Pattern::Village;
+  cell.blockCount = 1;
+  cell.corners = {Point{0., 0.}, {234., 0.}, {336., 230.}, {98., 232.}};
+  cell.district = 0;
+  p.districts.emplace_back().role = Function::Village;
+  p.fabric[0].fringe = 1.;
+  p.place.residents = 78;
+  p.budget.target = .1;
+  auto &b = p.blocks.front();
+  b.use = Zone::Residential;
+  b.nodes = {0, 1, 2, 3};
+  b.frontage = {0, 1, 2, 3};
+  b.halfWidth.fill(5.);
+  b.area = 54000.;
+  b.lots = {7, 7};
+  p.streets.clear();
+  for (unsigned j = 0; j < 4; ++j) {
+    p.nodes.push_back({j, cell.corners[j], cell.heights[j]});
+    p.streets.push_back(
+        {j, j, (j + 1) % 4, 0, StreetClass::Local, Crossing::Surface, 10.});
+  }
+  std::set<Id> ids;
+  for (Id seed : {4581, 74821}) {
+    auto plan = p;
+    plan.blocks.front().id = derive(seed, 953);
+    balance(plan);
+    auto before = plan.totals;
+    auto first = generate(plan, 0);
+    ASSERT_EQ(first.lots.size(), 14u);
+    ASSERT_EQ(before.buildings, first.lots.size());
+    ASSERT_GT(before.capacity.residents, 0u);
+    std::vector<Courtyard> yards;
+    unsigned gardens = 0;
+    for (auto &plot : first.lots) {
+      SCOPED_TRACE(plot.id);
+      auto result = courtyard(plan, plot);
+      ASSERT_TRUE(result);
+      auto &yard = yards.emplace_back(*result);
+      EXPECT_TRUE(ids.insert(yard.id).second);
+      expectReservedSpace(plot, yard);
+      gardens += yard.use == YardUse::KitchenGarden;
+      auto &q = plot.boundary;
+      auto x = glm::normalize(q[1] - q[0]);
+      for (auto gate : {yard.approach[0], yard.approach[1]})
+        EXPECT_NEAR(glm::dot(Point{-x.y, x.x}, gate - q[0]), 0., 1.e-8);
+      for (auto point : yard.approach)
+        EXPECT_GE(clearance(q, point), -1.e-8);
+      for (auto point : yard.boundary)
+        EXPECT_GT(clearance(q, point), 0.);
+      for (auto point : yard.activity)
+        EXPECT_GT(clearance(yard.boundary, point), 0.);
+      ASSERT_TRUE(yard.path);
+      auto &path = *yard.path;
+      for (auto point : path)
+        EXPECT_GE(clearance(yard.boundary, point), -1.e-8);
+      for (unsigned k = 0; k < 2; ++k) {
+        EXPECT_NEAR(clearance(yard.approach, path[k]), 0., 1.e-8);
+        EXPECT_NEAR(clearance(yard.activity, path[k + 2]), 0., 1.e-8);
+      }
+    }
+    EXPECT_GT(gardens, 0u);
+    auto rebuilt = generate(plan, 0);
+    ASSERT_EQ(rebuilt.lots.size(), first.lots.size());
+    for (size_t k = rebuilt.lots.size(); k-- > 0;) {
+      EXPECT_EQ(courtyard(plan, rebuilt.lots[k]), yards[k]);
+      EXPECT_EQ(rebuilt.lots[k].building.footprint,
+                first.lots[k].building.footprint);
+    }
+    EXPECT_EQ(plan.totals.buildings, before.buildings);
+    EXPECT_EQ(plan.totals.capacity.residents, before.capacity.residents);
+    EXPECT_EQ(plan.totals.capacity.jobs, before.capacity.jobs);
+    EXPECT_EQ(plan.totals.publicSpace, before.publicSpace);
+    EXPECT_EQ(plan.totals.floors, before.floors);
+  }
+}
+
+TEST_F(MetroYards, GardenBedsLeaveAContinuousAisleAtBothDepths) {
+  p.fabric[0].fringe = 1.;
+  p.cells[0].soil = 1.;
+  auto &plot = lot();
+  plot.building.use = Use::House;
+  plot.building.footprint = {{17., 11.}, {34., 11.}, {34., 30.}, {17., 30.}};
+  plot.access.x = plot.building.entrance.x = 25.5;
+  for (bool deep : {false, true}) {
+    plot.boundary =
+        deep ? Quad{Point{0., 0.}, {42., 0.}, {92., 116.}, {49., 115.}}
+             : Quad{Point{0., 0.}, {42., 0.}, {42., 36.6}, {0., 36.6}};
+    auto yard = courtyard(p, plot);
+    ASSERT_TRUE(yard);
+    ASSERT_EQ(yard->use, YardUse::KitchenGarden);
+    ASSERT_TRUE(yard->path);
+    auto &path = *yard->path;
+    auto across = glm::normalize(path[3] - path[2]);
+    auto entry = (path[3] + path[2]) * .5;
+    Mesh medium, close;
+    Canopy distant, near;
+    yards(medium, p, page, {0, Lod::Neighborhood, entry}, distant);
+    yards(close, p, page, {0, Lod::Building, entry}, near);
+    ASSERT_GT(close.vertices.size(), medium.vertices.size());
+    EXPECT_LE(close.vertices.size() + near.trees.size() * Canopy::cost.front(),
+              380u);
+    for (size_t i = 0; i < medium.vertices.size(); ++i) {
+      EXPECT_EQ(close.vertices[i].position, medium.vertices[i].position);
+      EXPECT_EQ(close.vertices[i].albedo, medium.vertices[i].albedo);
+    }
+    for (size_t i = medium.vertices.size(); i < close.vertices.size(); ++i) {
+      Point point(close.vertices[i].position);
+      EXPECT_GT(clearance(yard->activity, point), 0.);
+      EXPECT_GE(std::abs(glm::dot(point - entry, across)), .7);
+    }
+  }
 }
 
 TEST_F(MetroYards, GateReachesRearViaWiderSideWithFreightAndDoorClear) {

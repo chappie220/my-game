@@ -83,8 +83,18 @@ struct PlotMesh {
       for (unsigned k = 0; k < count * 2; ++k) {
         auto tint =
             glm::mix(grass, V(.32, .43, .084), variation(yard.id, 30 + k));
-        double u = (k + .15) * band + (k < count ? 0. : 1.4);
-        slab(f.rect(u, .24, .7 * band, f.h - .48), .24, tint, .16);
+        // Keep the gate axis and the two headlands clear. Raised beds
+        // follow the actual access edge even on side-aligned plots.
+        double u = (k + .1) * band + (k < count ? 0. : 1.4);
+        double length = f.h - .6;
+        slab(f.rect(u, .3, .8 * band, length), .24, {.193, .116, .059}, .12);
+        for (unsigned row = 0; row < 3; ++row) {
+          float vigor = variation(yard.id, 40 + 3 * k + row);
+          double w = band * (.14 + .08 * vigor);
+          double center = u + .8 * band * (row + .5) / 3.;
+          slab(f.rect(center - .5 * w, .4, w, length - .2), .37,
+               tint * (.81f + .36f * vigor));
+        }
       }
       break;
     }
@@ -140,7 +150,8 @@ struct PlotMesh {
     V surface = paving;
     switch (yard.use) {
     case KitchenGarden:
-      surface = {.182, .106, .046};
+      // Approximate the ground and foliage together before resolving rows.
+      surface = glm::mix(V(.182, .106, .046), grass, .36f);
       break;
     case Badminton:
       surface =
