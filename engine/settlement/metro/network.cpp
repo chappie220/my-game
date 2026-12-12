@@ -226,6 +226,23 @@ struct Lattice {
         role == Function::Agriculture)
       return base;
     auto h = derive(c.id, 2513, axis);
+    if (role == Function::Village) {
+      // At a rural crossroads, four very deep blocks can leave the square
+      // larger than the housing it serves. Break up the market frontages.
+      // Continue one set of short lanes out to the next field boundary.
+      auto &center = p.centers[p.districts[c.district].center];
+      if (i == center.cell)
+        return 0b11111;
+      auto d = p.cells[center.cell].center - c.center;
+      auto along = [&](unsigned side) {
+        auto u = c.corners[side] - c.corners[0];
+        return std::abs(glm::dot(d, glm::normalize(u)));
+      };
+      unsigned narrow = along(1) > along(3) ? 0 : 1;
+      if (axis == narrow)
+        return 0b11111;
+      return h & 1 ? base | (h & 2 ? 0b01000 : 0b00010) : base;
+    }
     auto fine = c.density +
                 .12 * (p.policy.blockSize[0] - p.policy.blockSize[2]) +
                 (double(h & 255) / 255. - .5) * .25;

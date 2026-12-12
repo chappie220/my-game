@@ -80,11 +80,19 @@ TEST(MetroSurface, ChannelsAndDryBanksSurviveOutsideSurveyAndAcrossRim) {
   };
   for (const Reach &reach : {
            Reach{"nanning", {86200., -16900.}, {86200., -33900.}, {1., 0.}},
-           Reach{"xiangzhou", {-22200., 8400.}, {-25100., 15300.}, {1., 0.}},
+           Reach{"cold-coast", {-22200., 8400.}, {-25100., 15300.}, {1., 0.}},
            Reach{"guangzhou", {57000., 17400.}, {63000., 17400.}, {0., 1.}},
        }) {
     SCOPED_TRACE(reach.key);
-    auto p = plan(study(reach.key));
+    // Preserve the originally observed channel in the temperate chart even
+    // after selecting a warmer seed for the subtropical population study.
+    auto chart = study("xiangzhou");
+    if (std::string_view(reach.key) == "cold-coast") {
+      chart.seed = 74821;
+      chart.region = 1515;
+    } else
+      chart = study(reach.key);
+    auto p = plan(chart);
     SpatialIndex index(p);
     SurveySurface surface(p);
     auto horizon = surface.surroundings(p);

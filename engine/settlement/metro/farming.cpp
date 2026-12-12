@@ -66,11 +66,9 @@ double fraction(Id id, unsigned k) {
 Farm farmLayout(const Plan &p, const Neighborhood &c) {
   auto scores = suitability(p, c);
   auto weight = scores;
-  auto &land = p.budget.rural;
   const bool managed =
       c.rural == RuralUse::Garden || c.rural == RuralUse::Cropland;
   auto preferred = c.rural == RuralUse::Garden ? Crop::Tea : Crop::Rice;
-  auto share = c.rural == RuralUse::Garden ? land.teaShare : land.paddyShare;
   if (managed)
     weight[unsigned(preferred)] = 0.;
   if (managed && std::ranges::max(weight) == 0.)
@@ -83,11 +81,11 @@ Farm farmLayout(const Plan &p, const Neighborhood &c) {
   }
   if (!(total > 0.) || c.pattern != Pattern::Farmland)
     throw std::invalid_argument("no cultivable land in farm layout");
-  // Two adjacent strips share a crop. A stable holding preference preserves
-  // diversity among viable crops independent of streaming and page order.
+  // Two adjacent strips share a crop. Rotating their order by a stable
+  // offset keeps partial paddy fields from always occupying one corner.
   auto select = [&](unsigned pair) {
     if (managed && scores[unsigned(preferred)] > 0. &&
-        fraction(c.id, 8 + pair) < share)
+        (pair + (c.id & 3u)) % 4 < c.preferredPairs)
       return preferred;
     double quota = fraction(c.id, pair) * total;
     for (unsigned j = 0; j < weight.size(); ++j)
@@ -313,6 +311,45 @@ std::vector<unsigned> marketSites(const Plan &p,
   return chosen;
 }
 
+namespace {
+// Resolve references in area, not in independent per-holding draws. Small
+// catchments may have only a few eligible paddies. A fractional preference
+// should not disappear at random when the area fits a pair of strips.
+void distribute(Plan &p, RuralUse use, double share) {
+  const auto crop = use == RuralUse::Garden ? Crop::Tea : Crop::Rice;
+  std::vector<Step> sites;
+  double desired = 0.;
+  for (unsigned i = 0; i < p.cells.size(); ++i) {
+    auto &c = p.cells[i];
+    if (c.rural != use)
+      continue;
+    desired += share * c.area;
+    auto scores = suitability(p, c);
+    double score = scores[unsigned(crop)];
+    if (score <= 0.)
+      continue;
+    scores[unsigned(crop)] = 0.;
+    if (std::ranges::max(scores) <= 0.) {
+      c.preferredPairs = 4;
+      desired -= c.area;
+      continue;
+    }
+    // Irrigated rice benefits from flat low ground and tea from drainage.
+    double drainage = 2. * c.slope + .08 * c.position - .04 * c.incision;
+    sites.emplace_back((crop == Crop::Tea ? -drainage : drainage) - score, i);
+  }
+  std::ranges::sort(sites);
+  for (auto [cost, i] : sites) {
+    if (desired <= 0.)
+      break;
+    auto &c = p.cells[i];
+    c.preferredPairs = static_cast<unsigned char>(
+        std::min(4., std::round(4. * desired / c.area)));
+    desired -= c.preferredPairs * .25 * c.area;
+  }
+}
+} // namespace
+
 void cultivate(Plan &p) {
   double remaining = farmDemand(p);
   if (remaining <= 0.)
@@ -419,6 +456,8 @@ void cultivate(Plan &p) {
     std::ranges::sort(eligible);
     allocate(eligible, use,
              1.e6 * (use == RuralUse::Garden ? land.garden : land.cropland));
+    distribute(p, use,
+               use == RuralUse::Garden ? land.teaShare : land.paddyShare);
   }
 }
 
