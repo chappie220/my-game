@@ -1,5 +1,6 @@
 #pragma once
 #include <algorithm>
+#include <cstddef>
 #include <cstdint>
 #include <memory>
 #include <string_view>
@@ -52,7 +53,8 @@ inline Glyph bitmap(char32_t c, int size) {
   Glyph g{0, (7 * d + 1) / 2, 6 * d, 5 * d, 7 * d, {}};
   for (int y = 0; y < g.height; ++y)
     for (int x = 0; x < g.width; ++x)
-      g.coverage.push_back((columns[index][x / d] >> (y / d)) & 1 ? 255 : 0);
+      g.coverage.push_back(
+          (unsigned(columns[index][x / d]) >> unsigned(y / d)) & 1u ? 255 : 0);
   return g;
 }
 
@@ -117,12 +119,12 @@ class Font {
           b.rows <= unsigned(3 * size)) {
         Glyph g{slot->bitmap_left,
                 slot->bitmap_top - (size * 38 + 50) / 100,
-                int((slot->advance.x + 32) >> 6),
+                int((slot->advance.x + 32) / 64),
                 int(b.width),
                 int(b.rows),
                 {}};
-        g.coverage.resize(b.width * b.rows);
-        for (int row = 0; row < g.height; ++row)
+        g.coverage.resize(std::size_t(b.width) * b.rows);
+        for (std::ptrdiff_t row = 0; row < g.height; ++row)
           std::copy_n(b.buffer + row * b.pitch, g.width,
                       g.coverage.begin() + row * g.width);
         return g;
@@ -151,7 +153,7 @@ public:
       cache_.clear();
   }
   const Glyph &get(char32_t c, int size) {
-    const unsigned key = (unsigned(size) << 16) | unsigned(c);
+    const unsigned key = (unsigned(size) << 16u) | unsigned(c);
     auto it = cache_.find(key);
     if (it == cache_.end())
       it = cache_.emplace(key, render(c, size)).first;
