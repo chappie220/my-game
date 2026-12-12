@@ -1,0 +1,17 @@
+#pragma once
+
+#include "engine/settlement/furnishing.hpp"
+#include <glm/mat4x4.hpp>
+
+namespace omg::city::home {
+struct DoorLeaf {
+  Mesh panel, levers, latch;
+};
+struct DoorPose {
+  glm::mat4 panel, levers, latch;
+};
+DoorLeaf buildDoor(const Door &, Id design);
+DoorPose doorPose(const Door &, double progress);
+void doorFrame(Mesh &trim, Mesh &glass, const Door &, double wallThickness,
+               Id design);
+} // namespace omg::city::home

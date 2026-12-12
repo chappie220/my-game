@@ -1,0 +1,169 @@
+#include "game/runtime/home_joinery.hpp"
+#include <glm/gtc/matrix_transform.hpp>
+
+namespace omg::city::home {
+namespace {
+using namespace joinery;
+
+// Continuous mitred panel profiles. Each step is actual section geometry,
+// including the narrow shadow line, concave cove and raised central field.
+void panel(const Maker &m, const Joinery &j, double x0, double x1, double z0,
+           double z1, double side) {
+  auto ring = [&](double inset, double depth) {
+    double y = side * (j.half + depth);
+    std::array<Vec, 4> points{
+        Vec{x0 + inset, y, z0 + inset}, Vec{x1 - inset, y, z0 + inset},
+        Vec{x1 - inset, y, z1 - inset}, Vec{x0 + inset, y, z1 - inset}};
+    if (side > 0.)
+      std::reverse(points.begin(), points.end());
+    return points;
+  };
+  auto last = ring(0., 0.);
+  auto edge = [&](double inset, double depth, Paint p) {
+    auto next = ring(inset, depth);
+    for (unsigned i = 0; i < 4; ++i) {
+      unsigned k = (i + 1) % 4;
+      m.quad(last[i], last[k], next[k], next[i], p);
+    }
+    last = next;
+  };
+  auto wood = j.timber;
+  edge(.003, -.003, tint(wood, .48f));
+  edge(.009, -.003, tint(wood, .64f));
+  edge(.014, .002, tint(wood, 1.24f));
+  edge(.022, .002, wood);
+  edge(.027, -.002, tint(wood, .83f));
+  edge(.033, -.010, tint(wood, .67f));
+  edge(.038, -.012, tint(wood, .38f));
+  edge(.045, -.012, tint(wood, .71f));
+  edge(.061, -.004, tint(wood, 1.10f));
+  // Mirror the veneer on the two upper panels. Keep each face in the
+  // leaf's reference frame so the grain moves with the wood.
+  auto first = m.start();
+  m.quad(last[0], last[1], last[2], last[3], tint(wood, .96f));
+  for (unsigned i = 0; i < 4; ++i) {
+    auto &v = m.fit.mesh.vertices[first + i];
+    v.uv = {x1 <= 0. ? -last[i].x : last[i].x, last[i].z};
+    if (x1 <= 0.) {
+      v.tangent = -v.tangent;
+    }
+  }
+}
+
+void join(const Maker &m, const Joinery &j) {
+  auto w = j.width, h = j.height, thickness = 2. * j.half;
+  auto wood = j.timber;
+  double stile = j.d.from ? .111 : .131;
+  double a = w * .5 - stile, bottom = j.d.from ? .172 : .19;
+  double lower = .934, upper = 1.105, top = h - .119;
+  // Stiles span both faces. Rails run horizontally between the stiles.
+  for (double s : {-1., 1.}) {
+    m.box({s * (w - stile) * .5, 0., (h + .012) * .5},
+          {stile, thickness, h - .012}, tint(wood, s < 0 ? .99f : 1.02f));
+  }
+  auto rail = [&](double lo, double hi) {
+    auto horizontal = m.at({0., 0., (lo + hi) * .5}, Z, -X);
+    horizontal.box({}, {hi - lo, thickness, 2. * a}, tint(wood, .92f));
+  };
+  rail(.012, bottom);
+  rail(lower, upper);
+  rail(top, h);
+  if (!j.d.from)
+    m.box({0., 0., (top + upper) * .5}, {.079, thickness, top - upper}, wood);
+  for (double s : {-1., 1.}) {
+    panel(m, j, -a, a, bottom, lower, s);
+    if (j.d.from)
+      panel(m, j, -a, a, upper, top, s);
+    else {
+      panel(m, j, -a, -.0395, upper, top, s);
+      panel(m, j, .0395, a, upper, top, s);
+      // A fine brass drip strip protects the foot of the entry.
+      m.box({0., s * (j.half + .0015), .045}, {w - .027, .003, .019}, bronze);
+      auto eye = m.at({0., s * j.half, 1.563}, X, s * Y);
+      eye.turn({}, {{.018, 0.}, {.018, .004}, {.012, .007}}, bronze, 16);
+      eye.turn({0., 0., .007}, {{.009, 0.}, {.008, .003}}, graphite, 16);
+    }
+  }
+}
+
+// Paired escutcheons, square spindle, a short lever with a turned ferrule,
+// and a mortise latch that retracts into the actual edge of the door.
+void hardware(const Joinery &j, const Maker &m, const Maker &handles,
+              const Maker &latch) {
+  for (double s : {-1., 1.}) {
+    Vec at{j.lock, j.half * s, 1.025};
+    auto face = m.at(at, X, s * Y);
+    auto lever = handles.at(at, X, s * Y);
+    auto alloy = j.d.from ? bronze : bright;
+    face.turn({}, {{.036, 0.}, {.036, .005}, {.033, .008}}, graphite, 20);
+    face.turn({0., 0., .008}, {{.031, 0.}, {.030, .002}, {.027, .003}}, alloy,
+              20);
+    lever.turn({0., 0., .01},
+               {{.021, 0.},
+                {.021, .007},
+                {.014, .011},
+                {.014, .041},
+                {.016, .045},
+                {.015, .061},
+                {.011, .064}},
+               bronze, 16);
+    double h = j.hand;
+    auto grip = handles.at(at + .051 * s * Y, Y, h * X);
+    grip.turn({}, {{.013, 0.}, {.014, .027}, {.0135, .032}}, alloy, 12);
+    grip.turn({0., 0., .032}, {{.012, 0.}, {.013, .008}, {.011, .086}},
+              j.d.from ? graphite : darkOak, 12, true, .89);
+    grip.turn({0., 0., .118}, {{.012, 0.}, {.012, .008}, {.009, .011}}, alloy,
+              12);
+    // Independently seated cylinder below the working lever.
+    auto cylinder = m.at(at - Z * .114, X, s * Y);
+    cylinder.turn({}, {{.028, 0.}, {.028, .006}, {.024, .01}}, graphite, 16);
+    cylinder.turn({0., 0., .01}, {{.017, 0.}, {.015, .003}}, bronze, 16);
+    if (s < 0.) {
+      cylinder.box({0., 0., .0135}, {.0034, .017, .002}, recess);
+      cylinder.box({.0014, .004, .014}, {.005, .004, .002}, recess);
+    } else
+      cylinder.soft({0., 0., .018}, {.038, .010, .015}, .004, bright);
+  }
+  double s = -j.hand;
+  m.box({s * (.5 * j.width + .0007), 0., 1.025}, {.0014, .03, .153}, graphite);
+  auto bolt = latch.at({s * (.5 * j.width + .001), 0., 1.025});
+  bolt.box({s * .004, 0., 0.}, {.016, .014, .024}, bronze);
+  // Loose knuckles occupy the gaps between the fixed hinge sleeves.
+  for (double z : {.233, 1.08, j.height - .212}) {
+    m.box({j.axis - j.hand * .018, j.half + .0015, z}, {.036, .003, .096},
+          bronze);
+    m.turn({j.axis, j.pin, z}, {{.008, -.023}, {.008, .023}}, bright, 10);
+  }
+}
+} // namespace
+
+DoorLeaf buildDoor(const Door &d, Id design) {
+  joinery::Joinery j(d, design);
+  Fitout panel, handles, bolt;
+  auto m = j.make(panel);
+  join(m, j);
+  hardware(j, m, j.make(handles), j.make(bolt));
+  for (auto *part : {&panel.mesh, &handles.mesh, &bolt.mesh}) {
+    part->finalize();
+    part->vertices.shrink_to_fit();
+    part->indices.shrink_to_fit();
+  }
+  return {std::move(panel.mesh), std::move(handles.mesh), std::move(bolt.mesh)};
+}
+
+DoorPose doorPose(const Door &d, double progress) {
+  if (!(progress >= 0. && progress <= 1.))
+    throw std::invalid_argument("invalid hinge progress");
+  joinery::Joinery j(d, 0);
+  auto about = [](Vec p, Vec axis, double angle) {
+    auto rotation = glm::rotate(glm::dmat4{1.}, angle, axis);
+    rotation[3] = glm::dvec4(p - glm::dmat3(rotation) * p, 1.);
+    return rotation;
+  };
+  auto leaf = about(Vec(d.hinge, 0.), joinery::Z, d.angle(progress));
+  double release = Door::depression(progress);
+  auto lever = about(d.spindle(), j.v, j.hand * .34 * release);
+  auto bolt = glm::translate(leaf, j.u * (.015 * j.hand * release));
+  return {leaf, leaf * lever, bolt};
+}
+} // namespace omg::city::home

@@ -97,8 +97,10 @@ target_compile_options(omg_settlement PRIVATE -ffp-contract=off)
 add_library(omg_home engine/settlement/furnishing.cpp engine/persistence/home_save.cpp
     engine/physics/interior_motion.cpp game/gameplay/neighborhood.cpp
     game/gameplay/home_tour.cpp game/gameplay/ground_map.cpp game/runtime/home_mesh.cpp
-    game/runtime/home_scene.cpp game/runtime/home_hud.cpp game/runtime/home_garden.cpp)
-target_link_libraries(omg_home PUBLIC omg_settlement)
+    game/runtime/home_door.cpp game/runtime/home_door_frame.cpp game/runtime/home_details.cpp
+    game/runtime/home_scene.cpp game/runtime/home_hud.cpp game/runtime/home_garden.cpp
+    game/runtime/door_audio.cpp)
+target_link_libraries(omg_home PUBLIC omg_settlement PRIVATE SDL3::SDL3)
 find_package(Freetype QUIET)
 find_package(Fontconfig QUIET)
 if(Freetype_FOUND AND Fontconfig_FOUND)
@@ -142,8 +144,9 @@ if(BUILD_TESTING)
   target_link_libraries(omg_settlement_tests PRIVATE omg_settlement GTest::gtest_main)
   gtest_discover_tests(omg_settlement_tests DISCOVERY_MODE PRE_TEST)
   add_executable(omg_home_tests tests/interior.cpp tests/interior_motion.cpp
-      tests/home_state.cpp tests/home_hud.cpp tests/furnishing.cpp tests/home_garden.cpp)
-  target_link_libraries(omg_home_tests PRIVATE omg_home GTest::gtest_main)
+      tests/home_state.cpp tests/home_hud.cpp tests/furnishing.cpp tests/home_garden.cpp tests/home_details.cpp
+      tests/door_audio.cpp)
+  target_link_libraries(omg_home_tests PRIVATE omg_home GTest::gtest_main SDL3::SDL3)
   gtest_discover_tests(omg_home_tests DISCOVERY_MODE PRE_TEST)
   add_executable(omg_environment_tests tests/weather.cpp tests/hydrology.cpp tests/indoor.cpp tests/environment.cpp)
   target_link_libraries(omg_environment_tests PRIVATE omg_environment_core GTest::gtest_main)

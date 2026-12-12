@@ -60,6 +60,35 @@ void finish(int type, vec2 p, float width, inout vec3 color, inout float rough, 
         color *= 1.+.205*growth+.27*fiber+.045*vein+.12*warp;
         slope.y += fiber*.065+vein*.012;
         rough += .074*fiber;
+    } else if (type == 15 || type == 18) {
+        // Quarter-sawn stiles and continuous book-matched panel veneer.
+        // The rails have their grain basis turned by 90 degrees in the mesh.
+        vec2 wood = p + vec2(3.516,2.179);
+        float slow = noise2(wood*vec2(6.,1.36));
+        float bend = noise2(wood*vec2(23.,4.35));
+        float contour = wood.x + slow*.062 + bend*.009;
+        // The plane of the board cuts nested growth rings at an angle.
+        // Radial position varies slowly along the tree and comes to a
+        // point where successive rings reach the surface.
+        float radial = mod(contour+.11,.243)-.1215;
+        float depth = .065+.086*noise2(wood*vec2(3.,2.75))+.008*bend;
+        float radius = length(vec2(radial,depth));
+        float ring = sin(radius*655.+.7*sin(radius*127.))*resolve(125.,width);
+        float vessel = grain(vec2(contour,wood.y*.036),304.,width);
+        float fiber = grain(vec2(contour,wood.y*.085),159.,width);
+        float grainLine = grain(vec2(radius,wood.y*.026),70.,width);
+        float strength = type==15 ? 1. : .23;
+        color *= 1.+strength*(.36*slow+.44*grainLine+.101*ring+.31*fiber+.49*vessel);
+        color *= 1.+strength*vec3(.08,.18,.25)*bend;
+        rough += .042*grainLine+.085*strength*fiber;
+        slope.x = (.029*ring+.092*fiber+.076*vessel)*strength;
+        slope.y = .015*bend;
+    } else if (type == 17) {
+        float brush = grain(p*vec2(.033,1.),430.,width);
+        float age = grain(p,21.,width);
+        color *= 1.+.10*age+.18*brush;
+        slope.y = .085*brush;
+        rough += .06*age+.078*brush;
     } else if (type == 2 || type == 11) {
         float hz = type==2?380.:170.;
         vec2 threads = sin(p*hz*(2.*pi))*resolve(hz,width);
@@ -143,14 +172,16 @@ void main() {
     vec2 slope;
     finish(type,uv,width,c,rough,slope);
     vec3 N=unitVector(G+T*slope.x+B*slope.y);
-    float metal = type==4?.89:type==5?.78:.0;
+    float metal = type==17?.92:type==4?.89:type==5?.78:.0;
     c=clamp(c,0.,1.);
     Surface s=Surface(c,mix(vec3(.04),c,metal),metal,clamp(rough,.062,1.));
     vec3 sun=scene.sunColor.rgb*scene.lightDirection.w;
     vec3 f=scene.fog.rgb;
     vec3 hdr;
     float alpha=1.;
-    if(type==14) {
+    if(type==14 || type==16) {
+        float flute = sin(uv.x*2.*pi/.015)*resolve(67.,width);
+        if (type==16) N=unitVector(N+.39*flute*T);
         N=faceforward(N,-V,G);
         float grazing=pow(1.-clamp(dot(N,V),0.,1.),5.);
         vec3 R=reflect(-V,N);
@@ -158,6 +189,10 @@ void main() {
         hdr=mix(f*.075,sky,smoothstep(-.25,.25,R.z));
         hdr+=sun*pow(max(dot(R,L),0.),128.);
         alpha=.115+.56*grazing;
+        if (type==16) {
+            hdr += vec3(.11,.159,.151)*(.78+.42*flute)*(.18+1.4*max(f.g,.02));
+            alpha = min(.89,.47+.105*flute+.34*grazing);
+        }
     } else {
         vec3 light=sun*scatter(s,N,V,L)*visibility(lightSpace,max(dot(G,L),0.));
         int count=clamp(int(scene.settings.y),0,16);
@@ -169,6 +204,11 @@ void main() {
         // night the room should retain the cool skylight through the panes.
         indirect = mix(indirect*vec3(.18,.27,.48)+f*s.albedo*.22,indirect,daylight);
         hdr=light+indirect*drawData.factors.x*occlusion+drawData.emissiveRough.rgb;
+        if(type==17) {
+            // Curved metal picks up the bright band along the horizon.
+            vec3 R=reflect(-V,N);
+            hdr+=c*f*(.11+.82*exp(-abs(R.z-.19)*5.5));
+        }
         if(type==12) hdr+=c*1.85*(1.-smoothstep(-.08,.21,L.z));
     }
     if (drawData.factors.w<0. && !covered(world)) terminateInvocation;

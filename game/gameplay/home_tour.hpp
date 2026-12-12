@@ -9,7 +9,8 @@ class Tour {
     Point start, end;
     double yaw{}, pitch{}, turn{}, tilt{};
     unsigned first{}, ticks{};
-    bool use{}, light{};
+    Id use{};
+    bool light{};
   };
   std::vector<Leg> path_;
   unsigned last_{}, time_{}, leg_{};
