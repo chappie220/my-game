@@ -20,6 +20,9 @@ Zone designation(const Plan &p, const Neighborhood &c, const Block &b,
     // residential roll leaves no local jobs when fields are scarce.
     if (b.cell == p.core && ordinal == 1)
       return Zone::Commercial;
+    if (b.cell == p.core && ordinal == 2 &&
+        p.place.type == SettlementType::Village)
+      return Zone::Public;
     return roll < .18 ? Zone::Mixed : Zone::Residential;
   }
   // Freight access and agricultural land are hard constraints. Elsewhere,

@@ -202,7 +202,7 @@ std::optional<Mass> mass(const Plan &p, const Plot &lot) {
     levels = std::lerp(levels, 1. + 1.7 * step, f.fringe * .64);
   if (use == Use::Office)
     levels = std::min(108., levels);
-  if (p.scale == Scale::Village && use == Use::Shop)
+  if (p.scale == Scale::Village && (use == Use::Shop || use == Use::Civic))
     levels = std::min(2., levels);
   double horizontal = std::pow(std::min(scale, 1.), (1. - vertical) * .5);
   depth = std::max(8., depth * horizontal);

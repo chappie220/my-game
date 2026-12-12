@@ -770,6 +770,19 @@ TEST(MetroPlanning, HousingOnConstrainedLandDoesNotDisplaceRequiredJobs) {
     EXPECT_EQ(homes, p.totals.capacity.residents);
   }
 }
+TEST(MetroPlanning, VillageServicesShareOneMarketCenter) {
+  GlobalConfig config;
+  config.world.seed = 123;
+  auto p = plan(planSettlements(config), 2868774288593816941ULL);
+  ASSERT_EQ(p.place.type, SettlementType::Village);
+  ASSERT_EQ(p.districts.size(), 1u);
+  EXPECT_EQ(p.totals.assigned.residents, p.place.residents);
+  EXPECT_EQ(p.totals.assigned.employment(), p.place.jobs);
+  EXPECT_GT(p.totals.assigned.jobs[unsigned(Sector::PublicService)], 0u);
+  EXPECT_GT(p.totals.assigned.jobs[unsigned(Sector::Commercial)], 0u);
+  EXPECT_GT(p.totals.services, 0u);
+  EXPECT_EQ(p.continuity.roadComponents, 1u);
+}
 TEST(MetroPlanning, Xiangzhou) {
   auto p = plan(study("xiangzhou"));
   EXPECT_EQ(p.policy.identity, Identity::Xiangzhou);

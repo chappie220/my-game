@@ -115,7 +115,11 @@ void seedCenters(Plan &p, const std::vector<unsigned> &urban, double radius) {
                              Government, MediumDensity, Waterfront, Transit,
                              LowDensity, Education,     Health,     Logistics,
                              Ecology};
-  unsigned n = std::min<unsigned>(first.size(), urban.size() / 6);
+  // Rural services share the village crossroads. Do not partition one
+  // village into fictitious city districts just because its blocks are small.
+  unsigned n = p.scale == Scale::Village
+                   ? 0u
+                   : std::min<unsigned>(first.size(), urban.size() / 6);
   for (unsigned i = 0; i < n; ++i) {
     auto f = first[i];
     add(f, f == Commercial || f == Transit || f == Industry ||
