@@ -93,16 +93,20 @@ TEST(MultiRegion, ReplacingOneSurveyDoesNotBlendTheNeighborsTwice) {
   }
 }
 TEST(MultiRegion, SparseWorldBoundsAgricultureAndHonorsTheActualFoundation) {
-  for (Id budget : {1, 499, 50000}) {
+  for (Id budget : {1, 499, 500, 501, 50000, 90000}) {
     auto p = planSettlements({{}, 3, budget});
     double area = 0.;
+    unsigned external = 0;
     for (unsigned i = 0; i < p.land.size(); ++i) {
       auto &l = p.land[i];
-      if (l.farmland && !l.transport)
-        EXPECT_TRUE(std::ranges::contains(p.centers, i, &Center::region));
+      if (l.farmland && !std::ranges::contains(p.centers, i, &Center::region)) {
+        EXPECT_GT(l.transport, 0.);
+        ++external;
+      }
       area += l.farmland;
     }
     EXPECT_LE(area, 80000. * budget + .01);
+    EXPECT_LE(external + p.centers.size(), std::max<Id>(1, budget / 500));
   }
   GlobalConfig c;
   c.world.seed = 42;
