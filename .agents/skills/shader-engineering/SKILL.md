@@ -13,6 +13,12 @@ description: "实现与验证 OMG GLSL/SPIR-V 的管线输入、坐标、PBR 材
 
 都市圈的 [建筑外壳](../../../engine/settlement/buildings.cpp) 和 [材质片元](../../../shaders/material/mesh.frag) 共用窗格编码。surfaceData.y 为负时，x 为负表示实物玻璃，非负表示代理墙面。先按 [Envelope 回归](../../../tests/envelope.cpp) 复核各退台层的窗台、窗顶、色号和宽度，再看亚像素覆盖积分、反射方向和转向过程。室外光照用 scene.sky 的局地竖直，普通材质检视保留工作室照明。读取都市地表的水面权重时不要把玻璃标记当作水深。
 
+步行用 [home.frag](../../../shaders/material/home.frag) 和 [walk_tone](../../../shaders/postprocess/walk_tone.frag)。不透明全覆盖路径保留早期深度剔除，`home_transition.frag` 通过同源宏编译供渐隐和玻璃使用。按[管线选择](../../../engine/rhi/vulkan/scene_pipeline.hpp)同时检查冷启动、懒加载和重建。对比整帧与门洞局部，包括玻璃随动、受光面、斜视木纹、奇数尺寸 HUD 和猫眼采样边界。
+
+发生玻璃亮点时，在 [walk_coverage.glsl](../../../shaders/common/walk_coverage.glsl) 查 HDR alpha 的精确定义。当前 ABI 9 把全覆盖不透明值与透过玻璃后的值分开，源透明度仍供固定功能混合。两种表示按各自深度计算雾。要同时看实墙、天空、玻璃后另一栋楼和不透明前景。修改标记时同步所有生产者、后处理与 [着色器缓存版本](../../../tools/shader_build.py)。
+
+检查[镶板门](../../../game/runtime/home_door.cpp)时，日间正视可见槽内的掠射反光，夜间低位横档还需检查门灯。固定机位分别核对正背面、外沿和槽内。区分阴影、直接光与天空反射。横板的 V 槽还要和[同机位面积平均参考](../../../tests/home_graphics.py)比较，保留日间与黄昏两组证据。用全局降低光泽来掩盖沟槽里的亮线会误伤五金和漆面。
+
 ## 工作流程和实现指导
 
 1. 从 [顶点](../../../shaders/material/mesh.vert)、[片元](../../../shaders/material/mesh.frag) 与 [管线](../../../engine/rhi/vulkan/scene_pipeline.hpp) 核对 location、set、binding、Vulkan format、矩阵布局、结构偏移和阶段可见性。C++ 对应缓冲用明确步幅、对齐和偏移断言；SPIR-V 通过结构验证后仍要验证接口与宿主数据一致。

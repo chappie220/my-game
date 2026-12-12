@@ -13,6 +13,8 @@ description: 排查 OMG 行星瓦片、区域和都市圈街区流送中的迟�
 
 检查 [远景与逐页几何](../../../game/runtime/metro_geometry.cpp) 时，先比对未修改街区的两排沿街统计及突出楼体屋顶，再拆除并重载。触碰过的街区必须按日志生成存留代理。核对 [编辑回归](../../../tests/metro_edits.cpp)、[实机序列](../../../tests/metro_graphics.py) 及 [流送用例](../procedural-city/references/metropolitan.md)。全景下降、沿街跨区、村镇进城与快速折返要分别检查。记录首帧上传和移动阶段分位数，区分开启回读、开启验证和常规渲染。
 
+局部步行从 [HomeScene](../../../game/runtime/home_scene.cpp) 跟到 [StreetState](../../../game/runtime/home_mesh.hpp)。按[沿街折返](../../../docs/INTERIORS.md)保留 40° 的门缝，走过 14 到 23 m 的交接带，在 25 m 外释放近景再折返，核对交互、碰撞和门灯。用 [HomeStreet](../../../tests/home_street.cpp) 复验实际姿态、灯窗缓存及短路段拒绝。单帧只运行模拟，无法测试沿途资源释放。
+
 ## 工作流程和实现
 
 1. 定义带版本的 `CellKey`，分清持久 ID、请求代际与运行时句柄。单一逻辑拥有者维护候选、请求中、数据就绪、玩法必需依赖就绪、激活、待卸载和失败。每个后台阶段携带请求代际及源数据版本。提交时丢弃陈旧或取消后的结果。
