@@ -17,6 +17,9 @@ CONTRACT = {
     "transition.frag": (VARYINGS, [4], [0, 1, 2, 3], True),
     "mesh.vert": ([3, 3, 3, 2, 2, 4], VARYINGS, [0], True),
     "mesh.frag": (VARYINGS, [4], [0, 1, 2, 3], True),
+    "home.frag": (VARYINGS, [4], [0, 2], True),
+    "overlay.vert": ([], [], [], True),
+    "overlay.frag": ([], [4], [5], True),
     "tone.vert": ([], [], [], False),
     "tone.frag": ([], [4], [0, 4], False),
 }
@@ -89,6 +92,15 @@ def reflect(name, assembly):
             if binding == 0:
                 require(storage == "Uniform", "scene uniform")
                 block(t, [0, 64, 128, 144, 160, 176, 192, 208, 224, 240], matrices=2, array=True)
+            elif binding == 5:
+                block_type = ops[t]
+                require(storage == "StorageBuffer" and block_type[0] == "OpTypeStruct" and
+                        len(block_type) == 2 and members[t, 0].get("Offset") == ["0"] and
+                        "NonWritable" in members[t, 0], "read-only overlay block")
+                pixels = ops[block_type[1]]
+                require(pixels[0] == "OpTypeRuntimeArray" and
+                        decorations[block_type[1]].get("ArrayStride") == ["4"] and
+                        ops[pixels[1]] == ["OpTypeInt", "32", "0"], "RGBA8 overlay")
             else:
                 require(storage == "UniformConstant" and ops[t][0] == "OpTypeSampledImage", "sampler")
                 image = ops[ops[t][1]]
@@ -116,7 +128,7 @@ def build(output, compiler, validator, disassembler, radius, *sources):
                 # Keep discard out of the full-coverage pipeline for early Z.
                 source = "material/mesh.frag"
                 flags.append("-DOMG_TRANSITION")
-            if name in ("mesh.frag", "transition.frag"):
+            if name in ("mesh.frag", "transition.frag", "home.frag"):
                 flags.append(f"-DPCF_RADIUS={radius}")
             expanded = subprocess.check_output([compiler, *flags, "-E", source])
             key = sha256(json.dumps([3, version, source, flags]).encode() + expanded).hexdigest()

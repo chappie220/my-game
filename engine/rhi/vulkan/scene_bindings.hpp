@@ -32,11 +32,12 @@ struct Bindings {
         vkDestroyDescriptorSetLayout(device, descriptorLayout, nullptr);
     }
     void create() {
-        std::array<VkDescriptorSetLayoutBinding, 5> bindings{};
+        std::array<VkDescriptorSetLayoutBinding, 6> bindings{};
         bindings[0] = {0, VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER, 1, objectStages, nullptr};
-        for (unsigned i = 1; i < bindings.size(); ++i)
+        for (unsigned i = 1; i < 5; ++i)
             bindings[i] = {i, VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, 1, VK_SHADER_STAGE_FRAGMENT_BIT,
                            nullptr};
+        bindings[5] = {5, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, 1, VK_SHADER_STAGE_FRAGMENT_BIT, nullptr};
         VkDescriptorSetLayoutCreateInfo set{};
         set.sType = VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO;
         set.bindingCount = bindings.size();
@@ -44,11 +45,12 @@ struct Bindings {
         check(vkCreateDescriptorSetLayout(device, &set, nullptr, &descriptorLayout),
               "create descriptor set layout");
         const VkDescriptorPoolSize sizes[] = {{VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER, 1},
-                                              {VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, 4}};
+                                              {VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, 4},
+                                              {VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, 1}};
         VkDescriptorPoolCreateInfo pi{};
         pi.sType = VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO;
         pi.maxSets = 1;
-        pi.poolSizeCount = 2;
+        pi.poolSizeCount = 3;
         pi.pPoolSizes = sizes;
         check(vkCreateDescriptorPool(device, &pi, nullptr, &pool), "create descriptor pool");
         VkDescriptorSetAllocateInfo ai{};
@@ -65,6 +67,17 @@ struct Bindings {
         li.pushConstantRangeCount = 1;
         li.pPushConstantRanges = &range;
         check(vkCreatePipelineLayout(device, &li, nullptr, &layout), "create scene pipeline layout");
+    }
+    void overlay(const Buffer &pixels, VkDeviceSize bytes) {
+        VkDescriptorBufferInfo storage{pixels.handle, 0, bytes};
+        VkWriteDescriptorSet write{};
+        write.sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET;
+        write.dstSet = descriptor;
+        write.dstBinding = 5;
+        write.descriptorType = VK_DESCRIPTOR_TYPE_STORAGE_BUFFER;
+        write.descriptorCount = 1;
+        write.pBufferInfo = &storage;
+        vkUpdateDescriptorSets(device, 1, &write, 0, nullptr);
     }
     void update(const Buffer &uniforms, VkSampler tile, VkSampler nearest, const Image &albedo,
                 const Image &shadow, const Image &normal, const Image &hdr) {

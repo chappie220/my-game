@@ -2,6 +2,7 @@
 
 #include "engine/renderer/material.hpp"
 #include "engine/renderer/mesh.hpp"
+#include "engine/renderer/overlay.hpp"
 #include "engine/renderer/render_graph.hpp"
 #include <glm/ext/matrix_clip_space.hpp>
 #include <glm/ext/matrix_transform.hpp>
@@ -61,6 +62,7 @@ struct Frame {
     bool shadows = true;
     float shadowStrength{1.f};
     std::vector<Draw> draws;
+    std::shared_ptr<const Overlay> overlay;
     // Mesh leases pin both active and prefetched buffers through submission.
     std::vector<std::shared_ptr<const Mesh>> residentMeshes;
     float reverseNear{}, altitude{};

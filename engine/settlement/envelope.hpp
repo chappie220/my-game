@@ -31,6 +31,8 @@ struct Envelope {
   std::vector<FloorEnvelope> floors;
   std::array<std::optional<Terminal>, 4> services; // Utility order
 };
+// Roof, setbacks and foundation only, for a shell with real openings.
+Mesh buildingCover(const Building &);
 // Generate on demand, from the same floor sections and bays as the near mesh.
 Envelope envelope(const Building &, const Utilities &);
 } // namespace omg::city

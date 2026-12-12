@@ -6,18 +6,27 @@
 #include <optional>
 
 namespace omg::scene_detail {
+enum class Variant { Standard, Interior, Glass, Overlay };
 inline VkPipeline makePipeline(VkDevice device, VkPipelineLayout layout, VkFormat color, PassId pass,
-                               bool reverse = false, bool transition = false) {
+                               bool reverse = false, bool transition = false,
+                               Variant variant = Variant::Standard) {
+    const bool overlay = variant == Variant::Overlay;
+    const bool glass = variant == Variant::Glass;
     const bool tone = pass == PassId::Tone;
     const bool triangle = pass == PassId::Triangle || tone;
     static_assert(sizeof(Vertex) == 68 && offsetof(Vertex, tangent) == 52);
     const bool shadow = pass == PassId::Shadow;
-    Shader vertex(device, tone       ? "tone.vert.spv"
+    Shader vertex(device, overlay    ? "overlay.vert.spv"
+                          : tone       ? "tone.vert.spv"
                           : triangle ? "triangle.vert.spv"
                           : shadow   ? "shadow.vert.spv"
                                      : "mesh.vert.spv");
     std::optional<Shader> fragment;
-    if (transition)
+    if (overlay)
+        fragment.emplace(device, "overlay.frag.spv");
+    else if (glass || variant == Variant::Interior)
+        fragment.emplace(device, "home.frag.spv");
+    else if (transition)
         fragment.emplace(device, shadow ? "coverage.frag.spv" : "transition.frag.spv");
     else if (!shadow)
         fragment.emplace(device, tone ? "tone.frag.spv" : triangle ? "triangle.frag.spv" : "mesh.frag.spv");
@@ -73,11 +82,18 @@ inline VkPipeline makePipeline(VkDevice device, VkPipelineLayout layout, VkForma
     VkPipelineDepthStencilStateCreateInfo depth{};
     depth.sType = VK_STRUCTURE_TYPE_PIPELINE_DEPTH_STENCIL_STATE_CREATE_INFO;
     depth.depthTestEnable = !triangle;
-    depth.depthWriteEnable = !triangle;
+    depth.depthWriteEnable = !triangle && !glass;
     depth.depthCompareOp = reverse ? VK_COMPARE_OP_GREATER : VK_COMPARE_OP_LESS;
     VkPipelineColorBlendAttachmentState blendAttachment{};
     blendAttachment.colorWriteMask = VK_COLOR_COMPONENT_R_BIT | VK_COLOR_COMPONENT_G_BIT |
                                      VK_COLOR_COMPONENT_B_BIT | VK_COLOR_COMPONENT_A_BIT;
+    if (glass || overlay) {
+        blendAttachment.blendEnable = VK_TRUE;
+        blendAttachment.srcColorBlendFactor = VK_BLEND_FACTOR_SRC_ALPHA;
+        blendAttachment.dstColorBlendFactor = VK_BLEND_FACTOR_ONE_MINUS_SRC_ALPHA;
+        blendAttachment.srcAlphaBlendFactor = VK_BLEND_FACTOR_ONE;
+        blendAttachment.dstAlphaBlendFactor = VK_BLEND_FACTOR_ONE_MINUS_SRC_ALPHA;
+    }
     VkPipelineColorBlendStateCreateInfo blend{};
     blend.sType = VK_STRUCTURE_TYPE_PIPELINE_COLOR_BLEND_STATE_CREATE_INFO;
     blend.attachmentCount = shadow ? 0u : 1u;
@@ -115,11 +131,21 @@ struct Pipelines {
     VkDevice device;
     VkPipeline triangle{}, opaque{}, reversed{}, shadow{}, tone{};
     VkPipeline transition{}, transitionReverse{}, transitionShadow{};
+    VkPipeline interior{}, glazing{}, overlay{};
     explicit Pipelines(VkDevice dev) : device(dev) {}
     Pipelines(const Pipelines &) = delete;
     ~Pipelines() {
-        for (auto p : {triangle, opaque, reversed, shadow, tone, transition, transitionReverse, transitionShadow})
+        for (auto p : {triangle, opaque, reversed, shadow, tone, transition, transitionReverse, transitionShadow, interior, glazing, overlay})
             vkDestroyPipeline(device, p, nullptr);
+    }
+    // Only build the extra pipelines when a frame actually requires them.
+    void ensure(VkPipelineLayout layout, VkFormat format, Variant variant) {
+        auto &slot = variant == Variant::Overlay ? overlay : variant == Variant::Glass ? glazing : interior;
+        if (!slot) {
+            bool ui = variant == Variant::Overlay;
+            slot = makePipeline(device, layout, ui ? format : hdrFormat, ui ? PassId::Tone : PassId::Opaque,
+                                false, false, variant);
+        }
     }
     void rebuild(VkPipelineLayout layout, VkFormat format) {
         Pipelines next(device);
@@ -131,6 +157,12 @@ struct Pipelines {
         next.transition = makePipeline(device, layout, hdrFormat, PassId::Opaque, false, true);
         next.transitionReverse = makePipeline(device, layout, hdrFormat, PassId::Opaque, true, true);
         next.transitionShadow = makePipeline(device, layout, format, PassId::Shadow, false, true);
+        if (interior) next.ensure(layout, format, Variant::Interior);
+        if (glazing) next.ensure(layout, format, Variant::Glass);
+        if (overlay) next.ensure(layout, format, Variant::Overlay);
+        std::swap(interior, next.interior);
+        std::swap(glazing, next.glazing);
+        std::swap(overlay, next.overlay);
         std::swap(transition, next.transition);
         std::swap(transitionReverse, next.transitionReverse);
         std::swap(transitionShadow, next.transitionShadow);
