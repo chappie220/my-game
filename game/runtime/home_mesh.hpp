@@ -18,6 +18,8 @@ struct Shell {
   std::vector<LightFixture> lamps;
 };
 Shell buildShell(const Plan &, const Building &, unsigned floor);
+// Fixed near-view trim, window dressings and address hardware. Local metres.
+Mesh architecturalDetails(const Plan &, const Building &, unsigned floor);
 Mesh doorPanel(const Door &);
 Mesh diffuser();
 } // namespace omg::city::home

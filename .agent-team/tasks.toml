@@ -449,6 +449,7 @@ implementer = "procedural-city-engineer"
 # Asset: furnishing.* + tests/furnishing.cpp. Physics: interior_motion.* + tests/interior_motion.cpp.
 # Tools: game/runtime/home_hud.cpp and tests/home_hud.cpp. CTO owns the overlay interface and Vulkan backend.
 # Visual followup: rendering owns depth-aware postprocess and graph/RHI, environment owns home_garden.cpp. CTO owns lighting, gameplay and integration.
+# Asset followup: architecturalDetails in home_details.cpp and tests/home_details.cpp, separate near-field mesh, no changes to controls or walkable paths.
 # Environment: home_state.* + home_save.* + tests/home_state.cpp. Independent QA and review on the integrated candidate.
 
 [[task]]
