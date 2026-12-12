@@ -537,7 +537,7 @@ struct Shell {
   Mesh &m;
   Envelope *capture{};
   bool proxy{};
-  void face(D a, D b, D c, V color) {
+  void face(D a, D b, D c, V color, glm::vec2 surface = {0, .65f}) {
     if (capture)
       return;
     V t = V(glm::normalize(b - a)),
@@ -548,14 +548,14 @@ struct Shell {
           {V(q),
            n,
            color,
-           {0, .65f},
+           surface,
            {glm::dot(V(q - a), t), glm::dot(V(q - a), glm::cross(n, t))},
            {t, 1}});
     }
   }
-  void quad(D a, D b, D c, D d, V color) {
-    face(a, b, c, color);
-    face(c, d, a, color);
+  void quad(D a, D b, D c, D d, V color, glm::vec2 surface = {0, .65f}) {
+    face(a, b, c, color, surface);
+    face(c, d, a, color, surface);
   }
 };
 constexpr D up{0, 0, 1};
@@ -600,6 +600,46 @@ void equipment(Shell &shell, const Deck &p, double height, Id seed, V tint) {
     break;
   }
 }
+// The same opening, sill and pier schedule drives upper storeys and their
+// distant analytic coverage. The street entrance still has its own bays.
+struct WindowBand {
+  bool masonry, fins;
+  int count;
+  double pier, sill, spandrel, opening;
+  glm::vec2 proxy(double storey, glm::vec2 finish, bool balcony) const {
+    // mesh.frag: the integer parts carry the opening width and glass flags.
+    // Both fractional parts are tier coordinates, in units of one storey.
+    float width = float(std::round(255. * opening));
+    int flags = (balcony ? 8 : 0) | (fins ? 16 : 0);
+    return {(width + float(sill / storey)) / 256.f,
+            finish.y - float(flags) - float(1. - spandrel / storey)};
+  }
+};
+WindowBand windowBand(const Building &b, double length, double north, Id seed) {
+  bool office = b.use == Use::Office;
+  bool masonry = !office && b.floors < 7 && (seed & 512);
+  if (b.style && !office && (b.style->insulation > .55 || b.style->timber > .5))
+    masonry = true;
+  bool fins = !masonry && (((seed & 1024) && (office || b.floors >= 5)) ||
+                           (b.style && b.style->shade > .64));
+  double spacing = office ? 2.7 : 2.6 + .4 * double((seed >> 3) % 5);
+  double sill = office ? .54 : .78 + .16 * ((seed >> 4) % 4);
+  if (b.style) {
+    spacing *= 1. + .24 * b.style->insulation - .14 * b.style->shade;
+    sill += .22 * b.style->insulation;
+  }
+  int count = std::max(2, int(length / spacing));
+  double pier = office ? .16 : .44 + double((seed >> 9) % 4) * .19;
+  double opening =
+      masonry ? (north > .5 ? .38 : .57)
+              : std::max(0., 1. - (pier * (count + 1) + .094 * count) / length);
+  return {masonry, fins, count, pier, sill, office ? .41 : .67, opening};
+}
+glm::vec2 glassFinish(const Building &b, Id seed) {
+  // A negative first channel denotes actual glazing geometry.
+  unsigned tint = (b.use == Use::Office ? 4 : 0) + unsigned((seed >> 17) & 3);
+  return {-1.f, -float(1 + tint)};
+}
 struct Wall {
   Shell &shell;
   D origin, u, out;
@@ -619,11 +659,11 @@ struct Wall {
       env->windows.push_back(object);
   }
   void glazing(const Building &b, unsigned k, unsigned bayIndex, double x,
-               double y, double width, double height, V color, double z) {
+               double y, double width, double height, glm::vec2 finish, double z) {
     Deck corners{point(x, y, z), point(x + width, y, z),
                  point(x + width, y + height, z), point(x, y + height, z)};
     opening(b, k, bayIndex, corners);
-    shell.quad(corners[0], corners[1], corners[2], corners[3], color);
+    shell.quad(corners[0], corners[1], corners[2], corners[3], glass, finish);
   }
   D point(double x, double h, double z = 0) const {
     return origin + x * u + h * up + z * out;
@@ -645,35 +685,20 @@ struct Wall {
   // keeps the cost of upper stories independent of the bay count.
   void bands(const Building &b, double length, double storey, unsigned first,
              unsigned levels, bool ground, bool detailed, bool balconies,
-             Id seed) {
+             Id seed, const WindowBand &layout) {
     bool office = b.use == Use::Office;
-    // On narrow row houses a masonry wall with punched openings replaces
-    // the continuous glazing of the commercial and apartment slabs.
-    bool masonry = !office && b.floors < 7 && (seed & 512);
-    if (b.style && !office &&
-        (b.style->insulation > .55 || b.style->timber > .5))
-      masonry = true;
-    bool fins = !masonry && (seed & 1024) && (office || b.floors >= 5);
-    if (b.style && !masonry && b.style->shade > .64)
-      fins = true;
+    auto [masonry, fins, count, pierWidth, sillHeight, lintel, openingShare] =
+        layout;
     V accent = glm::mix(b.facade, (seed & 64) ? wood : slate, .58f);
-    V glazing = office ? V{.069, .19, .25} : glass;
-    if (b.use == Use::Apartment && (seed & 4))
-      glazing = V{.077, .169, .19};
-    double spacing = office ? 2.7 : 2.6 + .4 * double((seed >> 3) % 5);
-    if (b.style)
-      spacing *= 1. + .24 * b.style->insulation - .14 * b.style->shade;
-    int count = std::max(2, int(length / spacing));
+    auto glazing = glassFinish(b, seed);
     for (unsigned k = first; k < levels; ++k) {
       bool shops = ground && !k && (b.use == Use::Shop || office);
       double y = k * storey;
-      double sill = shops ? .28 : office ? .54 : .78 + .16 * ((seed >> 4) % 4);
-      double spandrel = shops ? .85 : office ? .41 : .67;
-      if (b.style && !shops)
-        sill += .22 * b.style->insulation;
+      double sill = shops ? .28 : sillHeight;
+      double spandrel = shops ? .85 : lintel;
       if (masonry && !shops) {
         double pitch = length / count;
-        double opening = pitch * (out.y > .5 ? .38 : .57);
+        double opening = pitch * openingShare;
         panel(0, y, length, storey, b.facade);
         for (int j = 0; j < count; ++j) {
           double x = (j + .5) * pitch - opening * .5;
@@ -723,7 +748,7 @@ struct Wall {
     }
     if (masonry)
       return;
-    double width = office ? .16 : .44 + double((seed >> 9) % 4) * .19;
+    double width = pierWidth;
     if (detailed) {
       // Mullions and deep reveals break up the glass at pedestrian height.
       for (int j = 0; j < count; ++j) {
@@ -744,7 +769,8 @@ struct Wall {
     }
   }
   void bay(double x, double y, double span, double h, bool door, V facade,
-           bool shop, const Building &building, unsigned k, unsigned index) {
+           Id seed, bool shop, const Building &building, unsigned k,
+           unsigned index) {
     const auto &style = building.style;
     double w = door ? 1.42 : span * (shop ? .79 : .52);
     double sill = door ? 0. : shop ? .4 : 1.;
@@ -765,7 +791,8 @@ struct Wall {
          d = c - u * w;
     D t = out * (style ? .15 + .12 * style->insulation : .15);
     opening(building, k, index, {a - t, b - t, c - t, d - t}, door);
-    shell.quad(a - t, b - t, c - t, d - t, door ? wood : glass);
+    shell.quad(a - t, b - t, c - t, d - t, door ? wood : glass,
+               door ? glm::vec2(0, .65f) : glassFinish(building, seed));
     shell.quad(a, b, b - t, a - t, trim);
     shell.quad(b, c, c - t, b - t, trim);
     shell.quad(c, d, d - t, c - t, trim);
@@ -801,20 +828,28 @@ struct Wall {
     int count = std::max(1, int(length / bayWidth));
     if (front && count % 2 == 0)
       ++count;
-    if(shell.proxy) {
+    auto layout = windowBand(b, length, out.y, seed);
+    if (shell.proxy) {
       // One quad per facade tier. Match the exact bays and floor pitch
       // of the full envelope. A negative second channel selects glazing.
-      auto &m=shell.m;
-      unsigned first=m.vertices.size();
-      double plinth=ground?b.foundation:0.;
-      const glm::vec2 material{float((seed>>17)&255)/255.f,retail?-2.f:
-        b.use==Use::Factory?-3.f:balcony?-4.f:-1.f};
-      for(auto xy:{Point{0,-plinth},Point{length,-plinth},Point{length,storey*levels},Point{0,storey*levels}}) {
-        auto pos=origin+u*xy.x+up*xy.y;
-        m.vertices.push_back({V(pos),V(out),b.facade,material,
-          {float(xy.x*count/length),float(level+xy.y/storey)},{V(u),1}});
+      auto &m = shell.m;
+      unsigned first = m.vertices.size();
+      double plinth = ground ? b.foundation : 0.;
+      auto material = layout.proxy(storey, glassFinish(b, seed), balcony);
+      for (auto xy :
+           {Point{0, -plinth}, Point{length, -plinth},
+            Point{length, storey * levels}, Point{0, storey * levels}}) {
+        auto pos = origin + u * xy.x + up * xy.y;
+        m.vertices.push_back({V(pos),
+                              V(out),
+                              b.facade,
+                              material,
+                              {float(xy.x * layout.count / length),
+                               float(level + xy.y / storey)},
+                              {V(u), 1}});
       }
-      m.indices.insert(m.indices.end(),{first,first+1,first+2,first,first+2,first+3});
+      m.indices.insert(m.indices.end(), {first, first + 1, first + 2, first,
+                                         first + 2, first + 3});
       return;
     }
     double span = length / count;
@@ -865,14 +900,14 @@ struct Wall {
     if (levels > closeFloors) {
       if (b.floors > 1)
         bands(b, length, storey, closeFloors, levels, ground, detailed, balcony,
-              seed);
+              seed, layout);
       else
         panel(0, 0, length, storey, b.facade);
     }
     for (unsigned k = 0; k < closeFloors; ++k) {
       for (int j = 0; j < count; ++j)
         bay(span * j, k * storey, span, storey, front && !k && j == count / 2,
-            b.facade, retail && !k, b, k, unsigned(j));
+            b.facade, seed, retail && !k, b, k, unsigned(j));
       relief(0, (k + 1) * storey - .19, length, .19,
              k + 1 == b.floors ? slate : trim, .115);
     }
