@@ -266,6 +266,8 @@ void samePage(const Page &a, const Page &b) {
     auto &u = x.building, &v = y.building;
     ASSERT_EQ(u.id, v.id);
     ASSERT_EQ(u.designSeed, v.designSeed);
+    ASSERT_TRUE(u.designSeed);
+    ASSERT_EQ(u.designKey(), *u.designSeed);
     ASSERT_EQ(u.parcel, v.parcel);
     ASSERT_EQ(u.footprint, v.footprint);
     ASSERT_EQ(u.entrance, v.entrance);
