@@ -42,7 +42,9 @@ View::View(const RuntimeConfig &cfg, const Snapshot &s, const Config &config,
 }
 
 void View::inspect(unsigned floor) {
-  auto id = game_.nearby();
+  // A positive floor comes from --cutaway and names the selected house.
+  // Tab passes zero and inspects the building closest to the player.
+  auto id = floor ? game_.start() : game_.nearby();
   if (!id || game_.residence(id).plan.levels.empty()) {
     double best = std::numeric_limits<double>::infinity();
     for (auto &[key, lot] : game_.lots()) {

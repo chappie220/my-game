@@ -207,8 +207,11 @@ vec3 equidistant(vec2 coord, ivec2 size, vec3 sky) {
     return result;
 }
 void main() {
-    ivec2 px = ivec2(gl_FragCoord.xy);
+    // Derivatives still need the last quad at odd extents. Replicate
+    // the edge depth for helper lanes but preserve their original parity.
+    ivec2 lane = ivec2(gl_FragCoord.xy);
     ivec2 size = textureSize(depthImage,0);
+    ivec2 px = clamp(lane,ivec2(0),size-1);
     Lens lens = camera(vec2(size));
     vec2 offset = gl_FragCoord.xy-.5*vec2(size);
     vec2 ray = offset*lens.pitch;
@@ -226,7 +229,7 @@ void main() {
     float z = linearZ(lens,depth);
     float visibilityFactor = depth<1. ? visibility(lens,px,size-1,ray,z) : 1.;
     if (halfAngle<=0.)
-        visibilityFactor = filterVisibility(px,visibilityFactor,z,lens.pitch.y*(lens.ortho ? 1. : z));
+        visibilityFactor = filterVisibility(lane,visibilityFactor,z,lens.pitch.y*(lens.ortho ? 1. : z));
     float mist = lens.ortho || depth>=1. ? 0. : 1.-exp2(-.0018*max(0.,z-8.));
     vec3 sky = lens.ortho ? vec3(0.) : skyRadiance(ray);
     vec3 color;
