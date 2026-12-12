@@ -1,9 +1,12 @@
 #include "game/runtime/metro_camera.hpp"
+#include "game/runtime/metro_geometry.hpp"
 #include <algorithm>
 #include <cmath>
 #include <format>
 #include <numbers>
+#include <queue>
 #include <stdexcept>
+#include <tuple>
 
 namespace omg::city::metro {
 const District &districtAt(const Plan &p, Id id, std::int64_t offset) {
@@ -258,5 +261,205 @@ Traverse::Traverse(const Plan &p) {
 Point Traverse::location(double t) const {
   // Ease in and out without stopping on the administrative border.
   return seam + direction * std::lerp(from, to, glm::smoothstep(0., 1., t));
+}
+
+namespace {
+unsigned opposite(const Street &s, unsigned at) {
+  if (at != s.a && at != s.b)
+    throw std::invalid_argument("metro-fringe has a disconnected street");
+  return at == s.a ? s.b : s.a;
+}
+double length(const Plan &p, const Street &s) {
+  return glm::distance(p.nodes.at(s.a).point, p.nodes.at(s.b).point);
+}
+struct Approach {
+  double meters{std::numeric_limits<double>::infinity()};
+  unsigned street{none}, urban{none};
+};
+// Reverse multi-source Dijkstra. Follow the surveyed distributors, including
+// bridges, but never transfer to an expressway just because it passes above.
+std::vector<Approach> approaches(const Plan &p) {
+  std::vector<std::vector<unsigned>> roads(p.nodes.size());
+  for (unsigned i = 0; i < p.streets.size(); ++i) {
+    const auto &s = p.streets[i];
+    if (s.kind < StreetClass::Primary || s.kind > StreetClass::Collector ||
+        (s.crossing != Crossing::Surface &&
+         s.crossing != Crossing::RiverBridge))
+      continue;
+    roads.at(s.a).push_back(i);
+    roads.at(s.b).push_back(i);
+  }
+  using Step = std::tuple<double, Id, unsigned>;
+  std::priority_queue<Step, std::vector<Step>, std::greater<>> pending;
+  std::vector<Approach> result(p.nodes.size());
+  for (unsigned i = 0; i < p.cells.size(); ++i) {
+    const auto &c = p.cells[i];
+    if (c.urban()) {
+      result.at(c.node) = {0., none, i};
+      pending.emplace(0., p.nodes[c.node].id, c.node);
+    }
+  }
+  while (!pending.empty()) {
+    auto [distance, _, node] = pending.top();
+    pending.pop();
+    if (distance != result[node].meters)
+      continue;
+    for (auto i : roads[node]) {
+      const auto &s = p.streets[i];
+      auto next = opposite(s, node);
+      double cost = distance + length(p, s);
+      if (cost < result[next].meters) {
+        result[next] = {cost, i, result[node].urban};
+        pending.emplace(cost, p.nodes[next].id, next);
+      }
+    }
+  }
+  return result;
+}
+} // namespace
+
+Fringe::Fringe(const Plan &p) {
+  if (p.farmLegs.empty())
+    throw std::invalid_argument(
+        "metro-fringe requires a working field with farm access");
+  auto roads = approaches(p);
+  std::vector<const FarmLeg *> legs(p.cells.size());
+  // Prefer a village and a straight approach that shows both sides of the
+  // market. Small towns may serve fields directly from their urban streets.
+  auto best = std::tuple{true, std::numeric_limits<double>::infinity(), Id{}};
+  for (auto &leg : p.farmLegs) {
+    legs.at(leg.cell) = &leg;
+    const auto &c = p.cells[leg.cell];
+    if (c.pattern != Pattern::Farmland || c.farmService == none)
+      continue;
+    const auto &market = p.cells.at(c.farmService);
+    if (!market.built() || market.node == none)
+      continue;
+    const auto &road = roads.at(market.node);
+    if (road.urban == none)
+      continue;
+    auto inbound = market.center - c.center;
+    auto outbound = p.cells[road.urban].center - market.center;
+    double alignment = road.meters ? glm::dot(glm::normalize(inbound),
+                                              glm::normalize(outbound))
+                                   : 1.;
+    double score = road.meters + std::abs(glm::length(inbound) - 2. * p.pitch) +
+                   p.pitch * (4. * (1. - alignment) + c.throughRoad);
+    auto rank = std::tuple{market.pattern != Pattern::Village, score, c.id};
+    if (rank < best) {
+      best = rank;
+      field = leg.cell;
+      service = c.farmService;
+      urban = road.urban;
+    }
+  }
+  if (field == none)
+    throw std::invalid_argument(
+        "metro-fringe requires a field connected to an urban market route");
+
+  unsigned node = p.cells[field].node;
+  auto append = [&](unsigned i) {
+    const auto &s = p.streets.at(i);
+    node = opposite(s, node);
+    streets.push_back(i);
+    distance += length(p, s);
+  };
+  for (auto i = field; i != service; i = p.cells[i].farmParent) {
+    if (i == none || !legs.at(i) || node != p.cells[i].node)
+      throw std::invalid_argument("metro-fringe has a broken farm approach");
+    for (auto street : legs[i]->streets) {
+      if (p.streets.at(street).crossing != Crossing::Surface)
+        throw std::invalid_argument(
+            "metro-fringe requires surface farm streets");
+      append(street);
+    }
+    legs[i] = nullptr; // Reject a cyclic farmParent chain.
+  }
+  if (node != p.cells[service].node)
+    throw std::invalid_argument(
+        "metro-fringe did not reach the assigned market");
+  haul = distance;
+  auto market = streets.size();
+  while (node != p.cells[urban].node)
+    append(roads.at(node).street);
+  profile(p, market);
+}
+
+void Fringe::profile(const Plan &p, size_t market) {
+  // Cruise higher over long connectors. Measure the clock in projected
+  // ground spans so a close pass at the market receives more frames per metre.
+  path_.reserve(streets.size() + 1);
+  auto node = p.cells[field].node;
+  double run = 0., time = 0., previous = 0.;
+  for (size_t i = 0; i <= streets.size(); ++i) {
+    double step = 0.;
+    if (i) {
+      const auto &s = p.streets[streets[i - 1]];
+      node = opposite(s, node);
+      step = length(p, s);
+      run += step;
+    }
+    auto &station = p.nodes[node];
+    // Also lift over long rural legs where few fields can be cultivated.
+    double span =
+        run > haul ? distance - haul : std::max(0., haul - 4. * p.pitch);
+    double u = run > haul ? (run - haul) / span : run / haul;
+    double wave = std::sin(std::numbers::pi * u);
+    double edge = std::min(run, distance - run);
+    double height = 42. + 41. * glm::smoothstep(0., .72 * p.pitch, edge) +
+                    .175 * span * wave * wave;
+    time += 2. * step / (height + previous);
+    previous = height;
+    path_.push_back({{station.point, station.elevation + height}, time});
+  }
+  auto heading = [&](size_t a, size_t b) {
+    auto d = path_[b].position - path_[a].position;
+    return -std::atan2(d.x, d.y);
+  };
+  yaw_ = heading(0, market);
+  marketTime_ = path_[market].time;
+  if (distance > haul)
+    turn_ = std::remainder(heading(market, streets.size()) - yaw_,
+                           2. * std::numbers::pi);
+}
+
+glm::dvec3 Fringe::position(double time) const {
+  // Integrate the piecewise linear street path over a symmetric interval.
+  // This rounds several close turns at cruise altitude but follows the
+  // market streets tightly and still starts and ends at the exact nodes.
+  double radius = std::min({.84, time, path_.back().time - time});
+  if (radius <= 0.)
+    return time > 0. ? path_.back().position : path_.front().position;
+  double start = time - radius, stop = time + radius;
+  auto it = std::ranges::upper_bound(path_, start, {}, &Station::time);
+  glm::dvec3 at{};
+  for (; start < stop && it != path_.end(); ++it) {
+    auto &a = *std::prev(it), &b = *it;
+    double end = std::min(stop, b.time);
+    double u = (.5 * (start + end) - a.time) / (b.time - a.time);
+    at += glm::mix(a.position, b.position, u) * ((end - start) / (2. * radius));
+    start = end;
+  }
+  return at;
+}
+
+Shot Fringe::sample(const Plan &p, const SpatialIndex &index,
+                    const SurveySurface &surface, double t) const {
+  if (!std::isfinite(t))
+    throw std::invalid_argument("invalid metro-fringe progress");
+  double time = scaleTime(std::clamp(t, 0., 1.)) * path_.back().time;
+  auto at = position(time);
+  Point q(at);
+  auto cell = index.locate(p, q);
+  double floor = surface.height(p, cell, q);
+  double altitude = std::max(38., at.z - floor);
+  double yaw = yaw_ + turn_ * window(0., 2. * marketTime_, time);
+  double pitch = .32 + .46 * glm::smoothstep(42., 540., altitude);
+  return {project(p, q, floor + altitude),
+          yaw,
+          pitch,
+          altitude / std::sin(pitch),
+          glm::radians(58.),
+          project(p, q, floor).z};
 }
 } // namespace omg::city::metro

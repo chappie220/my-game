@@ -1,4 +1,5 @@
 #include "game/runtime/metro_camera.hpp"
+#include "game/runtime/metro_geometry.hpp"
 #include <algorithm>
 #include <cmath>
 #include <gtest/gtest.h>
@@ -184,6 +185,106 @@ TEST(MetroCamera, RouteCrossesAnActualDistrictSideWithNoCut) {
     last = current;
   }
   EXPECT_TRUE(entered);
+}
+
+TEST(MetroCamera, FringeFollowsTheAllocatedFarmLegsAndConnectedStreets) {
+  EXPECT_THROW(Fringe{Plan{}}, std::invalid_argument);
+  for (auto key : {"guangzhou", "xiangzhou", "nanning"}) {
+    SCOPED_TRACE(key);
+    auto p = plan(study(key));
+    Fringe route(p);
+    ASSERT_EQ(p.cells.at(route.field).pattern, Pattern::Farmland);
+    ASSERT_EQ(p.cells.at(route.field).farmService, route.service);
+    auto marketType = p.cells.at(route.service).pattern;
+    ASSERT_TRUE(marketType == Pattern::Village || marketType == Pattern::Farm);
+    ASSERT_TRUE(p.cells.at(route.urban).urban());
+    unsigned node = p.cells[route.field].node;
+    size_t steps = 0;
+    for (auto i = route.field; i != route.service;
+         i = p.cells.at(i).farmParent) {
+      auto leg = std::ranges::find(p.farmLegs, i, &FarmLeg::cell);
+      ASSERT_NE(leg, p.farmLegs.end());
+      for (auto street : leg->streets)
+        ASSERT_EQ(route.streets.at(steps++), street);
+    }
+    double distance = 0.;
+    for (size_t i = 0; i < route.streets.size(); ++i) {
+      if (i == steps) {
+        EXPECT_EQ(node, p.cells[route.service].node);
+        EXPECT_DOUBLE_EQ(distance, route.haul);
+      }
+      auto &s = p.streets.at(route.streets[i]);
+      ASSERT_TRUE(s.a == node || s.b == node);
+      ASSERT_TRUE(s.crossing == Crossing::Surface ||
+                  (i >= steps && s.crossing == Crossing::RiverBridge));
+      node = s.a == node ? s.b : s.a;
+      distance += glm::distance(p.nodes[s.a].point, p.nodes[s.b].point);
+    }
+    EXPECT_GT(route.distance, route.haul);
+    EXPECT_DOUBLE_EQ(distance, route.distance);
+    EXPECT_EQ(node, p.cells[route.urban].node);
+
+    SpatialIndex index(p);
+    SurveySurface surface(p);
+    auto shot = [&](const Fringe &trip, double t) {
+      return trip.sample(p, index, surface, t);
+    };
+    std::ranges::reverse(p.farmLegs);
+    Fringe replay(p);
+    ASSERT_EQ(replay.streets, route.streets);
+    EXPECT_THROW(shot(route, NAN), std::invalid_argument);
+    auto last = shot(route, 0.);
+    glm::dvec3 velocity{};
+    unsigned previous = none;
+    Page page;
+    bool market = false;
+    for (unsigned i = 0; i <= 360; ++i) {
+      SCOPED_TRACE(i);
+      auto s = shot(route, i / 360.);
+      auto repeated = shot(replay, i / 360.);
+      ASSERT_EQ(s.eye, repeated.eye);
+      ASSERT_EQ(s.forward(), repeated.forward());
+      auto q = Point(s.eye) * (p.world.radius / (p.world.radius + s.eye.z));
+      auto cell = index.locate(p, q);
+      ASSERT_NE(cell, none);
+      if (!i)
+        EXPECT_EQ(cell, route.field);
+      if (i == 360)
+        EXPECT_EQ(cell, route.urban);
+      market |= cell == route.service;
+      if (cell != previous) {
+        previous = cell;
+        page = generate(p, cell);
+      }
+      for (const auto &lot : page.lots) {
+        auto &b = lot.building;
+        auto &f = b.footprint;
+        auto uv =
+            glm::inverse(glm::dmat2(f[1] - f[0], f[3] - f[0])) * (q - f[0]);
+        if (glm::clamp(uv, -.1, 1.1) == uv)
+          ASSERT_GT(s.eye.z, project(p, q, b.base + b.height).z + 2.);
+      }
+      double floor = project(p, q, surface.height(p, cell, q)).z;
+      ASSERT_NEAR(s.datum, floor, 1.e-6);
+      double altitude = s.eye.z - floor;
+      ASSERT_GT(altitude, 35.);
+      if (cell == route.service || !i || i == 360)
+        ASSERT_LT(altitude, 200.);
+      auto delta = s.eye - last.eye;
+      ASSERT_LT(glm::length(delta), .3 * altitude);
+      ASSERT_LT(glm::length(delta - velocity), .08 * altitude);
+      ASSERT_GT(glm::dot(s.forward(), last.forward()), .999);
+      velocity = delta;
+      last = s;
+    }
+    EXPECT_TRUE(market);
+    auto leg = std::ranges::find(p.farmLegs, route.field, &FarmLeg::cell);
+    ASSERT_NE(leg, p.farmLegs.end());
+    std::swap(leg->streets.front(), leg->streets.back());
+    EXPECT_THROW(Fringe{p}, std::invalid_argument);
+    std::swap(leg->streets.front(), leg->streets.back());
+    EXPECT_EQ(Fringe{p}.streets, route.streets);
+  }
 }
 } // namespace
 } // namespace omg::city::metro

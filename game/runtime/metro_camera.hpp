@@ -42,4 +42,25 @@ struct Traverse {
   explicit Traverse(const Plan &);
   Point location(double t) const;
 };
+class SurveySurface;
+// Follow the field's allocated haul to its market, then public roads to
+// the first urban neighborhood. All indices refer to one immutable plan.
+struct Fringe {
+  unsigned field{none}, service{none}, urban{none};
+  std::vector<unsigned> streets;
+  double haul{}, distance{};
+  explicit Fringe(const Plan &);
+  Shot sample(const Plan &, const SpatialIndex &, const SurveySurface &,
+              double progress) const;
+
+private:
+  struct Station {
+    glm::dvec3 position;
+    double time;
+  };
+  std::vector<Station> path_;
+  double yaw_{}, turn_{}, marketTime_{};
+  void profile(const Plan &, size_t market);
+  glm::dvec3 position(double time) const;
+};
 } // namespace omg::city::metro

@@ -185,7 +185,8 @@ omg::RuntimeConfig parse(int argc, char **argv) {
         throw std::invalid_argument("study regions select their own density and seed");
     if ((global || metroStudy) && explicitRings)
         throw std::invalid_argument("global settlement size is selected by population");
-    const bool metroRoute = config.route == "metro" || config.route == "metro-descent";
+    const bool metroRoute = config.route == "metro" || config.route == "metro-descent" ||
+                            config.route == "metro-fringe";
     if (config.district) {
         if (!metroStudy && config.settlement != "metro")
             throw std::invalid_argument("--district requires --settlement metro or metro-<study>");
@@ -196,6 +197,9 @@ omg::RuntimeConfig parse(int argc, char **argv) {
     }
     if ((metroStudy || config.settlement=="metro") && config.route!="fixed" && !metroRoute)
         throw std::invalid_argument("unknown metropolitan route");
+    if ((metroStudy || config.settlement=="metro") && repeatedSceneOption &&
+        sceneOptions.contains("--route"))
+        throw std::invalid_argument("duplicate metropolitan scene option");
     if (metroRoute || config.cityView == "bridge") {
         if (!metroStudy && config.settlement != "metro")
             throw std::invalid_argument("metropolitan camera requires --settlement metro or metro-<study>");

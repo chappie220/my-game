@@ -20,7 +20,8 @@ private:
   Entity camera_;
   Mode mode_{Mode::Overview};
   bool initialized_{}, ortho_{}, motion_{}, shadows_{}, interactive_{};
-  unsigned center_{}, traverseFrames_{}, descentFrames_{}, routeDistrict_{none};
+  unsigned center_{}, traverseFrames_{}, descentFrames_{}, fringeFrames_{};
+  unsigned routeDistrict_{none}, routeCell_{none};
   std::optional<Id> district_;
   std::int64_t districtSteps_{};
   Point target_{};
@@ -35,8 +36,10 @@ private:
   bool redirect_{};
   void warmDestination(Frame &, float aspect);
   std::optional<Traverse> traverse_;
+  std::optional<Fringe> fringe_;
   void frameSite(const CityModel &, float aspect);
   Shot pose(const CityModel &) const;
   Shot travel(const CityModel &, unsigned index);
+  Shot approach(const CityModel &, unsigned index);
 };
 } // namespace omg::city::metro
