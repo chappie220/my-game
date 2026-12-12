@@ -1,19 +1,24 @@
 #include "engine/persistence/home_save.hpp"
+#include <array>
 #include <bit>
 #include <cerrno>
 #include <cmath>
+#include <cstdio>
+#include <cstdlib>
 #include <fcntl.h>
 #include <numbers>
 #include <stdexcept>
+#include <string>
 #include <sys/file.h>
 #include <sys/stat.h>
 #include <unistd.h>
+#include <utility>
 
 namespace omg::city::home {
 namespace {
 using Path = std::filesystem::path;
 constexpr std::string_view magic = "OMG-HOME-1\n";
-constexpr size_t limit = 16 * 1024 * 1024, maxHomes = 4096;
+constexpr size_t limit = size_t{16} * 1024 * 1024, maxHomes = 4096;
 
 void require(bool ok, const char *reason = "invalid home snapshot") {
   if (!ok)
@@ -33,7 +38,7 @@ struct Writer {
   void put(Id v) {
     require(data.size() <= limit - 8, "home snapshot too large");
     for (unsigned i = 0; i < 64; i += 8)
-      data.push_back(char((v >> i) & 255));
+      data.push_back(char((v >> i) & 255u));
   }
   void number(double v) {
     require(std::isfinite(v));
@@ -313,10 +318,7 @@ struct Slot {
   std::optional<std::string> current, backup;
   std::optional<HomeSave> latest;
 
-  bool valid(const std::optional<std::string> &file, bool writing) const {
-    if (!file)
-      return false;
-    std::string_view data(*file);
+  bool valid(std::string_view data, bool writing) const {
     if (!writing && prefix.starts_with(data))
       return false; // torn header, attempt a complete backup
     if (!data.starts_with(prefix)) {
@@ -341,22 +343,21 @@ struct Slot {
     require(dir.fd >= 0 && !flock(dir.fd, writing ? LOCK_EX : LOCK_SH),
             "home directory unavailable");
     current = readFile(path);
-    auto active = valid(current, writing);
-    if (active)
+    if (current && valid(*current, writing))
       latest = decode(payload(*current, prefix), find);
-    if (active && !writing)
+    if (latest && !writing)
       return;
     backup = readFile(previous);
-    if (valid(backup, writing)) {
+    if (backup && valid(*backup, writing)) {
       auto bytes = payload(*backup, prefix);
-      if (active)
+      if (latest)
         require(Reader{bytes}.get() <= latest->revision,
                 "newer home backup present");
       else {
         latest = decode(bytes, find);
         latest->recovered = true;
       }
-    } else if (!active && (current || backup)) {
+    } else if (!latest && (current || backup)) {
       throw std::runtime_error("no intact home snapshot");
     }
   }
@@ -378,7 +379,7 @@ void saveHome(const Path &path, std::string_view world, const FindPlan &find,
   // Check the exact reader against the proposed state before rotating files.
   require(decode(payload(bytes, slot.prefix), find).homes == save.homes,
           "home climate model changed");
-  if (slot.latest && !slot.latest->recovered)
+  if (slot.current && slot.latest && !slot.latest->recovered)
     publish(slot.previous, slot.dir.fd, *slot.current, slot.backup.has_value());
   publish(path, slot.dir.fd, bytes, slot.current.has_value());
   ++save.revision;
