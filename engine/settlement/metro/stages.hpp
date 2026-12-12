@@ -2,7 +2,10 @@
 #include "engine/settlement/metro/plan.hpp"
 
 namespace omg::city::metro {
-// Called exactly once in dependency order, before publishing a const plan.
+struct LandShortfall : std::runtime_error {
+  using std::runtime_error::runtime_error;
+};
+// Run in dependency order, before publishing a const plan.
 void survey(Plan &, Point approach);
 void grow(Plan &);
 void divide(Plan &);

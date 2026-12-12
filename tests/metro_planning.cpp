@@ -1,0 +1,519 @@
+#include "engine/settlement/metro/detail.hpp"
+#include <algorithm>
+#include <cmath>
+#include <gtest/gtest.h>
+#include <numbers>
+#include <set>
+#include <vector>
+
+namespace omg::city::metro {
+namespace {
+constexpr double km2 = 1.e6;
+
+// L'Huilier's spherical excess, using the other diagonal from the planner.
+// Rotation of this tangent chart onto the actual planet preserves arc lengths.
+double measure(const Quad &q, double radius) {
+  auto arc = [&](unsigned i, unsigned j) {
+    auto point = [&](unsigned k) {
+      return glm::normalize(glm::dvec3(q[k], radius));
+    };
+    return 2. * std::asin(.5 * glm::distance(point(i), point(j)));
+  };
+  auto triangle = [](double a, double b, double c) {
+    double s = (a + b + c) * .5;
+    return 4. * std::atan(std::sqrt(std::tan(.5 * s) * std::tan(.5 * (s - a)) *
+                                    std::tan(.5 * (s - b)) *
+                                    std::tan(.5 * (s - c))));
+  };
+  return radius * radius *
+         (triangle(arc(0, 1), arc(3, 0), arc(1, 3)) +
+          triangle(arc(1, 2), arc(2, 3), arc(1, 3)));
+}
+
+using Graph = std::vector<std::vector<unsigned>>;
+void join(Graph &g, unsigned a, unsigned b) {
+  g.at(a).push_back(b);
+  g.at(b).push_back(a);
+}
+std::vector<unsigned> flood(const Graph &g, unsigned source,
+                            std::vector<bool> &seen) {
+  std::vector<unsigned> queue{source};
+  seen.at(source) = true;
+  for (size_t j = 0; j < queue.size(); ++j)
+    for (auto i : g[queue[j]])
+      if (!seen.at(i)) {
+        seen[i] = true;
+        queue.push_back(i);
+      }
+  return queue;
+}
+std::vector<bool> reached(const Graph &g, unsigned source) {
+  std::vector<bool> seen(g.size());
+  flood(g, source, seen);
+  return seen;
+}
+
+void transport(const Plan &p) {
+  std::vector<planet::Tile> address;
+  for (auto &v : p.nodes)
+    address.push_back(planet::locate(p.up(v.point), 12));
+  unsigned seams = 0;
+  std::set<StreetClass> hierarchy;
+  Graph all(p.nodes.size()), spine(all.size()), freight(all.size()),
+      rail(all.size()), bus(all.size());
+  for (auto &s : p.streets) {
+    auto &a = p.nodes.at(s.a), &b = p.nodes.at(s.b);
+    auto length = glm::distance(a.point, b.point);
+    ASSERT_GT(length, 0.) << s.id;
+    double grade = s.kind <= StreetClass::UrbanExpressway ? .07
+                   : s.kind == StreetClass::Ramp          ? .10
+                                                          : .12;
+    ASSERT_LE(std::abs(a.elevation - b.elevation), length * grade + .001)
+        << s.id;
+    ASSERT_GT(s.width, 0.);
+    seams += address[s.a] != address[s.b];
+    hierarchy.insert(s.kind);
+    join(all, s.a, s.b);
+    if (s.kind <= StreetClass::Secondary)
+      join(spine, s.a, s.b);
+    if (s.freight)
+      join(freight, s.a, s.b);
+    if (s.railReserve)
+      join(rail, s.a, s.b);
+    if (s.transit)
+      join(bus, s.a, s.b);
+  }
+  EXPECT_GT(seams, 0u);
+  EXPECT_EQ(seams, p.continuity.crossTileEdges);
+  for (auto kind :
+       {StreetClass::Primary, StreetClass::Secondary, StreetClass::Collector,
+        StreetClass::Local, StreetClass::Residential})
+    EXPECT_TRUE(hierarchy.contains(kind)) << name(kind);
+  if (p.scale == Scale::Metropolis) {
+    EXPECT_TRUE(hierarchy.contains(StreetClass::MetropolitanExpressway));
+    EXPECT_TRUE(hierarchy.contains(StreetClass::UrbanExpressway));
+    EXPECT_TRUE(hierarchy.contains(StreetClass::Ramp));
+    EXPECT_GT(p.continuity.ramps, 1u);
+  }
+  auto root = p.cells.at(p.core).node;
+  EXPECT_EQ(std::ranges::count(reached(all, root), false), 0);
+  auto major = reached(spine, root), cargo = reached(freight, root),
+       reservations = reached(rail, root), transit = reached(bus, root);
+  for (auto &center : p.centers) {
+    auto node = p.cells.at(center.cell).node;
+    EXPECT_TRUE(major.at(node)) << name(center.role);
+    if (center.role == Function::Industry || center.role == Function::Logistics)
+      EXPECT_TRUE(cargo.at(node)) << center.id;
+    if (center.role == Function::Transit ||
+        center.role == Function::Commercial) {
+      EXPECT_TRUE(reservations.at(node)) << center.id;
+      EXPECT_TRUE(transit.at(node)) << center.id;
+    }
+  }
+}
+
+// Flood from the core using only shared surface frontages, then add real
+// bridge crossings. Long access roads to villages cannot fill open land.
+void fabric(const Plan &p) {
+  Graph touching(p.cells.size());
+  std::vector<unsigned> owner(p.streets.size(), none);
+  double jurisdiction = 0., development = 0., built = 0., open = 0., farm = 0.,
+         largestCell = 0.;
+  double innerArea = 0., outerArea = 0., innerFloors = 0., outerFloors = 0.;
+  double radius = std::sqrt(p.budget.target * km2 / std::numbers::pi);
+  std::set<Zone> uses;
+  std::set<Space> spaces;
+  for (unsigned i = 0; i < p.cells.size(); ++i) {
+    auto &c = p.cells[i];
+    if (c.pattern == Pattern::Outside)
+      continue;
+    double area = measure(c.corners, p.world.radius);
+    ASSERT_NEAR(area, c.area, .001) << c.id;
+    jurisdiction += area;
+    if (c.development)
+      development += area;
+    largestCell = std::max(largestCell, area);
+    if (c.pattern == Pattern::Farmland) {
+      ASSERT_FALSE(c.development);
+      ASSERT_EQ(c.terrain, GroundType::Land);
+      farm += area;
+    }
+    if (!c.built()) {
+      ASSERT_EQ(c.blockCount, 0u);
+      continue;
+    }
+    ASSERT_TRUE(c.development);
+    ASSERT_EQ(c.terrain, GroundType::Land);
+    double gross = 0., footprint = 0.;
+    Id buildings = 0;
+    for (auto &b : p.blocksOf(i)) {
+      ASSERT_EQ(b.cell, i);
+      ASSERT_TRUE(b.buildings || b.space != Space::None);
+      double size = measure(p.outline(b), p.world.radius);
+      ASSERT_NEAR(size, b.area, .001) << b.id;
+      gross += size;
+      footprint += b.coverage * size;
+      buildings += b.buildings;
+      if (b.space == Space::None)
+        uses.insert(b.use);
+      else {
+        ASSERT_EQ(b.buildings, 0u);
+        spaces.insert(b.space);
+        open += size;
+      }
+      for (unsigned side = 0; side < 4; ++side)
+        for (auto id : {b.frontage[side], b.otherFrontage[side]}) {
+          if (id == none)
+            continue;
+          auto &previous = owner.at(id);
+          if (previous != none && previous != i && c.urban() &&
+              p.cells.at(previous).urban())
+            join(touching, previous, i);
+          previous = i;
+        }
+    }
+    ASSERT_NEAR(area, gross, .01) << c.id;
+    ASSERT_NEAR(footprint, c.totals.footprint, .01);
+    ASSERT_EQ(buildings, c.totals.buildings);
+    built += gross;
+    if (!c.urban())
+      continue;
+    auto distance = glm::distance(c.center, p.cells[p.core].center);
+    if (distance < radius * .25) {
+      innerArea += area;
+      innerFloors += c.totals.floors;
+    }
+    if (distance > radius * .82) {
+      outerArea += area;
+      outerFloors += c.totals.floors;
+    }
+  }
+  auto &v = p.continuity;
+  EXPECT_NEAR(jurisdiction, v.jurisdiction, 1.);
+  EXPECT_NEAR(development, v.development, 1.);
+  EXPECT_NEAR(built, v.built, 1.);
+  EXPECT_NEAR(farm, v.farmland, 1.);
+  EXPECT_NEAR(open, v.publicSpace, 1.);
+  EXPECT_NEAR(open, p.totals.publicSpace, 1.);
+  EXPECT_GE(built, p.budget.target * km2 - 1.);
+  EXPECT_LE(built, p.budget.target * km2 + largestCell);
+  EXPECT_LT(built, development);
+  EXPECT_LT(development, jurisdiction);
+  EXPECT_GT(open / built, .04);
+  EXPECT_LT(open / built, .35);
+  ASSERT_GT(innerArea, 0.);
+  ASSERT_GT(outerArea, 0.);
+  EXPECT_GT(innerFloors / innerArea, outerFloors / outerArea);
+  EXPECT_GT(v.coreDensity, v.fringeDensity);
+  for (auto use : {Zone::Residential, Zone::Commercial, Zone::Industrial,
+                   Zone::Public, Zone::Mixed})
+    EXPECT_TRUE(uses.contains(use));
+  for (auto kind : {Space::CentralPark, Space::DistrictPark,
+                    Space::CommunityPark, Space::NeighborhoodGreen,
+                    Space::GreenCorridor, Space::Plaza, Space::Sports})
+    EXPECT_TRUE(spaces.contains(kind)) << name(kind);
+  std::vector<bool> dry(p.cells.size());
+  unsigned components = 0;
+  double largest = 0.;
+  for (unsigned i = 0; i < p.cells.size(); ++i) {
+    if (dry[i] || !p.cells[i].urban())
+      continue;
+    double land = 0.;
+    for (auto j : flood(touching, i, dry))
+      land += p.cells[j].area;
+    largest = std::max(largest, land);
+    ++components;
+  }
+  EXPECT_EQ(components, v.dryComponents);
+  EXPECT_NEAR(largest, v.largestDry, 1.);
+  unsigned decks = 0;
+  for (auto &road : p.streets)
+    if (road.crossing == Crossing::RiverBridge) {
+      unsigned a = p.nodes.at(road.a).cell, b = p.nodes.at(road.b).cell;
+      if (a == b)
+        continue;
+      ++decks;
+      if (p.cells.at(a).urban() && p.cells.at(b).urban())
+        join(touching, a, b);
+    }
+  EXPECT_EQ(decks, v.bridges);
+  auto across = reached(touching, p.core);
+  double connected = 0.;
+  for (unsigned i = 0; i < p.cells.size(); ++i) {
+    auto &c = p.cells[i];
+    if (!c.urban())
+      continue;
+    ASSERT_TRUE(across[i]) << c.id;
+    connected += c.area;
+  }
+  EXPECT_NEAR(connected, v.main, 1.);
+  EXPECT_GT(connected, .9 * built);
+  EXPECT_EQ(v.mainComponents, 1u);
+  EXPECT_EQ(v.roadComponents, 1u);
+  EXPECT_EQ(v.disconnectedBlocks, 0u);
+  EXPECT_EQ(v.unreachableCenters, 0u);
+}
+
+void districts(const Plan &p) {
+  std::vector<Id> ids;
+  auto collect = [&](auto &objects) {
+    for (auto &object : objects)
+      ids.push_back(object.id);
+  };
+  collect(p.cells);
+  collect(p.districts);
+  collect(p.centers);
+  collect(p.blocks);
+  collect(p.streets);
+  collect(p.nodes);
+  std::ranges::sort(ids);
+  ASSERT_EQ(std::adjacent_find(ids.begin(), ids.end()), ids.end());
+  std::vector<unsigned> memberships(p.cells.size());
+  std::set<Function> functions;
+  Capacity assigned{}, capacity{};
+  unsigned employers = 0;
+  auto key = [](Point a, Point b) { return std::array{a.x, a.y, b.x, b.y}; };
+  for (unsigned k = 0; k < p.districts.size(); ++k) {
+    auto &d = p.districts[k];
+    SCOPED_TRACE(d.id);
+    auto &center = p.centers.at(d.center);
+    ASSERT_EQ(center.district, k);
+    EXPECT_EQ(d.role, center.role);
+    functions.insert(d.role);
+    EXPECT_GT(d.streets, 0u);
+    EXPECT_EQ(p.cells.at(center.cell).district, k);
+    std::set<std::array<double, 4>> boundary;
+    Totals total{};
+    double area = 0.;
+    for (auto i : d.cells) {
+      auto &c = p.cells.at(i);
+      ASSERT_EQ(c.district, k);
+      ++memberships[i];
+      area += c.area;
+      total += c.totals;
+      ASSERT_LE(c.totals.assigned.residents, c.totals.capacity.residents);
+      for (unsigned j = 0; j < unsigned(Sector::Count); ++j)
+        ASSERT_LE(c.totals.assigned.jobs[j], c.totals.capacity.jobs[j]);
+      for (unsigned j = 0; j < 4; ++j) {
+        auto n = p.neighbor(i, j);
+        if (n == none || p.cells[n].district != k)
+          boundary.insert(key(c.corners[j], c.corners[(j + 1) % 4]));
+      }
+    }
+    for (auto [a, b] : d.boundary)
+      ASSERT_EQ(boundary.erase(key(a, b)), 1u);
+    EXPECT_TRUE(boundary.empty());
+    EXPECT_NEAR(area, d.area, .01);
+    EXPECT_EQ(total.assigned.jobs, d.totals.assigned.jobs);
+    EXPECT_EQ(total.capacity.jobs, d.totals.capacity.jobs);
+    EXPECT_EQ(total.assigned.residents, d.totals.assigned.residents);
+    EXPECT_EQ(total.capacity.residents, d.totals.capacity.residents);
+    EXPECT_EQ(total.services, d.totals.services);
+    assigned += total.assigned;
+    capacity += total.capacity;
+    employers += center.secondary && total.assigned.employment() > 0;
+    if (d.role == Function::Waterfront)
+      EXPECT_TRUE(p.cells[center.cell].waterfront);
+    if (d.role == Function::Industry)
+      EXPECT_GT(total.assigned.jobs[unsigned(Sector::Industrial)], 0u);
+    if (d.role == Function::Logistics)
+      EXPECT_GT(total.assigned.jobs[unsigned(Sector::Transport)], 0u);
+    if (d.role == Function::Core || d.role == Function::Commercial)
+      EXPECT_GT(total.assigned.jobs[unsigned(Sector::Commercial)], 0u);
+    if (d.role == Function::HighDensity || d.role == Function::MediumDensity ||
+        d.role == Function::LowDensity)
+      EXPECT_GT(total.assigned.residents, 0u);
+  }
+  for (unsigned i = 0; i < p.cells.size(); ++i)
+    ASSERT_EQ(memberships[i], unsigned(p.cells[i].built())) << i;
+  for (auto &reserve : p.reserves) {
+    auto center = Point(p.frame.local(reserve.up * p.world.radius));
+    EXPECT_FALSE(p.cells.at(p.nearest(center)).built()) << reserve.id;
+  }
+  EXPECT_EQ(assigned.residents, p.place.residents);
+  EXPECT_EQ(assigned.employment(), p.place.jobs);
+  EXPECT_EQ(assigned.residents, p.totals.assigned.residents);
+  EXPECT_EQ(assigned.jobs, p.totals.assigned.jobs);
+  EXPECT_EQ(capacity.jobs, p.totals.capacity.jobs);
+  EXPECT_EQ(capacity.residents, p.totals.capacity.residents);
+  for (auto count : assigned.jobs)
+    EXPECT_GT(count, 0u);
+  EXPECT_GT(employers, 1u);
+  EXPECT_GT(p.totals.services, 0u);
+  for (auto role :
+       {Function::Core, Function::Historic, Function::HighDensity,
+        Function::MediumDensity, Function::LowDensity, Function::Commercial,
+        Function::Industry, Function::Logistics, Function::Education,
+        Function::Health, Function::Government, Function::Ecology,
+        Function::Transit, Function::Satellite, Function::Village,
+        Function::Agriculture})
+    EXPECT_TRUE(functions.contains(role)) << name(role);
+}
+
+void verify(const Plan &p) {
+  ASSERT_FALSE(p.centers.empty());
+  ASSERT_EQ(p.centers.front().cell, p.core);
+  ASSERT_TRUE(p.cells.at(p.core).urban());
+  ASSERT_NO_FATAL_FAILURE(transport(p));
+  ASSERT_NO_FATAL_FAILURE(fabric(p));
+  ASSERT_NO_FATAL_FAILURE(districts(p));
+}
+
+void banks(const Plan &p) {
+  ASSERT_TRUE(
+      std::ranges::contains(p.centers, Function::Waterfront, &Center::role));
+  EXPECT_TRUE(
+      std::ranges::contains(p.blocks, Space::WaterfrontPark, &Block::space));
+}
+void river(const Plan &p) {
+  ASSERT_GT(p.continuity.bridges, 0u);
+  EXPECT_GT(p.continuity.dryComponents, 1u);
+  EXPECT_LT(p.continuity.largestDry, p.continuity.main);
+  for (auto &link : p.links)
+    if (link.crossing == Crossing::RiverBridge) {
+      ASSERT_FALSE(link.deck.empty());
+      EXPECT_TRUE(std::ranges::any_of(link.deck, [&](auto q) {
+        return planet::sample(p.world, p.up(Point(q))).incision > .925;
+      }));
+    }
+}
+
+// Exercise actual subdivision in neighborhoods spanning two planetary tiles.
+// Parcels remain owned once even if a building crosses the tile edge.
+void seamParcels(const Plan &p) {
+  std::vector<Id> ids;
+  unsigned split = 0;
+  auto tile = [&](Point pt) { return planet::locate(p.up(pt), 12); };
+  for (auto &district : p.districts) {
+    for (auto i : district.cells) {
+      auto &c = p.cells[i];
+      auto first = tile(c.corners.front());
+      if (std::ranges::all_of(c.corners,
+                              [&](Point pt) { return tile(pt) == first; }))
+        continue;
+      auto page = generate(p, i);
+      ASSERT_EQ(page.lots.size(), c.totals.buildings);
+      double covered = 0., floorArea = 0.;
+      for (auto &lot : page.lots) {
+        auto &building = lot.building;
+        ids.push_back(lot.id);
+        ids.push_back(building.id);
+        ASSERT_EQ(p.blocks.at(lot.block).cell, i);
+        ASSERT_EQ(lot.id, building.parcel);
+        ASSERT_EQ(building.footprint.size(), 4u);
+        auto &f = building.footprint;
+        split += std::ranges::any_of(
+            f, [&](Point pt) { return tile(pt) != tile(f[0]); });
+        auto area = glm::distance(f[0], f[1]) * glm::distance(f[1], f[2]);
+        covered += area;
+        floorArea += area * building.floors;
+        auto &road = p.streets.at(lot.street);
+        auto a = p.nodes.at(road.a).point, b = p.nodes.at(road.b).point;
+        ASSERT_NEAR(glm::distance(a, lot.access) + glm::distance(lot.access, b),
+                    glm::distance(a, b), 1.e-6)
+            << lot.id;
+      }
+      ASSERT_NEAR(covered, c.totals.footprint, .01);
+      ASSERT_NEAR(floorArea, c.totals.floors, .01);
+      break;
+    }
+  }
+  EXPECT_GT(split, 0u);
+  std::ranges::sort(ids);
+  EXPECT_EQ(std::adjacent_find(ids.begin(), ids.end()), ids.end());
+}
+
+TEST(MetroPlanning, Guangzhou) {
+  auto p = plan(study("guangzhou"));
+  EXPECT_EQ(p.policy.identity, Identity::Guangzhou);
+  EXPECT_EQ(p.place.residents, 19101000u);
+  EXPECT_EQ(p.scale, Scale::Metropolis);
+  EXPECT_NEAR(p.continuity.jurisdiction / km2, 7434.4, .3);
+  EXPECT_NEAR(p.continuity.development / km2, 2135., .3);
+  EXPECT_NEAR(p.continuity.built / km2, 1431.83, .3);
+  EXPECT_GE(p.continuity.main / km2, 1300.);
+  verify(p);
+  seamParcels(p);
+  banks(p);
+  river(p);
+}
+TEST(MetroPlanning, Delta) {
+  auto p = plan(study("river"));
+  verify(p);
+  river(p);
+}
+TEST(MetroPlanning, Coastal) {
+  auto p = plan(study("coast"));
+  verify(p);
+  banks(p);
+  EXPECT_TRUE(std::ranges::contains(p.cells, GroundType::Ocean,
+                                    &Neighborhood::terrain));
+  EXPECT_GE(p.continuity.built / km2, 200.);
+}
+TEST(MetroPlanning, Mountain) {
+  auto p = plan(study("mountain"));
+  verify(p);
+  double relief = 0.;
+  for (auto &c : p.cells)
+    if (c.terrain == GroundType::Mountain)
+      relief += c.area;
+  EXPECT_GT(relief, .05 * p.continuity.jurisdiction);
+}
+TEST(MetroPlanning, Satellites) {
+  auto p = plan(study("satellites"));
+  verify(p);
+  EXPECT_GT(std::ranges::count(p.centers, Function::Satellite, &Center::role),
+            1);
+  for (auto &center : p.centers)
+    if (center.role == Function::Satellite) {
+      auto &d = p.districts.at(center.district);
+      EXPECT_GT(d.totals.assigned.residents, 0u);
+      EXPECT_GT(d.totals.assigned.employment(), 0u);
+      EXPECT_GT(d.cells.size(), 1u);
+      EXPECT_GT(
+          glm::distance(p.cells[center.cell].center, p.cells[p.core].center),
+          std::sqrt(p.continuity.main / std::numbers::pi));
+    }
+}
+TEST(MetroPlanning, Farmland) {
+  auto p = plan(study("farms"));
+  verify(p);
+  EXPECT_GT(p.continuity.farmland, .1 * p.continuity.jurisdiction);
+  EXPECT_LE(p.continuity.farmland, p.farmBudget);
+  auto it =
+      std::ranges::find(p.cells, Pattern::Farmland, &Neighborhood::pattern);
+  ASSERT_NE(it, p.cells.end());
+  auto page = generate(p, unsigned(it - p.cells.begin()));
+  EXPECT_TRUE(page.lots.empty());
+  ASSERT_FALSE(page.fields.empty());
+  double area = 0.;
+  for (auto &field : page.fields) {
+    EXPECT_GT(field.suitability, 0.);
+    EXPECT_EQ(field.farm, it->id);
+    area += field.area;
+  }
+  EXPECT_GT(area, 0.);
+  EXPECT_LT(area, it->area);
+}
+TEST(MetroPlanning, Xiangzhou) {
+  auto p = plan(study("xiangzhou"));
+  EXPECT_EQ(p.policy.identity, Identity::Xiangzhou);
+  EXPECT_EQ(p.place.residents, 1443500u);
+  EXPECT_NEAR(p.continuity.jurisdiction / km2, 539.76, .3);
+  EXPECT_DOUBLE_EQ(study("xiangzhou").options.target, 0.);
+  verify(p);
+  banks(p);
+  EXPECT_TRUE(std::ranges::contains(p.cells, GroundType::Mountain,
+                                    &Neighborhood::terrain));
+}
+TEST(MetroPlanning, Shenzhen) {
+  auto p = plan(study("shenzhen"));
+  EXPECT_EQ(p.policy.identity, Identity::Shenzhen);
+  EXPECT_EQ(p.place.residents, 18248500u);
+  EXPECT_NEAR(p.continuity.jurisdiction / km2, 1997.47, .3);
+  EXPECT_NEAR(p.continuity.development / km2, 1130.74, .3);
+  EXPECT_NEAR(p.continuity.built / km2, 987.31, .3);
+  verify(p);
+}
+} // namespace
+} // namespace omg::city::metro
