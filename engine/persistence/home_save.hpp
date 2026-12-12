@@ -18,8 +18,10 @@ struct HomeSave {
 using FindPlan = std::function<const Plan *(Id)>;
 
 // A slot reserves the given path and its ".prev" sibling in an existing
-// directory. Missing slots return nullopt. Incompatible or irrecoverable
-// records throw. Validate the restored pose against world collision before use.
+// directory. Keep the basename when moving a slot. The basename and world
+// key identify both files. Missing slots return nullopt. Incompatible or
+// irrecoverable records throw. Validate the restored pose against world
+// collision before use.
 std::optional<HomeSave> loadHome(const std::filesystem::path &,
                                  std::string_view world, const FindPlan &);
 // One writer per slot. A stale revision or unrelated file fails closed.
