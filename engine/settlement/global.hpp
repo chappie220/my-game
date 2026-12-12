@@ -2,6 +2,8 @@
 #include "engine/settlement/agronomy.hpp"
 #include "engine/settlement/land.hpp"
 #include "engine/settlement/site.hpp"
+#include "engine/settlement/survey.hpp"
+#include "engine/settlement/progress.hpp"
 #include <map>
 
 namespace omg::city {
@@ -32,10 +34,12 @@ struct Place {
   Function role{};
   Id residents{}, jobs{},
       homes{}; // disjoint residents, employment and dwelling proxies
+  double radius{}; // reserved service footprint in meters
+  Id capacity{};
 };
 struct PlanningTimes {
   double climate{}, classification{}, population{}, placement{}, land{},
-      routing{}, structures{}, agronomy{};
+      routing{}, structures{}, agronomy{}, scan{}, candidates{};
 };
 struct Corridor {
   Id id{};
@@ -75,6 +79,9 @@ struct GlobalPlan {
   std::vector<Agronomy> agriculture;
   std::vector<Center> centers; // aggregate catchment totals
   std::vector<Place> places;   // non-overlapping local populations
+  std::vector<LandSurvey> survey;
+  std::vector<RegionProgress> progress;
+  std::vector<std::string> reason; // per region, empty when inhabited
   PlanningTimes ms;
   Config landscape(unsigned region) const;
   Farming allocation(unsigned region, bool independent) const;
