@@ -1,6 +1,6 @@
 #pragma once
-#include "engine/settlement/land.hpp"
 #include "engine/settlement/highway.hpp"
+#include "engine/settlement/land.hpp"
 #include "engine/settlement/region.hpp"
 #include <array>
 #include <optional>
@@ -19,7 +19,7 @@ struct RegionalDesign {
   Farming farming;
   Designation zoning{};
   Id residents{};
-  bool landscape{};
+  bool landscape{}, shorefront{};
   std::shared_ptr<const Alignment> alignment{};
 };
 struct Config {

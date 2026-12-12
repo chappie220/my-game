@@ -161,9 +161,9 @@ GlobalPlan planSettlements(const GlobalConfig &config) {
   plan.config = config;
   auto &world = config.world;
   Id key = derive(world.id, 600, world.seed);
-  for (Id value : std::array<Id, 6>{
+  for (Id value : std::array<Id, 7>{
            world.generator, world.topology, std::bit_cast<Id>(world.radius),
-           regionalVersion, config.level, config.population})
+           regionalVersion, Policy{}.version, config.level, config.population})
     key = derive(key, 600, value);
   for (auto [i, identity] : config.identities) {
     if (i >= (6u << (config.level * 2)) || identity > Identity::North)
@@ -195,12 +195,12 @@ GlobalPlan planSettlements(const GlobalConfig &config) {
   // way.
   allocateLand(plan);
   plan.ms.land = lap();
-  populate(plan);
-  plan.ms.placement = lap();
   plan.transport = connectRegions(world, plan.regions, plan.centers, plan.land);
   plan.ms.routing = lap();
   allocateLand(plan);
   plan.ms.land += lap();
+  populate(plan);
+  plan.ms.placement = lap();
   std::set<Id> seen{key};
   auto check = [&](auto &list) {
     for (auto &item : list)
@@ -261,6 +261,7 @@ Config GlobalPlan::local(Id center) const {
              : place->type <= SettlementType::SmallTown ? Kind::Town
                                                         : Kind::Village;
     c.region->residents = place->residents;
+    c.region->shorefront = false;
     c.region->density = std::min(c.region->density, c.rings == 1 ? 26. : 52.);
     c.region->zoning.industry = 0.;
     c.region->zoning.commerce *= .22;
@@ -291,9 +292,20 @@ Config GlobalPlan::local(Id center) const {
   design.zoning = designation(policies[i], p, l);
   design.climate = climate;
   design.density = p.density;
-  design.architecture = p.architecture;
+  auto &a = policies.at(i);
+  design.architecture = a.architecture;
+  design.density *= .65 + .85 * a.demand.urban;
+  design.shorefront =
+      (a.identity == Identity::Xiangzhou || a.identity == Identity::Zhuhai ||
+       (place != places.end() && place->role == Function::Port &&
+        p.features.elevation < 40.)) &&
+      p.features.coast > 0.;
+  if (a.demand.urban < .28 && it->tier <= Tier::SmallCity)
+    c.kind = Kind::Mountain;
   design.drainage = p.drainage;
   design.spacing = 72. - 12. * p.morphology[0] + 9. * p.morphology[2];
+  design.spacing = std::clamp(
+      design.spacing + 8. * (a.blockSize[2] - a.blockSize[0]), 55., 85.);
   design.aspect = 1.05 + .42 * p.morphology[1] + .18 * p.geography[2];
   design.farming = allocation(i, false);
   c.weights.transport += p.roads[0] + p.roads[1];

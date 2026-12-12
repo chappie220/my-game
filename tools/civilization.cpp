@@ -1,6 +1,7 @@
 #include "tools/civilization.hpp"
 #include "engine/settlement/access.hpp"
 #include "engine/settlement/global.hpp"
+#include "engine/settlement/scenarios.hpp"
 #include "engine/settlement/traversal.hpp"
 #include "tools/inspector.hpp"
 #include <algorithm>
@@ -117,6 +118,10 @@ void summary(const GlobalPlan &plan, double ms) {
 
 int main(int argc, char **argv) {
   try {
+    if (argc == 4 && std::string_view(argv[1]) == "study") {
+      studyReport(study(argv[2]), argv[3]);
+      return 0;
+    }
     GlobalConfig config;
     std::string_view mode = "summary";
     for (int i = 1; i < argc; ++i) {
@@ -141,7 +146,7 @@ int main(int argc, char **argv) {
         mode = arg;
       else
         throw std::invalid_argument(
-            "usage: omg_civilization "
+            "usage: omg_civilization study KEY DIRECTORY or omg_civilization "
             "[summary|regions|corridors|map|audit|inspect|roads] "
             "[--seed "
             "N] "

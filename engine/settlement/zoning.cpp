@@ -125,7 +125,7 @@ SiteInfo inspect(Block &b, const Layout &l, const Graph &graph,
   else if (t.risk >= .78 || t.slope > .17 || d.demand.protection >= .98)
     t.assign(Land::Protected, Zone::Public, Form::Park, "ecological corridor",
              "flood, slope or habitat exclusion");
-  else if (b.form == Form::Park)
+  else if (b.form == Form::Park || (l.rings >= 3 && t.minimum < 5.8))
     t.park(t.minimum < 6.5 ? "waterfront greenway"
            : t.slope > .04 ? "ecological corridor"
            : b.area < 2200 ? "pocket park"
@@ -142,7 +142,11 @@ SiteInfo inspect(Block &b, const Layout &l, const Graph &graph,
              rural ? "agricultural village" : "suburban residential",
              "low density fringe");
   } else {
-    bool high = b.form == Form::Tower && d.demand.urban > .42 && t.rim < .72;
+    bool high =
+        (b.form == Form::Tower ||
+         (d.demand.urban > .68 && (t.freight || t.rim < .46) && b.area > 3250 &&
+          t.slope < .048 && t.risk < .4 && t.minimum > 6.5)) &&
+        d.demand.urban > .42 && t.rim < .72;
     bool mixed = b.form == Form::OldTown && d.commerce > .04 && t.rim < .7;
     auto form = high              ? Form::Tower
                 : mixed           ? Form::OldTown
@@ -276,6 +280,7 @@ std::vector<LocalZone> zoneBlocks(const Layout &layout, const Graph &graph,
     }
   // Allocate services by access and a municipal area target, always retaining
   // housing. Separate centres arise from arterial/collector accessibility.
+  const double residentialFloor = total * (.11 + .30 * d.demand.housing);
   auto allocate = [&](Land land, double ratio, auto score, auto assign) {
     while (amount(land) < ratio * total && homes() > 2) {
       SiteInfo *best = nullptr;
@@ -295,7 +300,13 @@ std::vector<LocalZone> zoneBlocks(const Layout &layout, const Graph &graph,
             }
           if (!safe)
             continue;
-          double weight = score(s);
+          // Keep the central, buildable high-density sites for housing.
+          // Enforce this only for discretionary quotas, never hazard buffers.
+          double homesLeft = amount(Land::Urban) + amount(Land::Suburban) +
+                             amount(Land::Rural) - s.z.area;
+          if (land == Land::Commercial && homesLeft < residentialFloor)
+            continue;
+          double weight = score(s) - (s.block->form == Form::Tower ? 2. : 0.);
           if (weight > priority) {
             best = &s;
             priority = weight;
