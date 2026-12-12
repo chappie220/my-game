@@ -5,6 +5,7 @@
 #include <array>
 #include <cmath>
 #include <gtest/gtest.h>
+#include <numbers>
 
 namespace omg::city::home {
 namespace {
@@ -119,20 +120,33 @@ TEST(HomeDetails, ButtonMovesInsideTheFixedPoweredRing) {
   EXPECT_TRUE(contains(lit.fittings, Finish::Luminous));
   EXPECT_FALSE(contains(unpowered.fittings, Finish::Luminous));
   EXPECT_FALSE(contains(lit.bell, Finish::Luminous));
-  double radius = 1.;
+  double bore = 1., face = 1., rim = 1.;
   for (auto &v : lit.fittings.vertices) {
-    if (v.metalRough.x == finish(Finish::Luminous, 1.f).x)
-      radius = std::min(radius,
-                        std::hypot(double(v.position.x), double(v.position.z)));
+    auto y = double(v.position.y);
+    auto type = v.metalRough.x;
+    if (type == finish(Finish::Luminous, 1.f).x)
+      rim = std::min(rim, y);
+    if (type == finish(Finish::Steel, 1.f).x)
+      face = std::min(face, y);
+    if (type == finish(Finish::Plaster, 1.f).x)
+      bore = std::min(bore,
+                      std::hypot(double(v.position.x), double(v.position.z)));
   }
   auto &key = lit.bell;
   key.finalize();
+  // Use the inscribed radius of the 24-sided recess, even if the
+  // button and the rim aren't aligned around their shared axis.
+  ASSERT_LT(bore, .03);
   for (auto &v : key.vertices)
-    ASSERT_LT(std::hypot(v.position.x, v.position.z), radius - .001);
-  // Even with the full stroke applied, the marked face stands above the
-  // dark recess. The plunger stays engaged at either end of the travel.
-  EXPECT_LT(key.bounds.minimum.y + bellTravel, .0018);
-  EXPECT_GT(key.bounds.maximum.y, .0018);
+    ASSERT_LT(std::hypot(v.position.x, v.position.z),
+              bore * std::cos(std::numbers::pi / 24.) - .001);
+  // Inward is +Y. The marked face remains proud of the ring at full
+  // stroke. The plunger stays in its guide and clears the steel backplate.
+  ASSERT_LT(rim, face);
+  ASSERT_LT(face, .01);
+  EXPECT_LT(key.bounds.minimum.y + bellTravel, rim);
+  EXPECT_GT(key.bounds.maximum.y, rim);
+  EXPECT_LT(key.bounds.maximum.y + bellTravel, face - .0009);
 }
 
 TEST(HomeDetails, TheLampAndAddressStayOnTheGroundFloorFittings) {

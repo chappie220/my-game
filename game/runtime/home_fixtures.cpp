@@ -178,7 +178,6 @@ void intercom(Shell &part, Vec button, bool powered) {
   Fitout plate, cap;
   plate.mesh = std::move(part.fittings);
   auto m = Maker{plate}.at(button, X, -Y);
-  auto key = Maker{cap}.at(button, X, -Y);
   constexpr Paint rim{{.58, .325, .103}, Finish::Brushed, .26f};
   constexpr Paint panel{{.048, .063, .064}, Finish::Steel, .375f};
   constexpr Paint slot{{.003, .004, .005}, Finish::Plaster, .85f};
@@ -204,11 +203,16 @@ void intercom(Shell &part, Vec button, bool powered) {
   // The illuminated ring remains fixed when the spring is compressed.
   Paint ring{
       {.812, .561, .28}, powered ? Finish::Luminous : Finish::Ceramic, .34f};
-  m.turn({}, {{.040, -.008}, {.040, -.005}, {.037, -.002}, {.034, -.0018}}, rim,
-         24, false);
-  m.turn({}, {{.034, -.0018}, {.030, -.0018}}, ring, 24, false);
-  m.turn({}, {{.030, -.0018}, {.0275, -.0027}, {.0275, -.008}}, slot, 24,
-         false);
+  // Raise the bezel by the stroke so the back of the plunger has
+  // 1 mm of clearance to the solid plate even at full compression.
+  constexpr double seat = -.008 - bellTravel;
+  auto bezel = m.at(Z * bellTravel);
+  auto key = Maker{cap}.at(button, X, -Y).at(Z * bellTravel);
+  bezel.turn({}, {{.040, seat}, {.040, -.005}, {.037, -.002}, {.034, -.0018}},
+             rim, 24, false);
+  bezel.turn({}, {{.034, -.0018}, {.030, -.0018}}, ring, 24, false);
+  bezel.turn({}, {{.030, -.0018}, {.0275, -.0027}, {.0275, seat}}, slot, 24,
+             false);
   key.turn({}, {{.026, -.007}, {.026, .0015}, {.024, .004}, {.021, .005}}, rim,
            24);
   key.turn({}, {{.021, .0049}, {.020, .0059}}, panel, 24);
