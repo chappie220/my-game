@@ -54,4 +54,8 @@ inline Paint tint(Paint p, float scale) {
   p.color *= scale;
   return p;
 }
+// Replaces only the slab on a non-residential entrance. The spindle,
+// hinges, knob and latch are mounted separately by buildDoor.
+void glazedEntry(const Joinery &, const Maker &frame, const Maker &glass,
+                 Use, Id design);
 } // namespace omg::city::home::joinery
