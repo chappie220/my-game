@@ -10,6 +10,14 @@ inline void distinctOutputs(const std::vector<std::filesystem::path> &paths,
     auto canonicalName = [](const fs::path &path) {
         if (fs::is_symlink(path))
             throw std::invalid_argument("symlink environment output");
+        // weakly_canonical leaves the missing suffix unchanged. A dangling
+        // parent link could start resolving into a sequence as soon as its
+        // directory is created. Existing directory links remain supported.
+        for (auto parent = path.parent_path(); parent.has_relative_path() && !fs::exists(parent);
+             parent = parent.parent_path()) {
+            if (fs::is_symlink(parent))
+                throw std::invalid_argument("dangling output directory symlink");
+        }
         return fs::weakly_canonical(fs::absolute(path));
     };
     auto contains = [](const fs::path &parent, const fs::path &path) {
