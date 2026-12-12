@@ -169,7 +169,7 @@ std::string encode(std::string_view prefix, const HomeSave &s,
     require(state.air.size() == p.rooms.size() &&
                 state.lights.size() == p.rooms.size() &&
                 state.doors.size() == p.doors.size() &&
-                state.opening.size() == p.doors.size() &&
+                state.targetDegrees.size() == p.doors.size() &&
                 state.windows.size() == p.windows.size(),
             "home state size mismatch");
     w.put(id);
@@ -185,7 +185,11 @@ std::string encode(std::string_view prefix, const HomeSave &s,
     for (size_t i = 0; i < p.doors.size(); ++i) {
       w.put(p.doors[i].id);
       w.number(state.doors[i]);
-      w.put(state.opening[i]);
+      // Endpoint codes retain the previous closed/open flag. Intermediate
+      // stops use literal degrees, which never conflict with 0 or 1.
+      auto goal = state.targetDegrees[i];
+      require(goal <= Door::full && goal % Door::notch == 0);
+      w.put(goal == Door::full ? 1 : goal);
     }
     for (size_t i = 0; i < p.windows.size(); ++i) {
       w.put(p.windows[i].id);
@@ -224,7 +228,9 @@ HomeSave decode(std::string_view payload, const FindPlan &find) {
     for (size_t j = 0; j < p.doors.size(); ++j) {
       r.expect(p.doors[j].id);
       state.doors[j] = r.number();
-      state.opening[j] = r.flag();
+      auto goal = r.get();
+      require(goal == 1 || (goal < Door::full && goal % Door::notch == 0));
+      state.targetDegrees[j] = goal == 1 ? Door::full : unsigned(goal);
     }
     for (size_t j = 0; j < p.windows.size(); ++j) {
       r.expect(p.windows[j].id);

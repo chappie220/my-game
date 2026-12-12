@@ -155,7 +155,7 @@ TEST_F(HomeSlot, MultiHomeRestartAndClimateReplayAreExact) {
   save.seconds = 12345.6789;
   auto &first = save.homes[a.building] = initial(a, {});
   auto &second = save.homes[b.building] = initial(b, {.kelvin = 284.5});
-  first.opening[0] = true;
+  first.targetDegrees[0] = 40;
   first.doors[0] = .2718;
   second.windows[0] = true;
   env::Outdoor weather{.kelvin = 292., .humidity = .78, .solar = 275.};
@@ -280,6 +280,9 @@ TEST_F(HomeSlot, InvalidStateCannotPublish) {
   invalid([](auto &, auto &v) { v.air[0].co2 = -1; });
   invalid([](auto &, auto &v) { v.air[0].volume *= 2.; });
   invalid([](auto &, auto &v) { v.doors[0] = 1.2; });
+  invalid([](auto &, auto &v) { v.targetDegrees[0] = 91; });
+  invalid([](auto &, auto &v) { v.targetDegrees[0] = 1; });
+  invalid([](auto &, auto &v) { v.targetDegrees.clear(); });
 }
 
 TEST_F(HomeSlot, DoesNotReplaceUnrelatedPrimaryBackupOrSymlink) {

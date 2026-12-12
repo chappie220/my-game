@@ -102,10 +102,10 @@ void hardware(const Joinery &j, const Maker &m, const Maker &handles,
                {{.021, 0.},
                 {.021, .007},
                 {.014, .011},
-                {.014, .041},
-                {.016, .045},
-                {.015, .061},
-                {.011, .064}},
+                {.014, .034},
+                {.016, .038},
+                {.015, .051},
+                {.011, .055}},
                bronze, 16);
     double h = j.hand;
     auto grip = handles.at(at + .051 * s * Y, Y, h * X);

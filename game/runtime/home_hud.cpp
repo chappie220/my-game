@@ -342,7 +342,8 @@ class Layout {
         add(U"SHIFT", U"快跑", U"RUN");
       add(tr(U"左键拖动", U"DRAG"), U"转动视角或用方向键",
           U"LOOK OR ARROW KEYS");
-      add(U"E", U"开关门窗", U"DOORS AND WINDOWS");
+      add(U"E", U"开关门窗或按门铃", U"DOOR, WINDOW OR BELL");
+      add(tr(U"滚轮", U"WHEEL"), U"调节开门角度", U"ADJUST DOOR ANGLE");
       add(U"L", U"开关灯光", U"LIGHTS");
       add(U"TAB", U"楼层剖面", U"SECTION");
       add(U"[  ]", U"切换楼层", U"CHANGE FLOOR");
@@ -404,6 +405,7 @@ class Layout {
 
   void prompt() {
     View text{};
+    Text door;
     switch (info.notice) {
     case Notice::Saved:
       text = tr(U"进度已保存", U"SAVED");
@@ -421,16 +423,24 @@ class Layout {
       text = tr(U"未指定存档位置", U"NO SAVE SLOT");
       break;
     case Notice::Blocked:
-      text = tr(U"前方有阻挡", U"BLOCKED");
+      text = tr(U"请让开门扇", U"STEP CLEAR OF DOOR");
       break;
     case Notice::None:
       break;
     }
     bool interact = text.empty();
     if (interact) {
-      if (info.target == Target::Door)
-        text =
+      if (info.target == Target::Door) {
+        door =
             info.open ? tr(U"关门", U"CLOSE DOOR") : tr(U"开门", U"OPEN DOOR");
+        if (w >= px(540)) {
+          door += tr(U"     滚轮  ", U"     WHEEL  ");
+          door += ascii(std::to_string(info.degrees));
+          door += tr(U"度", U" DEG");
+        }
+        text = door;
+      } else if (info.target == Target::Bell)
+        text = tr(U"按门铃", U"RING BELL");
       else if (info.target == Target::Window)
         text = info.open ? tr(U"关窗", U"CLOSE WINDOW")
                          : tr(U"开窗", U"OPEN WINDOW");

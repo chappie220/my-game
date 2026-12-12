@@ -87,7 +87,7 @@ State initial(const Plan &p, env::Outdoor outside) {
   for (auto &door : p.doors) {
     auto open = initiallyOpen(p, door);
     s.doors.push_back(double(open));
-    s.opening.push_back(open);
+    s.targetDegrees.push_back(open ? Door::full : 0);
   }
   ventilate(p, s, outside, 0, 0);
   return s;
@@ -99,7 +99,7 @@ void ventilate(const Plan &p, State &s, env::Outdoor outside, double seconds,
           s.lights.size() == p.rooms.size() &&
           s.windows.size() == p.windows.size() &&
           s.doors.size() == p.doors.size() &&
-          s.opening.size() == p.doors.size());
+          s.targetDegrees.size() == p.doors.size());
   // Dynamic controls and the solver commit together, even if a later link or
   // the solver budget is invalid. Zero seconds only validates the network.
   auto air = s.air;
@@ -127,7 +127,8 @@ void ventilate(const Plan &p, State &s, env::Outdoor outside, double seconds,
     auto d = door.passage().size();
     auto area = d.z * std::max(d.x, d.y);
     require(area > 0 && std::isfinite(area) && s.doors[i] >= 0 &&
-            s.doors[i] <= 1);
+            s.doors[i] <= 1 && s.targetDegrees[i] <= Door::full &&
+            s.targetDegrees[i] % Door::notch == 0);
     auto to = zone(p, door.to);
     double flow = .10 * area * std::sin(std::abs(door.angle(s.doors[i])));
     if (door.from)

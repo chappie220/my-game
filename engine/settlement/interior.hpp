@@ -60,6 +60,7 @@ struct Door {
     b.hi.z -= .006;
     return b;
   }
+  Vec bellPosition() const { return {closed.lo.x - .33, -.085, closed.lo.z + 1.309}; }
   Vec spindle() const {
     auto b = panel();
     auto c = b.center();
@@ -86,10 +87,20 @@ struct Door {
     return u * u * (3. - 2. * u);
   }
   double angle(double progress) const {
-    return sweep * ease((progress - .115) / .885);
+    return sweep * ease((progress - released) / (1. - released));
+  }
+  static constexpr double released = .115;
+  static constexpr unsigned full = 90, notch = 10;
+  static double travel(unsigned degrees) {
+    if (!degrees || degrees >= full)
+      return degrees ? 1. : 0.;
+    // Invert the cubic opening curve. A wheel notch covers the same
+    // physical angle near the strike as it does near the stop.
+    double phase = .5 + std::sin(std::asin(2. * degrees / full - 1.) / 3.);
+    return released + (1. - released) * phase;
   }
   static double depression(double progress) {
-    return ease(progress / .105) * (1. - ease((progress - .17) / .22));
+    return ease(progress / .105) * (1. - ease((progress - .155) / .138));
   }
   Point rotate(Point p, double progress) const {
     auto a = angle(progress);
