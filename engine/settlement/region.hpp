@@ -9,7 +9,33 @@ class World;
 namespace omg::city {
 inline constexpr unsigned regionalVersion = 2;
 inline constexpr unsigned regionalAddressVersion = 1;
-enum class Crop { Wheat, Rice, Maize, Barley };
+enum class Crop {
+  Wheat,
+  Rice,
+  Maize,
+  Barley,
+  Sugarcane,
+  Fruit,
+  Vegetables,
+  Tea,
+  Forage,
+  Timber,
+  Count
+};
+using Scores = std::array<double, unsigned(Crop::Count)>;
+enum class Practice {
+  Paddy,
+  Irrigated,
+  Dryland,
+  Orchard,
+  Tea,
+  Plantation,
+  Greenhouse,
+  Pasture,
+  Ranch,
+  Forestry,
+  Fallow
+};
 using Blend = std::array<double, 4>;
 enum class Geology { Bedrock, Sediment, Sand, Glacial };
 enum class Cover { Ocean, Ice, Wetland, Forest, Grass, Bare };
@@ -32,6 +58,9 @@ struct Farming {
   double share{},
       water{}; // fraction of rural fringe, normalized available water
   Blend crops{};
+  Scores suitability{};
+  double supply{}; // L per day in the current survey
+  bool independent{};
 };
 struct RegionProfile {
   Id id{};
