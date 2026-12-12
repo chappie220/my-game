@@ -24,4 +24,6 @@
 
 近场街面由 rendering-engineer 在独立工作树实现，唯一写入 game/runtime/metro_streetscape.cpp。接口只追加一个街区的街面、绿化与公共空间。建筑、地形、镜头、加载和 GPU 提交继续由集成负责人维护。
 
-补充要求包含移动和地区交界的平滑过渡。集成负责人维护渲染帧、Vulkan、GLSL 和实时采样，过渡期间新旧表示按互补的屏幕覆盖范围同时提交，完整覆盖继续使用原管线。procedural-city-engineer 在单独工作树独占 tests/metro_planning.cpp 的八样区规格，签核仍交给独立测试与审查角色。
+补充要求包含移动和地区交界的平滑过渡。集成负责人维护渲染帧、Vulkan、GLSL 和实时采样，过渡期间新旧表示按互补的屏幕覆盖范围同时提交，完整覆盖继续使用原管线。procedural-city-engineer 完成初版 tests/metro_planning.cpp 后交回集成负责人。样区扩充至九个具名标尺和五个地理压力场景，使用同一套生成接口。签核仍交给独立测试与审查角色。
+
+接收流送、地表、农场与图集各候选后，集成负责人维护公开接口及已交接文件。基于 dfb1f25 单独派发滨水植被，environment-engineer 负责 game/runtime/metro_groves.cpp、metro_geometry.cpp 的岸带索引初始化、engine/settlement/metro/stream.* 与 tests/metro_surface.cpp、metro_stream.cpp。使用勘测后的实际三角面和气候场，保护水道、农田、道路和桥头，不改变林地面积账。
