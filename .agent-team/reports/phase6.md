@@ -60,8 +60,8 @@
 | 构建与回归 | CachyOS Linux、Clang 23.1.5、C++23、CMake、Ninja。主树 Release 160/160、Debug 164/164。Debug 打开 OMG_GRAPHICS_TESTS，包含 5 项 GPU 测试。 |
 | 内存与并发 | 候选 ASan 与 UBSan 47/47，覆盖规划、用地、人口、交通、农业、工业、建筑、区域流送与重建。TSan 25/25，覆盖 Replay、RegionalStream、Access、Irrigation、Industry、Envelope。两者均为定向子集。早期未修订代码的串行 ASan 运行被候选复测替代。 |
 | 运行与画面 | GTX 1050 Ti、驱动 580.196.07、Wayland。14 次四帧会话请求 Vulkan 核心与同步验证，实际读回 14 张画面，逐一核对 ID 与场景。Firefox 查看了检查器、香洲实景页和全球用地图。另从保存的 gx-mixed 配方重建默认最大中心，运行 8 帧。 |
-| 独立测试 | test-engineer 在 geo-check 对相同代码构建，Release 全量 160/160。14 场景重导后 112 张 SVG 和 56 份明细表逐字节吻合，14 份主树运行日志与截图交叉核对。额外探针覆盖 36 个世界共 6048 格、874 段走廊和六中心反序加载。14 场景住宅与工业区最小距离 48.2151 m，高层到田块 61.4486 m，楼体到路口禁建范围 1.95052 m。未测出矩阵或水量越界。证据在该工作树的 build/qa/f3921d0。 |
-| 独立审查 | independent-code-reviewer 在 geo-review 的 build/audit 留存重叠与落水探针及前后结果。初审两项阻塞均已复核消除，另独立执行流送与存档测试 8/8，审查门禁通过。 |
+| 独立测试 | test-engineer 在 geo-check 对相同代码构建，Release 全量 160/160。14 场景重导后 112 张 SVG 和 56 份明细表逐字节吻合，14 份主树运行日志与截图交叉核对。额外探针覆盖 36 个世界共 6048 格、874 段走廊和六中心反序加载。14 场景住宅与工业区最小距离 48.2151 m，高层到田块 61.4486 m，楼体到路口禁建范围 1.95052 m。未测出矩阵或水量越界。证据已在本机归档至 `build/evidence/retired/geo-check/qa/f3921d0/`。 |
+| 独立审查 | independent-code-reviewer 在本机 `build/evidence/retired/geo-review/audit/` 留存重叠与落水探针及前后结果。初审两项阻塞均已复核消除，另独立执行流送与存档测试 8/8，审查门禁通过。 |
 | 性能 | [耗时与内存](../../docs/PERFORMANCE.md)含旧版对照、14 区分项、GPU 时间戳、缓存及整批中心复测。 |
 | 工作区 | Git 空白检查、Studio 账本和 10 项 Studio 单测。CLI 另有项目外插件图标路径警告，未影响技能和角色发现。 |
 

@@ -40,4 +40,4 @@ build/tsan/omg_foundation_tests --gtest_filter='Scheduler.*:ResourceManager.*:Ta
 
 在 `SDL_VIDEO_DRIVER=wayland` 和 `VK_DRIVER_FILES=/usr/share/vulkan/icd.d/nvidia_icd.json` 下，基线完整进程报告 1539 B，最终候选呈现六帧后报告 1499 B / 3 笔，返回码 1。独立纯 SDL Vulkan 窗口程序同样报告 1499 B / 3 笔。直接泄漏 184 B，最终栈指向 libdbus；最小程序卸载前 maps 与栈关联到 SDL、Vulkan Loader、NVIDIA GLX/glcore 和 libdbus。保留外部栈诊断，无抑制。桌面完整进程的 LSan 零泄漏验收仍未通过。
 
-独立 QA 原始日志位于 phase2-qa worktree 的 `build/evidence/final/`，基线和最小复现位于其父目录。记录包括各预设执行清单、250 次并发用例、失败启动、完整 LSan 输出与回读拼图。审查及 CPU Sanitizer 对同一代码候选签核。
+独立 QA 原始日志已在本机归档至 `build/evidence/retired/phase2-qa/evidence/final/`，基线和最小复现位于其父目录。记录包括各预设执行清单、250 次并发用例、失败启动、完整 LSan 输出与回读拼图。审查及 CPU Sanitizer 对同一代码候选签核。
