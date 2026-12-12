@@ -30,11 +30,12 @@ using Clock = Application::Clock;
 // Declaration order establishes the lifetime of every borrowed service, also
 // when constructing the device or loading the first scene fails.
 struct Services {
-  Services(bool validation, bool planet)
-      : workers(
-            planet ? std::clamp(std::thread::hardware_concurrency() / 2, 2u, 6u)
+  explicit Services(const RuntimeConfig &c)
+      : window(c.width, c.height, c.sequence.empty(), c.headless), workers(
+            c.planet ? std::clamp(std::thread::hardware_concurrency() / 2, 2u, 6u)
                    : 2u),
-        device(window.native(), validation) {}
+        device(window.native(), c.validation,
+               c.headless ? Presentation::Offscreen : Presentation::Window) {}
   ~Services() { workers.shutdown(); }
   Window window;
   CountingResource memory;
@@ -50,7 +51,7 @@ class Runtime final : public ApplicationHooks {
 public:
   explicit Runtime(const RuntimeConfig &config) : config_(config) {}
   void initialize() override {
-    services_.emplace(config_.validation, config_.planet);
+    services_.emplace(config_);
     subscription_.emplace(
         services_->windowEvents.subscribe(this, [this](WindowEvent event) {
           if (check_)
@@ -83,6 +84,8 @@ public:
         scene.entities().get<Camera>(camera_)->mode = Projection::Orthographic;
       s.frame.setTriangle(config_.triangle);
     }
+    if (!config_.sequence.empty() && !std::filesystem::create_directories(config_.sequence))
+      throw std::runtime_error("cannot create sequence directory");
     if (!config_.graph.empty()) {
       std::ofstream out(config_.graph);
       out << s.frame.graph().dot();
@@ -119,9 +122,10 @@ public:
           std::chrono::duration<double, std::milli>(Clock::now() - start_)
               .count();
       log(LogLevel::info,
-          std::format("Presented={} mean_wall_ms={:.3f} last_gpu_ms={:.3f} "
+          std::format("{}={} mean_wall_ms={:.3f} last_gpu_ms={:.3f} "
                       "window_check={}",
-                      frames_, frames_ ? elapsed / frames_ : 0.,
+                      config_.headless ? "Rendered" : "Presented", frames_,
+                      frames_ ? elapsed / frames_ : 0.,
                       s.device.gpuMilliseconds(), check_ ? "passed" : "off"));
       return FrameAction::quit;
     }
@@ -140,14 +144,19 @@ public:
     ZoneScopedN("Simulation and visibility");
 #endif
     if(city_){
-      city_->update(s.frame,scene,s.window,timing,aspect_);
+      city_->update(s.frame,scene,s.window,timing,aspect_,frames_);
       if(city_->ready()&&!frames_&&!config_.capture.empty())
         s.device.captureNext(config_.capture);
       return;
     }
     if (planet_) {
       planet_->update(s.frame, scene, s.window, timing, frames_);
-      if (planet_->ready() && !frames_ && !config_.capture.empty())
+      // A bounded settlement tour captures its final requested destination.
+      // Other scenes keep their first ready frame capture convention.
+      const auto captureFrame = config_.route == "settlements" && config_.frames
+                                    ? config_.frames - 1
+                                    : 0u;
+      if (planet_->ready() && frames_ == captureFrame && !config_.capture.empty())
         s.device.captureNext(config_.capture);
       return;
     }
@@ -167,9 +176,20 @@ public:
   }
   void render() override {
     auto &s = *services_;
+    // No desktop needs refreshing while an offscreen survey is pending.
+    // Keep polling events and workers. Submit partial scenes and prefetches
+    // as usual so uploads are still spread over the loading frames.
+    if (config_.headless && city_ && !frames_ && !city_->ready() &&
+        s.frame.draws.empty() && s.frame.residentMeshes.empty()) {
+      std::this_thread::sleep_for(std::chrono::milliseconds(5));
+      return;
+    }
 #ifdef OMG_TRACY
     ZoneScopedN("Record, submit and present");
 #endif
+    if (!config_.sequence.empty() && (!planet_ || planet_->ready()) &&
+        (!city_ || frames_ || city_->ready()))
+      s.device.captureNext(config_.sequence / std::format("{:05}.ppm", frames_));
     const auto beforeDraw = Clock::now();
     if (s.device.draw(s.frame)) {
       if (planet_) {

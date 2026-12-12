@@ -18,12 +18,22 @@ inline void check(VkResult result, const char *operation) {
         throw std::runtime_error(std::string(operation) + " (VkResult " + std::to_string(result) + ")");
 }
 
-inline std::uint32_t memoryType(VkPhysicalDevice adapter, std::uint32_t bits, VkMemoryPropertyFlags flags) {
+inline std::uint32_t memoryType(VkPhysicalDevice adapter, std::uint32_t bits, VkMemoryPropertyFlags flags,
+                                VkMemoryPropertyFlags preferred = 0) {
     VkPhysicalDeviceMemoryProperties properties;
     vkGetPhysicalDeviceMemoryProperties(adapter, &properties);
-    for (std::uint32_t i = 0; i < properties.memoryTypeCount; ++i)
-        if ((bits & (1u << i)) && (properties.memoryTypes[i].propertyFlags & flags) == flags)
+    auto fallback = properties.memoryTypeCount;
+    for (std::uint32_t i = 0; i < properties.memoryTypeCount; ++i) {
+        const auto available = properties.memoryTypes[i].propertyFlags;
+        if (!(bits & (1u << i)) || (available & flags) != flags)
+            continue;
+        if ((available & preferred) == preferred)
             return i;
+        if (fallback == properties.memoryTypeCount)
+            fallback = i;
+    }
+    if (fallback != properties.memoryTypeCount)
+        return fallback;
     throw std::runtime_error("no compatible Vulkan memory type");
 }
 
@@ -44,7 +54,7 @@ struct Buffer {
             vkFreeMemory(device, memory, nullptr);
     }
     void create(VkPhysicalDevice adapter, VkDevice dev, VkDeviceSize bytes, VkBufferUsageFlags usage,
-                const void *data = nullptr, bool local = false) {
+                const void *data = nullptr, bool local = false, VkMemoryPropertyFlags preferred = 0) {
         device = dev;
         VkBufferCreateInfo info{};
         info.sType = VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO;
@@ -56,10 +66,10 @@ struct Buffer {
         VkMemoryAllocateInfo alloc{};
         alloc.sType = VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO;
         allocated = alloc.allocationSize = requirements.size;
-        alloc.memoryTypeIndex =
-            memoryType(adapter, requirements.memoryTypeBits,
-                       local ? VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT
-                             : VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT);
+        const auto required =
+            local ? VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT
+                  : VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT;
+        alloc.memoryTypeIndex = memoryType(adapter, requirements.memoryTypeBits, required, preferred);
         check(vkAllocateMemory(dev, &alloc, nullptr, &memory), "allocate scene buffer");
         check(vkBindBufferMemory(dev, handle, memory, 0), "bind scene buffer");
         if (local)

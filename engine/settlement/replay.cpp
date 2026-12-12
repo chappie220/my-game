@@ -34,6 +34,11 @@ std::string encode(const GlobalConfig &c, Id id) {
                                        c.population, c.identities.size());
   for (auto [index, identity] : c.identities)
     bytes += std::format("{} {}\n", index, unsigned(identity));
+  if (!c.regionalPopulation.empty()) {
+    bytes += std::format("population {}\n", c.regionalPopulation.size());
+    for (auto [index, residents] : c.regionalPopulation)
+      bytes += std::format("{} {}\n", index, residents);
+  }
   if (bytes.size() > limit)
     throw std::length_error("civilization recipe too large");
   return bytes;
@@ -127,6 +132,18 @@ GlobalPlan replay(const fs::path &path) {
     if (!(in >> index >> identity) || identity > unsigned(Identity::North) ||
         !c.identities.emplace(index, Identity(identity)).second)
       throw std::runtime_error("invalid regional identity");
+  }
+  std::string section;
+  if (in >> section) {
+    if (section != "population" || !(in >> count) || count > (6u << (2 * c.level)))
+      throw std::runtime_error("invalid population section");
+    for (unsigned i = 0; i < count; ++i) {
+      unsigned index;
+      Id residents;
+      if (!(in >> index >> residents) ||
+          !c.regionalPopulation.emplace(index, residents).second)
+        throw std::runtime_error("invalid population reservation");
+    }
   }
   if (encode(c, id) != bytes)
     throw std::runtime_error("noncanonical civilization recipe");

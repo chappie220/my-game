@@ -1,11 +1,10 @@
 #!/usr/bin/env python3
-"""Measure the release renderer in a fixed 960x640 FIFO desktop session."""
+"""Measure the release renderer in a fixed 960x640 offscreen Vulkan run."""
 import argparse
 import csv
 import hashlib
 import json
 import math
-import os
 from pathlib import Path
 import statistics
 import subprocess
@@ -28,13 +27,13 @@ def stats(values):
 
 def measure(runtime, folder, objects, lights, index):
     stem = folder / f"objects{objects}-lights{lights}-run{index}"
-    command = [str(runtime), "--frames", str(FRAMES), "--profile", str(stem.with_suffix(".csv")),
+    command = [str(runtime), "--headless", "--frames", str(FRAMES), "--profile", str(stem.with_suffix(".csv")),
                "--objects", str(objects), "--lights", str(lights)]
     log = stem.with_suffix(".log")
     with log.open("w") as stream:
         subprocess.run(command, stdout=stream, stderr=subprocess.STDOUT, check=True, timeout=90)
     text = log.read_text()
-    if text.count("[Vulkan] swapchain setup") != 1 or "[Vulkan] swapchain 960x640," not in text:
+    if text.count("[Vulkan] offscreen setup") != 1 or "[Vulkan] offscreen 960x640 " not in text:
         raise RuntimeError(f"Unexpected resize or resolution: {log}")
     with stem.with_suffix(".csv").open() as stream:
         rows = list(csv.DictReader(stream))
@@ -67,7 +66,7 @@ def main():
     args.output.mkdir(parents=True, exist_ok=False)
     metadata = {"binary": digest(binary), "manifest": digest(manifest),
                 "frames": FRAMES, "warmup": WARMUP, "rounds": ROUNDS,
-                "display": {k: os.environ.get(k) for k in ("SDL_VIDEO_DRIVER", "XDG_SESSION_TYPE")}}
+                "display": {"SDL_VIDEO_DRIVER": "dummy", "output": "offscreen"}}
     runs = {case: [] for case in CASES}
     for index in range(1, ROUNDS + 1):
         for obj, lights in CASES:

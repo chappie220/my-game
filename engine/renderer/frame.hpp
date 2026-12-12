@@ -30,6 +30,15 @@ struct DirectionalLight {
 struct LocalLight {
     glm::vec4 positionRange, colorIntensity, directionOuter, params;
 };
+// Complementary windows refer to the same ordered pixel mask in the color
+// and depth passes. The default interval keeps the ordinary opaque path.
+struct Coverage {
+    enum class Region { Everywhere, Interior, Exterior };
+    float lower{}, upper{1.f};
+    Region region{};
+    bool full() const { return region == Region::Everywhere && lower == 0.f && upper == 1.f; }
+    bool empty() const { return lower >= upper && region != Region::Exterior; }
+};
 struct Draw {
     std::shared_ptr<const Mesh> mesh;
     std::uint32_t first, count;
@@ -38,6 +47,7 @@ struct Draw {
     Material material;
     float debugLevel{};
     glm::uvec4 climate{}; // Four packed RGBA8 corner samples
+    Coverage coverage{};
 };
 
 struct Frame {
@@ -49,12 +59,16 @@ struct Frame {
     const RenderGraph &graph() const { return graph_; }
     bool triangle() const { return graph_.executionOrder().front() == PassId::Triangle; }
     bool shadows = true;
+    float shadowStrength{1.f};
     std::vector<Draw> draws;
     // Mesh leases pin both active and prefetched buffers through submission.
     std::vector<std::shared_ptr<const Mesh>> residentMeshes;
     float reverseNear{}, altitude{};
     glm::vec3 materialOrigin{};
     glm::vec4 fog{}, sky{};
+    // Camera-relative center and radius in metres. Inside and outside draw
+    // intervals feather into each other across the outer part of the sphere.
+    glm::vec4 blendSphere{};
     glm::vec3 clear{.033f,.054f,.075f};
     unsigned visible{}, culled{};
     std::vector<LocalLight> lights;

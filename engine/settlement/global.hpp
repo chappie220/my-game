@@ -1,7 +1,10 @@
 #pragma once
 #include "engine/settlement/agronomy.hpp"
+#include "engine/settlement/generation_queue.hpp"
 #include "engine/settlement/land.hpp"
+#include "engine/settlement/progress.hpp"
 #include "engine/settlement/site.hpp"
+#include "engine/settlement/survey.hpp"
 #include <map>
 
 namespace omg::city {
@@ -31,11 +34,13 @@ struct Place {
   SettlementType type{};
   Function role{};
   Id residents{}, jobs{},
-      homes{}; // disjoint residents, employment and dwelling proxies
+      homes{};     // disjoint residents, employment and dwelling proxies
+  double radius{}; // reserved service footprint in meters
+  Id capacity{};
 };
 struct PlanningTimes {
   double climate{}, classification{}, population{}, placement{}, land{},
-      routing{}, structures{}, agronomy{};
+      routing{}, structures{}, agronomy{}, scan{}, candidates{};
 };
 struct Corridor {
   Id id{};
@@ -52,13 +57,17 @@ struct TransportNetwork {
 TransportNetwork connectRegions(const planet::Definition &,
                                 std::span<const RegionProfile>,
                                 std::span<const Center>,
-                                std::span<const LandUse> = {});
+                                std::span<const LandUse> = {},
+                                GenerationQueue *queue = nullptr);
 struct GlobalConfig {
   planet::Definition world;
   unsigned level{4};
   Id population{300000000};
   // Optional regional style references, keyed by canonical tile index.
   std::map<unsigned, Identity> identities{};
+  // Optional metropolitan catchments, debited before rank-size allocation.
+  // Their villages and satellite towns are accounted for by the metro plan.
+  std::map<unsigned, Id> regionalPopulation{};
 };
 struct RegionalBlend {
   Architecture architecture;
@@ -75,7 +84,11 @@ struct GlobalPlan {
   std::vector<Agronomy> agriculture;
   std::vector<Center> centers; // aggregate catchment totals
   std::vector<Place> places;   // non-overlapping local populations
+  std::vector<LandSurvey> survey;
+  std::vector<RegionProgress> progress;
+  std::vector<std::string> reason; // per region, empty when inhabited
   PlanningTimes ms;
+  unsigned peakActive{};
   Config landscape(unsigned region) const;
   Farming allocation(unsigned region, bool independent) const;
   TransportNetwork transport;
@@ -84,6 +97,6 @@ struct GlobalPlan {
   Config local(Id center) const;
 };
 Id planId(const GlobalConfig &);
-void populate(GlobalPlan &);
-GlobalPlan planSettlements(const GlobalConfig & = {});
+void populate(GlobalPlan &, GenerationQueue &);
+GlobalPlan planSettlements(const GlobalConfig & = {}, const Scheduling & = {});
 } // namespace omg::city

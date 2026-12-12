@@ -19,4 +19,4 @@ Application 发布 initialized、started、stopping，并通知暂停、挂起�
 
 ## 验证入口
 
-`ctest --preset debug -R '^foundation$'` 执行基础系统、生命周期、事件、场景与并发用例。可用 `build/debug/omg_foundation_tests --gtest_list_tests` 查看实际用例。以 `-DOMG_GRAPHICS_TESTS=ON` 配置桌面测试，覆盖 SDL 输入、窗口焦点、虚拟手柄、真实 Vulkan 提交、两种相机投影和交换链回读。ASan/UBSan 和 TSan 分别用独立预设运行 CPU 回归。
+`ctest --preset debug -R '^foundation$'` 执行基础系统、生命周期、事件、场景与并发用例。可用 `build/debug/omg_foundation_tests --gtest_list_tests` 查看实际用例。以 `-DOMG_GRAPHICS_TESTS=ON` 配置[无头回归](RENDERING.md#自动化图形测试)，覆盖 SDL 事件、模拟焦点、虚拟手柄、真实 Vulkan 提交、两种相机投影和离屏图像回读。ASan/UBSan 和 TSan 分别用独立预设运行 CPU 回归。

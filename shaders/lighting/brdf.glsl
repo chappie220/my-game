@@ -43,3 +43,17 @@ vec3 environment(Surface s, vec3 N, vec3 V) {
     vec3 F = fresnel(s.f0, dot(N, V));
     return ambient * s.albedo * (1. - s.metal) * (1. - F) + reflected * F;
 }
+
+// Diffuse sky and ground irradiance, with the horizon broadened by roughness.
+// The local vertical and horizon radiance come from the same frame as the sky.
+vec3 outdoorEnvironment(Surface s, vec3 N, vec3 V, vec3 up, vec3 haze) {
+    vec3 ground = vec3(.091,.082,.070);
+    float height = dot(reflect(-V,N),up);
+    vec3 sky = mix(haze*vec3(.12,.27,.62),haze,exp(-4.6*max(0.,height)));
+    vec3 ambient = mix(ground,haze*vec3(.30,.36,.44),.5+.5*dot(N,up));
+    float blur = .015+.66*s.rough*s.rough;
+    vec3 reflected = mix(ground,sky,smoothstep(-blur,blur,height));
+    vec3 F = fresnel(s.f0,dot(N,V));
+    return ambient*s.albedo*(1.-s.metal)*(1.-F)
+           + reflected*F*(1.-.75*s.rough);
+}

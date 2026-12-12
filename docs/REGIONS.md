@@ -1,6 +1,6 @@
 # 区域观测、评分与分量表
 
-`classifyRegions(def, level)` 以 [Phase 4 地表](TERRAIN.md) 和 [Phase 5 环境](ENVIRONMENT.md) 生成全局规划输入。分类版本 2 在等角立方球 L1 至 L6 上各取一个格心样本，按面号、行、列返回 24 至 24,576 份画像。格号为 `((face << level) + y) * (1 << level) + x`。行星 ID、种子、拓扑版本、半径的双精度位型、地表生成版本、地址版本 1、层级和格号共同派生区域 ID。同次生成检查重复。调整人口预算或指定地方先验不改变这些 ID。分类流程及版本边界见[区域分类](REGIONAL_CLASSIFICATION.md)。浮点重现范围限相同工具链、数学库和构建配置。
+`classifyRegions(def, level)` 以 [Phase 4 地表](TERRAIN.md) 和 [Phase 5 环境](ENVIRONMENT.md) 生成全局规划输入。此函数保留格心对照。版本 3 的全球规划改用[多点勘测](MULTI_REGION.md)。格心对照在等角立方球 L1 至 L6 上各取一个格心样本，按面号、行、列返回 24 至 24,576 份画像。格号为 `((face << level) + y) * (1 << level) + x`。行星 ID、种子、拓扑版本、半径的双精度位型、地表生成版本、地址版本 1、层级和格号共同派生区域 ID。同次生成检查重复。调整人口预算或指定地方先验不改变这些 ID。分类流程及版本边界见[区域分类](REGIONAL_CLASSIFICATION.md)。浮点重现范围限相同工具链、数学库和构建配置。
 
 ## 从观测到约束
 

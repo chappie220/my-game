@@ -34,6 +34,8 @@ void Task::get() const {
         std::rethrow_exception(result_->error);
 }
 
+bool TaskSystem::onWorker() noexcept { return workerPool != nullptr; }
+
 TaskSystem::TaskSystem(unsigned workers) {
     if (workers == 0)
         throw std::invalid_argument("task system requires a worker");

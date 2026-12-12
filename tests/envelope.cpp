@@ -73,6 +73,68 @@ TEST(Envelope, SteppedFloorsShareMeshOpeningsAndServiceIds) {
     EXPECT_EQ(env.windows[i].corners, replay.windows[i].corners);
   }
 }
+TEST(Envelope, ProxyUsesTheRealUpperStoreyOpeningsAndGlass) {
+  for (auto use : {Use::Apartment, Use::Office}) {
+    Architecture style;
+    style.insulation = .9;
+    style.shade = .85;
+    auto buildings = lot(style, Zone::Residential, Form::Tower);
+    ASSERT_EQ(buildings.size(), 1u);
+    auto &b = buildings.front();
+    b.use = use;
+    auto env = envelope(b, {});
+    ASSERT_GT(env.floors.size(), 3u);
+    Mesh reduced;
+    appendBuildingProxy(reduced, b, false);
+    auto mesh = buildingMesh(b, true);
+    auto glass = std::ranges::find_if(mesh.vertices, [](const Vertex &v) {
+      return v.metalRough.x < 0.f && v.metalRough.y < 0.f;
+    });
+    ASSERT_NE(glass, mesh.vertices.end());
+    auto shade = int(std::round(-glass->metalRough.y)) - 1;
+    EXPECT_EQ(shade >= 4, use == Use::Office);
+    unsigned checked = 0;
+    double storey = env.floors[1].base - env.floors[0].base;
+    for (unsigned i = 0; i < reduced.vertices.size(); ++i) {
+      auto &start = reduced.vertices[i];
+      if (start.metalRough.y >= 0.f)
+        continue;
+      // The lower corners of a setback start the next, narrower tier.
+      auto &v = reduced.vertices.at(i + 2);
+      i += 3;
+      ASSERT_EQ(v.metalRough, start.metalRough);
+      ASSERT_GT(v.uv.x, 0.f);
+      ASSERT_GT(v.uv.y, start.uv.y);
+
+      auto code = glm::vec2(256.f * v.metalRough.x, -v.metalRough.y);
+      EXPECT_EQ((int(code.y) - 1) & 7, shade);
+      for (unsigned level = unsigned(std::round(std::max(1.f, start.uv.y)));
+           level < unsigned(std::round(v.uv.y)); ++level) {
+        ASSERT_LT(level, env.floors.size());
+        unsigned count = 0;
+        for (auto &w : env.windows) {
+          if (w.floor != level ||
+              glm::dot(glm::dvec3(v.normal), w.outward) < .999)
+            continue;
+          auto z = env.floors[level].base;
+          EXPECT_NEAR(w.corners[0].z, z + glm::fract(code.x) * storey, .001);
+          EXPECT_NEAR(w.corners[2].z, z + glm::fract(code.y) * storey, .001);
+          ++count;
+        }
+        if (use == Use::Apartment) {
+          EXPECT_EQ(count, unsigned(std::round(v.uv.x)));
+          EXPECT_NEAR(std::floor(code.x) / 255., v.normal.y > .5 ? .38 : .57,
+                      .002);
+        } else {
+          EXPECT_EQ(count, 1u);
+          EXPECT_GT(std::floor(code.x) / 255., .75);
+        }
+        ++checked;
+      }
+    }
+    EXPECT_EQ(checked, 4 * (b.floors - 1));
+  }
+}
 TEST(Envelope, WarmCoastAndColdUplandChangeGeometry) {
   Architecture warm;
   warm.shade = warm.coastal = warm.pitched = 1.;

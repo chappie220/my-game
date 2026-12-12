@@ -2,13 +2,13 @@
 
 [图集脚本](../tools/study_index.py) 汇总 [14 个固定样区](../engine/settlement/scenarios.hpp) 的实机截图与诊断图。使用 Python 3 标准库，生成的网页直接从本地文件读取图像，无需服务器或外网。
 
-每个样区在图集目录中使用自己的键名作为子目录。用 `omg_civilization study KEY DIRECTORY` 生成 [统计表和八幅 SVG](../tools/study.cpp)。用同一构建的 `omg_runtime --settlement study-KEY --validation --frames 4 --capture ...` 保存画面，将标准输出与错误输出存为该子目录的 `runtime.log`，把 PPM 无损转为 `frame.png`。例如只查看一个样区时可运行以下命令。
+每个样区在图集目录中使用自己的键名作为子目录。用 `omg_civilization study KEY DIRECTORY` 生成 [统计表和八幅 SVG](../tools/study.cpp)。用同一构建的 `omg_runtime --headless --settlement study-KEY --validation --frames 4 --capture ...` 保存画面，将标准输出与错误输出存为该子目录的 `runtime.log`，把 PPM 无损转为 `frame.png`。例如只查看一个样区时可运行以下命令。
 
 ```sh
 root=build/geo/preview
 folder="$root/xiangzhou"
 build/release/omg_civilization study xiangzhou "$folder"
-build/release/omg_runtime --settlement study-xiangzhou --validation --frames 4 \
+build/release/omg_runtime --headless --settlement study-xiangzhou --validation --frames 4 \
     --capture "$folder/frame.ppm" > "$folder/runtime.log" 2>&1
 ffmpeg -v error -y -i "$folder/frame.ppm" "$folder/frame.png"
 python3 tools/study_index.py "$root" --partial

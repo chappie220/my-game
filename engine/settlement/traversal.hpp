@@ -1,6 +1,8 @@
 #pragma once
 #include "engine/settlement/global.hpp"
+#include "engine/planet/coordinates.hpp"
 namespace omg::city {
+Ground routeGround(const planet::Definition &, const planet::Tangent &, Point);
 struct CrossingSite {
   Id corridor{};
   unsigned region{};

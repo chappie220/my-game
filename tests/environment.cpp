@@ -95,6 +95,23 @@ TEST(Environment, PersistenceClockAndOccupantEvents) {
     fs::create_hard_link(p, alias);
     EXPECT_THROW(distinctOutputs({alias, p}), std::invalid_argument);
     fs::remove(alias);
+    auto frames = fs::path(p.string() + ".frames");
+    EXPECT_THROW(distinctOutputs({frames}, frames), std::invalid_argument);
+    EXPECT_THROW(distinctOutputs({frames / "00000.ppm"}, frames), std::invalid_argument);
+    EXPECT_THROW(distinctOutputs({frames.parent_path()}, frames), std::invalid_argument);
+    EXPECT_NO_THROW(distinctOutputs({p, frames.string() + "2"}, frames));
+    fs::create_directory_symlink(frames, alias);
+    auto linked = fs::path(alias) / "unmade" / "00000.ppm";
+    EXPECT_THROW(distinctOutputs({linked}, frames), std::invalid_argument);
+    auto futureLink = frames / ".." / fs::path(alias).filename() / "00000.ppm";
+    EXPECT_THROW(distinctOutputs({futureLink}, frames), std::invalid_argument);
+    EXPECT_FALSE(fs::exists(frames));
+    fs::remove(alias);
+    fs::create_directory_symlink(frames.parent_path(), alias);
+    EXPECT_THROW(distinctOutputs({fs::path(alias) / frames.filename() / "00000.ppm"}, frames),
+                 std::invalid_argument);
+    EXPECT_NO_THROW(distinctOutputs({fs::path(alias) / p.filename()}, frames));
+    fs::remove(alias);
     {
         std::ofstream out(p);
         out << "private";

@@ -1,5 +1,6 @@
 #include "engine/settlement/regional_stream.hpp"
 #include "engine/environment/world.hpp"
+#include <algorithm>
 #include <cmath>
 #include <format>
 #include <map>
@@ -57,6 +58,8 @@ struct RegionalStream::Index {
       p.corridors.push_back(plan.transport.corridors[i]);
 
     p.access.radius = network.radius;
+    p.access.source = network.source;
+    p.access.worldKey = network.worldKey;
     std::map<unsigned, unsigned> offsets;
     auto add = [&](unsigned index) {
       auto [entry, inserted] =
@@ -114,6 +117,9 @@ void RegionalStream::request(unsigned region, double meters,
   auto pageKey = std::format("region/{}/{}/{}", p.id, region, b.revision);
   auto key = pageKey;
   if (near) {
+    if (!p.progress.empty() &&
+        p.progress.at(region).state != Progress::Complete)
+      throw std::invalid_argument("unfinished regional plan");
     if (!r)
       r.emplace().config = b.center ? p.local(*b.center) : p.landscape(region);
     auto &c = r->config;
@@ -188,5 +194,111 @@ RegionalView RegionalStream::wait() {
     cancel();
     throw;
   }
+}
+} // namespace omg::city
+
+namespace omg::city {
+RegionalSet::RegionalSet(ResourceManager &resources,
+                         std::shared_ptr<const GlobalPlan> plan)
+    : root_(resources, plan), status_(plan->regions.size()) {
+  for (unsigned i = 0; i < status_.size(); ++i)
+    status_[i].id = plan->regions[i].id;
+}
+void RegionalSet::start(Entry &entry) {
+  auto &target = entry.target;
+  auto &r = status_[target.region];
+  ++r.attempts;
+  r.state = Progress::Running;
+  r.error.clear();
+  try {
+    entry.stream->request(target.region,
+                          target.local ? 0. : RegionalStream::regionalMeters,
+                          target.local);
+  } catch (const std::exception &e) {
+    r.state = Progress::Failed;
+    r.error = e.what();
+  }
+}
+void RegionalSet::update(std::span<const Target> requested) {
+  std::vector<const Target *> order;
+  for (const auto &t : requested) {
+    if (t.region >= status_.size())
+      throw std::out_of_range("region outside plan");
+    order.push_back(&t);
+  }
+  std::ranges::stable_sort(order, [](auto a, auto b) {
+    return a->priority != b->priority ? a->priority > b->priority
+                                      : a->region < b->region;
+  });
+  std::map<unsigned, std::string> desired;
+  for (auto *t : order) {
+    if (desired.size() == capacity)
+      break;
+    if (desired.contains(t->region))
+      continue;
+    try {
+      desired.emplace(t->region, t->local ? t->local->key() : "regional");
+    } catch (const std::invalid_argument &) {
+      // start() records the validation error and retry state for this slot.
+      // A corrected request always replaces this non-cacheable key.
+      desired.emplace(t->region, "invalid");
+    }
+  }
+  std::erase_if(live_, [&](const auto &pair) {
+    auto it = desired.find(pair.first);
+    if (it != desired.end() && it->second == pair.second.key)
+      return false;
+    status_[pair.first].state = Progress::Cancelled;
+    return true; // destruction releases this subscriber's requests only
+  });
+  for (auto *t : order) {
+    auto it = desired.find(t->region);
+    if (it == desired.end())
+      continue;
+    auto &r = status_[t->region];
+    r.priority = t->priority;
+    if (!live_.contains(t->region)) {
+      Entry e{std::unique_ptr<RegionalStream>(
+                  new RegionalStream(root_, root_.index_)),
+              *t, it->second};
+      auto &entry = live_.emplace(t->region, std::move(e)).first->second;
+      r.stage = Stage::Detail;
+      r.dependencies = dependency(Stage::Settlement);
+      r.attempts = r.retries = 0;
+      start(entry);
+    }
+    desired.erase(it);
+  }
+}
+void RegionalSet::retry(unsigned region) {
+  auto &e = live_.at(region);
+  if (status_[region].state != Progress::Failed)
+    return;
+  ++status_[region].retries;
+  start(e);
+}
+bool RegionalSet::poll() {
+  bool settled = true;
+  for (auto &[i, e] : live_) {
+    auto &r = status_[i];
+    if (r.state == Progress::Running) {
+      try {
+        if (e.stream->poll())
+          r.state = Progress::Complete;
+      } catch (const std::exception &error) {
+        r.state = Progress::Failed;
+        r.error = error.what();
+      }
+    }
+    if (r.state == Progress::Failed && !r.retries)
+      retry(i);
+    settled &= r.state != Progress::Running;
+  }
+  return settled;
+}
+RegionalView RegionalSet::view(unsigned i) const {
+  return status_.at(i).state == Progress::Complete
+             ? live_.at(i).stream->active()
+             : root_.active();
 }
 } // namespace omg::city

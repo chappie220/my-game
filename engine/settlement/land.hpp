@@ -32,6 +32,7 @@ struct Area {
 struct LandUse {
   double urban{}, rural{}, farmland{}, transport{}, reserve{}; // m²
   std::vector<Area> zones;
+  double farmIntensity{}; // crop density inside a selected production patch
   double area(Land) const;
 };
 struct Designation {

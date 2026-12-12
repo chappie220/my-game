@@ -15,3 +15,17 @@
 | C-06c | 区域规划以球面环境格为单位，本地作业共享不可变的 48 小时快照 | 全球不保有详细建筑和 ECS 实体。分辨率与人口进入基础键，同格近场优先且分层重建重放相同候选，详见[全球聚落](../docs/CIVILIZATION.md)。 |
 | C-06d | 球面用地先分配预算，区域街区在测量后按兼容性再细分 | 四层行政身份与环境禁限不插值，局部建筑参数与发展倾向可混合，独立农区与聚落互相避让。见[规划边界](../docs/LAND_USE_PLANNING.md)。 |
 | C-06e | 三级流送采用只读共享规划，持久化只写版本化配方和独立修改日志 | 反向加载无模拟时钟依赖，节省全量实例空间。重建有重新规划成本，旧版模型不自动套用。见[区域流送](../docs/REGIONAL_STREAM.md)和[配方](../docs/REPLAY.md)。 |
+
+## OMG-METRO-001 · 按大都市发布，按街区细化
+
+基准为 0eb21be。区域的 Place 拥有人口和就业总账，四圈近场勘测只够一个局部布局。新规划以区域聚落身份、球面图幅和版本为根。行政范围、开发上限和已有街廓分别计量。街道、街廓和容量在发布前统一结算，建筑外壳在加载后生成，玩家增量另存。保留旧小聚落、工程勘测和旧档入口。
+
+工作分配采用同一张集成任务卡。studio-cto 负责公开头、勘测与生长、分区、建筑、流送、运行时、集成测试、CMake 和文档。procedural-city-engineer 在单独工作树负责 metro/network.cpp 的接续、路权与闭合街廓。tools-editor-engineer 独占 tools/metropolitan.cpp 的只读检查器。候选由 test-engineer 和 independent-code-reviewer 各自独立验收。
+
+近场街面由 rendering-engineer 在独立工作树实现，唯一写入 game/runtime/metro_streetscape.cpp。接口只追加一个街区的街面、绿化与公共空间。建筑、地形、镜头、加载和 GPU 提交继续由集成负责人维护。
+
+补充要求包含移动和地区交界的平滑过渡。集成负责人维护渲染帧、Vulkan、GLSL 和实时采样，过渡期间新旧表示按互补的屏幕覆盖范围同时提交，完整覆盖继续使用原管线。procedural-city-engineer 完成初版 tests/metro_planning.cpp 后交回集成负责人。样区扩充至九个具名标尺和五个地理压力场景，使用同一套生成接口。签核仍交给独立测试与审查角色。
+
+接收流送、地表、农场与图集各候选后，集成负责人维护公开接口及已交接文件。基于 dfb1f25 单独派发滨水植被，environment-engineer 负责 game/runtime/metro_groves.cpp、metro_geometry.cpp 的岸带索引初始化、engine/settlement/metro/stream.* 与 tests/metro_surface.cpp、metro_stream.cpp。使用勘测后的实际三角面和气候场，保护水道、农田、道路和桥头，不改变林地面积账。
+
+勘测按可通行的整块土地选核心，桥只在既有坡度与净空规则下参加合并。自动搜索、紧凑住宅和程序化地块不更改显式辖区，不能改写全球分配。公园边缘、步道与树位跨表示复用。集成负责人维护交付文档和图集。测试工程师与审查员分别在同一冻结提交的只读工作树验收，构建与证据写到各自的 build 目录。

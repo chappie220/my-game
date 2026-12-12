@@ -549,3 +549,126 @@ evidence = ".agent-team/reports/phase6.md，geo-review 独立复核 1377 格楼�
 [task.gate.performance]
 result = "passed"
 evidence = "docs/PERFORMANCE.md，L3/L4/L6 新旧规划对照、14 场景 CPU/GPU、25 区缓存与七中心铺装对照、569 区域中心勘测"
+
+[[task]]
+id = "OMG-CIV-004"
+title = "全球陆地勘测、区域队列和行星多聚落显示"
+team = "Director"
+owner = "studio-cto"
+input = "9b633c0，种子 74821 已规划 569 中心，运行时只请求首个中心，行星场景没有聚落消费者"
+output = "按区域空间勘测、可重试任务与分层行星显示，全球图集和实机回归"
+depends = ["OMG-CIV-003"]
+paths = ["engine/settlement", "engine/threading/task_system.hpp", "engine/threading/task_system.cpp", "game/runtime", "tests", "tools", "CMakeLists.txt", "README.md", "docs", ".agent-team"]
+acceptance = ["六面全格扫描及跨陆块层级和道路，未建区可追溯", "并行与逆序重建一致、单区失败可恢复、实机连续查看多个地区"]
+status = "Completed"
+candidate = "2d9c179d73389beff5b001437a06985edcf1a46b4c0117d444c66e274e4abdb9"
+branch = "codex/phase6-multi-region"
+implementer = "studio-cto"
+
+[task.gate.build]
+result = "passed"
+evidence = ".agent-team/reports/multi-region.md，Clang 23.1.5，CMake Release、Debug 构建及 ASan、TSan 聚落目标"
+
+[task.gate.test]
+result = "passed"
+by = "test-engineer"
+evidence = ".agent-team/reports/multi-region.md，multi-check 独立 Release 171/171，16 种子、4608 页、失败恢复与 12/13 帧边界回读。主树 Debug 176/176 含 6 个 GPU 用例，补跑稀疏世界"
+
+[task.gate.static]
+result = "passed"
+evidence = ".agent-team/reports/multi-region.md，编译警告、Git 空白和 Studio 校验。ASan/UBSan 与 TSan 各 15 项及增量稀疏测试"
+
+[task.gate.interface]
+result = "passed"
+evidence = "docs/MULTI_REGION.md、docs/REPLAY.md，区域版本 3、稳定地址、错误隔离、存档拒绝、单格重建和跨面连接"
+
+[task.gate.review]
+result = "passed"
+by = "independent-code-reviewer"
+evidence = ".agent-team/reports/multi-region.md，multi-review 复核嵌套任务寿命、队列尺寸、重试、精细重访、自然容量、末帧回读与外部农业预算，最终 2d9c179 通过"
+
+[task.gate.performance]
+result = "passed"
+evidence = "docs/PERFORMANCE.md，L4 和 L6 新旧规划同机中位数、分阶段墙钟时间、内存峰值、区域计数与实机巡览"
+
+[[task]]
+id = "OMG-METRO-001"
+title = "Phase 6 跨块大都市规划与生成、按需实景、面积及连续性验收"
+team = "Director"
+owner = "studio-cto"
+input = "0eb21be，全球人口与土地已分配，近场最多四圈街区，缺跨块城市身份和细化。待核对各地可用地和密度"
+output = "区域画像驱动的分级都市、跨块多中心交通与腹地、分级流送、六类地形与功能试验、九个具名地区和实机回读"
+depends = ["OMG-CIV-004"]
+paths = ["engine/settlement", "engine/environment/paths.hpp", "engine/renderer/frame.hpp", "engine/rhi", "engine/platform", "shaders", "game/runtime", "tests/platform.cpp", "tests/graphics.py", "tests/planet_graphics.py", "tests/planet_civilization.py", "tests/settlement_graphics.py", "tests/environment_graphics.py", "tests/planet_flight.cpp", "tests/environment.cpp", "tests/regional_stream.cpp", "tests/envelope.cpp", "tests/metro_edits.cpp", "tests/metro_access.cpp", "tests/metro_camera.cpp", "tests/metro_network.cpp", "tests/metro_planning.cpp", "tests/metro_surface.cpp", "tests/metro_stream.cpp", "tests/metro_yards.cpp", "tests/metro_graphics.py", "tests/metro_catalog.py", "tests/metropolitan.py", "tests/replay.cpp", "tools/metropolitan.cpp", "tools/metropolitan_route.cpp", "tools/metropolitan_export.cpp", "tools/metropolitan_export.hpp", "tools/metropolitan_page.hpp", "tools/metro_catalog.py", "tools/shader_build.py", "tools/render_bench.py", "tools/planet_bench.py", "tools/capture_studies.py", "CMakeLists.txt", "README.md", "docs", ".agent-team", ".agents/skills/omg-skill-router", ".agents/skills/performance-analysis", ".agents/skills/vulkan-rhi", ".agents/skills/testing-engineering", ".agents/skills/procedural-city", ".agents/skills/shader-engineering", ".agents/skills/world-streaming"]
+acceptance = ["广州级球面实算约 1432 km²，主要建成区连续，人口就业有依据，行政和开发口径分开", "六类地理、跨块逆序、修改和预算测试，真实俯视与街景，执行性能对照与独立验收", "跨城区密度、风貌和几何细节平滑切换，连续移动回读与阴影验证", "图形测试和批量回读使用无头 Vulkan，移除桌面连接并复核虚拟输入"]
+status = "Completed"
+candidate = "e4a398f9b8a09e124d6b715e77c68a42e9bb96c6c6e67e810d03b009d50846dc"
+branch = "codex/phase6-metropolitan"
+implementer = "studio-cto"
+
+[task.gate.build]
+result = "passed"
+evidence = ".agent-team/reports/metropolitan.md，Debug、Release、ASan + UBSan 与 TSan 构建。两个预设的 18 份 SPIR-V 通过 Vulkan 1.3 验证"
+
+[task.gate.test]
+result = "passed"
+by = "test-engineer"
+evidence = ".agent-team/reports/metropolitan.md，独立复算球面面积、道路、跨区和容量，修订与修改反例、Vulkan 实录及 e4a398f 独立无头浏览器复验"
+
+[task.gate.static]
+result = "passed"
+evidence = ".agent-team/reports/metropolitan.md，编译诊断、核心翻译单元 clang-tidy、Git 空白与本地链接检查、Vulkan 核心与同步验证"
+
+[task.gate.interface]
+result = "passed"
+evidence = ".agent-team/reports/metropolitan.md，原聚落、全球规划、修改层及修订兼容，离屏附件、虚拟输入与回读。真实窗口路径未在最终候选复测"
+
+[task.gate.review]
+result = "passed"
+by = "independent-code-reviewer"
+evidence = ".agent-team/reports/metropolitan.md，地块身份、输出、资源、时序问题修复与增量签核，e4a398f 无新增阻塞"
+
+[task.gate.performance]
+result = "passed"
+evidence = "docs/PERFORMANCE.md，规划、地块编辑和阴影基准，双城各三次 270 帧无头计时、网格与流送成本及 42 张实机回读前后对照"
+
+[[task]]
+id = "OMG-STUDIO-002"
+title = "同步本地技能与当前地表、都市圈及运行时入口"
+team = "Director"
+owner = "studio-cto"
+input = "aef7848，检查已实现的系统与旧原型指引的差异"
+output = "按实际行为路由的本地技能、可执行的验证步骤及路由回归测试"
+depends = ["OMG-STUDIO-001"]
+paths = [".agents/skills", "tools/validate_studio.py", "tests/test_studio.py"]
+acceptance = ["本地条目通过发现、引用和路由校验，过时名称要能被反例检出", "独立用真实请求复验技能导航和执行结果"]
+status = "Completed"
+candidate = "1057cf339b35247488e58344bb41b9d42176524343030f6a6cd177af6a569a47"
+branch = "codex/phase6-metropolitan"
+implementer = "studio-cto"
+
+[task.gate.build]
+result = "passed"
+evidence = ".agent-team/reports/skills-refresh.md，Release 独立构建，复核最终候选构建输入相同"
+
+[task.gate.test]
+result = "passed"
+by = "test-engineer"
+evidence = ".agent-team/reports/skills-refresh.md，独立模拟广州与香洲请求、球面复算、双向选页和街景，最终 Studio 12/12"
+
+[task.gate.static]
+result = "passed"
+evidence = ".agent-team/reports/skills-refresh.md，21 项格式检查、路由反例、Git 空白诊断"
+
+[task.gate.interface]
+result = "passed"
+evidence = ".agent-team/reports/skills-refresh.md，Codex 发现 21 个技能和 22 个角色，验证 CLI 面积参数和导出"
+
+[task.gate.review]
+result = "passed"
+by = "independent-code-reviewer"
+evidence = ".agent-team/reports/skills-refresh.md，初审问题均经修复后复验"
+
+[task.gate.performance]
+result = "not-applicable"
+evidence = "技能与工作室工具无引擎热路径变更，流送夹具另验证有限预算"
