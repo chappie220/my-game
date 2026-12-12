@@ -100,11 +100,48 @@ struct Catchment {
   std::vector<unsigned> order;
   std::vector<bool> road;
   double mainRadius;
+  std::vector<double> corridor;
 
-  explicit Catchment(Plan &plan)
+  // Project the actual regional destinations into this chart. These are
+  // opportunities for development along trade routes, never roads drawn
+  // through the obstacles that the ground survey excluded.
+  void approaches(const GlobalPlan &world) {
+    if (p.scale < Scale::MediumCity)
+      return;
+    std::vector<Point> exits;
+    for (const auto &link : world.transport.corridors) {
+      auto region = p.place.region;
+      if (link.a != region && link.b != region)
+        continue;
+      auto other = link.a == region ? link.b : link.a;
+      Point q =
+          Point(p.frame.local(world.regions.at(other).up * p.world.radius));
+      if (glm::length(q) > 1.)
+        exits.push_back(glm::normalize(q));
+    }
+    for (unsigned i = 0; i < p.cells.size(); ++i) {
+      if (!available(p.cells[i]))
+        continue;
+      auto q = p.cells[i].center - p.cells[p.core].center;
+      for (auto dir : exits) {
+        auto distance = glm::dot(q, dir);
+        if (distance <= 0.)
+          continue;
+        auto lateral = glm::length(q - distance * dir);
+        auto width = std::max(2. * p.pitch, .14 * mainRadius);
+        corridor[i] = std::max(corridor[i],
+                               glm::smoothstep(.0, .35 * mainRadius, distance) /
+                                   (1. + lateral * lateral / (width * width)));
+      }
+    }
+  }
+
+  Catchment(Plan &plan, const GlobalPlan &world)
       : p(plan), bridges(crossings(p)), reach(p.cells.size()),
         road(p.cells.size()),
-        mainRadius(std::sqrt(p.budget.target * 1.e6 / std::numbers::pi)) {
+        mainRadius(std::sqrt(p.budget.target * 1.e6 / std::numbers::pi)),
+        corridor(p.cells.size()) {
+    approaches(world);
     std::vector<std::vector<unsigned>> ports(p.cells.size());
     for (unsigned k = 0; k < bridges.size(); ++k) {
       ports[bridges[k].a].push_back(k);
@@ -134,6 +171,21 @@ struct Catchment {
         // Wet channels have no regular edge, even if both banks are dry.
         if (d.waterfront)
           friction *= 1. - .27 * p.policy.demand.commerce;
+        if (p.scale >= Scale::MediumCity) {
+          // Compensate for cardinal travel on the street lattice. At the
+          // fringe, favor the surveyed regional axes and drier ground.
+          auto rel = d.center - p.cells[p.core].center;
+          auto delta = glm::abs(
+              glm::dvec2{double(int(j % p.side) - int(p.core % p.side)),
+                         double(int(j / p.side) - int(p.core / p.side))});
+          double taxicab = delta.x + delta.y;
+          if (taxicab > 0.)
+            friction *= std::lerp(1., glm::length(delta) / taxicab, .62);
+          auto fringe =
+              glm::smoothstep(.23, .88, glm::length(rel) / mainRadius);
+          friction *= 1. - .39 * corridor[j] +
+                      fringe * (.47 * d.incision + .11 * d.soil);
+        }
         double next = cost + friction * glm::distance(c.center, d.center);
         if (k != none)
           next += p.pitch * 1.3;
@@ -187,9 +239,21 @@ struct Catchment {
       if (clear < 4)
         continue;
       bool rural = type == Pattern::Village || type == Pattern::Farm;
+      // Separate service areas. A rural community on a bank already
+      // served by a nearby village attracts fewer new residents.
+      double coverage = 0.;
+      if (rural)
+        for (auto &center : p.centers) {
+          if (center.role != Function::Agriculture &&
+              center.role != Function::Village)
+            continue;
+          auto d =
+              glm::distance(c.center, p.cells[center.cell].center) / mainRadius;
+          coverage += 1. / (1. + d * d);
+        }
       double suit =
-          std::min(1., spacing / mainRadius) + .35 * c.soil - 5. * c.slope +
-          .25 * c.waterfront -
+          std::min(1., spacing / mainRadius) - .75 * coverage + .35 * c.soil -
+          5. * c.slope + .25 * c.waterfront -
           .48 * std::abs(distance / mainRadius - (rural ? 1.84 : 1.55)) -
           .42 * reach[i].cost / mainRadius;
       if (suit > score) {
@@ -246,8 +310,8 @@ struct Catchment {
 };
 } // namespace
 
-void grow(Plan &p) {
-  Catchment site(p);
+void grow(Plan &p, const GlobalPlan &world) {
+  Catchment site(p, world);
   auto target = p.budget.target * 1.e6;
   site.add(p.core, Function::Core, site.mainRadius * .53);
   auto &order = site.order;
@@ -289,15 +353,46 @@ void grow(Plan &p) {
         "insufficient connected buildable terrain for metropolitan target");
   site.publishLinks();
 
+  // Allocate reserve land from existing approaches and settlement edges.
+  // High-quality soils, tidal margins and drainage corridors can extend
+  // inward between the serviced axes instead of forming a uniform ring.
+  using Step = std::pair<double, unsigned>;
+  std::priority_queue<Step, std::vector<Step>, std::greater<>> reserve;
+  std::vector<double> costToServe(p.cells.size(),
+                                  std::numeric_limits<double>::infinity());
+  for (auto i : order)
+    if (site.road[i]) {
+      costToServe[i] = 0.;
+      reserve.emplace(0., i);
+    }
   double development = housing;
-  for (auto i : order) {
-    auto &c = p.cells[i];
-    if (c.development)
+  while (!reserve.empty()) {
+    auto [cost, i] = reserve.top();
+    reserve.pop();
+    if (cost != costToServe[i])
       continue;
-    if (development + c.area > p.budget.development * 1.e6)
-      break;
-    c.development = true;
-    development += c.area;
+    auto &c = p.cells[i];
+    if (!c.development) {
+      if (development + c.area > p.budget.development * 1.e6)
+        break;
+      c.development = true;
+      development += c.area;
+    }
+    for (unsigned dir = 0; dir < 4; ++dir) {
+      auto k = p.neighbor(i, dir);
+      if (k == none || !available(p.cells[k]) || p.cells[k].development)
+        continue;
+      auto &other = p.cells[k];
+      double constraint = 22. * other.slope + 3. * other.incision +
+                          .54 * other.soil + 1.8 * other.waterfront;
+      double step = glm::distance(other.center, c.center);
+      double candidate =
+          cost + step * (1. + constraint) * (1. - .69 * site.corridor[k]);
+      if (candidate < costToServe[k]) {
+        costToServe[k] = candidate;
+        reserve.emplace(candidate, k);
+      }
+    }
   }
   for (auto i : order) {
     auto &c = p.cells[i];
@@ -312,7 +407,6 @@ void grow(Plan &p) {
   }
   // Farm service catchments start at agricultural villages and spread over
   // adjoining workable soils. Protect steep, channel and reserved urban land.
-  using Step = std::pair<double, unsigned>;
   std::priority_queue<Step, std::vector<Step>, std::greater<>> crops;
   std::vector<bool> visited(p.cells.size());
   for (auto &s : p.centers) {
