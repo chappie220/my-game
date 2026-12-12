@@ -1,0 +1,259 @@
+#pragma once
+
+#include "engine/planet/coordinates.hpp"
+#include "engine/settlement/global.hpp"
+#include <limits>
+
+namespace omg::city::metro {
+inline constexpr unsigned version = 1;
+inline constexpr unsigned none = std::numeric_limits<unsigned>::max();
+using Quad = std::array<Point, 4>; // CCW from the local south-west corner
+using Segment = std::array<Point, 2>;
+enum class Scale {
+  Village,
+  Town,
+  SmallCity,
+  MediumCity,
+  LargeCity,
+  Metropolis
+};
+struct Band {
+  double minimum, maximum; // km² of gross urban fabric
+};
+Band band(Scale);
+struct Options {
+  // Zero selects demand-driven area. Explicit requests still require enough
+  // land, population and a reachable site. All area inputs are in km².
+  double target{}, development{}, jurisdiction{};
+  unsigned extraCenters{};
+  unsigned generator{version};
+};
+struct Study {
+  std::string_view key;
+  unsigned region;
+  Identity identity;
+  Id worldPopulation;
+  Options options;
+  GlobalConfig config() const;
+};
+inline constexpr std::array studies{
+    Study{"guangzhou",
+          142,
+          Identity::Guangzhou,
+          300000000,
+          {1431.83, 2135., 7434.4}},
+    Study{"river", 1394, Identity::Delta, 300000000, {}},
+    Study{"coast", 1515, Identity::Xiangzhou, 4000000000, {}},
+    Study{"mountain", 367, Identity::Guilin, 1500000000, {}},
+    Study{"satellites", 1378, Identity::Shenzhen, 300000000, {}},
+    Study{"farms", 1364, Identity::Guangdong, 300000000, {}}};
+const Study &study(std::string_view);
+
+enum class GroundType { Land, Ocean, River, Wetland, Mountain, Preserve };
+enum class Pattern {
+  Outside,
+  Natural,
+  Farmland,
+  Urban,
+  Satellite,
+  Village,
+  Farm,
+  IndustrialPark,
+  LogisticsHub
+};
+enum class Function {
+  Core,
+  Historic,
+  HighDensity,
+  MediumDensity,
+  LowDensity,
+  Commercial,
+  Industry,
+  Logistics,
+  Education,
+  Health,
+  Government,
+  Waterfront,
+  Ecology,
+  Transit,
+  Satellite,
+  Village,
+  Agriculture
+};
+enum class StreetClass {
+  MetropolitanExpressway,
+  UrbanExpressway,
+  Primary,
+  Secondary,
+  Collector,
+  Local,
+  Residential,
+  Ramp
+};
+enum class Space {
+  None,
+  CentralPark,
+  DistrictPark,
+  CommunityPark,
+  NeighborhoodGreen,
+  WaterfrontPark,
+  GreenCorridor,
+  Plaza,
+  Sports
+};
+enum class Sector {
+  Commercial,
+  Industrial,
+  PublicService,
+  Transport,
+  Agriculture,
+  Count
+};
+std::string_view name(Scale);
+std::string_view name(GroundType);
+std::string_view name(Pattern);
+std::string_view name(Function);
+std::string_view name(StreetClass);
+std::string_view name(Space);
+std::string_view name(Sector);
+
+struct Capacity {
+  Id residents{};
+  std::array<Id, unsigned(Sector::Count)> jobs{};
+  Id employment() const;
+  Capacity &operator+=(const Capacity &);
+};
+struct Totals {
+  Capacity capacity, assigned;
+  Id buildings{};
+  double footprint{}, floors{}, publicSpace{}; // m²
+  unsigned services{};
+  Totals &operator+=(const Totals &);
+};
+
+struct Neighborhood {
+  Id id{};
+  Quad corners{};
+  std::array<double, 4> heights{};
+  Point center{};
+  double elevation{}, area{}, slope{}, soil{},
+      incision{}; // m, m², tangent, [0,1]
+  GroundType terrain{};
+  Pattern pattern{};
+  bool development{}, waterfront{};
+  unsigned district{none}, node{none};
+  double density{}, access{}, transit{};
+  unsigned firstBlock{}, blockCount{};
+  Totals totals;
+  bool built() const { return pattern >= Pattern::Urban; }
+  bool urban() const { return pattern == Pattern::Urban; }
+};
+struct Center {
+  Id id{};
+  Function role{};
+  unsigned cell{}, district{};
+  double influence{}; // m
+  bool secondary{};   // functional subcenter in the main city
+};
+struct District {
+  Id id{};
+  Function role{};
+  unsigned center{}; // index in Plan::centers
+  std::vector<unsigned> cells;
+  std::vector<Segment> boundary; // exterior and holes, no internal shared edges
+  double area{}, density{};
+  unsigned streets{};
+  Totals totals;
+};
+struct Link {
+  // Connected pairs of built cells or surveyed route to an outlying settlement.
+  // Ordinary adjacent cells share an entire side. River crossings may span
+  // more.
+  unsigned a{}, b{};
+  Crossing crossing{};
+  // For a bridge: surveyed deck between the two facing bank side midpoints.
+  std::vector<glm::dvec3> deck{};
+};
+struct Node {
+  Id id{};
+  Point point{};
+  double elevation{};
+  unsigned cell{}; // unique owner even for a shared border
+  bool elevated{};
+};
+struct Street {
+  Id id{};
+  unsigned a{}, b{}, cell{}; // node indices and unique owner
+  StreetClass kind{};
+  Crossing crossing{};
+  double width{}; // total right of way, m
+  bool transit{}, railReserve{}, freight{};
+};
+struct Block {
+  Id id{};
+  unsigned cell{};
+  std::array<unsigned, 4> nodes{};    // CCW planar street corners
+  std::array<unsigned, 4> frontage{}; // a surface street on each side
+  std::array<float, 4> halfWidth{};   // maximum half right of way on each side
+  double area{}; // spherical m² out to the road centerlines
+  Zone use{};
+  Space space{};
+  double density{}, meanHeight{}, coverage{};
+  unsigned buildings{};
+};
+struct Times {
+  double survey{}, growth{}, districts{}, roads{}, parcels{}, buildings{},
+      analysis{}; // ms
+  double total() const;
+};
+struct Continuity {
+  // Area is computed from the union of occupied street blocks and deliberately
+  // programmed public spaces. Natural gaps and rural links do not add acreage.
+  double built{}, main{}, largestDry{}, development{}, jurisdiction{},
+      protectedArea{}, water{}, farmland{}, publicSpace{}; // m²
+  unsigned dryComponents{}, mainComponents{}, roadComponents{},
+      unreachableCenters{}, disconnectedBlocks{}, crossTileEdges{},
+      planetTiles{}, crossRegionEdges{}, bridges{}, ramps{};
+  double nearestCenter{}, farthestCenter{}, coreDensity{}, fringeDensity{},
+      roadLength{}, adjacentShare{};
+  std::vector<double> componentAreas; // m², descending
+};
+struct Plan {
+  Id id{}, revision{}, source{}, profile{};
+  unsigned generator{version};
+  planet::Definition world;
+  Place place;
+  Policy policy;
+  RegionProfile region;
+  Agronomy agriculture;
+  Scale scale{};
+  Options budget; // resolved targets, km²
+  planet::Tangent frame{};
+  double pitch{};                  // nominal neighborhood side length in metres
+  unsigned side{}, core{none};     // odd dense raster side, core cell index
+  std::vector<Neighborhood> cells; // row major, y north
+  std::vector<Segment> boundary, developmentBoundary;
+  std::vector<Center> centers; // core first
+  std::vector<District> districts;
+  std::vector<Link> links;
+  std::vector<Node> nodes;
+  std::vector<Street> streets;
+  std::vector<Block> blocks; // contiguous slice per cell
+  Totals totals;
+  Continuity continuity;
+  Times ms;
+  glm::dvec3 up(Point p) const { return glm::normalize(frame.planet({p, 0.})); }
+  double area(const Quad &) const; // spherical m²
+  unsigned neighbor(unsigned cell,
+                    unsigned sideIndex) const; // south,east,north,west
+  unsigned nearest(Point) const;
+  Quad outline(const Block &) const;
+  std::span<const Block> blocksOf(unsigned cell) const;
+};
+
+// A metropolitan identity belongs to the regional place, never to a tile.
+// Its revision also includes the planning budget, demand and expansion inputs.
+Plan plan(const GlobalPlan &, Id place, Options = {});
+Plan plan(const Study &);
+Continuity analyze(const Plan &);
+} // namespace omg::city::metro
