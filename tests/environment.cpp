@@ -95,6 +95,11 @@ TEST(Environment, PersistenceClockAndOccupantEvents) {
     fs::create_hard_link(p, alias);
     EXPECT_THROW(distinctOutputs({alias, p}), std::invalid_argument);
     fs::remove(alias);
+    auto frames = fs::path(p.string() + ".frames");
+    EXPECT_THROW(distinctOutputs({frames}, frames), std::invalid_argument);
+    EXPECT_THROW(distinctOutputs({frames / "00000.ppm"}, frames), std::invalid_argument);
+    EXPECT_THROW(distinctOutputs({frames.parent_path()}, frames), std::invalid_argument);
+    EXPECT_NO_THROW(distinctOutputs({p, frames.string() + "2"}, frames));
     {
         std::ofstream out(p);
         out << "private";
