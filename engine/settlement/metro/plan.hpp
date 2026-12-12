@@ -34,6 +34,8 @@ struct Study {
   Identity identity;
   Id worldPopulation;
   Options options;
+  Id catchment{}; // Optional measured population, see docs/METRO_REFERENCES.md
+  Id seed{74821};
   GlobalConfig config() const;
 };
 inline constexpr std::array studies{
@@ -41,12 +43,26 @@ inline constexpr std::array studies{
           142,
           Identity::Guangzhou,
           300000000,
-          {1431.83, 2135., 7434.4}},
+          {1431.83, 2135., 7434.4},
+          19101000},
     Study{"river", 1394, Identity::Delta, 300000000, {}},
     Study{"coast", 1515, Identity::Xiangzhou, 4000000000, {}},
     Study{"mountain", 367, Identity::Guilin, 1500000000, {}},
     Study{"satellites", 1378, Identity::Shenzhen, 300000000, {}},
-    Study{"farms", 1364, Identity::Guangdong, 300000000, {}}};
+    Study{"farms", 1364, Identity::Guangdong, 300000000, {}},
+    Study{"xiangzhou",
+          1515,
+          Identity::Xiangzhou,
+          300000000,
+          {0., 0., 539.76},
+          1443500},
+    Study{"shenzhen",
+          1519,
+          Identity::Shenzhen,
+          300000000,
+          {987.31, 1130.74, 1997.47},
+          18248500,
+          74833}};
 const Study &study(std::string_view);
 
 enum class GroundType { Land, Ocean, River, Wetland, Mountain, Preserve };
@@ -194,12 +210,16 @@ struct Block {
   unsigned cell{};
   std::array<unsigned, 4> nodes{};    // CCW planar street corners
   std::array<unsigned, 4> frontage{}; // a surface street on each side
-  std::array<float, 4> halfWidth{};   // maximum half right of way on each side
-  double area{}; // spherical m² out to the road centerlines
+  std::array<unsigned, 4> otherFrontage{none, none, none, none};
+  std::array<float, 4> halfWidth{}; // maximum half right of way on each side
+  double area{};                    // spherical m² out to the road centerlines
   Zone use{};
   Space space{};
   double density{}, meanHeight{}, coverage{};
   unsigned buildings{};
+  unsigned
+      axis{}; // first street frontage, second row faces the opposite street
+  std::array<unsigned, 2> lots{};
 };
 struct Times {
   double survey{}, growth{}, districts{}, roads{}, parcels{}, buildings{},
@@ -227,7 +247,9 @@ struct Plan {
   RegionProfile region;
   Agronomy agriculture;
   Scale scale{};
-  Options budget; // resolved targets, km²
+  double housingScale{1.}, workplaceScale{1.};
+  double farmBudget{}; // m² reserved by regional land planning
+  Options budget;      // resolved targets, km²
   planet::Tangent frame{};
   double pitch{};                  // nominal neighborhood side length in metres
   unsigned side{}, core{none};     // odd dense raster side, core cell index

@@ -100,6 +100,16 @@ void distribute(GlobalPlan &plan, std::vector<Bid> bids) {
   // substantial landmass compete before allocating extra satellites. The
   // service bonus changes selection at low budgets, never the physical veto.
   auto target = plan.config.population;
+  for (auto [region, count] : plan.config.regionalPopulation) {
+    const auto it = std::ranges::find(bids, region, &Bid::region);
+    if (it == bids.end() || count > it->capacity)
+      throw std::invalid_argument("metropolitan population exceeds viable regional capacity");
+    target -= count;
+    plan.reason[region].clear();
+    plan.centers.push_back({derive(regions[region].id, 601), region,
+                            count, tierFor(count)});
+    bids.erase(it);
+  }
   const size_t limit = std::max<Id>(1, target / 500);
   if (limit < bids.size() && limit > 1) {
     std::set<Id> represented;
@@ -291,6 +301,13 @@ Id planId(const GlobalConfig &config) {
     if (i >= (6u << (config.level * 2)) || identity > Identity::North)
       throw std::invalid_argument("invalid regional override");
     key = derive(key, i, unsigned(identity));
+  }
+  Id available = config.population;
+  for (auto [i, count] : config.regionalPopulation) {
+    if (i >= (6u << (config.level * 2)) || !count || count > available)
+      throw std::invalid_argument("invalid regional population reservation");
+    available -= count;
+    key = derive(derive(key, 885, i), 886, count);
   }
   return key;
 }

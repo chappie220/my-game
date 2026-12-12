@@ -1,0 +1,354 @@
+#include "engine/settlement/metro/stages.hpp"
+#include "engine/settlement/traversal.hpp"
+#include <algorithm>
+#include <numbers>
+#include <queue>
+
+namespace omg::city::metro {
+namespace {
+bool available(const Neighborhood &c) {
+  return c.terrain == GroundType::Land && c.pattern != Pattern::Outside;
+}
+using D = glm::dvec3;
+D port(const Neighborhood &c, unsigned edge) {
+  auto next = (edge + 1) % 4;
+  return {.5 * (c.corners[edge] + c.corners[next]),
+          .5 * (c.heights[edge] + c.heights[next])};
+}
+struct CrossingPair {
+  unsigned a, b;
+  D start, end;
+  double cost;
+};
+// A river strip is a barrier even when the terrain has two flat banks. Reuse
+// the intercity grade/clearance solver with the actual street landing heights.
+std::vector<Link> crossings(const Plan &p) {
+  std::vector<CrossingPair> candidates;
+  for (unsigned i = 0; i < p.cells.size(); ++i) {
+    auto &c = p.cells[i];
+    if (!available(c) || !c.waterfront)
+      continue;
+    for (unsigned dir : {1u, 2u}) {
+      auto k = p.neighbor(i, dir);
+      if (k == none || p.cells[k].terrain != GroundType::River)
+        continue;
+      unsigned width = 0;
+      while (k != none && p.cells[k].terrain == GroundType::River &&
+             width < 6) {
+        k = p.neighbor(k, dir);
+        ++width;
+      }
+      if (k == none || !available(p.cells[k]))
+        continue;
+      auto a = port(c, dir), b = port(p.cells[k], (dir + 2) % 4);
+      double span = glm::distance(a, b);
+      if (span > 3000. || std::abs(a.z - b.z) > .055 * span)
+        continue;
+      double price =
+          span + 16 * std::abs(a.z - b.z) + .05 * glm::length(Point(a + b));
+      candidates.push_back({i, k, a, b, price});
+    }
+  }
+  std::ranges::sort(candidates, [](auto &a, auto &b) {
+    return std::tie(a.cost, a.a, a.b) < std::tie(b.cost, b.a, b.b);
+  });
+  std::vector<Link> result;
+  std::vector<Point> chosen;
+  for (auto &x : candidates) {
+    auto midpoint = Point(x.start + x.end) * .5;
+    if (std::ranges::any_of(chosen, [&](Point q) {
+          return glm::distance(q, midpoint) <
+                 std::max(1800., glm::distance(x.start, x.end));
+        }))
+      continue;
+    const auto a = Point(x.start), b = Point(x.end);
+    auto terrain = [&](Point q) { return routeGround(p.world, p.frame, q); };
+    double z0 = x.start.z - terrain(a).height, z1 = x.end.z - terrain(b).height;
+    auto path = alignHighway(
+        derive(p.cells[x.a].id, 957, p.cells[x.b].id), a, b,
+        [&](Point q) {
+          auto s = terrain(q);
+          // Taper grading back to undisturbed ground over the approach.
+          s.height += z0 * std::max(0., 1. - glm::distance(q, a) / 120.) +
+                      z1 * std::max(0., 1. - glm::distance(q, b) / 120.);
+          return s;
+        },
+        Road::Arterial);
+    if (!path.failure.empty() ||
+        !std::ranges::contains(path.structures, Crossing::RiverBridge,
+                               &Structure::kind))
+      continue;
+    auto &l = result.emplace_back(x.a, x.b, Crossing::RiverBridge);
+    for (auto &node : path.nodes)
+      l.deck.push_back(node.position);
+    l.deck.front() = x.start;
+    l.deck.back() = x.end;
+    chosen.push_back(midpoint);
+  }
+  return result;
+}
+
+struct Reach {
+  double cost{std::numeric_limits<double>::infinity()};
+  unsigned via{none};
+  unsigned crossing{none};
+};
+struct Catchment {
+  Plan &p;
+  std::vector<Link> bridges;
+  std::vector<Reach> reach;
+  std::vector<unsigned> order;
+  std::vector<bool> road;
+  double mainRadius;
+
+  explicit Catchment(Plan &plan)
+      : p(plan), bridges(crossings(p)), reach(p.cells.size()),
+        road(p.cells.size()),
+        mainRadius(std::sqrt(p.budget.target * 1.e6 / std::numbers::pi)) {
+    std::vector<std::vector<unsigned>> ports(p.cells.size());
+    for (unsigned k = 0; k < bridges.size(); ++k) {
+      ports[bridges[k].a].push_back(k);
+      ports[bridges[k].b].push_back(k);
+    }
+    using Step = std::pair<double, unsigned>;
+    std::priority_queue<Step, std::vector<Step>, std::greater<>> q;
+    reach[p.core].cost = 0.;
+    q.emplace(0., p.core);
+    double axis = .14 + .21 * p.region.morphology[1] +
+                  .12 * p.policy.architecture.coastal;
+    while (!q.empty()) {
+      auto [cost, i] = q.top();
+      q.pop();
+      if (cost > reach[i].cost)
+        continue;
+      order.push_back(i);
+      auto &c = p.cells[i];
+      auto visit = [&](unsigned j, unsigned k) {
+        if (j == none || !available(p.cells[j]))
+          return;
+        auto &d = p.cells[j];
+        bool along = i / p.side == j / p.side;
+        double friction = 1. + (along ? -axis : axis) + 4. * d.slope +
+                          5. * std::abs(d.elevation - c.elevation) / p.pitch;
+        // Flat, well-drained shore terraces attract commercial development.
+        // Wet channels have no regular edge, even if both banks are dry.
+        if (d.waterfront)
+          friction *= 1. - .27 * p.policy.demand.commerce;
+        double next = cost + friction * glm::distance(c.center, d.center);
+        if (k != none)
+          next += p.pitch * 1.3;
+        if (next < reach[j].cost) {
+          reach[j] = {next, i, k};
+          q.emplace(next, j);
+        }
+      };
+      for (unsigned dir = 0; dir < 4; ++dir)
+        visit(p.neighbor(i, dir), none);
+      for (auto k : ports[i]) {
+        auto &l = bridges[k];
+        visit(l.a == i ? l.b : l.a, k);
+      }
+    }
+  }
+  void include(unsigned i, Pattern use) {
+    auto &c = p.cells[i];
+    c.pattern = use;
+    c.development = true;
+    road[i] = true;
+  }
+  void add(unsigned i, Function role, double radius) {
+    auto &c = p.cells[i];
+    p.centers.push_back(
+        {derive(c.id, 958, unsigned(role)), role, i, none, radius});
+  }
+  // Reserve real satellite clusters on reachable sites, far enough outside
+  // the compact fabric to leave a rural/green belt. Their routes do not
+  // contribute a single intervening cell to the built-up total.
+  double satellite(Pattern type, Function role, double desired) {
+    unsigned best = none;
+    double score = -1.e9;
+    for (auto i : order) {
+      auto &c = p.cells[i];
+      if (c.built() || road[i] || c.slope > .065)
+        continue;
+      double distance = glm::distance(c.center, p.cells[p.core].center);
+      double spacing = distance;
+      for (auto &center : p.centers)
+        spacing = std::min(
+            spacing, glm::distance(c.center, p.cells[center.cell].center));
+      if (distance < mainRadius * 1.28 ||
+          spacing < std::max(4. * p.pitch, mainRadius * .29))
+        continue;
+      unsigned clear = 0;
+      for (unsigned j = 0; j < 4; ++j) {
+        auto k = p.neighbor(i, j);
+        clear += k != none && available(p.cells[k]) && !p.cells[k].built();
+      }
+      if (clear < 4)
+        continue;
+      bool rural = type == Pattern::Village || type == Pattern::Farm;
+      double suit =
+          std::min(1., spacing / mainRadius) + .35 * c.soil - 5. * c.slope +
+          .25 * c.waterfront -
+          .48 * std::abs(distance / mainRadius - (rural ? 1.84 : 1.55)) -
+          .42 * reach[i].cost / mainRadius;
+      if (suit > score) {
+        score = suit;
+        best = i;
+      }
+    }
+    if (best == none)
+      return 0.;
+    add(best, role, std::sqrt(desired / std::numbers::pi));
+    double area = 0.;
+    std::queue<unsigned> q;
+    q.push(best);
+    while (!q.empty() && area < desired) {
+      auto i = q.front();
+      q.pop();
+      auto &c = p.cells[i];
+      if (c.built())
+        continue;
+      bool conflict = false;
+      for (unsigned j = 0; j < 4; ++j) {
+        auto k = p.neighbor(i, j);
+        if (k != none && p.cells[k].built() && p.cells[k].pattern != type)
+          conflict = true;
+      }
+      if (conflict)
+        continue;
+      include(i, type);
+      area += c.area;
+      for (unsigned j = 0; j < 4; ++j) {
+        auto k = p.neighbor(i, j);
+        if (k != none && available(p.cells[k]) && !p.cells[k].built())
+          q.push(k);
+      }
+    }
+    for (unsigned k = reach[best].via; k != none; k = reach[k].via)
+      road[k] = true;
+    return area;
+  }
+  void publishLinks() {
+    for (auto i : order) {
+      if (!road[i])
+        continue;
+      for (unsigned dir : {1u, 2u}) {
+        auto j = p.neighbor(i, dir);
+        if (j != none && road[j])
+          p.links.push_back({i, j});
+      }
+    }
+    for (auto &l : bridges)
+      if (road[l.a] && road[l.b])
+        p.links.push_back(std::move(l));
+  }
+};
+} // namespace
+
+void grow(Plan &p) {
+  Catchment site(p);
+  auto target = p.budget.target * 1.e6;
+  site.add(p.core, Function::Core, site.mainRadius * .53);
+  auto &order = site.order;
+  double housing = 0.;
+  bool large = target >= 50.e6 && order.size() > 64;
+  double fringe = large ? std::min(target * .041, 26.e6) : 0.;
+  unsigned next = 0;
+  auto extend = [&](double end) {
+    while (housing < end && next < order.size()) {
+      auto i = order[next++];
+      if (p.cells[i].built())
+        continue;
+      site.include(i, Pattern::Urban);
+      housing += p.cells[i].area;
+    }
+  };
+  extend(target - fringe);
+  if (large) {
+    unsigned satellites = p.scale == Scale::Metropolis ? 3 : 1;
+    for (unsigned i = 0; i < satellites; i++)
+      housing += site.satellite(Pattern::Satellite, Function::Satellite,
+                                fringe * .6 / satellites);
+    housing += site.satellite(Pattern::IndustrialPark, Function::Industry,
+                              fringe * .125);
+    housing += site.satellite(Pattern::LogisticsHub, Function::Logistics,
+                              fringe * .09);
+    for (unsigned i = 0; i < 3; ++i)
+      housing +=
+          site.satellite(Pattern::Village, Function::Village, fringe * .04);
+    if (p.farmBudget > 0.)
+      housing +=
+          site.satellite(Pattern::Farm, Function::Agriculture, fringe * .02);
+  }
+  extend(target);
+  if (housing < target)
+    throw std::runtime_error(
+        "insufficient connected buildable terrain for metropolitan target");
+  site.publishLinks();
+
+  double development = housing;
+  for (auto i : order) {
+    auto &c = p.cells[i];
+    if (c.development)
+      continue;
+    if (development + c.area * .5 > p.budget.development * 1.e6)
+      break;
+    c.development = true;
+    development += c.area;
+  }
+  for (auto i : order) {
+    auto &c = p.cells[i];
+    if (!c.development)
+      continue;
+    for (unsigned dir = 0; dir < 4; ++dir) {
+      auto k = p.neighbor(i, dir);
+      if (k == none || !p.cells[k].development)
+        p.developmentBoundary.push_back(
+            {c.corners[dir], c.corners[(dir + 1) % 4]});
+    }
+  }
+  // Farm service catchments start at agricultural villages and spread over
+  // adjoining workable soils. Protect steep, channel and reserved urban land.
+  using Step = std::pair<double, unsigned>;
+  std::priority_queue<Step, std::vector<Step>, std::greater<>> crops;
+  std::vector<bool> visited(p.cells.size());
+  for (auto &s : p.centers) {
+    if (s.role == Function::Agriculture || s.role == Function::Village)
+      crops.emplace(0., s.cell);
+  }
+  double demand =
+      (.14 + .58 * p.policy.demand.agriculture + .45 * p.region.agriculture) *
+      (p.budget.jurisdiction - p.budget.development) * 1.e6;
+  double remaining = std::min(p.farmBudget, demand);
+  auto potential = std::ranges::max(p.agriculture.scores);
+  while (!crops.empty() && remaining > 0. && potential > 0.) {
+    auto [cost, i] = crops.top();
+    crops.pop();
+    if (visited[i])
+      continue;
+    visited[i] = true;
+    auto &c = p.cells[i];
+    if (!c.development && !c.waterfront && c.slope < .052 &&
+        c.soil + .48 * p.region.agriculture >
+            .46 + 3. * c.slope + .32 * c.incision &&
+        remaining >= c.area) {
+      c.pattern = Pattern::Farmland;
+      remaining -= c.area;
+    }
+    for (unsigned j = 0; j < 4; ++j) {
+      auto k = p.neighbor(i, j);
+      if (k == none || visited[k])
+        continue;
+      auto &nextCell = p.cells[k];
+      if (!available(nextCell) || nextCell.urban())
+        continue;
+      double step = glm::distance(c.center, nextCell.center);
+      double transport =
+          step * (1. + 7. * nextCell.slope + .86 * nextCell.incision +
+                  .74 * (1. - nextCell.soil) - .28 * site.road[k]);
+      crops.emplace(cost + transport, k);
+    }
+  }
+}
+} // namespace omg::city::metro

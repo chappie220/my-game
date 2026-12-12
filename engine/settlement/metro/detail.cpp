@@ -1,0 +1,459 @@
+#include "engine/settlement/metro/detail.hpp"
+#include "engine/settlement/metro/stages.hpp"
+#include <algorithm>
+#include <chrono>
+#include <cmath>
+#include <numeric>
+
+namespace omg::city::metro {
+namespace {
+using Clock = std::chrono::steady_clock;
+Point blend(const Quad &q, double u, double v) {
+  return glm::mix(glm::mix(q[0], q[1], u), glm::mix(q[3], q[2], u), v);
+}
+Point left(Point u) { return {-u.y, u.x}; }
+double rand01(Id id, Id domain) {
+  return double(derive(id, domain) >> 11) * 0x1p-53;
+}
+Quad patch(const Quad &q, double u0, double v0, double u1, double v1) {
+  return {blend(q, u0, v0), blend(q, u1, v0), blend(q, u1, v1),
+          blend(q, u0, v1)};
+}
+
+// Fractional insets on the two transversals. The smaller separation to the
+// opposite side is a bound for the entire interpolated edge, including skew.
+Quad interior(const Plan &p, const Block &b) {
+  auto q = p.outline(b);
+  std::array<double, 4> offset;
+  for (unsigned j = 0; j < 4; ++j) {
+    auto a = q[j], v = left(glm::normalize(q[(j + 1) % 4] - a));
+    double separation = std::min(glm::dot(v, q[(j + 2) % 4] - a),
+                                 glm::dot(v, q[(j + 3) % 4] - a));
+    if (!(separation > 35.))
+      throw std::logic_error("degenerate metropolitan block");
+    offset[j] = (b.halfWidth[j] + 1.2) / separation;
+  }
+  return patch(q, offset[3], offset[0], 1. - offset[1], 1. - offset[2]);
+}
+struct Plot {
+  Id id;
+  unsigned block, side;
+  Quad q;
+};
+template <class Emit> void parcels(const Plan &p, unsigned k, Emit emit) {
+  auto &b = p.blocks[k];
+  if (b.space != Space::None)
+    return;
+  auto q = interior(p, b);
+  for (unsigned row = 0; row < 2; ++row) {
+    unsigned side = b.axis + row * 2;
+    auto count = b.lots[row];
+    Quad front{q[side], q[(side + 1) % 4], q[(side + 2) % 4],
+               q[(side + 3) % 4]};
+    for (unsigned j = 0; j < count; ++j) {
+      Id key = derive(b.id, 968, side * 16 + j);
+      emit(
+          Plot{key, k, side,
+               patch(front, double(j) / count, 0., double(j + 1) / count, .5)});
+    }
+  }
+}
+struct Mass {
+  Quad shape;
+  double width, depth, height, apron;
+  Use use;
+  Roof roof;
+  unsigned floors;
+};
+Use activity(const Block &b, Function role, Id id) {
+  switch (b.use) {
+  case Zone::Industrial:
+    return Use::Factory;
+  case Zone::Agricultural:
+    return Use::House;
+  case Zone::Public:
+    return Use::Civic;
+  case Zone::Commercial:
+    return id % 6 == 0 && role != Function::Core ? Use::Shop : Use::Office;
+  case Zone::Mixed:
+    return id % 4 == 0 ? Use::Shop : Use::Apartment;
+  case Zone::Residential:
+    return (b.density < .42 && id % 4 != 0) || role == Function::Village
+               ? Use::House
+               : Use::Apartment;
+  }
+  throw std::logic_error("unassigned building program");
+}
+
+// The same analytical envelope drives the planning ledger and each LOD.
+// No persistent vertex arrays, floor meshes or per-lot heap storage here.
+std::optional<Mass> mass(const Plan &p, const Plot &lot) {
+  auto &b = p.blocks[lot.block];
+  auto &c = p.cells[b.cell];
+  auto role = p.districts[c.district].role;
+  auto use = activity(b, role, lot.id);
+  double intensity = b.density;
+  double step = rand01(lot.id, 969);
+  double market = std::clamp(
+      double(p.place.residents) / p.budget.target / 12000., .35, 1.6);
+  double jobs =
+      std::clamp(double(p.place.jobs) / p.budget.target / 4900., .4, 1.6);
+  double levels = 1., storey = 3.35, front = 3.5, depth = 25., gap = 2.;
+  switch (use) {
+  case Use::House:
+    levels = 1. + step * 2.2;
+    depth = 13. + 6. * step;
+    front = 5. + step * 3.;
+    gap = 3.6;
+    break;
+  case Use::Apartment:
+    levels = 2. + market * (2. + intensity * intensity * (12. + 14. * step));
+    if (role == Function::HighDensity)
+      levels += 4.;
+    if (role == Function::Historic)
+      levels = 3. + 4. * step;
+    if (role == Function::LowDensity)
+      levels = 3. + 3. * step;
+    if (role == Function::Waterfront)
+      levels *= .8;
+    if (p.scale <= Scale::Town)
+      levels = 2. + step * 2.;
+    depth = 17. + 9. * intensity + step * 4.;
+    front = 4. + 2. * step;
+    gap = 2.8 + intensity * 1.8;
+    break;
+  case Use::Office:
+    levels = 3. + jobs * intensity * intensity * (8. + 20. * step);
+    if (role == Function::Core)
+      levels += 7. + 12. * rand01(lot.id, 970);
+    if (role == Function::Historic)
+      levels = 3. + 4. * step;
+    depth = 26. + step * 9.;
+    storey = 3.95;
+    gap = 3.2;
+    front = 3. + step * 4.;
+    break;
+  case Use::Shop:
+    levels = 2. + intensity * 3.;
+    depth = 21. + step * 8.;
+    front = 2.;
+    storey = 4.2;
+    break;
+  case Use::Factory:
+    levels = 1. + step * 1.45;
+    storey = 7.;
+    front = 11.;
+    gap = 5.;
+    depth = 52. + step * 17.;
+    break;
+  case Use::Civic:
+    levels = 2. + (role == Function::Health ? 8. : 4.) * step;
+    storey = 4.1;
+    depth = 32. + step * 9.;
+    front = 7.;
+    gap = 4.5;
+    break;
+  }
+  if (c.slope > .052)
+    levels = std::min(levels, 6.);
+  if (c.waterfront)
+    levels = std::min(levels, 14.);
+  auto &q = lot.q;
+  auto origin = q[0];
+  auto u = glm::normalize(q[1] - origin), v = left(u);
+  double span = glm::distance(q[1], origin);
+  auto a = q[3] - origin, z = q[2] - q[1];
+  double h0 = glm::dot(a, v), h1 = glm::dot(z, v);
+  double back = std::min({front + depth, h0 - 2.2, h1 - 2.2});
+  // Clip a rectangular floor plate against both oblique parcel boundaries.
+  // Reduce depth first on acute corners to preserve a street entrance.
+  double lo = 0., hi = 0.;
+  for (;;) {
+    double dx0 = glm::dot(a, u) / h0, dx1 = glm::dot(z, u) / h1;
+    lo = std::max({0., front * dx0, back * dx0}) + gap * std::hypot(1., dx0);
+    hi = span + std::min({0., front * dx1, back * dx1}) -
+         gap * std::hypot(1., dx1);
+    if (hi - lo >= 7. || back - front <= 8.)
+      break;
+    back = std::max(front + 8., back - 3.);
+  }
+  if (!(hi - lo >= 5. && back - front >= 5.))
+    return {};
+  double width = (hi - lo) * (.83 + .16 * rand01(lot.id, 971));
+  if (use == Use::House)
+    width = std::min(width, 14. + 10. * step);
+  width = std::max(width, 5.);
+  double shift = lo + (hi - lo - width) * rand01(lot.id, 972);
+  if (width < 12. || back - front < 12.)
+    levels = std::min(levels, 5.);
+  auto floors = std::max(1u, unsigned(std::round(levels)));
+  Roof roof =
+      use == Use::House ? (lot.id % 2 ? Roof::Gable : Roof::Hip) : Roof::Flat;
+  double height = floors * storey + (roof != Roof::Flat ? 4.4
+                                     : floors >= 12     ? 2.8
+                                     : floors >= 5      ? 1.6
+                                                        : .95);
+  auto base = origin + u * shift + v * front;
+  Quad outline{base, base + u * width, base + u * width + v * (back - front),
+               base + v * (back - front)};
+  return Mass{outline, width, back - front, height, front, use, roof, floors};
+}
+
+void account(Totals &t, const Mass &m, Function role) {
+  double surface = m.width * m.depth;
+  ++t.buildings;
+  t.footprint += surface;
+  // Allow for setbacks, then deduct cores and circulation. These are
+  // planning capacities, not surveyed net lettable or habitable areas.
+  double floor = surface * m.floors;
+  t.floors += floor;
+  double usable = floor * (m.floors < 5 ? .82 : .67);
+  auto &jobs = t.capacity.jobs;
+  switch (m.use) {
+  case Use::Apartment:
+  case Use::House:
+    t.capacity.residents += Id(usable / 32.);
+    break;
+  case Use::Office:
+  case Use::Shop:
+    jobs[unsigned(Sector::Commercial)] +=
+        Id(usable / (m.use == Use::Shop ? 35. : 24.));
+    break;
+  case Use::Factory:
+    jobs[unsigned(role == Function::Logistics ? Sector::Transport
+                                              : Sector::Industrial)] +=
+        Id(usable / 58.);
+    break;
+  case Use::Civic:
+    ++t.services;
+    jobs[unsigned(role == Function::Transit ? Sector::Transport
+                                            : Sector::PublicService)] +=
+        Id(usable / 35.);
+    break;
+  }
+}
+
+glm::vec3 color(const Plan &p, Use use, Id id) {
+  using V = glm::vec3;
+  constexpr std::array palette{
+      V{.76, .68, .55}, V{.49, .53, .51}, V{.64, .48, .35}, V{.65, .65, .61},
+      V{.42, .47, .42}, V{.72, .54, .43}, V{.82, .79, .7}};
+  V value = palette[id % palette.size()];
+  if (use == Use::Office)
+    value = glm::mix(value, V{.18, .32, .41}, .52f);
+  if (use == Use::Factory)
+    value = glm::mix(value, V{.26, .36, .42}, .48f);
+  return value * float(.73 + .33 * p.policy.architecture.lightness);
+}
+
+Lot materialize(const Plan &p, const Plot &plot, const Mass &m) {
+  auto &b = p.blocks[plot.block];
+  auto &c = p.cells[b.cell];
+  auto u = glm::normalize(m.shape[1] - m.shape[0]);
+  auto entrance = (m.shape[0] + m.shape[1]) * .5;
+  double high = -1.e9, low = 1.e9;
+  for (auto q : m.shape) {
+    auto z = ground(c, q);
+    high = std::max(high, z);
+    low = std::min(low, z);
+  }
+  auto parcel = plot.id;
+  Building model{derive(parcel, 210),
+                 parcel,
+                 m.use,
+                 Polygon(m.shape.begin(), m.shape.end()),
+                 entrance,
+                 high + .14,
+                 m.height,
+                 std::atan2(u.y, u.x),
+                 high - low + (m.floors >= 8 ? 3.1 : .7),
+                 m.floors,
+                 m.roof,
+                 color(p, m.use, plot.id),
+                 0,
+                 m.apron};
+  model.style = p.policy.architecture;
+  auto frontage = b.frontage[plot.side];
+  Point access;
+  double nearest = 1.e20;
+  for (auto j : {frontage, b.otherFrontage[plot.side]}) {
+    if (j == none)
+      continue;
+    auto &s = p.streets[j];
+    auto a = p.nodes[s.a].point, d = p.nodes[s.b].point - a;
+    auto q =
+        a + d * std::clamp(glm::dot(entrance - a, d) / glm::dot(d, d), 0., 1.);
+    auto distance = glm::distance(q, entrance);
+    if (distance < nearest) {
+      access = q;
+      frontage = j;
+      nearest = distance;
+    }
+  }
+  if (m.use == Use::Factory) {
+    auto base = m.shape[0] - left(u) * 9.;
+    double w = std::min(16., m.width);
+    model.serviceBay = {base, base + u * w, base + u * w + left(u) * 6.,
+                        base + left(u) * 6.};
+  }
+  return {parcel, plot.block, frontage, plot.q, access, std::move(model)};
+}
+} // namespace
+
+double ground(const Neighborhood &c, Point point) {
+  // Invert the same bilinear patch used by the street lattice.
+  auto &q = c.corners;
+  auto a = q[1] - q[0], b = q[3] - q[0], cross = q[2] - q[1] - q[3] + q[0];
+  Point t{.5, .5};
+  for (int k = 0; k < 3; ++k) {
+    auto delta = q[0] + t.x * a + t.y * b + t.x * t.y * cross - point;
+    t -= glm::inverse(glm::dmat2(a + t.y * cross, b + t.x * cross)) * delta;
+  }
+  auto &h = c.heights;
+  return std::lerp(std::lerp(h[0], h[1], t.x), std::lerp(h[3], h[2], t.x), t.y);
+}
+
+void balance(Plan &p) {
+  auto start = Clock::now();
+  for (unsigned k = 0; k < p.blocks.size(); ++k) {
+    auto &b = p.blocks[k];
+    auto &c = p.cells[b.cell];
+    auto &d = p.districts[c.district];
+    // A tight corner can make one row too shallow after rights of way.
+    // Recombine that frontage before publishing any of its capacity.
+    for (;;) {
+      Totals trial;
+      double height = 0.;
+      unsigned failed = none;
+      parcels(p, k, [&](Plot lot) {
+        auto shape = mass(p, lot);
+        if (!shape) {
+          failed = lot.side / 2;
+          return;
+        }
+        account(trial, *shape, d.role);
+        height += shape->height;
+      });
+      if (failed == none) {
+        c.totals += trial;
+        b.buildings = unsigned(trial.buildings);
+        b.meanHeight = b.buildings ? height / b.buildings : 0.;
+        b.coverage = trial.footprint / b.area;
+        break;
+      }
+      if (b.lots[failed] <= 1)
+        throw std::runtime_error("no feasible frontage in metropolitan block");
+      --b.lots[failed];
+    }
+  }
+  // Crop area belongs to the rural service center, never to a second city.
+  double farmland = 0.;
+  for (auto &c : p.cells)
+    if (c.pattern == Pattern::Farmland)
+      farmland += c.area;
+  auto farm =
+      std::ranges::find(p.centers, Function::Agriculture, &Center::role);
+  if (farm != p.centers.end())
+    p.cells[farm->cell].totals.capacity.jobs[unsigned(Sector::Agriculture)] =
+        Id(farmland / 42000.);
+  Capacity all;
+  for (auto &c : p.cells)
+    all += c.totals.capacity;
+  // Cumulative quotas give exact counts even for very small locations. The
+  // visiting order is the signed geographic address, never the request order.
+  auto quota = [](Id &supply, Id &demand, Id available) {
+    if (!supply)
+      return Id{};
+    auto count = std::min(
+        available,
+        Id(std::round(static_cast<long double>(available) * demand / supply)));
+    supply -= available;
+    demand -= count;
+    return count;
+  };
+  Id living = all.residents, employment = all.employment();
+  Id residents = std::min(living, p.place.residents);
+  Id jobs = std::min(employment, p.place.jobs);
+  for (auto &c : p.cells) {
+    if (!c.built())
+      continue;
+    auto &a = c.totals.assigned;
+    a.residents = quota(living, residents, c.totals.capacity.residents);
+    for (unsigned k = 0; k < a.jobs.size(); ++k)
+      a.jobs[k] = quota(employment, jobs, c.totals.capacity.jobs[k]);
+    p.districts[c.district].totals += c.totals;
+    p.totals += c.totals;
+  }
+  p.ms.buildings =
+      std::chrono::duration<double, std::milli>(Clock::now() - start).count();
+}
+
+Page generate(const Plan &p, unsigned i, const Changes &edits) {
+  if ((edits.base && edits.base != p.id) ||
+      (!edits.base && !edits.parcels.empty()))
+    throw std::invalid_argument("metropolitan edits belong to another plan");
+  auto &c = p.cells.at(i);
+  if (c.pattern == Pattern::Outside)
+    throw std::out_of_range("outside metropolitan jurisdiction");
+  Page page;
+  page.id = c.id;
+  page.cell = i;
+  std::vector<Plot> plots;
+  auto start = Clock::now();
+  plots.reserve(c.totals.buildings);
+  for (unsigned k = 0; k < c.blockCount; ++k)
+    parcels(p, c.firstBlock + k, [&](Plot plot) { plots.push_back(plot); });
+  if (c.pattern == Pattern::Farmland) {
+    auto scores = p.agriculture.scores;
+    for (unsigned j = 0; j < scores.size(); ++j)
+      if (c.slope > needs(Crop(j)).slope ||
+          c.elevation > needs(Crop(j)).elevation)
+        scores[j] = 0.;
+    auto best = std::ranges::max_element(scores);
+    if (*best > 0.) {
+      auto crop = Crop(best - scores.begin());
+      // Leave a median crossing clear where a farm approach crosses the tile.
+      for (unsigned k = 0; k < 8; ++k) {
+        double x = (k % 4) * .25, y = (k / 4) * .5;
+        auto q = patch(c.corners, x + .025, y + .025, x + .225, y + .475);
+        double area = p.area(q),
+               demand = std::max(0., dailyWater(crop) - p.agriculture.rainfall);
+        auto kind = crop == Crop::Rice    ? Practice::Paddy
+                    : crop == Crop::Fruit ? Practice::Orchard
+                    : demand > 0.         ? Practice::Irrigated
+                                          : Practice::Dryland;
+        page.fields.push_back({derive(c.id, 973, k),
+                               {q.begin(), q.end()},
+                               crop,
+                               area,
+                               *best,
+                               demand * area,
+                               kind,
+                               c.slope > .04,
+                               c.id});
+      }
+    }
+  }
+  auto split = Clock::now();
+  page.parcelMs =
+      std::chrono::duration<double, std::milli>(split - start).count();
+  page.lots.reserve(plots.size());
+  for (auto &plot : plots) {
+    auto it = edits.parcels.find(plot.id);
+    if (it != edits.parcels.end() && it->second.demolished)
+      continue;
+    auto lot = materialize(p, plot, mass(p, plot).value());
+    if (it != edits.parcels.end()) {
+      auto rgb = it->second.rgb;
+      if (rgb > 0xffffff)
+        throw std::invalid_argument("invalid metropolitan facade color");
+      lot.building.facade =
+          glm::vec3(rgb >> 16, (rgb >> 8) & 255, rgb & 255) / 255.f;
+    }
+    page.lots.push_back(std::move(lot));
+  }
+  page.buildingMs =
+      std::chrono::duration<double, std::milli>(Clock::now() - split).count();
+  return page;
+}
+} // namespace omg::city::metro

@@ -15,7 +15,8 @@ struct Prospect {
   double relief;
   Id link;
 };
-Ground survey(const planet::Definition &w, const planet::Tangent &frame,
+} // namespace
+Ground routeGround(const planet::Definition &w, const planet::Tangent &frame,
               Point p) {
   auto n = glm::normalize(frame.planet(glm::dvec3(p, 0.)));
   auto s = planet::sample(w, n);
@@ -34,7 +35,6 @@ Ground survey(const planet::Definition &w, const planet::Tangent &frame,
   g.river = std::clamp((s.incision - .925) / .075, 0., 1.);
   return g;
 }
-} // namespace
 std::vector<CrossingSite> refineTransport(GlobalPlan &p, unsigned limit) {
   using Clock = std::chrono::steady_clock;
   auto start = Clock::now();
@@ -68,10 +68,10 @@ std::vector<CrossingSite> refineTransport(GlobalPlan &p, unsigned limit) {
       auto center = glm::normalize(glm::mix(a, b, double(j) / samples));
       auto frame = planet::Tangent::at(center * world.radius);
       auto v = glm::normalize(Point(frame.local(b))) * 320.;
-      auto h = survey(world, frame, {});
+      auto h = routeGround(world, frame, {});
       if (h.height < 8 || h.stability < .32)
         continue;
-      auto u = survey(world, frame, -v), w = survey(world, frame, v);
+      auto u = routeGround(world, frame, -v), w = routeGround(world, frame, v);
       if (u.height < 12 || w.height < 12 || std::abs(u.height - w.height) > 24)
         continue;
       auto relief = h.height - .5 * (u.height + w.height);
@@ -89,7 +89,7 @@ std::vector<CrossingSite> refineTransport(GlobalPlan &p, unsigned limit) {
     auto frame = planet::Tangent::at(x.up * world.radius);
     auto path = alignHighway(
         derive(x.link, 731, x.station), -x.offset, x.offset,
-        [&](Point q) { return survey(world, frame, q); }, e.road);
+        [&](Point q) { return routeGround(world, frame, q); }, e.road);
     if (!path.failure.empty() || path.structures.empty())
       continue;
     // Tie both landings into a 30 m approach with bounded cut and fill.
@@ -99,7 +99,7 @@ std::vector<CrossingSite> refineTransport(GlobalPlan &p, unsigned limit) {
       auto axis = glm::normalize(x.offset) * (entry ? -1. : 1.);
       for (int j = 1; j <= 3; ++j) {
         auto q = Point(end.position) + axis * (10. * j);
-        auto g = survey(world, frame, q);
+        auto g = routeGround(world, frame, q);
         auto from =
             entry ? path.nodes.front().position : path.nodes.back().position;
         double limitRise = e.road == Road::Highway ? .69 : .99;
