@@ -56,6 +56,13 @@ Features observe(const planet::Definition &def, const env::World &world,
            orbit.rotationHours);
   f.receiver = c.receiver;
   f.flow = c.flow;
+  f.wind = c.wind;
+  f.watershed = c.basin;
+  f.summerRain = b.summerRain;
+  f.winterRain = b.winterRain;
+  f.evaporation = c.evap * 24;
+  f.depth = c.capacity * .001 / std::max(.05, c.porosity);
+  f.drainage = unit(c.permeability / (1. + c.permeability));
   f.soil = c.soil;
   if (c.ocean) {
     f.cover = Cover::Ocean;
@@ -84,7 +91,7 @@ Features observe(const planet::Definition &def, const env::World &world,
 }
 
 void classify(RegionProfile &p) {
-  const auto &f = p.features;
+  auto &f = p.features;
   const double t = f.temperature;
   const double mild = fit(t, 290., 20.);
   const double warm = unit((t - 284.) / 15.);
@@ -93,6 +100,17 @@ void classify(RegionProfile &p) {
   const double relief = unit(std::abs(f.curvature) * f.area / 5000.);
   const double flat = unit(1. - f.slope / .15) * (1. - .35 * relief);
   const double access = unit(.5 * flat + .32 * f.river + .65 * f.coast);
+  f.accessibility = access;
+  f.geologicalRisk = unit(.55 * (1. - flat) + .25 * f.flood +
+                          .2 * (f.geology == Geology::Sand));
+  p.geological = normalize(
+      Blend{.02 + (f.geology == Geology::Bedrock) + relief,
+            .02 + (f.geology == Geology::Sediment) + flat * f.river,
+            .02 + (f.geology == Geology::Sand) + dry * .2,
+            .02 + (f.geology == Geology::Glacial) + unit((270. - t) / 20.)});
+  p.ecological = normalize(
+      Blend{.02 + f.vegetation, f.river + f.flood + (f.cover == Cover::Ocean),
+            dry * (1. - f.vegetation), f.protection + (f.cover == Cover::Ice)});
   const double soil =
       (.45 + .55 * f.nutrients) * (f.soil == env::Soil::frozen  ? .1
                                    : f.soil == env::Soil::rocky ? .3
@@ -135,6 +153,10 @@ void classify(RegionProfile &p) {
     p.agriculture = std::ranges::max(p.crops);
   }
   const double active = p.suitability;
+  const double service = active * access * (1. - f.geologicalRisk);
+  p.industrial = normalize(
+      Blend{service * f.resources * f.water, service * (.3 + f.coast),
+            p.agriculture * access, .05 + f.protection + 1. - active});
   p.settlement = normalize(Blend{p.agriculture, access * active,
                                  f.resources * active, 1. - .95 * active});
   p.morphology =
@@ -190,12 +212,13 @@ std::vector<RegionProfile> classifyRegions(const PlanningClimate &climate) {
   unsigned level = climate.level;
   Id key = derive(def.id, 0x524547, def.seed);
   key = derive(key, def.topology, std::bit_cast<Id>(def.radius));
-  key = derive(key, def.generator, regionalVersion);
+  key = derive(key, def.generator, regionalAddressVersion);
   std::unordered_set<Id> ids;
   std::vector<RegionProfile> profiles(world.grid().size());
   for (unsigned i = 0; i < profiles.size(); ++i) {
     const auto &c = world.grid()[i];
     auto &p = profiles[i];
+    p.worldKey = key;
     p.id = derive(key, level, i);
     if (!ids.insert(p.id).second)
       throw std::runtime_error("region ID collision");
@@ -210,7 +233,9 @@ std::vector<RegionProfile> classifyRegions(const PlanningClimate &climate) {
   std::vector<Blend> raw(profiles.size());
   for (auto member : {&RegionProfile::climate, &RegionProfile::geography,
                       &RegionProfile::agroEcology, &RegionProfile::settlement,
-                      &RegionProfile::morphology, &RegionProfile::culture}) {
+                      &RegionProfile::morphology, &RegionProfile::culture,
+                      &RegionProfile::geological, &RegionProfile::industrial,
+                      &RegionProfile::ecological}) {
     std::ranges::transform(profiles, raw.begin(), member);
     for (unsigned i = 0; i < profiles.size(); ++i) {
       auto &p = profiles[i];

@@ -155,9 +155,21 @@ GlobalPlan planSettlements(const GlobalConfig &config) {
            world.generator, world.topology, std::bit_cast<Id>(world.radius),
            regionalVersion, config.level, config.population})
     key = derive(key, 600, value);
+  for (auto [i, identity] : config.identities) {
+    if (i >= (6u << (config.level * 2)) || identity > Identity::North)
+      throw std::invalid_argument("invalid regional override");
+    key = derive(key, i, unsigned(identity));
+  }
   plan.id = key;
   plan.climate = std::make_shared<PlanningClimate>(world, config.level);
   plan.regions = classifyRegions(*plan.climate);
+  plan.policies.reserve(plan.regions.size());
+  for (unsigned i = 0; i < plan.regions.size(); ++i) {
+    auto it = config.identities.find(i);
+    plan.policies.push_back(
+        policy(plan.regions[i],
+               it == config.identities.end() ? Identity::Auto : it->second));
+  }
   distribute(plan);
   plan.transport = connectRegions(world, plan.regions, plan.centers);
   allocateLand(plan);
@@ -195,12 +207,16 @@ RegionalBlend GlobalPlan::sample(glm::dvec3 up) const {
     add(out.settlement, p.settlement);
     add(out.morphology, p.morphology);
     add(out.culture, p.culture);
+    add(out.geological, p.geological);
+    add(out.industrial, p.industrial);
+    add(out.ecological, p.ecological);
     total += w;
   }
   if (!total)
     throw std::logic_error("incomplete region coverage");
   for (auto *group : {&out.climate, &out.geography, &out.agroEcology,
-                      &out.settlement, &out.morphology, &out.culture})
+                      &out.settlement, &out.morphology, &out.culture,
+                      &out.geological, &out.industrial, &out.ecological})
     for (auto &v : *group)
       v /= total;
   return out;

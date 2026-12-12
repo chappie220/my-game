@@ -7,7 +7,8 @@ namespace omg::env {
 class World;
 }
 namespace omg::city {
-inline constexpr unsigned regionalVersion = 1;
+inline constexpr unsigned regionalVersion = 2;
+inline constexpr unsigned regionalAddressVersion = 1;
 enum class Crop { Wheat, Rice, Maize, Barley };
 using Blend = std::array<double, 4>;
 enum class Geology { Bedrock, Sediment, Sand, Glacial };
@@ -15,6 +16,10 @@ enum class Cover { Ocean, Ice, Wetland, Forest, Grass, Bare };
 struct Features {
   double latitude{}, longitude{}, elevation{}, slope{}, curvature{};
   Geology geology{};
+  glm::dvec3 wind{};
+  unsigned watershed{};
+  double accessibility{}, geologicalRisk{}, summerRain{}, winterRain{},
+      evaporation{}, depth{}, drainage{};
   double temperature{}, precipitation{}, humidity{}, seasonality{};
   int receiver{-1};
   double flow{}, river{}, water{}, moisture{};
@@ -30,13 +35,14 @@ struct Farming {
 };
 struct RegionProfile {
   Id id{};
+  Id worldKey{};
   unsigned version{regionalVersion};
   planet::Tile tile;
   glm::dvec3 up{};
   std::array<unsigned, 4> adjacent{};
   Features features;
   Blend climate{}, geography{}, agroEcology{}, settlement{}, morphology{},
-      culture{};
+      culture{}, geological{}, industrial{}, ecological{};
   // Additive contributions to suitability before clamping and exclusions.
   std::array<double, 6> terms{};
   std::string_view excluded{};
