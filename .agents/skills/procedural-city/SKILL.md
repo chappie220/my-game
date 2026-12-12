@@ -9,6 +9,8 @@ description: 生成和诊断 OMG 全球聚落、都市圈、多中心路网、�
 
 先定位哪一层结果异常。世界中缺少城市从 [全局分配](../../../engine/settlement/global.cpp) 与 [区域画像](../../../engine/settlement/region.hpp) 查起。单个样区的选址、道路与楼田关系看 [局部模型](../../../engine/settlement/model.hpp)、[街区道路](../../../engine/settlement/roads.cpp) 与 [耕地](../../../engine/settlement/fields.cpp)。城市跨块、规模、实际建筑形态和密度过渡使用 [都市圈工作流](references/metropolitan.md)。道路查询从 [AccessNetwork](../../../engine/settlement/access.hpp) 追到真实端口。
 
+从街面进屋时按[建筑外壳](../../../docs/ENVELOPE.md)、[平面生成](../../../engine/settlement/interior.cpp)、[真实步道](../../../engine/settlement/approach.hpp)和[室内步行](../../../docs/INTERIORS.md)追踪同一建筑 ID。带中庭或无净空的外壳、无选址、入口高差过大和真实路径受阻要分别记录。复现时保留场景、种子、环数和楼号，核对步道两侧裸地及首阶。
+
 ## 工作流程
 
 1. 固定种子、生成器版本、区域层级、人口与覆盖项，记下中心 ID 及父子关系。区分全球用地预算、地方勘测结果、实际道路与可见网格。核查生产者与运行时是否读到同一份规划。

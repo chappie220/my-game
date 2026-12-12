@@ -11,6 +11,8 @@ description: "设计 OMG Render Graph 的通道读写、资源版本、拓扑排
 
 对照 [Frame](../../../engine/renderer/frame.hpp)、[图编译](../../../engine/renderer/render_graph.hpp)、[瞬态图像](../../../engine/rhi/vulkan/transient_images.hpp) 和 [后端录制](../../../engine/rhi/vulkan/device.cpp)。区分图像资源寿命、网格租约与实际提交完成。带覆盖权重的几何在阴影和颜色通道各有管线变体，验证两处筛选与绘制。修改输出路径时覆盖窗口重建、Tone 后回读与 [图测试](../../../tests/test_render_graph.cpp)。
 
+步行视图通过 `Frame::setDepthPost` 将 Depth 加到 Tone 的输入。核对深度附件保留、布局转换、binding 6 采样与相邻帧复用。[实际场景录制](../../../engine/rhi/vulkan/scene_gpu.cpp) 在 Tone 后合成稀疏 HUD，按 [步行回归](../../../tests/home_graphics.py) 检查回读是否包含或按需隐藏提示。
+
 ## 工作流程和实现指导
 
 1. 给每个通道建立输入、输出、访问方式、阶段及副作用表。追踪 ShadowMap 的深度写入到 Opaque 的片元采样、Hdr 的颜色写入到 Tone 采样等真实依赖。说明呈现、回读或导入资源的图外边界。读历史帧资源时把上一帧版本显式导入。

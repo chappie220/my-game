@@ -11,6 +11,8 @@ description: 实现 OMG 的玩家控制、交互和会话状态。适用于暂�
 
 镜头切换检查起止姿态、短弧转向、时间步与插值中断，覆盖尚未就绪时的第二次输入。分别测试交互路径和固定路线回放。用 [输入事件](../../../tests/tests_input.cpp)、[窗口](../../../tests/platform.cpp) 与 [跨地表运行](../../../tests/planet_civilization.py) 定位输入丢失或瞬移。
 
+局部街区的 [步行会话](../../../game/gameplay/neighborhood.cpp) 由 `--play` 进入。[View](../../../game/runtime/home_view.cpp) 锁存 SDL 事件，[Tour](../../../game/gameplay/home_tour.cpp) 在无头环境驱动同一固定步。先按 [门窗交互](../../../game/gameplay/door_controls.cpp) 区分朝向、距离、所在房间、供电与锁舌状态，再核对意图、执行进度和音效事件。用 [输入夹具](../../../tests/home_controls.cpp) 验证零步、补步和失焦。半开、反锁与猫眼应覆盖保存后恢复以及退离门扇扫掠区。
+
 ## 约束与工作流程
 
 1. 从 [参数入口](../../../game/runtime/main.cpp)、[窗口实现](../../../engine/platform/window.cpp) 和 [帧时钟](../../../engine/core/frame_clock.hpp) 追踪输入与 tick。草拟源状态、事件、前置条件、目标状态和副作用。暂停、窗口失焦和世界卸载各自定义持有输入、播放和模拟的行为。

@@ -20,6 +20,7 @@
 | 存档、迁移、断电、增量持久化 | `engine-architect` | `save-persistence` | 结算后重试由 `economy-engineer` 或 `gameplay-engineer` 提供语义输入 |
 | 导入、烘焙、资产验证、LOD 发布 | `asset-pipeline-engineer` | `asset-pipeline` | 工具界面交给 `tools-editor-engineer`。骨骼和根运动交给 `character-animation-engineer` |
 | NPC 记忆、日程、路径、意图与交互 | `npc-ai-engineer` | `autonomous-npc` | 录入工资、账本、生产链时加入 `economy-engineer` |
+| 入户、门窗、楼梯与室内步行 | `gameplay-engineer` | `gameplay-systems` | 平面和入口高差查 `procedural-city`，旋转扫掠查 `physics-simulation`，跨会话恢复查 `save-persistence`，门扇材质和光照查 `shader-engineering` |
 | 会话、玩家控制、背包、交互、职业玩法 | `gameplay-engineer` | `gameplay-systems` | 经济规则交给 `economy-engineer`。存储涉及 `save-persistence` |
 | 更新项目技能、路由和角色发现 | `studio-cto` | `testing-engineering` | 按行为验证真实调用。独立复核读 `code-review` |
 | 音频设备、空间混音与欠载 | `audio-engineer` | 读取角色契约、现有平台接口与 SDL3 文档 | 声源、区域天气输入由 `environment-engineer` 提供 |
