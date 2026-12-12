@@ -123,6 +123,7 @@ struct Block {
   Form form{};
   double intensity{};  // normalized access and centrality
   bool openFrontage{}; // only boundary[0..1] follows an actual road
+  Id plannedZone{};
 };
 struct Rejection {
   Polygon boundary;

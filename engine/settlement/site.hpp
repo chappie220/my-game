@@ -17,6 +17,8 @@ struct RegionalDesign {
   Architecture architecture;
   Farming farming;
   Designation zoning{};
+  Id residents{};
+  bool landscape{};
 };
 struct Config {
   planet::Definition world;

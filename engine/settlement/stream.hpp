@@ -3,6 +3,7 @@
 #include "engine/settlement/edits.hpp"
 #include "engine/settlement/fields.hpp"
 #include "engine/settlement/utilities.hpp"
+#include "engine/settlement/zoning.hpp"
 #include <deque>
 namespace omg::city {
 enum Layer : unsigned {
@@ -35,6 +36,7 @@ struct Snapshot {
   std::vector<Id> roadIds;
   Pavement pavement;
   Blocks blocks;
+  std::vector<LocalZone> zones;
   std::vector<Parcel> parcels;
   std::vector<Field> fields; // whole-settlement Lots only
   std::vector<Building> buildings;

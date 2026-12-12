@@ -11,12 +11,38 @@ struct Center {
   Id population{};
   Tier tier{};
 };
+enum class SettlementType {
+  Megacity,
+  LargeCity,
+  MediumCity,
+  SmallCity,
+  Town,
+  SmallTown,
+  Village,
+  Hamlet,
+  Farmstead
+};
+enum class Function { Residential, Industrial, Port, Resource, Agricultural };
+struct Place {
+  Id id{}, parent{};
+  unsigned region{};
+  glm::dvec3 up{};
+  SettlementType type{};
+  Function role{};
+  Id residents{}, jobs{},
+      homes{}; // disjoint residents, employment and dwelling proxies
+};
+struct PlanningTimes {
+  double climate{}, classification{}, population{}, placement{}, land{},
+      routing{}, structures{}, agronomy{};
+};
 struct Corridor {
   Id id{};
   unsigned a{}, b{}; // canonical region indices
   Road road{};
   double meters{}, cost{};
   bool bridge{};
+  unsigned bridges{}, tunnels{};
 };
 struct TransportNetwork {
   std::vector<Corridor> corridors;
@@ -42,11 +68,15 @@ struct GlobalPlan {
   std::shared_ptr<const PlanningClimate> climate;
   std::vector<RegionProfile> regions;
   std::vector<Policy> policies;
-  std::vector<Center> centers;
+  std::vector<Center> centers; // aggregate catchment totals
+  std::vector<Place> places;   // non-overlapping local populations
+  PlanningTimes ms;
+  Config landscape(unsigned region) const;
   TransportNetwork transport;
   std::vector<LandUse> land;
   RegionalBlend sample(glm::dvec3 up) const;
   Config local(Id center) const;
 };
+void populate(GlobalPlan &);
 GlobalPlan planSettlements(const GlobalConfig & = {});
 } // namespace omg::city
