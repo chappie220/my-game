@@ -175,13 +175,21 @@ std::optional<Vec> portal(const Maker &base, const Plan &plan,
     auto m = base.at({jamb, 0, 0});
     double top = h.z + .13;
     double depth = pier(m, building, side, span, top);
-    if (side > 0 || span < .344)
+    if (side > 0)
+      continue;
+    // Keep a 5 mm margin on both sides of the plaque. A tight pier can
+    // take a smaller plate without displacing the sconce from the button.
+    constexpr double offset = .33 - inset;
+    auto width = 2. * (std::min(offset, span - offset) - .005);
+    auto pitch = std::min(.068, width / plaqueSize(4, 1.).x);
+    if (pitch < .05)
       continue;
     if (reduced) {
-      m.panel({-.33, -depth - .02, 1.72}, X * .31, Z * .125, iron);
+      auto size = plaqueSize(4, pitch);
+      m.panel({-.33, -depth - .02, 1.72}, X * size.x, Z * size.y, iron);
       m.panel({-.33, -depth - .08, 1.35}, X * .15, Z * .246, iron);
     } else
-      plaque(m.at({-.33, -depth, 1.72}), building.id, 4, .068);
+      plaque(m.at({-.33, -depth, 1.72}), building.id, 4, pitch);
     auto light = m.at({-.33, -depth, 2.13});
     // Keep the point source just outside the housing on the street side.
     sconce = light.position({0., -.165, 0.});

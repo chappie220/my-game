@@ -22,6 +22,9 @@ struct Shell {
 inline constexpr double bellTravel = .006;
 namespace craft {
 struct Maker;
+constexpr Point plaqueSize(unsigned digits, double pitch) {
+  return {(digits + .84) * pitch, 2.18 * pitch};
+}
 void plaque(const Maker &, Id number, unsigned digits, double pitch);
 void intercom(Shell &, Vec button, bool powered);
 } // namespace craft
