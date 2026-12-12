@@ -1,9 +1,12 @@
+#include "engine/planet/coordinates.hpp"
 #include "engine/settlement/metro/detail.hpp"
 #include "tools/metropolitan_export.hpp"
 #include <algorithm>
+#include <array>
 #include <charconv>
 #include <chrono>
 #include <cmath>
+#include <iomanip>
 #include <iostream>
 #include <set>
 #include <sys/resource.h>
@@ -22,6 +25,8 @@ void usage(std::ostream &out) {
          "  [--region-level 1..6] [--target KM2] [--development KM2]\n"
          "  [--jurisdiction KM2] [--extra-centers N] "
          "[NEW_OR_EMPTY_DIRECTORY]\n"
+         "omg_metropolitan global --census [--seed N] [--population N]\n"
+         "  [--region-level 1..6]  Write a CSV row for every place to stdout.\n"
          "  For either input, replace the atlas directory with:\n"
          "  --city-edits PATH [--parcel ID (--paint RRGGBB | --demolish)]\n"
          "  With no parcel, verify the journal without writing.\n";
@@ -35,6 +40,7 @@ struct Input {
   fs::path output, journal;
   std::optional<Id> parcel;
   std::optional<Edit> edit;
+  bool census{};
   void apply(const m::Plan &plan) const {
     auto changes = readChanges(journal, plan.id);
     if (edit) {
@@ -127,6 +133,8 @@ Input parse(int argc, char **argv) {
       }
     } else if (input.scenario != "global")
       throw std::invalid_argument("fixed study cannot be overridden");
+    else if (arg == "--census")
+      input.census = true;
     else if (arg == "--seed")
       number(input.config.world.seed);
     else if (arg == "--center")
@@ -146,6 +154,12 @@ Input parse(int argc, char **argv) {
     else
       throw std::invalid_argument("unknown option: " + std::string(arg));
   }
+  if (input.census &&
+      (!input.output.empty() || std::ranges::any_of(seen, [](auto key) {
+        return key != "--census" && key != "--seed" && key != "--population" &&
+               key != "--region-level";
+      })))
+    throw std::invalid_argument("census accepts only global world options");
   if (input.parcel.has_value() != input.edit.has_value() ||
       (input.edit && input.journal.empty()) ||
       (!input.output.empty() && !input.journal.empty()))
@@ -155,6 +169,68 @@ Input parse(int argc, char **argv) {
       (!fs::is_directory(input.output) || !fs::is_empty(input.output)))
     throw std::invalid_argument("atlas requires a new or empty directory");
   return input;
+}
+
+// Keep one immutable regional plan. Release each local survey before the
+// next one, so a whole-world audit never requires whole-world geometry.
+int census(const GlobalPlan &g) {
+  if (g.places.empty())
+    throw std::invalid_argument("no populated settlement in this world");
+  constexpr std::array types{"Megacity",  "LargeCity", "MediumCity",
+                             "SmallCity", "Town",      "SmallTown",
+                             "Village",   "Hamlet",    "Farmstead"};
+  auto &out = std::cout;
+  constexpr std::string_view columns =
+      "metro_id,revision,scale,initial_target_km2,target_km2,built_km2,"
+      "main_km2,development_km2,jurisdiction_km2,farmland_km2,"
+      "public_space_km2,buildings,resident_capacity,job_capacity,"
+      "assigned_residents,assigned_jobs,road_components,main_components,"
+      "unreachable_centers,disconnected_blocks,incomplete_frontages,tiles,"
+      "cross_tile_edges,core_offset_m,planning_ms";
+  out << "seed,region,place_id,parent_id,place_type,residents,jobs,status,"
+      << columns << '\n'
+      << std::setprecision(15);
+  unsigned failed = 0;
+  for (auto &site : g.places) {
+    out << g.config.world.seed << ',' << site.region << ',' << site.id << ','
+        << site.parent << ',' << types.at(unsigned(site.type)) << ','
+        << site.residents << ',' << site.jobs << ',';
+    try {
+      auto p = m::plan(g, site.id);
+      auto &a = p.continuity;
+      auto &t = p.totals;
+      bool connected = a.roadComponents == 1 && a.mainComponents == 1 &&
+                       !a.unreachableCenters && !a.disconnectedBlocks &&
+                       !a.incompleteFrontages;
+      bool supplied = t.assigned.residents == site.residents &&
+                      t.assigned.employment() == site.jobs;
+      failed += !connected || !supplied;
+      out << (!connected  ? "disconnected"
+              : !supplied ? "shortfall"
+                          : "ok")
+          << ',' << p.id << ',' << p.revision << ',' << m::name(p.scale) << ','
+          << p.initialTarget << ',' << p.budget.target << ',' << a.built / 1.e6
+          << ',' << a.main / 1.e6 << ',' << a.development / 1.e6 << ','
+          << a.jurisdiction / 1.e6 << ',' << a.farmland / 1.e6 << ','
+          << a.publicSpace / 1.e6 << ',' << t.buildings << ','
+          << t.capacity.residents << ',' << t.capacity.employment() << ','
+          << t.assigned.residents << ',' << t.assigned.employment() << ','
+          << a.roadComponents << ',' << a.mainComponents << ','
+          << a.unreachableCenters << ',' << a.disconnectedBlocks << ','
+          << a.incompleteFrontages << ',' << a.planetTiles << ','
+          << a.crossTileEdges << ','
+          << omg::planet::arcDistance(site.up, p.up(p.cells[p.core].center),
+                                      p.world.radius)
+          << ',' << p.ms.total();
+    } catch (const std::exception &e) {
+      ++failed;
+      std::cerr << "place " << site.id << ": " << e.what() << '\n';
+      out << "failed" << std::string(1 + std::ranges::count(columns, ','), ',');
+    }
+    if (!(out << '\n'))
+      return 1;
+  }
+  return !out.flush() ? 1 : failed ? 2 : 0;
 }
 } // namespace
 
@@ -168,6 +244,8 @@ int main(int argc, char **argv) {
     using Clock = std::chrono::steady_clock;
     auto start = Clock::now();
     auto world = planSettlements(input.config);
+    if (input.census)
+      return census(world);
     auto plan = input.generate(world);
     if (!input.journal.empty()) {
       input.apply(plan);

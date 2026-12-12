@@ -114,6 +114,29 @@ def check(folder):
     assert sum(bool(r[3] & 4) for r in data['roads']) == counts['rail_reservations'] > 0
 
 
+def check_census():
+    world = ('global', '--region-level', '2', '--population', '750000')
+    table = list(csv.DictReader(run(*world, '--census').splitlines()))
+    assert len(table) == len({r['place_id'] for r in table}) > 1
+    assert len({r['metro_id'] for r in table}) == len(table)
+    assert sum(int(r['residents']) for r in table) == 750000
+    assert any(r['parent_id'] != '0' for r in table)
+    for r in table:
+        assert None not in r and None not in r.values() and r['status'] == 'ok'
+        assert r['road_components'] == r['main_components'] == '1'
+        assert r['assigned_residents'] == r['residents'] and r['assigned_jobs'] == r['jobs']
+        assert float(r['core_offset_m']) >= 0 and float(r['planning_ms']) >= 0
+    first = table[0]
+    summary = run(*world, '--center', first['place_id'])
+    for key in ('metro_id', 'revision', 'buildings'):
+        assert f'{key}={first[key]}' in summary.split()
+    for conflict in (('--census',), ('--center', first['place_id']), ('--extra-centers', '1'),
+                     ('--target', '25'), ('--city-edits', 'x'), ('atlas',)):
+        run(*world, '--census', *conflict, valid=False)
+    run('guangzhou', '--census', valid=False)
+
+
+check_census()
 with TemporaryDirectory() as tmp:
     out = Path(tmp) / 'atlas'
     check(out)
