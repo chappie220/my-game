@@ -46,11 +46,12 @@ def pixels(path):
     return data
 
 
-def shot(name, *args, frames=1):
+def shot(name, *args, frames=1, building=house):
     path = root / f'{name}.ppm'
     path.unlink(missing_ok=True)
-    log = run(name, *options, *args, '--capture', path, frames=frames)
-    assert f'Walk building={house} ' in log
+    log = run(name, '--play', '--building', building, '--no-hud', *args,
+              '--capture', path, frames=frames)
+    assert f'Walk building={building} ' in log
     return pixels(path), log
 
 
@@ -140,6 +141,17 @@ with tempfile.TemporaryDirectory(dir=root) as work:
     restored, b = shot('ajar-load', '--paused', '--home-state', Path(work)/'hinge')
     assert pose(a) == pose(b) and change(angled, restored, 4) < .005
     assert change(angled, closed) > .25
+    # The shop frame stays fixed. The pane and its metalwork must restore
+    # at the same angle under the exterior and hall lights.
+    shop = '6420633451704098691'
+    glass_slot = ['--home-state', Path(work)/'glass', '--hour', '18.35']
+    glazed, opened = shot('shop', '--route', 'ajar', *glass_slot, building=shop)
+    reloaded, again = shot('shop-load', '--paused', *glass_slot, building=shop)
+    assert pose(opened) == pose(again) and 'loaded=1 recovered=false' in again
+    assert change(glazed, reloaded, 4) < .005
+    assert change(glazed, angled) > .25
+    opaque_only = run('shop-viewer', '--play', '--building', shop, '--route', 'peephole', ok=False)
+    assert 'address has no door viewer' in opaque_only
     slot = Path(work) / 'progress'
     previous = Path(str(slot) + '.prev')
     flags = ['--home-state', slot]

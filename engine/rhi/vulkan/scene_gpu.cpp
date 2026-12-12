@@ -17,6 +17,14 @@ namespace omg {
 namespace {
 using namespace scene_detail;
 
+// Fully opaque furniture and walls can reject hidden fragments before
+// evaluating the room lights. Only fades and glass need the coverage test.
+Variant interiorVariant(const Draw &draw) {
+    if (draw.material.model == Material::Model::Glass)
+        return Variant::Glass;
+    return draw.coverage.full() ? Variant::Interior : Variant::InteriorTransition;
+}
+
 constexpr VkExtent2D tileExtent{32, 32};
 constexpr VkPipelineStageFlags depthStages =
     VK_PIPELINE_STAGE_EARLY_FRAGMENT_TESTS_BIT | VK_PIPELINE_STAGE_LATE_FRAGMENT_TESTS_BIT;
@@ -235,7 +243,7 @@ struct SceneGpu::Impl {
                     continue;
                 auto pipeline = draw.coverage.full() ? selected : transition;
                 if (!shadowPass && draw.material.model != Material::Model::Standard)
-                    pipeline = draw.material.model == Material::Model::Glass ? pipelines.glazing : pipelines.interior;
+                    pipeline = pipelines.optionalPipeline(interiorVariant(draw));
                 if (bound != pipeline) {
                     vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, pipeline);
                     bound = pipeline;
@@ -372,7 +380,8 @@ struct SceneGpu::Impl {
                         throw std::invalid_argument("unsupported interior draw");
                     if (glass && !pipelines.glazing)
                         blend(hdrFormat);
-                    pipelines.ensure(bindings.layout, format, glass ? Variant::Glass : Variant::Interior);
+                    if (draw.visible)
+                        pipelines.ensure(bindings.layout, format, interiorVariant(draw));
                 }
                 const auto *mesh = &pin(draw.mesh);
                 if (!draw.count || draw.count % 3 || draw.first > mesh->count ||

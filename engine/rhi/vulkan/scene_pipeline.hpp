@@ -4,9 +4,10 @@
 #include "engine/renderer/render_graph.hpp"
 #include "engine/rhi/vulkan/scene_resources.hpp"
 #include <optional>
+#include <stdexcept>
 
 namespace omg::scene_detail {
-enum class Variant { Standard, Interior, Glass, Overlay, DepthPost };
+enum class Variant { Standard, Interior, InteriorTransition, Glass, Overlay, DepthPost };
 inline VkPipeline makePipeline(VkDevice device, VkPipelineLayout layout, VkFormat color, PassId pass,
                                bool reverse = false, bool transition = false,
                                Variant variant = Variant::Standard) {
@@ -26,8 +27,10 @@ inline VkPipeline makePipeline(VkDevice device, VkPipelineLayout layout, VkForma
         fragment.emplace(device, "overlay.frag.spv");
     else if (variant == Variant::DepthPost)
         fragment.emplace(device, "walk_tone.frag.spv");
-    else if (glass || variant == Variant::Interior)
+    else if (variant == Variant::Interior)
         fragment.emplace(device, "home.frag.spv");
+    else if (glass || variant == Variant::InteriorTransition)
+        fragment.emplace(device, "home_transition.frag.spv");
     else if (transition)
         fragment.emplace(device, shadow ? "coverage.frag.spv" : "transition.frag.spv");
     else if (!shadow)
@@ -133,19 +136,28 @@ struct Pipelines {
     VkDevice device;
     VkPipeline triangle{}, opaque{}, reversed{}, shadow{}, tone{};
     VkPipeline transition{}, transitionReverse{}, transitionShadow{};
-    VkPipeline interior{}, glazing{}, overlay{}, walkTone{};
+    VkPipeline interior{}, interiorTransition{}, glazing{}, overlay{}, walkTone{};
     explicit Pipelines(VkDevice dev) : device(dev) {}
     Pipelines(const Pipelines &) = delete;
     ~Pipelines() {
         for (auto p : {triangle, opaque, reversed, shadow, tone, transition, transitionReverse, transitionShadow,
-                       interior, glazing, overlay, walkTone})
+                       interior, interiorTransition, glazing, overlay, walkTone})
             vkDestroyPipeline(device, p, nullptr);
+    }
+    VkPipeline &optionalPipeline(Variant variant) {
+        switch (variant) {
+        case Variant::Overlay: return overlay;
+        case Variant::DepthPost: return walkTone;
+        case Variant::Glass: return glazing;
+        case Variant::Interior: return interior;
+        case Variant::InteriorTransition: return interiorTransition;
+        case Variant::Standard: break;
+        }
+        throw std::logic_error("standard pipelines are created on rebuild");
     }
     // Only build the extra pipelines when a frame actually requires them.
     void ensure(VkPipelineLayout layout, VkFormat format, Variant variant) {
-        auto &slot = variant == Variant::Overlay ? overlay
-                    : variant == Variant::DepthPost ? walkTone
-                    : variant == Variant::Glass ? glazing : interior;
+        auto &slot = optionalPipeline(variant);
         if (!slot) {
             bool display = variant == Variant::Overlay || variant == Variant::DepthPost;
             slot = makePipeline(device, layout, display ? format : hdrFormat,
@@ -163,11 +175,13 @@ struct Pipelines {
         next.transitionReverse = makePipeline(device, layout, hdrFormat, PassId::Opaque, true, true);
         next.transitionShadow = makePipeline(device, layout, format, PassId::Shadow, false, true);
         if (interior) next.ensure(layout, format, Variant::Interior);
+        if (interiorTransition) next.ensure(layout, format, Variant::InteriorTransition);
         if (glazing) next.ensure(layout, format, Variant::Glass);
         if (overlay) next.ensure(layout, format, Variant::Overlay);
         if (walkTone) next.ensure(layout, format, Variant::DepthPost);
         std::swap(walkTone, next.walkTone);
         std::swap(interior, next.interior);
+        std::swap(interiorTransition, next.interiorTransition);
         std::swap(glazing, next.glazing);
         std::swap(overlay, next.overlay);
         std::swap(transition, next.transition);

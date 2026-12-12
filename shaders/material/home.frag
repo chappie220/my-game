@@ -1,8 +1,12 @@
 #version 450
+#ifdef OMG_TRANSITION
 #extension GL_EXT_terminate_invocation : require
+#endif
 #include "common/scene.glsl"
 #include "common/draw.glsl"
+#ifdef OMG_TRANSITION
 #include "common/coverage.glsl"
+#endif
 #include "lighting/brdf.glsl"
 #include "shadow/filter.glsl"
 
@@ -310,6 +314,9 @@ void main() {
         }
         if(type==12) hdr+=c*1.85*(1.-smoothstep(-.08,.21,L.z));
     }
+#ifdef OMG_TRANSITION
+    // Glazing shares this path for both full and partial coverage.
     if (drawData.factors.w<0. && !covered(world)) terminateInvocation;
+#endif
     outColor=vec4(clamp(hdr,0.,65504.),alpha);
 }
