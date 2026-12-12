@@ -276,7 +276,10 @@ void View::camera(Frame &frame, Scene &scene, Entity camera,
       glm::cross(direction, std::abs(direction.z) > .95f ? V{0, 1, 0} : up));
   V vertical = glm::cross(right, direction);
   float radius = inspect_ ? 22 : 14;
-  auto quantize = [](float f) { return std::round(f * 32.f) / 32.f; };
+  // Translate the orthographic projection in whole shadow texels. The
+  // canopy should not shimmer when the player walks past the entrance.
+  float pitch = 2.f * radius / float(OMG_SHADOW_SIZE);
+  auto quantize = [pitch](float f) { return std::round(f / pitch) * pitch; };
   V origin = right * quantize(glm::dot(right, V(focus))) +
              vertical * quantize(glm::dot(vertical, V(focus))) +
              direction * quantize(glm::dot(direction, V(focus)));
