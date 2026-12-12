@@ -25,7 +25,9 @@ enum class Finish {
   Brushed,
   Lacquer,
   WalnutMoulding,
-  LacquerMoulding
+  LacquerMoulding,
+  GroundCover,
+  Coir
 };
 inline glm::vec2 finish(Finish kind, float roughness) {
   return {-2.f - float(kind), roughness};

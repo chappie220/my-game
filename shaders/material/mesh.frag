@@ -233,6 +233,8 @@ void main() {
         // A chart may use Z up or a planetary tangent frame. Do not reflect
         // a fixed studio light in its windows as the camera crosses a tile.
         indirect = outdoorEnvironment(s,N,V,scene.sky.xyz,scene.fog.rgb);
+        if (scene.sky.w < -.5)
+            indirect = walkIndirect(indirect,s.albedo,scene.fog.rgb,L.z);
     } else {
         indirect = environment(s, N, V);
     }

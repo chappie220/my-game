@@ -70,6 +70,23 @@ void stairRails(Builder &m, const Stair &s, bool first, bool last) {
         .036, wood);
 }
 
+void doormat(Builder &m, Vec c) {
+  // A recessed fibre insert leaves a drainage lip on all four sides.
+  constexpr Paint rubber{{.023, .021, .018}, Finish::Leather, .93f};
+  m.trim(c + Z * .004, {1.146, .486, .008}, rubber);
+  for (double sign : {-1., 1.}) {
+    m.trim(c + Y * (.233 * sign) + Z * .010, {1.146, .020, .006}, rubber);
+    m.trim(c + X * (.563 * sign) + Z * .010, {.020, .446, .006}, rubber);
+  }
+  constexpr Paint hemp{{.232, .122, .057}, Finish::Coir, .95f};
+  auto x = X * .544, y = Y * .215, top = c + Z * .020;
+  Box pad{c - x - y + Z * .008, top + x + y};
+  for (int axis : {0, 1})
+    for (bool side : {false, true})
+      m.face(pad, axis, side, {hemp.color, Finish::Rug, .90f});
+  m.quad(top - x - y, top + x - y, top + x + y, top - x + y, hemp, c);
+}
+
 void floors(Shell &part, const Plan &p, unsigned k) {
   auto &storey = p.levels[k].inside;
   Builder m{part.structure};
@@ -88,9 +105,8 @@ void floors(Shell &part, const Plan &p, unsigned k) {
       if (porch) {
         m.trim({b.center().x, b.lo.y - .005, b.hi.z - .035},
                {b.size().x + .03, .027, .047}, black);
-        if (b.hi.z > -.01)
-          m.trim({b.center().x, -.446, .011}, {1.15, .49, .021},
-                 {{.118, .084, .047}, Finish::Rug, .85f});
+        if (b.hi.y == 0.)
+          doormat(m, {b.center().x, -.417, b.hi.z});
       }
     } else if (std::abs(b.size().z - .145) < .00001 && b.hi.z > storey.lo.z &&
                b.hi.z < storey.hi.z + .20) {

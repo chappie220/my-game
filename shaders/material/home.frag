@@ -89,6 +89,34 @@ void finish(int type, vec2 p, float width, inout vec3 color, inout float rough, 
         color *= 1.+.10*age+.18*brush;
         slope.y = .085*brush;
         rough += .06*age+.078*brush;
+    } else if (type == 21) {
+        // Survey-space details, continuous across individual parcels.
+        // The wetness and vegetation weights travel in the UV channels.
+        float wet = smoothstep(.05,.94,uv.y);
+        float blades = smoothstep(.045,.39,color.g-color.r)*uv.x*(1.-wet);
+        float turf = smoothstep(.012,.084,color.g-max(color.r,color.b))*uv.x*(1.-wet);
+        float plant = clamp(max(blades,turf),0.,1.);
+        float patchTone = grain(p,.94,width)+.45*grain(p,4.5,width);
+        float soil = grain(p,24.,width);
+        float leaf = grain(p*vec2(.57,1.)+.022*soil,138.,width);
+        color *= mix(vec3(1.),vec3(.94,.69,.41),plant);
+        color *= 1.+(1.-wet)*(.29*patchTone+.18*soil+.28*leaf+
+                 plant*(.20*patchTone+.38*soil+.90*leaf));
+        color.r += .038*plant*patchTone;
+        slope += vec2(soil+.65*leaf,leaf-.38*soil)*mix(.16,.72,plant)*(1.-wet);
+        rough = mix(.86+.094*plant,.24,wet);
+    } else if (type == 22) {
+        float pile = grain(p*vec2(.68,1.),243.,width);
+        float tufts = grain(p,66.,width);
+        float edge = min(.544-abs(p.x),.215-abs(p.y));
+        float band = min(abs(edge-.024)-.008,abs(edge-.048)-.003);
+        vec2 repeat = vec2(abs(fract(p.x/.177+.5)-.5)*.177,abs(p.y));
+        float diamond = abs(repeat.x+repeat.y*.74-.061)-.007;
+        float stencil = min(band,max(abs(p.x)-.425,diamond));
+        float ink = (1.-smoothstep(-width,width+.0001,stencil))*resolve(24.,width);
+        color *= 1.+.88*pile+.43*tufts+.20*grain(p,7.,width);
+        color *= 1.-.84*ink;
+        slope = vec2(pile-.5*tufts,tufts+.7*pile)*.49;
     } else if (type == 2 || type == 11) {
         float hz = type==2?380.:170.;
         vec2 threads = sin(p*hz*(2.*pi))*resolve(hz,width);
@@ -222,11 +250,20 @@ void main() {
     vec3 L=unitVector(scene.lightDirection.xyz);
     vec3 c=vertexColor*drawData.baseMetal.rgb;
     int type = int(round(-2.-surfaceData.x));
-    float width=max(length(dFdx(uv)),length(dFdy(uv)));
+    vec2 metric = type==21 || type<0 ? world.xy : uv;
+    float width=max(length(dFdx(metric)),length(dFdy(metric)));
     float rough=surfaceData.y;
     vec2 slope;
     bool moulding = type==19 || type==20;
-    finish(moulding?(type==19?15:18):type,uv,width,c,rough,slope);
+    if (type<0) {
+        // Existing street and roof geometry has no interior finish code.
+        rough = max(.78,rough);
+        float chips = grain(metric,56.,width);
+        float sand = grain(metric,172.,width);
+        c *= 1.+.27*chips+.46*sand+.105*grain(metric,3.4,width);
+        slope = vec2(chips,sand)*.16;
+    } else
+        finish(moulding?(type==19?15:18):type,metric,width,c,rough,slope);
     vec3 N=unitVector(G+T*slope.x+B*slope.y);
     float metal = type==17?.92:type==4?.89:type==5?.78:.0;
     c=clamp(c,0.,1.);
@@ -258,14 +295,13 @@ void main() {
         float occlusion=1.;
         for(int i=0;i<count;i++) light+=lampContribution(i,s,N,V,occlusion);
         vec3 indirect=outdoorEnvironment(s,N,V,vec3(0,0,1),f);
+        if (type==21)
+            indirect=mix(indirect,(s.albedo*f)*vec3(.25,.32,.37),smoothstep(.38,.94,s.rough));
         // A grazing ray in a carved cove sees the opposing lip, not the
         // unobstructed sky. Approximate its diffuse return in the recess.
         if (moulding)
             indirect=mix(s.albedo*f*.17,indirect,smoothstep(.06,.49,dot(N,V)));
-        float daylight = smoothstep(-.13,.34,L.z);
-        // The ground in the outdoor model is a daytime reference. At
-        // night the room should retain the cool skylight through the panes.
-        indirect = mix(indirect*vec3(.18,.27,.48)+f*s.albedo*.22,indirect,daylight);
+        indirect=walkIndirect(indirect,s.albedo,f,L.z);
         hdr=light+indirect*drawData.factors.x*occlusion+drawData.emissiveRough.rgb;
         if(type==17) {
             // Curved metal picks up the bright band along the horizon.
