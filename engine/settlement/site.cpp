@@ -176,6 +176,7 @@ Id Config::key() const {
           glm::length(r.corridor) <= 1.000001))
       throw std::invalid_argument("invalid regional survey");
     h = derive(h, 602, r.plan);
+    h = derive(h, 607 + r.landscape, r.residents);
     h = derive(h, 603, r.climate->level);
     for (auto v : {r.corridor.x, r.corridor.y, r.density, r.spacing, r.aspect,
                    r.drainage})
@@ -254,14 +255,22 @@ Site selectSite(const Config &c, std::span<const SiteFailure> failures) {
       }
   };
   double step = std::max(88., width * .8);
-  survey(step);
+  if (c.region && c.region->landscape) {
+    Candidate a{};
+    a.up = planet::unitDirection(c.anchor);
+    a.corridor = {1., 0.};
+    a.ground = ground(planet::sample(c.world, a.up), a.up, 0.);
+    site.candidates.push_back(a);
+    site.chosen = 0;
+  } else
+    survey(step);
   // A small coastal survey may lie entirely below the high-water line.
   // Include the next inland terraces once, retaining the same exclusions.
   if (!site.chosen && c.kind == Kind::Coastal && !c.region)
     survey(step * 2.25);
   // Search for buildable terraces farther from a coarse regional anchor.
   // Never transfer a center to a neighbouring (possibly protected) cell.
-  if (c.region) {
+  if (c.region && !c.region->landscape) {
     // Try the best nearby terrace before chasing a flatter site across
     // the cell. Expand the catchment after each failed street survey.
     constexpr std::array radii{2.25, 5.,   12.,  28.,   64.,
@@ -296,6 +305,11 @@ Site selectSite(const Config &c, std::span<const SiteFailure> failures) {
   for (Point sign : {Point{-1, -1}, Point{1, -1}, Point{1, 1}, Point{-1, 1}})
     l.boundary.push_back(
         point(sign.x * (1 + pad / length), sign.y * (1 + pad / width)));
+  if (c.region) {
+    l.population = unsigned(std::min<Id>(c.region->residents, l.population));
+    if (c.region->landscape)
+      return site;
+  }
   auto district = [&](Zone z, Point p, double r) {
     l.districts.push_back({derive(l.id, 3, unsigned(z)), z, p, r * width});
   };

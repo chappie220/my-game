@@ -45,6 +45,8 @@ Snapshot generate(const Request &r) {
     s.grid.emplace(r.config, s.site);
     Survey sample = std::cref(*s.grid);
     m.survey += lap();
+    if (r.config.region && r.config.region->landscape)
+      break;
     s.graph = roads(l, sample);
     m.roads += lap();
     if (!s.graph.edges.empty()) {
@@ -71,10 +73,20 @@ Snapshot generate(const Request &r) {
     s.pavement = {};
     s.blocks = {};
   }
-  if (layers & (Neighborhoods | Lots | Buildings | Networks)) {
+  if (r.config.region && r.config.region->landscape) {
+    if (r.block)
+      throw std::out_of_range("unknown landscape block");
+    if (layers & Lots)
+      s.fields = cultivate(l, *s.grid, s.graph, {}, r.config.region->farming);
+  } else if ((layers & (Neighborhoods | Lots | Buildings | Networks)) ||
+             (r.config.region && (layers & Districts))) {
     Survey sample = std::cref(*s.grid);
     planNeighborhoods(l, s.graph, s.blocks, sample);
+    if (r.config.region)
+      s.zones =
+          zoneBlocks(l, s.graph, s.blocks, sample, r.config.region->zoning);
     if (r.block) {
+      std::erase_if(s.zones, [&](auto &z) { return z.block != *r.block; });
       std::erase_if(s.blocks.blocks, [&](auto &b) { return b.id != *r.block; });
       if (s.blocks.blocks.empty())
         throw std::out_of_range("unknown block");
@@ -116,6 +128,7 @@ Snapshot generate(const Request &r) {
   check(s.graph.edges);
   check(s.graph.intersections);
   check(s.blocks.blocks);
+  check(s.zones);
   check(s.parcels);
   check(s.fields);
   check(s.buildings);
@@ -134,6 +147,8 @@ Snapshot generate(const Request &r) {
     s.grid.reset();
     s.graph = {};
   }
+  if (!(layers & (Neighborhoods | Districts)))
+    s.zones.clear();
   if (!(layers & Neighborhoods))
     s.blocks = {};
   if (!(layers & Lots))

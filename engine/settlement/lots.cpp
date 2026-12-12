@@ -432,13 +432,19 @@ std::vector<Parcel> subdivide(const Layout &layout, const Graph &source,
       Form form = block.form;
       if (landscape && parcels.size() == begin)
         form = Form::Park;
-      else if (form != Form::Standard && form != Form::Park && !landscape &&
+      else if (!block.plannedZone && form != Form::Standard &&
+               form != Form::Park && !landscape &&
                (edge.road == Road::Arterial ||
                 (edge.road == Road::Collector &&
                  (form == Form::OldTown || form == Form::Boulevard))))
         form = Form::Boulevard;
-      else if (form == Form::Boulevard)
+      else if (!block.plannedZone && form == Form::Boulevard)
         form = Form::Housing;
+      // A planned factory needs a freight-capable frontage of its own.
+      if (block.plannedZone && block.zone == Zone::Industrial &&
+          (edge.width < 8. ||
+           (edge.road != Road::Arterial && edge.road != Road::Collector)))
+        continue;
       // Only open space can take its sole access from a pedestrian path.
       if (edge.road == Road::Path && form != Form::Park)
         continue;

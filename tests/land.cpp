@@ -40,3 +40,36 @@ TEST(Planning, GreatCircleZonesCoverEveryCellAndConserveBudgets) {
     EXPECT_TRUE(uses.contains(use));
 }
 } // namespace omg::city
+
+#include "engine/settlement/scenarios.hpp"
+#include "engine/settlement/stream.hpp"
+#include <algorithm>
+namespace omg::city {
+TEST(Planning, CompositionPrecedesSingleBlockProjection) {
+  const auto &s = study("manufacturing");
+  auto p = planSettlements(s.config());
+  auto c = std::ranges::find(p.centers, s.region, &Center::region);
+  ASSERT_NE(c, p.centers.end());
+  Request r{};
+  r.config = p.local(c->id);
+  r.layers = Lots | Buildings | Neighborhoods;
+  auto all = generate(r);
+  ASSERT_FALSE(all.zones.empty());
+  EXPECT_EQ(all.zones.size(), all.blocks.blocks.size());
+  std::set<Land> uses;
+  for (auto &z : all.zones) {
+    uses.insert(z.use);
+    EXPECT_GT(z.area, 0.);
+    EXPECT_FALSE(z.reason.empty());
+    EXPECT_EQ(z.parent, p.policies[s.region].levels.back().id);
+  }
+  EXPECT_TRUE(uses.contains(Land::Green));
+  EXPECT_TRUE(uses.contains(Land::Industrial));
+  auto &z = all.zones.front();
+  r.block = z.block;
+  auto one = generate(r);
+  ASSERT_EQ(one.zones.size(), 1u);
+  EXPECT_EQ(one.zones.front().id, z.id);
+  EXPECT_EQ(one.zones.front().boundary, z.boundary);
+}
+} // namespace omg::city

@@ -2,6 +2,7 @@
 #include "engine/planet/coordinates.hpp"
 #include <algorithm>
 #include <bit>
+#include <chrono>
 #include <cmath>
 #include <set>
 #include <tuple>
@@ -45,6 +46,10 @@ void distribute(GlobalPlan &plan) {
     double quality =
         p.suitability * (.5 + .25 * market + .15 * p.features.water +
                          .10 * p.features.resources);
+    auto &d = plan.policies[i].demand;
+    double jobs = .4 * d.industry + .35 * d.commerce + .25 * d.agriculture;
+    quality *= .69 + .15 * jobs + .08 * d.housing + .05 * d.urban +
+               .03 * p.features.accessibility;
     bids.push_back({i, p.capacity, quality});
   }
   std::ranges::sort(bids, {},
@@ -106,7 +111,7 @@ void distribute(GlobalPlan &plan) {
 }
 
 void allocateLand(GlobalPlan &plan) {
-  plan.land.resize(plan.regions.size());
+  plan.land.assign(plan.regions.size(), {});
   for (auto &e : plan.transport.corridors) {
     // Reserve half of each right of way on each side of the shared edge.
     constexpr double widths[] = {38, 26, 18, 12, 8, 4};
@@ -123,8 +128,9 @@ void allocateLand(GlobalPlan &plan) {
     l.transport = std::min(area, l.transport);
     double available = (area - l.transport) * (1. - p.features.protection);
     if (p.excluded.empty()) {
-      double urbanShare =
-          std::clamp(std::log10(1. + residents[i]) * .24 - .63, 0., .98);
+      double urbanShare = std::clamp(std::log10(1. + residents[i]) * .22 - .69 +
+                                         .24 * plan.policies[i].demand.urban,
+                                     0., .98);
       l.urban =
           std::min(available, urbanShare * residents[i] * 10000. / p.density);
       l.rural = std::min(available - l.urban,
@@ -134,7 +140,8 @@ void allocateLand(GlobalPlan &plan) {
       for (auto j : p.adjacent)
         if (residents[j])
           demand = std::max(demand, .42);
-      l.farmland = (available - l.urban - l.rural) * demand * p.agriculture;
+      l.farmland = (available - l.urban - l.rural) * demand * p.agriculture *
+                   (.55 + .45 * plan.policies[i].demand.agriculture);
     }
     l.reserve =
         std::max(0., area - l.transport - l.urban - l.rural - l.farmland);
@@ -162,12 +169,31 @@ GlobalPlan planSettlements(const GlobalConfig &config) {
     key = derive(key, i, unsigned(identity));
   }
   plan.id = key;
+  using Clock = std::chrono::steady_clock;
+  auto start = Clock::now();
+  auto lap = [&] {
+    auto now = Clock::now();
+    double dt = std::chrono::duration<double, std::milli>(now - start).count();
+    start = now;
+    return dt;
+  };
   plan.climate = std::make_shared<PlanningClimate>(world, config.level);
+  plan.ms.climate = lap();
   plan.regions = classifyRegions(*plan.climate);
   plan.policies = policies(plan.regions, config.identities);
+  plan.ms.classification = lap();
   distribute(plan);
-  plan.transport = connectRegions(world, plan.regions, plan.centers);
+  plan.ms.population = lap();
+  // Reserve land before routing. The second pass reconciles actual right of
+  // way.
   allocateLand(plan);
+  plan.ms.land = lap();
+  populate(plan);
+  plan.ms.placement = lap();
+  plan.transport = connectRegions(world, plan.regions, plan.centers);
+  plan.ms.routing = lap();
+  allocateLand(plan);
+  plan.ms.land += lap();
   std::set<Id> seen{key};
   auto check = [&](auto &list) {
     for (auto &item : list)
@@ -218,6 +244,22 @@ RegionalBlend GlobalPlan::sample(glm::dvec3 up) const {
 }
 
 Config GlobalPlan::local(Id center) const {
+  auto place = std::ranges::find(places, center, &Place::id);
+  if (place != places.end() && place->parent) {
+    auto c = local(place->parent);
+    c.settlement = center;
+    c.anchor = place->up;
+    c.rings = place->type <= SettlementType::SmallTown ? 2 : 1;
+    c.kind = place->type == SettlementType::Farmstead   ? Kind::Farm
+             : place->type <= SettlementType::SmallTown ? Kind::Town
+                                                        : Kind::Village;
+    c.region->residents = place->residents;
+    c.region->density = std::min(c.region->density, c.rings == 1 ? 26. : 52.);
+    c.region->zoning.industry = 0.;
+    c.region->zoning.commerce *= .22;
+    c.region->zoning.demand.urban *= .32;
+    return c;
+  }
   auto it = std::ranges::find(centers, center, &Center::id);
   if (it == centers.end())
     throw std::out_of_range("unknown global settlement");
@@ -238,6 +280,7 @@ Config GlobalPlan::local(Id center) const {
                                        : Kind::Village;
   auto &design = c.region.emplace();
   design.plan = id;
+  design.residents = place == places.end() ? it->population : place->residents;
   design.zoning = designation(policies[i], p, l);
   design.climate = climate;
   design.density = p.density;
