@@ -307,7 +307,9 @@ Id planId(const GlobalConfig &config) {
     if (i >= (6u << (config.level * 2)) || !count || count > available)
       throw std::invalid_argument("invalid regional population reservation");
     available -= count;
-    key = derive(derive(key, 885, i), 886, count);
+    // Identity overrides use the region index as their domain. Keep the
+    // reservation outside the entire uint32 index space, even at L6.
+    key = derive(key, (Id{1} << 32) | i, count);
   }
   return key;
 }

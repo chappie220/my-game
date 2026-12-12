@@ -33,6 +33,19 @@ struct Replay : testing::Test {
   }
 };
 
+TEST_F(Replay, ReservationCannotAliasTwoIdentityOverrides) {
+  GlobalConfig a, b;
+  a.level = b.level = 4;
+  a.identities = {{885, Identity::Guangzhou}, {886, Identity::Zhuhai}};
+  b.regionalPopulation = {{7, 10}};
+  EXPECT_NE(planId(a), planId(b));
+  EXPECT_NE(planId(a), planId(GlobalConfig{}));
+  EXPECT_NE(planId(b), planId(GlobalConfig{}));
+  // Adding the optional section must leave unreserved worlds unchanged.
+  b.regionalPopulation.clear();
+  EXPECT_EQ(planId(b), planId(GlobalConfig{}));
+}
+
 TEST_F(Replay, RestoresClimatePolicyAndSettlementIdentity) {
   auto source = planSettlements(config);
   saveRecipe(path, source);
