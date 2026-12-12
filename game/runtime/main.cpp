@@ -128,13 +128,19 @@ omg::RuntimeConfig parse(int argc, char **argv) {
         } else
             throw std::invalid_argument("Unknown or incomplete option: " + std::string(arg));
     }
-    if (!config.cityPlan.empty() && ((!config.planet && config.settlement!="global") || explicitSeed || config.population || config.regionLevel))
+    const bool global = config.settlement=="global" || config.settlement=="metro";
+    const bool metroStudy = config.settlement.starts_with("metro-");
+    if (!config.cityPlan.empty() && ((!config.planet && !global) || explicitSeed || config.population || config.regionLevel))
         throw std::invalid_argument("use --city-plan with --settlement global and no plan overrides");
     if (config.settlement.starts_with("study-") && (explicitRings || config.seed!=74821))
         throw std::invalid_argument("study regions select their own density and seed");
-    if (config.settlement=="global" && explicitRings)
+    if ((global || metroStudy) && explicitRings)
         throw std::invalid_argument("global settlement size is selected by population");
-    if (!config.planet && config.settlement!="global" && (config.center || config.population || config.regionLevel))
+    if (metroStudy && explicitSeed)
+        throw std::invalid_argument("fixed metropolitan studies select their own seed");
+    if ((metroStudy || config.settlement=="metro") && config.layers)
+        throw std::invalid_argument("local survey layers do not apply to a metropolitan view");
+    if (!config.planet && !global && (config.center || config.population || config.regionLevel))
         throw std::invalid_argument("global options require --settlement global");
     if(!config.settlement.empty()){
         if(config.planet||config.triangle)throw std::invalid_argument("conflicting scene modes");

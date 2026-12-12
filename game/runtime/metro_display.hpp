@@ -1,0 +1,44 @@
+#pragma once
+#include "engine/renderer/render_world.hpp"
+#include "engine/resources/resource_manager.hpp"
+#include "game/runtime/metro_geometry.hpp"
+#include <chrono>
+
+namespace omg::city::metro {
+// One owner-thread stream per active metropolitan identity. Workers capture
+// immutable leases, so eviction cannot invalidate a mesh under construction.
+class Display {
+public:
+  Display(ResourceManager &, std::string key, std::function<Plan()> load,
+          std::filesystem::path journal = {});
+  ~Display();
+  Display(const Display &) = delete;
+  Display &operator=(const Display &) = delete;
+  const CityModel *poll();
+  bool draw(Frame &, const glm::mat4 &model, Point eye, double altitude);
+
+private:
+  using Clock = std::chrono::steady_clock;
+  struct Slot {
+    Id active{}, pending{};
+    std::optional<ResourceHandle<GeometryPage>> task;
+    std::shared_ptr<const GeometryPage> page;
+    Clock::time_point issued;
+    bool wanted{};
+  };
+  ResourceManager &catalog_;
+  ResourceHandle<CityModel> task_;
+  std::shared_ptr<const CityModel> data_;
+  std::map<unsigned, Slot> slots_;
+  std::vector<Selection> desired_;
+  std::optional<Point> last_;
+  double altitude_{};
+  Clock::time_point started_{Clock::now()};
+  bool logged_{};
+  double highLatency_{}, accumulated_{};
+  unsigned requests_{}, published_{}, evicted_{}, cancelled_{};
+  void release(Slot &);
+  bool stream(Point, double);
+  void report() const;
+};
+} // namespace omg::city::metro
