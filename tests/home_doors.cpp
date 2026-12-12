@@ -51,7 +51,7 @@ TEST(HomeDoors, FixedHingeAndMechanicalTimingAgreeWithEveryPhysicalHand) {
     Vec grip = spindle - Vec(latchSide * .127, 0.);
     Vec pin{d.hinge, spindle.z};
     Vec corner{Point(b.lo), b.hi.z};
-    auto leaf = buildDoor(d, 186);
+    auto leaf = buildDoor(d, 186, Use::House);
     inspect(leaf.panel);
     inspect(leaf.levers);
     inspect(leaf.latch);
@@ -98,7 +98,14 @@ TEST(HomeDoors, EveryLeverRemainsWithinItsPhysicalEnvelopeWhenDepressed) {
         EXPECT_EQ(state.doors[i], 0.);
       if (room->purpose == Purpose::Living)
         EXPECT_EQ(state.doors[i], 1.);
-      auto leaf = buildDoor(d, b.designKey());
+      auto leaf = buildDoor(d, b.designKey(), b.use);
+      if (!d.from) {
+        inspect(leaf.panel);
+        bool glazed = b.use != Use::House && b.use != Use::Apartment;
+        EXPECT_EQ(!leaf.glass.indices.empty(), glazed);
+        if (glazed)
+          inspect(leaf.glass);
+      }
       auto bounds = d.bodies()[1];
       for (double release : {0., .06, .11}) {
         auto pose = doorPose(d, release);
@@ -195,6 +202,27 @@ TEST(HomeDoors, PoweredDoorbellOnlyRespondsToTheExteriorButton) {
   EXPECT_EQ(game.events().size(), 1u);
   aim(game, p, d.spindle());
   EXPECT_EQ(game.action().target, Target::Door);
+}
+
+TEST(HomeDoors, DoorstepLeavesClearanceOnAShortStairLanding) {
+  auto r = survey();
+  auto s = generate(r);
+  // A five metre deep apartment with a rail directly behind the entrance.
+  Neighborhood game(s, r.config, {}, r.key(), 14911014775473334151ULL);
+  auto &p = game.residence(game.start()).plan;
+  ASSERT_FALSE(p.stairs.empty());
+  auto &d = p.doors.front();
+  bool ajar = false;
+  Tour(game, "doorstep").advance(game, 0, 1, [&](const Neighborhood &g) {
+    if (g.nearby() == p.building)
+      ajar |=
+          g.session().homes.at(p.building).doors.front() == Door::travel(30);
+  });
+  EXPECT_TRUE(ajar);
+  EXPECT_EQ(game.room(), d.to);
+  EXPECT_EQ(game.session().homes.at(p.building).doors.front(), 0.);
+  EXPECT_LT(p.local(game.session().feet).y + bodyRadius,
+            p.stairs.front().well.lo.y);
 }
 
 TEST(HomeDoors, EnterOperateFromEitherSideAndBackOffOnContact) {

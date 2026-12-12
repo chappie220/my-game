@@ -86,8 +86,15 @@ Tour::Tour(Neighborhood &game, std::string_view destination)
   visit(at, lookDoor, -.29);
   visit(at, lookDoor, -.29, doorway ? 1.66 : 1.04, {front.id, Target::Door});
   if (doorway) {
-    visit({x - .12, 2.21}, {.12, -2.03}, -.217, 1.2);
-    visit(at, {.12, -2.03}, -.217, .87);
+    // Short lots have a balustrade directly behind the viewer. Use only
+    // the space in front of it, including clearance for the player's body.
+    double depth =
+        p.stairs.empty()
+            ? 2.21
+            : std::clamp(p.stairs.front().well.lo.y - .44, clear.y, 2.21);
+    Point facing{.12, p.thickness - depth};
+    visit({x - .12, depth}, facing, -.217, 1.2);
+    visit(at, facing, -.217, .87);
     return;
   }
   visit({x, .66}, ahead, -.095);
