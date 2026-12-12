@@ -20,5 +20,7 @@ struct Page {
   double parcelMs{}, buildingMs{};
 };
 Page generate(const Plan &, unsigned cell, const Changes & = {});
+Point coordinates(const Neighborhood &, Point);
 double ground(const Neighborhood &, Point);
+double pavement(const Plan &, unsigned cell, Point);
 } // namespace omg::city::metro

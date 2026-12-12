@@ -15,8 +15,7 @@ double height(const CityModel &city, Point q) {
   auto i = city.index.locate(p, q);
   if (i == none)
     return 0.;
-  auto &c = p.cells[i];
-  return std::max(0., ground(c, q));
+  return city.surface.height(p, i, q);
 }
 // Select an actual surface street near the requested center. Keep the camera
 // off elevated corridors and away from bridge approaches.
@@ -203,7 +202,8 @@ bool View::update(Frame &frame, Scene &scene, const Window &window,
                       : float(std::min(.00011, .071 / std::max(1., altitude)))};
   frame.exposure = 1.08f;
   auto sun = glm::normalize(V{-.54, -.68, .76});
-  float radius = std::clamp(float(range_ * .88), walking ? 91.f : 145.f, 2700.f);
+  float radius =
+      std::clamp(float(range_ * .88), walking ? 91.f : 145.f, 2700.f);
   auto shift = V(look) * std::min(.59f * radius, float(range_ * .79 + 28.));
   auto shadow = glm::orthoRH_ZO(-radius, radius, -radius, radius, 1.f,
                                 6 * radius + 450.f);

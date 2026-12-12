@@ -13,13 +13,14 @@ size_t peakKiB() {
 }
 } // namespace
 Display::Display(ResourceManager &catalog, std::string key,
-                 std::function<Plan()> load, std::filesystem::path journal)
+                 std::function<Plan()> load, std::filesystem::path journal,
+                 bool standalone)
     : catalog_(catalog),
       task_(catalog.request<CityModel>(
           ResourceType::mesh,
-          std::format("metropolis/{}/{}", key, journal.string()),
-          [load = std::move(load), journal] {
-            return CityModel(load(), journal);
+          std::format("metropolis/{}/{}/{}", key, standalone, journal.string()),
+          [load = std::move(load), journal, standalone] {
+            return CityModel(load(), journal, standalone);
           })) {}
 
 void Display::release(Slot &s) {
@@ -175,6 +176,10 @@ bool Display::draw(Frame &frame, const glm::mat4 &model, Point eye,
     return false;
   bool ready = stream(eye, altitude, seconds);
   constexpr std::array<Material, 1> palette{};
+  if (!data_->horizon.indices.empty())
+    submitInstance(frame,
+                   {std::shared_ptr<const Mesh>(data_, &data_->horizon), {}},
+                   model, palette, false);
   for (auto &chunk : data_->overview) {
     auto start = frame.draws.size();
     submitInstance(frame, {std::shared_ptr<const Mesh>(data_, &chunk.mesh), {}},

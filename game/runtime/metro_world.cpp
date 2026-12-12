@@ -96,8 +96,10 @@ bool WorldLayer::update(const Place *next, planet::Expedition &state,
     site_ = next;
     if (site_) {
       auto place = site_->id;
-      display_.emplace(catalog_, std::format("world/{}/{}", world_->id, place),
-                       [world = world_, place] { return plan(*world, place); });
+      display_.emplace(
+          catalog_, std::format("world/{}/{}", world_->id, place),
+          [world = world_, place] { return plan(*world, place); },
+          std::filesystem::path{}, false);
     }
   }
   if (!site_)
@@ -137,8 +139,7 @@ double WorldLayer::elevation(D up, double fallback) const {
   if (i == none)
     return fallback;
   auto weight = 1. - glm::smoothstep(.8, 1., glm::length(q) / radius_);
-  return std::lerp(fallback, std::max(0., ground(p.cells[i], q)),
-                   opacity_ * weight);
+  return std::lerp(fallback, city_->surface.height(p, i, q), opacity_ * weight);
 }
 bool WorldLayer::draw(Frame &frame, D eye, double altitude) {
   if (!city_ || !opacity_)

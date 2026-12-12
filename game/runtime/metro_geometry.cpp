@@ -65,8 +65,8 @@ void quad(Mesh &m, D a, D b, D c, D d, V color) {
     m.vertices.push_back({V(q), n, color, {0, .76f}, {}, {t, 1}});
   m.indices.insert(m.indices.end(), {i, i + 1, i + 2, i, i + 2, i + 3});
 }
-void surface(Mesh &m, const Neighborhood &c, const Quad &q, V color,
-             double offset = .12) {
+void pavedQuad(Mesh &m, const Neighborhood &c, const Quad &q, V color,
+               double offset = .12) {
   auto at = [&](Point a) { return D(a, ground(c, a) + offset); };
   quad(m, at(q[0]), at(q[1]), at(q[2]), at(q[3]), color);
 }
@@ -78,74 +78,26 @@ void volume(Mesh &m, const Quad &q, double base, double top, V facade, V roof) {
   quad(m, {q[0], top}, {q[1], top}, {q[2], top}, {q[3], top}, roof);
 }
 
-V substrate(const Neighborhood &c) {
-  if (c.built()) {
-    float density = float(c.density);
-    return glm::mix(V(.13, .19, .09), V(.43, .40, .35), .28f + .64f * density);
-  }
-  if (c.terrain == GroundType::Ocean)
-    return {.016, .105, .164};
-  if (c.terrain == GroundType::Wetland)
-    return {.09, .24, .144};
-  if (c.terrain == GroundType::Mountain)
-    return {.035, .108, .05};
-  if (c.pattern == Pattern::Farmland)
-    return {.085, .159, .051};
-  return glm::mix(V(.17, .194, .076), V(.031, .121, .063),
-                  float(std::clamp(c.soil + .22, 0., 1.)));
-}
-void terrain(Mesh &m, const Plan &p, const Neighborhood &c) {
-  // Quarter stations coincide with every possible cross-street on the cell.
-  unsigned n = c.built() || c.node != none ? 4 : 1;
-  if (c.terrain == GroundType::River || c.terrain == GroundType::Wetland)
-    n = 6;
-  auto first = unsigned(m.vertices.size());
-  auto &h = c.heights;
-  V base = substrate(c);
-  for (unsigned j = 0; j <= n; ++j)
-    for (unsigned k = 0; k <= n; ++k) {
-      double u = double(k) / n, v = double(j) / n;
-      auto xy = uv(c.corners, u, v);
-      double z =
-          std::lerp(std::lerp(h[0], h[1], u), std::lerp(h[3], h[2], u), v);
-      V color = base;
-      float water = c.terrain == GroundType::Ocean ? 1.f : 0.f;
-      if (n == 6) {
-        // The protected corridor is broader than the bed. Locate the bed
-        // itself from the same incision field used by bridge alignment.
-        auto s = planet::sample(p.world, p.up(xy));
-        water = std::max(float(s.water),
-                         float(glm::smoothstep(.92f, .98f, s.incision)));
-        color = glm::mix(base, V{.025, .19, .215}, water);
-      }
-      auto ix =
-          glm::mix(c.corners[1] - c.corners[0], c.corners[2] - c.corners[3], v);
-      auto iy =
-          glm::mix(c.corners[3] - c.corners[0], c.corners[2] - c.corners[1], u);
-      D dx{ix, std::lerp(h[1] - h[0], h[2] - h[3], v)};
-      D dy{iy, std::lerp(h[3] - h[0], h[2] - h[1], u)};
-      if (c.terrain != GroundType::Ocean && !c.built()) {
-        color *= float(.97 + .095 * std::sin(.00173 * xy.x + .00121 * xy.y) +
-                       .055 * std::sin(.005 * xy.y - .002 * xy.x));
-      }
-      m.vertices.push_back({V(xy, std::max(0., z)),
-                            V(glm::normalize(glm::cross(dx, dy))),
-                            color,
-                            {water, .78f},
-                            {},
-                            {V(glm::normalize(dx)), 1}});
-      if (k < n && j < n) {
-        auto a = first + j * (n + 1) + k, b = a + n + 1;
-        m.indices.insert(m.indices.end(), {a, a + 1, b + 1, a, b + 1, b});
-      }
-    }
-}
-
 void arterial(Mesh &m, const Plan &p, const Street &s) {
   auto &a = p.nodes[s.a], &b = p.nodes[s.b];
   auto u = glm::normalize(b.point - a.point), v = left(u) * (.5 * s.width);
   auto q = [&](const Node &n, Point d) {
-    return D(n.point + d, n.elevation + .19);
+    auto point = n.point + d;
+    double z = n.elevation;
+    if (s.crossing == Crossing::Surface)
+      z = pavement(p, s.cell, point);
+    if (s.crossing == Crossing::RiverBridge) {
+      // The final station joins the full crossfall of the riverbank.
+      auto k = unsigned(&s - p.streets.data());
+      if ((&n == &a &&
+           (!k || p.streets[k - 1].crossing != Crossing::RiverBridge ||
+            p.streets[k - 1].b != s.a)) ||
+          (&n == &b && (k + 1 == p.streets.size() ||
+                        p.streets[k + 1].crossing != Crossing::RiverBridge ||
+                        p.streets[k + 1].a != s.b)))
+        z = pavement(p, s.cell, point);
+    }
+    return D(point, z + .16);
   };
   bool raised = a.elevated || b.elevated || s.crossing != Crossing::Surface;
   V color = raised ? V{.24, .255, .25} : V{.082, .092, .098};
@@ -162,7 +114,7 @@ void aggregate(Mesh &m, const Plan &p, const Block &b) {
   auto q = p.outline(b);
   auto &c = p.cells[b.cell];
   if (b.space != Space::None) {
-    surface(m, c, patch(q, .046, .046, .908, .908), coverColor(b));
+    pavedQuad(m, c, patch(q, .046, .046, .908, .908), coverColor(b));
     return;
   }
   if (!b.buildings)
@@ -204,12 +156,12 @@ void fields(Mesh &m, const Neighborhood &c, const Page &page, bool close) {
       color = glm::mix(color, V{.047, .224, .184}, .68f);
     if (field.practice == Practice::Orchard)
       color = {.069, .192, .04};
-    surface(m, c, q, color, .16);
+    pavedQuad(m, c, q, color, .16);
     if (!close)
       continue;
     for (unsigned i = 0; i < 18; ++i)
-      surface(m, c, patch(q, (i + .18) / 18., .022, .48 / 18., .956),
-              color * .66f, .33);
+      pavedQuad(m, c, patch(q, (i + .18) / 18., .022, .48 / 18., .956),
+                color * .66f, .33);
   }
 }
 void arrival(Mesh &m, const Plan &p, const Lot &lot) {
@@ -226,7 +178,7 @@ void arrival(Mesh &m, const Plan &p, const Lot &lot) {
   if (!b.serviceBay.empty()) {
     Quad bay;
     std::ranges::copy(b.serviceBay, bay.begin());
-    surface(m, c, bay, {.27, .255, .24}, .14);
+    pavedQuad(m, c, bay, {.27, .255, .24}, .14);
   }
 }
 void append(Mesh &out, const Mesh &in) {
@@ -238,8 +190,9 @@ void append(Mesh &out, const Mesh &in) {
 }
 } // namespace
 
-CityModel::CityModel(Plan input, const std::filesystem::path &edits)
-    : plan(std::move(input)), index(plan),
+CityModel::CityModel(Plan input, const std::filesystem::path &edits,
+                     bool standalone)
+    : plan(std::move(input)), index(plan), surface(plan),
       changes(edits.empty() ? Changes{plan.id, 0, {}}
                             : readChanges(edits, plan.id)),
       editKey(editId(changes)) {
@@ -249,7 +202,7 @@ CityModel::CityModel(Plan input, const std::filesystem::path &edits)
     auto &out = overview.emplace_back();
     auto &m = out.mesh;
     for (auto i : chunk.cells)
-      terrain(m, plan, plan.cells[i]);
+      surface.append(m, plan, i);
     for (auto i : chunk.cells) {
       auto &c = plan.cells[i];
       unsigned first = m.indices.size();
@@ -257,10 +210,10 @@ CityModel::CityModel(Plan input, const std::filesystem::path &edits)
         ++farms;
         double gap = c.node == none ? .025 : std::min(.09, 20. / plan.pitch);
         for (unsigned k = 0; k < 8; ++k)
-          surface(m, c,
-                  patch(c.corners, (k % 4) * .25 + gap, (k / 4) * .5 + gap,
-                        .25 - 2 * gap, .5 - 2 * gap),
-                  cropTint(derive(c.id, 973, k)), .16);
+          pavedQuad(m, c,
+                    patch(c.corners, (k % 4) * .25 + gap, (k / 4) * .5 + gap,
+                          .25 - 2 * gap, .5 - 2 * gap),
+                    cropTint(derive(c.id, 973, k)), .16);
       }
       for (auto &b : plan.blocksOf(i))
         aggregate(m, plan, b);
@@ -271,6 +224,11 @@ CityModel::CityModel(Plan input, const std::filesystem::path &edits)
     }
     finish(m, plan);
     bytes += meshBytes(m);
+  }
+  if (standalone) {
+    horizon = surface.surroundings(plan);
+    finish(horizon, plan);
+    bytes += meshBytes(horizon);
   }
   overviewMs = Milliseconds(Clock::now() - start).count();
 }

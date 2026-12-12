@@ -1,5 +1,6 @@
 #pragma once
 #include "engine/settlement/metro/stream.hpp"
+#include "game/runtime/metro_surface.hpp"
 #include <memory>
 
 namespace omg::city::metro {
@@ -13,13 +14,16 @@ struct Overview {
 struct CityModel {
   Plan plan;
   SpatialIndex index;
+  SurveySurface surface;
+  Mesh horizon;
   Changes changes;
   Id editKey;
   std::vector<Overview> overview;
   size_t bytes{};
   unsigned farms{};
   double overviewMs{};
-  explicit CityModel(Plan, const std::filesystem::path &edits = {});
+  explicit CityModel(Plan, const std::filesystem::path &edits = {},
+                     bool standalone = true);
 };
 struct GeometryPage {
   Mesh mesh;

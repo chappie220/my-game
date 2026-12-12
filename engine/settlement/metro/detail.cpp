@@ -321,7 +321,7 @@ Lot materialize(const Plan &p, const Plot &plot, const Mass &m) {
 }
 } // namespace
 
-double ground(const Neighborhood &c, Point point) {
+Point coordinates(const Neighborhood &c, Point point) {
   // Invert the same bilinear patch used by the street lattice.
   auto &q = c.corners;
   auto a = q[1] - q[0], b = q[3] - q[0], cross = q[2] - q[1] - q[3] + q[0];
@@ -330,8 +330,32 @@ double ground(const Neighborhood &c, Point point) {
     auto delta = q[0] + t.x * a + t.y * b + t.x * t.y * cross - point;
     t -= glm::inverse(glm::dmat2(a + t.y * cross, b + t.x * cross)) * delta;
   }
+  return t;
+}
+double ground(const Neighborhood &c, Point point) {
+  auto t = coordinates(c, point);
   auto &h = c.heights;
   return std::lerp(std::lerp(h[0], h[1], t.x), std::lerp(h[3], h[2], t.x), t.y);
+}
+
+// A sidewalk on a shared edge must sample the same side of the terrain crease
+// regardless of which street or page requested that corner.
+double pavement(const Plan &p, unsigned cell, Point pos) {
+  for (unsigned step = 0; step < 2; ++step) {
+    auto &q = p.cells[cell].corners;
+    unsigned next = cell;
+    for (unsigned j = 0; j < 4; ++j)
+      if (auto edge = q[(j + 1) % 4] - q[j];
+          glm::dot(Point{-edge.y, edge.x}, pos - q[j]) < -1.e-7) {
+        next = p.neighbor(cell, j);
+        break;
+      }
+    if (next == cell || next == none ||
+        p.cells[next].pattern == Pattern::Outside)
+      break;
+    cell = next;
+  }
+  return ground(p.cells[cell], pos);
 }
 
 static Capacity measure(Plan &p) {
