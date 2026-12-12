@@ -8,6 +8,8 @@
 #include <format>
 #include <map>
 #include <numeric>
+#include <tuple>
+#include <utility>
 
 namespace omg::city::metro {
 namespace {
@@ -117,6 +119,11 @@ std::optional<Mass> mass(const Plan &p, const Plot &lot) {
   auto role = p.districts[c.district].role;
   auto &f = p.fabric[c.fabric];
   auto use = activity(b, role, lot.id, f);
+  bool store = b.use == Zone::Agricultural && lot.side >= 2;
+  if (store)
+    use = Use::Factory;
+  if (p.scale == Scale::Village && b.use == Zone::Commercial)
+    use = Use::Shop;
   double intensity = b.density;
   double step = rand01(lot.id, 969);
   double market = std::clamp(
@@ -170,11 +177,11 @@ std::optional<Mass> mass(const Plan &p, const Plot &lot) {
     storey = 4.2;
     break;
   case Use::Factory:
-    levels = 1. + step * 1.45;
-    storey = 7.;
+    levels = store ? 1. : 1. + step * 1.45;
+    storey = store ? 5. : 7.;
     front = 11.;
     gap = 5.;
-    depth = 52. + step * 17.;
+    depth = store ? 18. + step * 12. : 52. + step * 17.;
     break;
   case Use::Civic:
     levels = 2. + (role == Function::Health ? 8. : 4.) * step;
@@ -187,7 +194,7 @@ std::optional<Mass> mass(const Plan &p, const Plot &lot) {
   // Apply the citywide vacancy correction to actual floor plates. Retain
   // the skyline hierarchy by taking more floors off ordinary property.
   bool home = use == Use::House || use == Use::Apartment;
-  double scale = home ? p.housingScale : p.workplaceScale;
+  double scale = store ? 1. : home ? p.housingScale : p.workplaceScale;
   double vertical = use == Use::Factory ? .32 : use == Use::House ? .5 : .78;
   vertical *= 1. - .31 * f.core;
   levels *= std::pow(scale, vertical);
@@ -195,6 +202,8 @@ std::optional<Mass> mass(const Plan &p, const Plot &lot) {
     levels = std::lerp(levels, 1. + 1.7 * step, f.fringe * .64);
   if (use == Use::Office)
     levels = std::min(108., levels);
+  if (p.scale == Scale::Village && use == Use::Shop)
+    levels = std::min(2., levels);
   double horizontal = std::pow(std::min(scale, 1.), (1. - vertical) * .5);
   depth = std::max(8., depth * horizontal);
   // Approach the local caps before the first restricted parcel.
@@ -234,6 +243,8 @@ std::optional<Mass> mass(const Plan &p, const Plot &lot) {
   double width = (hi - lo) * fill;
   if (use == Use::House)
     width = std::min(width, 14. + 10. * step);
+  if (store)
+    width = std::min(width, 18. + 15. * step);
   width = std::max(width * horizontal, 5.);
   double shift = lo + (hi - lo - width) * rand01(lot.id, 972);
   double shortSide = std::min(width, back - front);
@@ -243,8 +254,9 @@ std::optional<Mass> mass(const Plan &p, const Plot &lot) {
       levels, 5. + glm::smoothstep(12., 21., shortSide) *
                        std::max(0., shortSide * slenderness / storey - 5.));
   auto floors = std::max(1u, unsigned(std::round(levels)));
-  Roof roof =
-      use == Use::House ? (lot.id % 2 ? Roof::Gable : Roof::Hip) : Roof::Flat;
+  Roof roof = store               ? Roof::Gable
+              : use == Use::House ? (lot.id % 2 ? Roof::Gable : Roof::Hip)
+                                  : Roof::Flat;
   double height = floors * storey + (roof != Roof::Flat ? 4.4
                                      : floors >= 12     ? 2.8
                                      : floors >= 5      ? 1.6
@@ -255,7 +267,7 @@ std::optional<Mass> mass(const Plan &p, const Plot &lot) {
   return Mass{outline, width, back - front, height, front, use, roof, floors};
 }
 
-void account(Totals &t, const Mass &m, Function role, Id parcel,
+void account(Totals &t, const Mass &m, Function role, Zone zone, Id parcel,
              const Architecture &style) {
   double surface = m.width * m.depth;
   ++t.buildings;
@@ -263,7 +275,8 @@ void account(Totals &t, const Mass &m, Function role, Id parcel,
   // Allow for setbacks, then deduct cores and circulation. These are
   // planning capacities, not surveyed net lettable or habitable areas.
   BuildingProfile profile(derive(parcel, 210), m.floors, m.roof, m.use, m.width,
-                          m.depth, m.shape[3].y > m.shape[0].y, style.courtyard);
+                          m.depth, m.shape[3].y > m.shape[0].y,
+                          style.courtyard);
   double floor = profile.floorArea(m.width, m.depth);
   t.floors += floor;
   double usable = floor * (m.floors < 5 ? .82 : .67);
@@ -279,9 +292,14 @@ void account(Totals &t, const Mass &m, Function role, Id parcel,
         Id(usable / (m.use == Use::Shop ? 35. : 24.));
     break;
   case Use::Factory:
-    jobs[unsigned(role == Function::Logistics ? Sector::Transport
-                                              : Sector::Industrial)] +=
-        Id(usable / 58.);
+    // Collection and storage of produce count towards logistics. Workers
+    // cultivating the fields are counted from the actual planted area.
+    if (zone == Zone::Agricultural)
+      jobs[unsigned(Sector::Transport)] += Id(usable / 180.);
+    else
+      jobs[unsigned(role == Function::Logistics ? Sector::Transport
+                                                : Sector::Industrial)] +=
+          Id(usable / 58.);
     break;
   case Use::Civic:
     ++t.services;
@@ -398,7 +416,38 @@ double pavement(const Plan &p, unsigned cell, Point pos) {
   return ground(p.cells[cell], pos);
 }
 
-static Capacity measure(Plan &p, bool subdividing = false) {
+namespace {
+struct SurveyedBlock {
+  Totals totals{};
+  double height{};
+  unsigned failed{none};
+};
+
+SurveyedBlock evaluate(const Plan &p, unsigned k, bool subdividing) {
+  auto &b = p.blocks[k];
+  auto &c = p.cells[b.cell];
+  auto role = p.districts[c.district].role;
+  SurveyedBlock trial;
+  parcels(p, k, [&](Plot lot) {
+    auto shape = mass(p, lot);
+    // The street right of way and both skewed side setbacks can leave only
+    // a narrow sliver. Assemble wider sites before calibrating vacancy.
+    bool narrow =
+        subdividing && shape && b.lots[lot.side / 2] > 1 &&
+        (shape->use == Use::Apartment || shape->use == Use::Office) &&
+        shape->width < std::lerp(9., 18., glm::smoothstep(.3, .9, b.density));
+    if (!shape || narrow) {
+      trial.failed = lot.side / 2;
+      return;
+    }
+    account(trial.totals, *shape, role, b.use, lot.id,
+            p.fabric[c.fabric].architecture);
+    trial.height += shape->height;
+  });
+  return trial;
+}
+
+Capacity measure(Plan &p, bool subdividing = false) {
   Capacity result;
   for (auto &c : p.cells) {
     auto space = c.totals.publicSpace;
@@ -407,46 +456,79 @@ static Capacity measure(Plan &p, bool subdividing = false) {
   }
   for (unsigned k = 0; k < p.blocks.size(); ++k) {
     auto &b = p.blocks[k];
-    auto &c = p.cells[b.cell];
-    auto &d = p.districts[c.district];
-    // A tight corner can make one row too shallow after rights of way.
-    // Recombine that frontage before publishing any of its capacity.
     for (;;) {
-      Totals trial;
-      double height = 0.;
-      unsigned failed = none;
-      parcels(p, k, [&](Plot lot) {
-        auto shape = mass(p, lot);
-        // The street right of way and both skewed side setbacks can leave
-        // only a narrow sliver of a nominal 40 m parcel. Assemble a wider
-        // site for apartments and offices before calibrating vacancy.
-        bool narrow =
-            subdividing && shape && b.lots[lot.side / 2] > 1 &&
-            (shape->use == Use::Apartment || shape->use == Use::Office) &&
-            shape->width <
-                std::lerp(9., 18., glm::smoothstep(.3, .9, b.density));
-        if (!shape || narrow) {
-          failed = lot.side / 2;
-          return;
-        }
-        account(trial, *shape, d.role, lot.id, p.fabric[c.fabric].architecture);
-        height += shape->height;
-      });
-      if (failed == none) {
-        c.totals += trial;
-        result += trial.capacity;
-        b.buildings = unsigned(trial.buildings);
-        b.meanHeight = b.buildings ? height / b.buildings : 0.;
-        b.coverage = trial.footprint / b.area;
+      auto trial = evaluate(p, k, subdividing);
+      if (trial.failed == none) {
+        auto &t = trial.totals;
+        p.cells[b.cell].totals += t;
+        result += t.capacity;
+        b.buildings = unsigned(t.buildings);
+        b.meanHeight = b.buildings ? trial.height / b.buildings : 0.;
+        b.coverage = t.footprint / b.area;
         break;
       }
-      if (b.lots[failed] <= 1)
+      if (b.lots[trial.failed] <= 1)
         throw std::runtime_error("no feasible frontage in metropolitan block");
-      --b.lots[failed];
+      --b.lots[trial.failed];
     }
   }
   return result;
 }
+
+// On steep ground a height limit may bind before there are enough homes.
+// Compare real floor plates on convertible sites. Never sacrifice a center,
+// a public service, protected land, a freight site or a required job.
+void rezone(Plan &p, const Capacity &supply) {
+  if (p.scale < Scale::Town || supply.residents >= p.place.residents ||
+      supply.employment() <= p.place.jobs)
+    return;
+  struct Offer {
+    double cost;
+    unsigned block;
+    Id gain, loss;
+  };
+  std::vector<Offer> offers;
+  for (unsigned i = 0; i < p.blocks.size(); ++i) {
+    auto &b = p.blocks[i];
+    if (b.use != Zone::Commercial && b.use != Zone::Mixed)
+      continue;
+    auto &c = p.cells[b.cell];
+    auto &d = p.districts[c.district];
+    if (!c.urban() || p.centers[d.center].cell == b.cell ||
+        d.role == Function::Industry || d.role == Function::Logistics)
+      continue;
+    auto before = evaluate(p, i, false).totals.capacity;
+    auto use = std::exchange(b.use, Zone::Residential);
+    auto trial = evaluate(p, i, false);
+    b.use = use;
+    auto after = trial.totals.capacity;
+    if (trial.failed != none || after.residents <= before.residents)
+      continue;
+    Id gain = after.residents - before.residents;
+    double rank =
+        (1. + p.fabric[c.fabric].retail + 2. * c.slope) / (1. + c.transit);
+    offers.push_back({rank * (1. + before.employment()) / gain, i, gain,
+                      before.employment()});
+  }
+  std::ranges::sort(offers, [&](auto &a, auto &b) {
+    return std::tie(a.cost, p.blocks[a.block].id) <
+           std::tie(b.cost, p.blocks[b.block].id);
+  });
+  Id occupants = supply.residents;
+  Id spare = supply.employment() - p.place.jobs;
+  for (auto &o : offers) {
+    if (o.loss > spare)
+      continue;
+    p.blocks[o.block].use = Zone::Residential;
+    occupants += o.gain;
+    spare -= o.loss;
+    if (occupants >= p.place.residents)
+      break;
+  }
+  if (occupants > supply.residents)
+    measure(p);
+}
+} // namespace
 
 void balance(Plan &p) {
   auto start = Clock::now();
@@ -474,6 +556,7 @@ void balance(Plan &p) {
       break;
     supplied = measure(p);
   }
+  rezone(p, supplied);
   assignFarmJobs(p);
   Capacity all;
   for (auto &c : p.cells)
