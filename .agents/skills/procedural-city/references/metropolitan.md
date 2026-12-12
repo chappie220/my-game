@@ -39,3 +39,9 @@
     python3 tools/metro_catalog.py --planner build/release/omg_metropolitan --output "$out/catalog" --studies guangzhou xiangzhou shenzhen guilin --runtime build/release/omg_runtime --validation
 
 [图集](../../../../tools/metro_catalog.py)默认读取 planner 的全部样区。用 `-DOMG_GRAPHICS_TESTS=ON` 配置后再单独执行 `ctest --preset release --no-tests=error -R '^runtime[.]metropolitan$'`。用 [GPU 测试](../../../../tests/metro_graphics.py)检查回读、序列、编辑恢复和运行时与规划器的一致性。对照 summary.json、CSV、交互图层与实机回读。64 位 ID 在前端保留字符串。规划、地块明细、实际几何和 GPU 上传分别计量。输出地图的测试约束见 [导出回归](../../../../tests/metropolitan.py)，流送行为见 [卸载与恢复](../../../../tests/metro_stream.cpp)。
+
+## 复核受限场址与离线切换
+
+先看[生成说明](../../../../docs/METROPOLITAN.md)和 [MetroPlanning](../../../../tests/metro_planning.cpp)。位置偏移异常时按 `global --seed N --census` 查 `core_offset_m`、原目标、紧凑后目标和实际辖区。用同一 `--seed` 与 `--center` 导出单城，复查可达台地、桥梁坡度、保护地以及 `floor_fit.infill`。从生成的楼层轮廓扣除退台与内院再换算住房，保留服务设施和岗位，不得把分配数直接写成容量。地形反例优先覆盖种子 42、2024、2026 和 99278，后者的默认全球人口分配与同种子的香洲样区不同。
+
+用 `OMG_METRO_BROWSER=/path/to/chrome ctest --preset release --no-tests=error -R '^metropolitan[.]'` 复查地图和图集。查看窄屏的七图层、两地并排、缺图回退、快速改向和减少动态效果设置。公园跨层检查要对照实际提交的中景步道顶点以及近景树位。地图切换、实机相机飞行和网格交接各有时钟，分别验收。
