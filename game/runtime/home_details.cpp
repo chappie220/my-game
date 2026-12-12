@@ -145,13 +145,29 @@ double pier(const Maker &m, const Building &building, double side, double span,
       auto slat = (key & 4) ? walnut : oak;
       slat.finish = Finish::Walnut;
       slat.color *= .89f + .041f * float((3 * i) % 5);
-      if (reduced) {
-        skin(pitch * (i + .5), pitch, joinery::tint(slat, .94f));
-      } else {
-        auto x = mid + (i - .5 * count) * pitch;
-        joinery::plank(m.at({x, -depth, 0.}), pitch, depth - .006, top, slat,
+      // Count from left to right in the facade frame on BOTH piers.
+      // Counting from the jamb would reverse the left pier on handover.
+      auto x = mid + (i - .5 * count) * pitch;
+      auto board = m.at({x, -depth, 0.});
+      auto thick = depth - .006;
+      if (!reduced) {
+        joinery::plank(board, pitch, thick, top, slat,
                        .73 * (i + (side > 0. ? count : 0)));
+        continue;
       }
+      // The shell only needs the outer skin. Close the ends of the
+      // cladding without submitting faces inside each joint.
+      auto distant = joinery::tint(slat, .94f);
+      auto middle = Vec{pitch, thick, top} * .5;
+      board.panel({middle.x, 0., middle.z}, X * pitch, Z * top, distant);
+      for (double sign : {-1., 1.}) {
+        auto cap = middle + Z * (sign * middle.z);
+        board.panel(cap, X * (sign * pitch), Y * thick, distant);
+      }
+      if (!i)
+        board.panel({0., middle.y, middle.z}, -Y * thick, Z * top, distant);
+      if (i + 1 == count)
+        board.panel({pitch, middle.y, middle.z}, Y * thick, Z * top, distant);
     }
   }
   return depth;

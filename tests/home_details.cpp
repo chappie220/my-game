@@ -212,6 +212,44 @@ TEST(HomeDetails, NarrowPiersFitASmallerAddressWithoutCoveringAWindow) {
   EXPECT_FALSE(contains(entrance(p, b), Finish::Luminous));
 }
 
+TEST(HomeDetails, StreetAndDetailedCladdingKeepTheSameStainAtEachPosition) {
+  auto p = smallHouse();
+  auto [left, right] = p.doors.front().closed;
+  p.windows.front().opening.hi.x = left.x - .55;
+  Building b{};
+  b.id = p.building;
+  for (unsigned design : {0u, 2u, 6u, 8u}) {
+    b.designSeed = design;
+    Mesh near, far;
+    ASSERT_EQ(detail::appendEntrance(near, p, b),
+              detail::appendEntrance(far, p, b, true));
+    ASSERT_LT(far.vertices.size(), near.vertices.size());
+    for (bool first : {true, false}) {
+      auto width = first ? .31 : .505;
+      auto start = first ? left.x - .16 - width : right.x + .16;
+      auto y = first ? -.025 : -.014;
+      auto n = int(std::ceil(width / (design % 3 == 2 ? .158 : .073)));
+      for (int i = 0; i < n; ++i) {
+        SCOPED_TRACE(testing::Message()
+                     << design << " left=" << first << " slat=" << i);
+        // Sample the lower left shoulder and the same edge in the LOD.
+        auto sample = [&](const Mesh &m, double bevel) {
+          double x = start + width * i / n + bevel;
+          auto hit = std::ranges::find_if(m.vertices, [&](auto &v) {
+            return v.normal.y < -.99f && std::abs(v.uv.x - bevel) < 1.e-6 &&
+                   glm::distance(Vec(v.position), Vec{x, y, 0.}) < 1.e-6;
+          });
+          EXPECT_NE(hit, m.vertices.end());
+          return hit == m.vertices.end() ? glm::vec3{} : hit->albedo;
+        };
+        auto full = sample(near, .0035);
+        auto street = sample(far, 0.);
+        EXPECT_NEAR(glm::distance(.94f * full, street), 0., 1.e-6);
+      }
+    }
+  }
+}
+
 TEST(HomeDetails, InvalidInputsNeverPublishPartialMesh) {
   auto p = smallHouse();
   Building b{};
