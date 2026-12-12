@@ -451,6 +451,7 @@ implementer = "procedural-city-engineer"
 # Visual followup: rendering owns depth-aware postprocess and graph/RHI, environment owns home_garden.cpp. CTO owns lighting, gameplay and integration.
 # Asset followup: architecturalDetails in home_details.cpp and tests/home_details.cpp, separate near-field mesh, no changes to controls or walkable paths.
 # User door redesign: CTO owns Door contract, layout, hardware, gameplay, save, lighting and integration. Physics owns oriented door sweep and interior_motion tests.
+# Audio owns synthesized cues and optional playback in game/runtime/door_audio.cpp and tests/door_audio.cpp. Strictly offline or SDL dummy for verification.
 # Environment: home_state.* + home_save.* + tests/home_state.cpp. Independent QA and review on the integrated candidate.
 
 [[task]]
