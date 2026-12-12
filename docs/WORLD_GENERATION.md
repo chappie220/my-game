@@ -10,9 +10,9 @@
 cmake --preset release
 cmake --build --preset release
 build/release/omg_runtime --planet --site mountain --world-state build/expedition
-build/release/omg_runtime --planet --site edge --validation --frames 4 --tile-log build/map.csv --capture build/edge.ppm
+build/release/omg_runtime --headless --planet --site edge --validation --frames 4 --tile-log build/map.csv --capture build/edge.ppm
 python3 tools/planet_map.py build/map.csv build/map.svg
-build/release/omg_runtime --planet --route walk --frames 150 --planet-stats build/walk.csv
+build/release/omg_runtime --headless --planet --route walk --frames 150 --planet-stats build/walk.csv
 ```
 
 使用 WASD 移动，按住左键水平拖动转向，上下键改变俯仰，滚轮改变离地高度。Tab 切换分级着色与边线。SVG 用鼠标悬浮查看块地址、缝合掩码、优先级、误差和校验值。map.csv 按激活代次保存整组地块，map.csv.events.csv 记录候选状态变化。首组为六个根，完整视图就绪后才开始计帧与截图。可加 --far-origin 检查平移十亿米量级的全局原点。

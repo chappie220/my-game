@@ -17,7 +17,7 @@
 build/release/omg_civilization summary
 build/release/omg_runtime --settlement global --seed 74821 --region-level 4 --population 300000000
 build/release/omg_civilization study gx-mixed build/gx-mixed
-build/release/omg_runtime --settlement study-gx-mixed --validation --frames 5 --capture build/gx-mixed.ppm
+build/release/omg_runtime --headless --settlement study-gx-mixed --validation --frames 5 --capture build/gx-mixed.ppm
 ```
 
 将样区 `study.csv` 中的 `plan`、`region` 和 `layout` 与运行日志核对。图层查看方法见[全球调试视图](INSPECTOR.md)。下列固定场址图片保留为局部生成器第 2 版的历史对照。
@@ -53,7 +53,7 @@ build/release/omg_settlement_audit plain
 build/release/omg_runtime --settlement plain --move-camera
 build/release/omg_runtime --settlement valley --orthographic --layers 249
 build/release/omg_runtime --settlement plain --rings 4 --layers 2048
-build/release/omg_runtime --settlement hills --validation --frames 5 --capture build/hills.ppm
+build/release/omg_runtime --headless --settlement hills --validation --frames 5 --capture build/hills.ppm
 build/release/omg_settlement_bench coast >build/coast.csv 2>build/coast-sites.csv
 ```
 

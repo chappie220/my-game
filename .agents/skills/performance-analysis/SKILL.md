@@ -14,12 +14,12 @@ description: "用可复现采样定位 OMG 的 CPU、GPU、内存和流送瓶颈
 ## 工作流程和实现指导
 
 1. 写明怀疑的量和验证条件。固定提交、驱动、随机种子、镜头、窗口尺寸、呈现模式和加载阶段；运行至少数轮相同负载。声明预热样本数与冷加载场景，记录原始 CSV 和环境。显著波动时排查 CPU 调频、后台负载、磁盘缓存、合成器和回读。
-2. 用 [FrameProfile](../../../game/runtime/profile.hpp) 及 [性能文档](../../../docs/PERFORMANCE.md) 获取基线。Release 配置采样，关闭验证和截图。下例要有支持呈现的桌面，文件写入构建目录。
+2. 用 [FrameProfile](../../../game/runtime/profile.hpp) 及 [性能文档](../../../docs/PERFORMANCE.md) 获取基线。Release 配置采样，关闭验证和截图。默认无头测量并写入构建目录。记录离屏目标和场景分配。桌面历史样本含呈现等待，不与离屏耗时直接求加速比。
 
    ```bash
    cmake --preset release
    cmake --build --preset release
-   ./build/release/omg_runtime --frames 240 --profile build/release/frames.csv
+   ./build/release/omg_runtime --headless --frames 240 --profile build/release/frames.csv
    ./build/release/omg_memory_bench
    ```
 3. 区分 `update_ms`、`draw_wall_ms` 与 `previous_gpu_ms`。draw 墙钟含可能的 fence 等待、获取图像与提交；上一完成提交的 GPU 样本按上一成功提交归属对齐，确认是否存在未呈现提交或重建造成的错位。负值按缺失处理，GPU 与 CPU 时间可以重叠。比较中位数、p95、最大值、样本数与通过率，保留重复采样之间的波动。精确分位数可对 N 个样本排序，时间 O(N log N)，空间 O(N) 保存样本。

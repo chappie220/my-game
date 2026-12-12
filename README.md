@@ -39,10 +39,10 @@ tools/probe-environment.sh
 cmake --preset debug -DOMG_GRAPHICS_TESTS=ON
 cmake --build --preset debug
 ctest --preset debug
-./build/debug/omg_runtime --validation
+./build/debug/omg_runtime --headless --validation --frames 6 --capture build/debug/check.ppm
 ```
 
-默认显示材质球。W/A/S/D 或手柄左摇杆移动相机，按住鼠标左键水平拖动转向，Tab 切换三角形，Esc 或窗口关闭按钮退出。可执行文件与同级 `shaders/` 目录可一起移动。使用 `--frames 60` 限定成功呈现帧数，`--capture frame.ppm` 回读一帧，`--triangle` 启动三角形模式，`--no-shadows` 用于阴影对照。`--orthographic` 切换正交投影，`--fps 30` 限制呈现循环，`--time-scale 0.5` 以半速推进模拟，`--paused` 暂停固定步。
+手动运行 `./build/debug/omg_runtime` 打开交互窗口，默认显示材质球。W/A/S/D 或手柄左摇杆移动相机，按住鼠标左键水平拖动转向，Tab 切换三角形，Esc 或窗口关闭按钮退出。可执行文件与同级 `shaders/` 目录可一起移动。使用 `--frames 60` 限定成功呈现帧数，`--capture frame.ppm` 回读一帧，`--triangle` 启动三角形模式，`--no-shadows` 用于阴影对照。`--orthographic` 切换正交投影，`--fps 30` 限制呈现循环，`--time-scale 0.5` 以半速推进模拟，`--paused` 暂停固定步。
 
 `debug`、`dev`、`release`、`asan` 和 `tsan` 均有配置、构建与测试预设。每个预设使用独立的构建目录。例如运行下面的内存安全测试。
 
@@ -52,7 +52,9 @@ cmake --build --preset asan
 ctest --preset asan
 ```
 
-默认 CTest 运行 CPU 用例，可在无显示器环境执行。`OMG_GRAPHICS_TESTS=ON` 加入 SDL 输入和桌面 GPU 集成测试，需要 Python 3、可呈现的设备及验证层。Wayland 桌面启用 XWayland 时，窗口生命周期用例选择 X11 驱动以观察最小化和恢复事件。图像保存到构建目录的 `captures/`。
+默认 CTest 运行 CPU 用例。加 `-DOMG_GRAPHICS_TESTS=ON` 后，运行 `ctest --preset debug -L gpu --no-tests=error` 可执行无头图形回归。需要 Python 3、兼容 Vulkan 1.3 的设备与验证层，无需桌面服务、虚拟显示器或呈现队列。CTest 清除 X11 与 Wayland 连接变量，SDL 使用进程内的 dummy 驱动。图形测试、批量图集和性能工具都走离屏路径。图像和日志保存在各构建目录的 `captures/`、`metropolitan-captures/` 等子目录。
+
+自动运行时使用 `--headless --frames N`。旧参数 `--hidden` 等效。可加 `--fps 30` 限制负载。无头测试可验证渲染、像素回读、尺寸变化与模拟的暂停及恢复事件。桌面窗口管理、交换链和显示延迟需要单独验证，见[渲染说明](docs/RENDERING.md)。
 
 ## 依赖用途
 
