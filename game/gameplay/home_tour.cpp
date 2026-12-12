@@ -8,6 +8,7 @@ namespace omg::city::home {
 Tour::Tour(Neighborhood &game, std::string_view destination)
     : address_(game.start()) {
   if (destination != "home" && destination != "living" &&
+      destination != "window" && destination != "lights-out" &&
       destination != "upstairs")
     throw std::invalid_argument("unknown walking itinerary");
   auto &p = game.residence(address_).plan;
@@ -64,6 +65,27 @@ Tour::Tour(Neighborhood &game, std::string_view destination)
     visit(entry, across, -.19);
     visit(vantage, focus, -.265, 1.34);
     visit(at, focus, -.265, .76);
+    if (destination == "lights-out") {
+      if (!p.powered)
+        throw std::invalid_argument("address has no power");
+      visit(at, focus, -.265, .92, false, true);
+      return;
+    }
+    if (destination == "window") {
+      auto pane = std::ranges::find_if(p.windows, [&](auto &w) {
+        return w.room == room.id && !w.wall && w.operable;
+      });
+      if (pane == p.windows.end())
+        throw std::invalid_argument("room has no operable street window");
+      // The wall beside the hall is the reserved circulation strip.
+      // Cross towards the handle only after clearing the coffee table.
+      auto target = Point(pane->opening.center());
+      double y = room.clear.lo.y + .94;
+      visit({entry.x, y}, back, -.12);
+      visit({target.x, y}, back, .035);
+      visit(at, back, .035, 1.45, true);
+      return;
+    }
     if (!final) {
       visit(at, focus, -.265, .88, false, true);
       visit(at, focus, -.265, .64, false, true);
@@ -71,8 +93,9 @@ Tour::Tour(Neighborhood &game, std::string_view destination)
       visit(center, {side, -.01}, -.12);
     }
   };
-  roomVisit(0, destination == "living");
-  if (destination == "living")
+  bool firstRoom = destination != "home" && destination != "upstairs";
+  roomVisit(0, firstRoom);
+  if (firstRoom)
     return;
   if (p.stairs.empty() && destination == "upstairs")
     throw std::invalid_argument("address has no second floor");
@@ -133,6 +156,8 @@ void Tour::advance(Neighborhood &game, unsigned frame, unsigned frames) {
     in.tilt = leg.pitch + leg.tilt * alpha - pose.pitch;
     in.use = leg.use && !step;
     in.light = leg.light && !step;
+    if (in.use && game.action().target == Target::None)
+      throw std::runtime_error("walking itinerary cannot reach the control");
     game.step(in, 1. / 60.);
     ++time_;
     if (step + 1 == leg.ticks) {

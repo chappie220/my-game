@@ -30,9 +30,9 @@ struct Builder {
            {V(t), 1}});
     m.indices.insert(m.indices.end(), {at, at + 1, at + 2, at, at + 2, at + 3});
   }
-  void face(Box b, int axis, bool high, Paint paint) {
+  void face(Box b, int axis, bool high, Paint paint, bool inward = false) {
     int u = (axis + 1) % 3, v = (axis + 2) % 3;
-    if (!high)
+    if (high == inward)
       std::swap(u, v);
     Vec a = b.lo;
     if (high)

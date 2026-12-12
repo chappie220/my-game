@@ -79,9 +79,11 @@ void floors(Shell &part, const Plan &p, unsigned k) {
                         : Paint{V{.399, .217, .105}, Finish::Parquet, .41f};
       m.face(b, 2, true, tile);
       m.face(b, 2, false, plaster);
-      for (int i : {0, 1})
-        for (bool side : {false, true})
-          m.face(b, i, side, {limestone, Finish::Stone, .7f});
+      // buildingCover already supplies the ground floor foundation faces.
+      if (k || porch)
+        for (int i : {0, 1})
+          for (bool side : {false, true})
+            m.face(b, i, side, {limestone, Finish::Stone, .7f});
       if (porch) {
         m.trim({b.center().x, b.lo.y - .005, b.hi.z - .035},
                {b.size().x + .03, .027, .047}, black);
@@ -230,10 +232,12 @@ void walls(Shell &part, const Plan &plan, const Building &building,
         wall(w.lo[u], w.hi[u], a.z, w.lo.z);
       wall(w.lo[u], w.hi[u], w.hi.z, b.z);
       auto reveal = bounds(w.lo[u], w.hi[u], 0., t, w.lo.z, w.hi.z);
-      for (bool outer : {false, true}) {
-        skin.face(reveal, u, outer, wood);
-        skin.face(reveal, 2, outer, wood);
-      }
+      // Faces point into the opening. The entrance already has a floor.
+      for (bool outer : {false, true})
+        skin.face(reveal, u, outer, wood, true);
+      skin.face(reveal, 2, true, wood, true);
+      if (w.lo.z > a.z + .001)
+        skin.face(reveal, 2, false, wood, true);
       end = w.hi[u];
     }
     wall(end, right, a.z, b.z);
@@ -266,9 +270,9 @@ void walls(Shell &part, const Plan &plan, const Building &building,
                    {h.x - l.x + 1.38, .92, .122}, black);
       joinery.trim({(l.x + h.x) * .5, -.426, h.z + .14},
                    {h.x - l.x + 1.21, .83, .018}, ash);
-      joinery.trim({h.x + .33, -.038, 1.34}, {.24, .079, .44}, black);
+      joinery.trim({l.x - .33, -.038, 1.34}, {.24, .079, .44}, black);
       for (int j = 0; j < 5; ++j)
-        joinery.trim({h.x + .33, -.081, 1.25 + j * .027}, {.156, .01, .009},
+        joinery.trim({l.x - .33, -.081, 1.25 + j * .027}, {.156, .01, .009},
                      brass);
     } else {
       double x = (l.x + h.x) * .5;
@@ -347,6 +351,13 @@ Mesh doorPanel(const Door &door) {
                 {door.from ? V{.318, .145, .061} * (.91f + .045f * float(i))
                            : V{.089, .17, .158} * (.87f + float(i % 3) * .092f),
                  Finish::Oak, .38f});
+    // Flush latch behind the sliding entrance: a protruding pull would
+    // scrape the cladding and pass through the jamb when the door opens.
+    if (!door.from && sign > 0.) {
+      rectangle(-width * .5 + .13, face + .006, -.005, .076, .003, .255, black);
+      rectangle(-width * .5 + .15, face + .009, -.005, .009, .004, .205, brass);
+      continue;
+    }
     rectangle(-width * .5 + .13, face * 1.44, -.005, .056, .019, .535, black);
     auto grip = c - u * (width * .5 - .13) + v * (face * 1.44);
     auto h = door.from ? .094 : .238;

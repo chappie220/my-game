@@ -2,9 +2,11 @@
 #include "game/runtime/home_mesh.hpp"
 #include "game/runtime/home_scene.hpp"
 #include <algorithm>
+#include <cstdlib>
 #include <future>
 #include <glm/gtc/matrix_transform.hpp>
 #include <gtest/gtest.h>
+#include <numbers>
 #include <set>
 
 namespace {
@@ -161,6 +163,70 @@ TEST(HomeSession, RotatedSurveyPreservesSupportOnExactStairEdges) {
     }
   }
   EXPECT_GT(exercised, 190u);
+}
+
+TEST(HomeSession, WalkToAWindowVentilateAndReloadTheOccupiedRoom) {
+  auto req = plain();
+  auto s = generate(req);
+  auto folder =
+      (std::filesystem::temp_directory_path() / "omg-walk-checkpoint-XXXXXX")
+          .string();
+  ASSERT_NE(mkdtemp(folder.data()), nullptr);
+  struct Cleanup {
+    std::string path;
+    ~Cleanup() { std::filesystem::remove_all(path); }
+  } cleanup{folder};
+  auto slot = std::filesystem::path(folder) / "home";
+  home::Neighborhood game(s, req.config, {}, req.key(), {}, slot);
+  EXPECT_FALSE(game.light());
+  EXPECT_FALSE(game.use());
+  home::Tour tour(game, "window");
+  tour.advance(game, 0, 1);
+  auto id = game.start();
+  auto &p = game.residence(id).plan;
+  auto focus = game.action();
+  ASSERT_EQ(focus.target, home::Target::Window);
+  ASSERT_LT(focus.index, p.windows.size());
+  auto &state = game.session().homes.at(id);
+  ASSERT_TRUE(state.windows.at(focus.index));
+  auto r = std::ranges::find(p.rooms, game.room(), &home::Room::id);
+  ASSERT_NE(r, p.rooms.end());
+  ASSERT_EQ(r->id, p.windows[focus.index].room);
+  auto index = r - p.rooms.begin();
+  ASSERT_GT(state.air[index].window, 0.);
+  ASSERT_EQ(state.air[index].occupants, 1);
+  EXPECT_TRUE(game.light());
+  EXPECT_FALSE(state.lights[index]);
+  game.save();
+  home::Neighborhood restored(s, req.config, {}, req.key(), {}, slot);
+  ASSERT_EQ(restored.session().homes, game.session().homes);
+  EXPECT_EQ(restored.session().feet, game.session().feet);
+  EXPECT_EQ(restored.session().seconds, game.session().seconds);
+  EXPECT_EQ(restored.room(), r->id);
+  ASSERT_TRUE(restored.use());
+  for (int i = 0; i < 1200; ++i) {
+    restored.step({}, .1);
+    game.step({}, .1);
+  }
+  auto &sealed = restored.session().homes.at(id).air[index];
+  EXPECT_EQ(sealed.window, 0.);
+  EXPECT_GT(sealed.co2Ppm(), state.air[index].co2Ppm());
+  EXPECT_EQ(sealed.equipment, 0.);
+  EXPECT_EQ(game.session().seconds, restored.session().seconds);
+}
+TEST(HomeSession, NightLightsAreLocalToTheSelectedRoom) {
+  auto req = plain();
+  auto s = generate(req);
+  home::Neighborhood game(s, req.config, {}, req.key(), {}, {}, 21.);
+  home::Tour tour(game, "lights-out");
+  tour.advance(game, 0, 1);
+  auto &state = game.session().homes.at(game.start());
+  EXPECT_EQ(std::ranges::count(state.lights, false), 1);
+  ASSERT_TRUE(game.light());
+  EXPECT_EQ(std::ranges::count(state.lights, false), 0);
+  home::Intent turnAway{.turn = std::numbers::pi, .tilt = 1.5};
+  game.step(turnAway, 1. / 60.);
+  EXPECT_FALSE(game.use());
 }
 TEST(HomeScene, LightHeightsAndFadeIntervalsMatchSurveySpace) {
   auto req = plain();
