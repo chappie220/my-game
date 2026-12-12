@@ -251,8 +251,11 @@ struct Plan {
   double farmBudget{}; // m² reserved by regional land planning
   Options budget;      // resolved targets, km²
   planet::Tangent frame{};
-  double pitch{};                  // nominal neighborhood side length in metres
-  unsigned side{}, core{none};     // odd dense raster side, core cell index
+  double pitch{};              // nominal neighborhood side length in metres
+  unsigned side{}, core{none}; // odd dense raster side, core cell index
+  // Independent rural places already carry a separate population account.
+  // Keep their surveyed sites free of new construction and crop allocations.
+  std::vector<Place> reserves;
   std::vector<Neighborhood> cells; // row major, y north
   std::vector<Segment> boundary, developmentBoundary;
   std::vector<Center> centers; // core first

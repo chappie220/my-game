@@ -82,11 +82,18 @@ add_library(omg_settlement engine/settlement/site.cpp engine/settlement/roads.cp
     engine/settlement/fields.cpp engine/settlement/global.cpp engine/settlement/generation_queue.cpp engine/settlement/survey.cpp engine/settlement/policy.cpp engine/settlement/land.cpp engine/settlement/zoning.cpp engine/settlement/population.cpp
     engine/settlement/access.cpp engine/settlement/highway.cpp engine/settlement/traversal.cpp engine/settlement/scenarios.cpp
     engine/settlement/agronomy.cpp engine/settlement/irrigation.cpp engine/settlement/industry.cpp
-    engine/settlement/regional_stream.cpp engine/settlement/replay.cpp)
+    engine/settlement/regional_stream.cpp engine/settlement/replay.cpp
+    engine/settlement/metro/plan.cpp engine/settlement/metro/survey.cpp
+    engine/settlement/metro/growth.cpp engine/settlement/metro/districts.cpp
+    engine/settlement/metro/network.cpp engine/settlement/metro/land_use.cpp
+    engine/settlement/metro/detail.cpp engine/settlement/metro/analysis.cpp
+    engine/settlement/metro/stream.cpp)
 target_link_libraries(omg_settlement PUBLIC omg_environment_core)
 target_compile_options(omg_settlement PRIVATE -ffp-contract=off)
 add_executable(omg_civilization tools/civilization.cpp tools/world_atlas.cpp tools/civilization_map.cpp tools/civilization_audit.cpp tools/inspector.cpp tools/study.cpp tools/study_maps.cpp)
 target_link_libraries(omg_civilization PRIVATE omg_settlement)
+add_executable(omg_metropolitan tools/metropolitan.cpp tools/metropolitan_export.cpp)
+target_link_libraries(omg_metropolitan PRIVATE omg_settlement)
 add_executable(omg_settlement_bench tools/settlement_bench.cpp)
 target_link_libraries(omg_settlement_bench PRIVATE omg_settlement)
 add_executable(omg_settlement_audit tools/settlement_audit.cpp)
@@ -100,11 +107,13 @@ if(OMG_TRACY)
   target_compile_definitions(omg_runtime PRIVATE OMG_TRACY TRACY_ENABLE)
 endif()
 if(BUILD_TESTING)
+  add_test(NAME metropolitan.export COMMAND "${Python3_EXECUTABLE}" "${PROJECT_SOURCE_DIR}/tests/metropolitan.py" $<TARGET_FILE:omg_metropolitan>)
   add_test(NAME civilization.atlas COMMAND "${Python3_EXECUTABLE}" "${PROJECT_SOURCE_DIR}/tests/world_atlas.py" $<TARGET_FILE:omg_civilization>)
   add_test(NAME civilization.export COMMAND "${Python3_EXECUTABLE}" "${PROJECT_SOURCE_DIR}/tests/civilization.py" $<TARGET_FILE:omg_civilization>)
   add_test(NAME civilization.inspect COMMAND "${Python3_EXECUTABLE}" "${PROJECT_SOURCE_DIR}/tests/inspector.py" $<TARGET_FILE:omg_civilization>)
   add_test(NAME civilization.study COMMAND "${Python3_EXECUTABLE}" "${PROJECT_SOURCE_DIR}/tests/study_maps.py" $<TARGET_FILE:omg_civilization>)
   add_executable(omg_settlement_tests tests/settlement.cpp tests/city_roads.cpp tests/city_utilities.cpp tests/city_lots.cpp tests/city_morphology.cpp
+      tests/metro_network.cpp
       tests/region.cpp tests/multi_region.cpp tests/survey.cpp tests/fields.cpp tests/corridors.cpp tests/global.cpp tests/studies.cpp tests/policy.cpp tests/land.cpp tests/zoning.cpp tests/population.cpp tests/access.cpp tests/highway.cpp tests/irrigation.cpp tests/agronomy.cpp tests/industry.cpp tests/envelope.cpp tests/replay.cpp tests/regional_stream.cpp tools/inspector.cpp)
   target_link_libraries(omg_settlement_tests PRIVATE omg_settlement GTest::gtest_main)
   gtest_discover_tests(omg_settlement_tests DISCOVERY_MODE PRE_TEST)
