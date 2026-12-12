@@ -36,6 +36,14 @@ struct Address {
   glm::dvec3 up;
   planet::Tile tile, region;
 };
+Gradient gradient(std::vector<double> &samples) {
+  if (samples.empty())
+    return {};
+  std::ranges::sort(samples);
+  auto count = unsigned(samples.size());
+  return {count, std::accumulate(samples.begin(), samples.end(), 0.) / count,
+          samples[count - 1 - count / 20], samples.back()};
+}
 struct Average {
   double sum{}, area{};
   void add(double v, double w) {
@@ -97,6 +105,10 @@ Continuity analyze(const Plan &p) {
   // test. A lone radial highway to a village never joins the two footprints.
   std::vector<double> area(p.cells.size());
   std::vector<bool> served(p.cells.size(), true);
+  // Each shared street quarter is an actual edge referenced by two blocks.
+  // Count only opposite owners. Internal streets cannot close a missing seam.
+  std::vector<unsigned> owner(p.streets.size(), none);
+  std::vector<std::array<unsigned, 2>> frontage(p.cells.size());
   double radius = std::sqrt(p.budget.target * 1.e6 / std::numbers::pi);
   Average inner, outer;
   for (unsigned i = 0; i < p.cells.size(); ++i) {
@@ -130,6 +142,19 @@ Continuity analyze(const Plan &p) {
         served[i] = false;
       }
       if (c.urban()) {
+        for (unsigned side = 0; side < 4; ++side)
+          for (auto edge : {b.frontage[side], b.otherFrontage[side]}) {
+            if (edge == none ||
+                p.streets.at(edge).crossing != Crossing::Surface)
+              continue;
+            auto &first = owner.at(edge);
+            if (first != none && first != i) {
+              for (unsigned dir : {1u, 2u})
+                if (p.neighbor(first, dir) == i)
+                  ++frontage[first][dir - 1];
+            }
+            first = i;
+          }
         if (reach <= .25)
           inner.add(b.density, size);
         if (reach >= .82)
@@ -141,6 +166,7 @@ Continuity analyze(const Plan &p) {
   out.fringeDensity = outer.value();
   Components dry(p.cells.size());
   unsigned touching = 0, expected = 0;
+  std::vector<double> differences, district;
   for (unsigned i = 0; i < p.cells.size(); ++i) {
     if (!p.cells[i].urban() || area[i] == 0.)
       continue;
@@ -149,12 +175,20 @@ Continuity analyze(const Plan &p) {
       if (j == none || !p.cells[j].urban())
         continue;
       ++expected;
-      if (area[j] > 0. && served[i] && served[j]) {
+      auto delta = std::abs(p.cells[i].density - p.cells[j].density);
+      differences.push_back(delta);
+      if (p.cells[i].district != p.cells[j].district)
+        district.push_back(delta);
+      const auto count = frontage[i][dir - 1];
+      out.incompleteFrontages += count != 4;
+      if (count && area[j] > 0. && served[i] && served[j]) {
         ++touching;
         dry.join(i, j);
       }
     }
   }
+  out.adjacentDensity = gradient(differences);
+  out.districtDensity = gradient(district);
   out.adjacentShare = expected ? double(touching) / expected : 0.;
   auto areas = [&](Components &groups) {
     std::map<unsigned, double> sums;

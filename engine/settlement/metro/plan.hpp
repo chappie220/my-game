@@ -62,7 +62,26 @@ inline constexpr std::array studies{
           300000000,
           {987.31, 1130.74, 1997.47},
           18248500,
-          74833}};
+          74833},
+    Study{"guilin",
+          367,
+          Identity::Guilin,
+          300000000,
+          {128.81, 0., 2767.},
+          1444600,
+          208807},
+    Study{"liuzhou",
+          1410,
+          Identity::Liuzhou,
+          300000000,
+          {261.88, 0., 3555.16},
+          2355500},
+    Study{"nanning",
+          161,
+          Identity::Nanning,
+          300000000,
+          {464.87, 0., 9947.},
+          6808900}};
 const Study &study(std::string_view);
 
 enum class GroundType { Land, Ocean, River, Wetland, Mountain, Preserve };
@@ -230,6 +249,10 @@ struct Times {
       analysis{}; // ms
   double total() const;
 };
+struct Gradient {
+  unsigned contacts{};
+  double mean{}, p95{}, maximum{};
+};
 struct Continuity {
   // Area is computed from the union of occupied street blocks and deliberately
   // programmed public spaces. Natural gaps and rural links do not add acreage.
@@ -240,6 +263,8 @@ struct Continuity {
       planetTiles{}, crossRegionEdges{}, bridges{}, ramps{};
   double nearestCenter{}, farthestCenter{}, coreDensity{}, fringeDensity{},
       roadLength{}, adjacentShare{};
+  unsigned incompleteFrontages{};
+  Gradient adjacentDensity, districtDensity;
   std::vector<double> componentAreas; // m², descending
 };
 struct Plan {

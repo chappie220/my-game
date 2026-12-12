@@ -36,6 +36,10 @@ void totals(Output &out, const Totals &t) {
   out << "]}";
 }
 
+void gradient(Output &out, const Gradient &g) {
+  out << R"({"contacts":)" << g.contacts << R"(,"mean":)" << g.mean
+      << R"(,"p95":)" << g.p95 << R"(,"maximum":)" << g.maximum << '}';
+}
 void summary(Output &out, const Report &report) {
   const auto &p = report.plan;
   const auto &c = p.continuity;
@@ -112,7 +116,12 @@ void summary(Output &out, const Report &report) {
       << c.coreDensity << R"(,"fringe_density":)" << c.fringeDensity
       << R"(,"road_length_km":)" << c.roadLength / 1000.
       << R"(,"adjacent_share":)" << c.adjacentShare
-      << R"(},"timing_ms":{"survey":)" << t.survey << R"(,"growth":)"
+      << R"(,"incomplete_frontages":)" << c.incompleteFrontages
+      << R"(,"adjacent_density_delta":)";
+  gradient(out, c.adjacentDensity);
+  out << R"(,"district_density_delta":)";
+  gradient(out, c.districtDensity);
+  out << R"(},"timing_ms":{"survey":)" << t.survey << R"(,"growth":)"
       << t.growth << R"(,"districts":)" << t.districts << R"(,"roads":)"
       << t.roads << R"(,"parcels":)" << t.parcels << R"(,"buildings":)"
       << t.buildings << R"(,"analysis":)" << t.analysis << R"(,"planning":)"
