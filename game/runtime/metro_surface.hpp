@@ -19,8 +19,8 @@ private:
     unsigned bridge{none};
   };
   struct Corner {
-    glm::vec3 color{};
-    float count{};
+    glm::vec3 color{}, normal{};
+    float count{}, water{-1.f};
   };
   std::vector<Patch> patches_;
   std::vector<Corner> corners_;
