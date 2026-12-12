@@ -8,6 +8,9 @@ struct Field {
   Polygon boundary;
   Crop crop{};
   double area{}, suitability{}, irrigation{}; // m², [0,1], L/day
+  Practice practice{};
+  bool terrace{};
+  Id farm{};
 };
 std::vector<Field> cultivate(const Layout &, const Grid &, const Graph &,
                              std::span<const Parcel>, const Farming &);
