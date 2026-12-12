@@ -6,16 +6,25 @@
 
 namespace omg::city::metro {
 namespace {
-// Intersect the submitted triangle surfaces, not the analytical height formula.
-std::optional<double> rendered(const Mesh &m, Point q) {
+struct Hit {
+  double height, water;
+};
+// Intersect the submitted triangle surfaces, including the water interpolant.
+std::optional<Hit> rendered(const Mesh &m, Point q) {
   for (unsigned j = 0; j < m.indices.size(); j += 3) {
     auto a = glm::dvec3(m.vertices[m.indices[j]].position);
     auto b = glm::dvec3(m.vertices[m.indices[j + 1]].position);
     auto c = glm::dvec3(m.vertices[m.indices[j + 2]].position);
     auto t =
         glm::inverse(glm::dmat2(Point(b - a), Point(c - a))) * (q - Point(a));
-    if (t.x >= -1.e-4 && t.y >= -1.e-4 && t.x + t.y <= 1.0001)
-      return a.z + t.x * (b.z - a.z) + t.y * (c.z - a.z);
+    if (t.x >= -1.e-4 && t.y >= -1.e-4 && t.x + t.y <= 1.0001) {
+      auto at = [&](unsigned k) {
+        const auto &v = m.vertices[m.indices[j + k]];
+        return glm::dvec2(v.position.z, v.metalRough.x);
+      };
+      auto hit = at(0) + t.x * (at(1) - at(0)) + t.y * (at(2) - at(0));
+      return Hit{hit.x, hit.y};
+    }
   }
   return {};
 }
@@ -52,13 +61,64 @@ TEST(MetroSurface, DeckClearsChannelAcrossSurveyPages) {
           double z = k == 0                   ? pavement(p, l.a, q)
                      : k + 1 == l.deck.size() ? pavement(p, l.b, q)
                                               : d.z;
-          least = std::min(least, z + .16 - *bottom);
+          least = std::min(least, z + .16 - bottom->height);
           ++probes;
         }
       }
     }
     EXPECT_GT(probes, 100u);
     EXPECT_GT(least, .01);
+  }
+}
+TEST(MetroSurface, ChannelsAndDryBanksSurviveOutsideSurveyAndAcrossRim) {
+  // Transects in chart metres. Derive each axis from the planet, so a
+  // painted strip or widening a river to the entire cell fails on its banks.
+  struct Reach {
+    const char *key;
+    Point start, end, across;
+  };
+  for (const Reach &reach : {
+           Reach{"nanning", {86200., -16900.}, {86200., -33900.}, {1., 0.}},
+           Reach{"xiangzhou", {-22200., 8400.}, {-25100., 15300.}, {1., 0.}},
+           Reach{"guangzhou", {57000., 17400.}, {63000., 17400.}, {0., 1.}},
+       }) {
+    SCOPED_TRACE(reach.key);
+    auto p = plan(study(reach.key));
+    SpatialIndex index(p);
+    SurveySurface surface(p);
+    auto horizon = surface.surroundings(p);
+    std::map<unsigned, Mesh> cells;
+    auto sample = [&](Point q) {
+      auto i = index.locate(p, q);
+      if (i == none)
+        return rendered(horizon, q);
+      auto [it, inserted] = cells.try_emplace(i);
+      if (inserted)
+        surface.append(it->second, p, i);
+      return rendered(it->second, q);
+    };
+    for (int j = 0; j <= 64; ++j) {
+      SCOPED_TRACE(j);
+      auto mid = glm::mix(reach.start, reach.end, j / 64.);
+      int left = 1800, right = -1800;
+      for (int x = -1800; x <= 1800; x += 20) {
+        auto q = mid + reach.across * double(x);
+        if (planet::sample(p.world, p.up(q)).incision >= .9625f) {
+          left = std::min(left, x);
+          right = x;
+        }
+      }
+      ASSERT_GT(right, left);
+      for (int x : {left - 160, (left + right) / 2, right + 160}) {
+        auto q = mid + reach.across * double(x);
+        auto s = planet::sample(p.world, p.up(q));
+        bool wet = x > left && x < right;
+        ASSERT_EQ(s.incision >= .9625f, wet);
+        auto hit = sample(q);
+        ASSERT_TRUE(hit);
+        EXPECT_EQ(hit->water >= .5, wet) << q.x << ' ' << q.y;
+      }
+    }
   }
 }
 TEST(MetroSurface, IndependentlyTessellatedEdgesHaveMatchingVertices) {
@@ -143,7 +203,8 @@ TEST(MetroSurface, IndependentlyTessellatedEdgesHaveMatchingVertices) {
 }
 TEST(MetroSurface, HorizonRefinementKeepsOneAnnulus) {
   auto p = plan(study("xiangzhou"));
-  auto mesh = SurveySurface(p).surroundings(p);
+  SurveySurface surface(p);
+  auto mesh = surface.surroundings(p);
   mesh.finalize();
   std::map<std::pair<unsigned, unsigned>, unsigned> edges;
   for (unsigned i = 0; i < mesh.indices.size(); i += 3) {
@@ -157,6 +218,48 @@ TEST(MetroSurface, HorizonRefinementKeepsOneAnnulus) {
   }
   // A crack between coarse and fine radial strips opens an extra boundary.
   EXPECT_EQ(mesh.vertices.size() + mesh.indices.size() / 3, edges.size());
+
+  // Check both sides of the inner boundary, including the last-to-first
+  // sector. Adjacent survey cells may request different tessellation.
+  std::map<std::pair<float, float>, unsigned> boundary;
+  for (auto [pair, count] : edges)
+    if (count == 1)
+      for (auto id : {pair.first, pair.second}) {
+        auto q = mesh.vertices[id].position;
+        boundary[{q.x, q.y}] = id;
+      }
+  unsigned segments = 0;
+  for (unsigned i = 0; i < p.cells.size(); ++i)
+    for (unsigned k = 0; k < 4; ++k) {
+      if (p.neighbor(i, k) != none)
+        continue;
+      Mesh cell;
+      surface.append(cell, p, i);
+      auto a = p.cells[i].corners[k];
+      auto axis = glm::normalize(p.cells[i].corners[(k + 1) % 4] - a);
+      std::vector<std::pair<double, unsigned>> rim;
+      for (auto &v : cell.vertices) {
+        auto delta = Point(v.position) - a;
+        if (std::abs(glm::dot(delta, Point(-axis.y, axis.x))) > .01)
+          continue;
+        auto it = boundary.find({v.position.x, v.position.y});
+        ASSERT_NE(it, boundary.end());
+        const auto &other = mesh.vertices[it->second];
+        ASSERT_EQ(v.position, other.position);
+        ASSERT_EQ(v.normal, other.normal);
+        ASSERT_EQ(v.albedo, other.albedo);
+        ASSERT_EQ(v.metalRough, other.metalRough);
+        rim.emplace_back(glm::dot(delta, axis), it->second);
+      }
+      ASSERT_GE(rim.size(), 2u);
+      std::ranges::sort(rim);
+      for (unsigned j = 1; j < rim.size(); ++j) {
+        auto edge = std::minmax(rim[j - 1].second, rim[j].second);
+        ASSERT_EQ(edges.at(edge), 1u);
+        ++segments;
+      }
+    }
+  EXPECT_GT(segments, 4 * p.side);
 }
 TEST(MetroSurface, RiparianGroundRespondsToMoistureAndParkFrontages) {
   auto p = plan(study("guangzhou"));

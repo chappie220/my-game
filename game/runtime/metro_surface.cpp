@@ -1,6 +1,8 @@
 #include "game/runtime/metro_surface.hpp"
 #include <algorithm>
 #include <cmath>
+#include <tuple>
+#include <unordered_map>
 
 namespace omg::city::metro {
 namespace {
@@ -119,12 +121,13 @@ SurveySurface::SurveySurface(const Plan &p)
     patch.watercourse = c.terrain == GroundType::River ||
                         c.terrain == GroundType::Wetland || shore;
     patch.cuts = patch.watercourse || c.built() || c.node != none ? 4 : 1;
-    // The outer survey stores channel incision at cell centers but has
-    // no river classification. Carry those channels into the horizon rings.
+    // Outside the jurisdiction the survey stores only the centre incision.
+    // Probe the broader valley as a narrow bed can cross a corner while
+    // missing the centre. Preserve the detail required by roads.
     if (!patch.watercourse && c.pattern == Pattern::Outside &&
-        c.terrain != GroundType::Ocean && c.incision > .7) {
+        c.terrain != GroundType::Ocean && c.incision > .62) {
       patch.watercourse = true;
-      patch.cuts = 2;
+      patch.cuts = std::max(patch.cuts, c.incision > .72 ? 4u : 2u);
     }
     if (c.terrain == GroundType::River)
       for (unsigned j = 0; j < 4; ++j) {
@@ -132,9 +135,6 @@ SurveySurface::SurveySurface(const Plan &p)
         if (neighbor != none && p.cells[neighbor].built())
           patch.cuts = 8;
       }
-    if (i < p.side || i + p.side >= p.cells.size() || !(i % p.side) ||
-        !((i + 1) % p.side))
-      patch.cuts = 1;
     // Include all incident quads, even across separately submitted chunks.
     auto at = indices(p, i);
     V color = substrate(c, natural(i % p.side, i / p.side));
@@ -287,12 +287,19 @@ void SurveySurface::append(Mesh &m, const Plan &p, unsigned i) const {
       auto a = first + y * (n + 1) + x, b = a + n + 1;
       std::array counts{y == 0 ? pieces[0] : 1u, x + 1 == n ? pieces[1] : 1u,
                         y + 1 == n ? pieces[2] : 1u, x == 0 ? pieces[3] : 1u};
-      if (std::ranges::max(counts) == 1) {
+      // On a narrow course the diagonal can connect opposite dry corners
+      // across the channel. Resolve mixed quads with a measured midpoint.
+      std::array perimeter{a, a + 1, b + 1, b};
+      auto wet = [&](unsigned j) { return m.vertices[j].metalRough.x >= .5f; };
+      bool bank =
+          patches_[i].watercourse && p.cells[i].pattern == Pattern::Outside &&
+          std::ranges::any_of(perimeter,
+                              [&](unsigned j) { return wet(a) != wet(j); });
+      if (std::ranges::max(counts) == 1 && !bank) {
         m.indices.insert(m.indices.end(), {a, a + 1, b + 1, a, b + 1, b});
         continue;
       }
       auto mid = add(x + .5, y + .5);
-      std::array perimeter{a, a + 1, b + 1, b};
       constexpr std::array corners{Point(0., 0.), Point(1., 0.), Point(1., 1.),
                                    Point(0., 1.)};
       for (unsigned edge = 0; edge < 4; ++edge) {
@@ -310,84 +317,185 @@ void SurveySurface::append(Mesh &m, const Plan &p, unsigned i) const {
     }
 }
 
-Mesh SurveySurface::surroundings(const Plan &p) const {
-  // Only the free-standing survey camera needs this apron. Planet mode has
-  // its own streamed terrain. Share the exact four rim contours, then sample
-  // the same world definition at progressively larger distances.
-  Mesh m;
-  auto n = p.side;
-  for (unsigned i = 0; i < n; ++i)
-    m.vertices.push_back(vertex(p, i, 0., 0.));
-  for (unsigned i = 0; i < n; ++i)
-    m.vertices.push_back(vertex(p, (i + 1) * n - 1, 1., 0.));
-  for (unsigned i = 0; i < n; ++i)
-    m.vertices.push_back(vertex(p, n * n - 1 - i, 1., 1.));
-  for (unsigned i = 0; i < n; ++i)
-    m.vertices.push_back(vertex(p, (n - 1 - i) * n, 0., 1.));
-  auto count = unsigned(m.vertices.size());
-  // Four angular stations per interval. Coarse intervals alias the first
-  // station so adjacent rings can share a fan without a T-junction.
-  using Stations = std::array<unsigned, 4>;
-  std::vector<Stations> last(count), next(count);
-  for (unsigned i = 0; i < count; ++i)
-    last[i].fill(i);
-  std::vector<std::pair<Vertex, bool>> row(count);
-  // Preserve channels just beyond the chart before widening distant rings.
-  // Roughly one percent of chart radius, down to half a neighborhood.
-  const double radius = .5 * p.pitch * n;
-  const double spacing = std::max(.5 * p.pitch, .011 * radius);
-  double distance = 0.;
-  for (double step = spacing; distance < 190000.;) {
-    distance += step;
-    if (distance > 8000.)
-      step *= 1.5;
-    // Shift the whole rim at a common scale to preserve star-shaped edges.
-    double scale = 1. + distance / radius;
+namespace {
+// The horizon is a set of closed strips. Refine the longest side of a
+// triangle near a channel, regardless of how the channel crosses the strip.
+// Cache split edges so both incident triangles use the same measurement.
+class Horizon {
+  struct Station {
+    V tint;
+    double distance;
+    float incision;
+  };
+  const Plan &p;
+  const double detailed;
+  Mesh mesh;
+  std::vector<Station> stations;
+  std::unordered_map<std::uint64_t, unsigned> splits;
+  std::vector<std::array<unsigned, 3>> leaves;
+
+  static std::uint64_t edge(unsigned a, unsigned b) {
+    return (std::uint64_t(std::min(a, b)) << 32) | std::max(a, b);
+  }
+
+  Point point(unsigned i) const { return Point(mesh.vertices[i].position); }
+
+  unsigned sample(Point q, V tint, double distance) {
+    auto site = planet::sample(p.world, p.up(q));
+    // finish() rotates the local up to the radial once for the whole chart.
+    auto tilt = q / p.world.radius;
+    auto norm = glm::transpose(p.frame.axes) * site.normal;
+    norm -= D(tilt * norm.z, -glm::dot(tilt, Point(norm)));
     auto mix = float(glm::smoothstep(0., 3200., distance));
-    auto sample = [&](Point base, V tint) {
-      auto q = base * scale;
-      auto site = planet::sample(p.world, p.up(q));
-      // finish() rotates the local up to the radial once for the whole chart.
-      auto tilt = q / p.world.radius;
-      auto norm = glm::transpose(p.frame.axes) * site.normal;
-      norm -= D(tilt * norm.z, -glm::dot(tilt, Point(norm)));
-      auto v = terrainVertex(q, site.height, V(glm::normalize(norm)),
-                             glm::mix(tint, landCover(site), mix),
-                             waterWeight(site));
-      return std::pair{v, site.incision > .4f && site.height > 0.};
-    };
-    for (unsigned i = 0; i < count; ++i)
-      row[i] = sample(Point(m.vertices[i].position), m.vertices[i].albedo);
-    for (unsigned i = 0; i < count; ++i) {
-      unsigned j = (i + 1) % count;
-      next[i].fill(unsigned(m.vertices.size()));
-      auto &[a, channel] = row[i];
-      auto &[b, nearby] = row[j];
-      m.vertices.push_back(a);
-      bool shore = (a.metalRough.x > .5f) != (b.metalRough.x > .5f);
-      if (!channel && !nearby && !shore)
-        continue;
-      auto p0 = m.vertices[i], p1 = m.vertices[j];
-      for (unsigned k = 1; k < next[i].size(); ++k) {
-        double t = double(k) / next[i].size();
-        auto q = glm::mix(Point(p0.position), Point(p1.position), t);
-        next[i][k] = unsigned(m.vertices.size());
-        m.vertices.push_back(
-            sample(q, glm::mix(p0.albedo, p1.albedo, t)).first);
+    auto color = glm::mix(tint, landCover(site), mix);
+    auto i = unsigned(mesh.vertices.size());
+    mesh.vertices.push_back(terrainVertex(
+        q, site.height, V(glm::normalize(norm)), color, waterWeight(site)));
+    stations.push_back(
+        {tint, distance, site.height > 0. ? site.incision : 0.f});
+    return i;
+  }
+
+  // An adjacent triangle can have requested a finer edge after this leaf
+  // stopped refining. Follow its midpoint chain without resampling the field.
+  void emit(unsigned a, unsigned b, unsigned c) {
+    for (int k = 0; k < 3; ++k) {
+      if (auto it = splits.find(edge(a, b)); it != splits.end()) {
+        emit(a, it->second, c);
+        emit(it->second, b, c);
+        return;
+      }
+      std::tie(a, b, c) = std::tuple{b, c, a};
+    }
+    mesh.indices.insert(mesh.indices.end(), {a, b, c});
+  }
+
+public:
+  Horizon(const Plan &plan, double extent) : p(plan), detailed(extent) {}
+
+  unsigned size() const { return unsigned(mesh.vertices.size()); }
+
+  unsigned rim(const Vertex &v, float incision) {
+    auto i = unsigned(mesh.vertices.size());
+    mesh.vertices.push_back(v);
+    stations.push_back({v.albedo, 0., incision});
+    return i;
+  }
+
+  unsigned outer(unsigned i, double scale, double distance) {
+    return sample(point(i) * scale, stations[i].tint, distance);
+  }
+
+  void refine(unsigned a, unsigned b, unsigned c) {
+    float valley = 0.f;
+    double distance = 0.;
+    bool wet = false, dry = false;
+    for (auto i : {a, b, c}) {
+      valley = std::max(valley, stations[i].incision);
+      distance += stations[i].distance / 3.;
+      wet |= mesh.vertices[i].metalRough.x >= .5f;
+      dry |= mesh.vertices[i].metalRough.x < .5f;
+    }
+    // Probe the broad valley first. Limit edges near a bank to 145 m
+    // (less than a third of a city cell). Coarsen beyond the detailed apron.
+    if (valley > .28f || (wet && dry)) {
+      double spacing = (wet && dry) || valley > .90f ? 145.
+                       : valley > .5f                ? 350.
+                                                     : 710.;
+      spacing *= 1. + std::max(0., distance - detailed) / 1250.;
+      auto length = [&](unsigned i, unsigned j) {
+        auto d = point(i) - point(j);
+        return glm::dot(d, d);
+      };
+      double ab = length(a, b), bc = length(b, c), ca = length(c, a);
+      if (bc > ab && bc >= ca)
+        std::tie(a, b, c) = std::tuple{b, c, a};
+      else if (ca > ab && ca > bc)
+        std::tie(a, b, c) = std::tuple{c, a, b};
+      auto &x = stations[a], &y = stations[b];
+      // SurveySurface::append owns every subdivision of the inner rim.
+      if (std::max({ab, bc, ca}) > spacing * spacing &&
+          (x.distance > 0. || y.distance > 0.)) {
+        auto [it, fresh] = splits.try_emplace(edge(a, b));
+        if (fresh)
+          it->second =
+              sample(.5 * (point(a) + point(b)), .5f * (x.tint + y.tint),
+                     .5 * (x.distance + y.distance));
+        auto mid = it->second;
+        refine(a, mid, c);
+        refine(mid, b, c);
+        return;
       }
     }
-    for (unsigned i = 0; i < count; ++i)
-      for (unsigned k = 0; k < next[i].size(); ++k) {
-        auto j = k + 1 == next[i].size() ? (i + 1) % count : i;
-        auto l = (k + 1) % next[i].size();
-        auto a = last[i][k], b = next[i][k], c = next[j][l], d = last[j][l];
-        if (b != c)
-          m.indices.insert(m.indices.end(), {a, b, c});
-        if (a != d)
-          m.indices.insert(m.indices.end(), {a, c, d});
-      }
+    leaves.push_back({a, b, c});
+  }
+
+  Mesh finish() {
+    mesh.indices.reserve(leaves.size() * 3);
+    for (auto [a, b, c] : leaves)
+      emit(a, b, c);
+    return std::move(mesh);
+  }
+};
+} // namespace
+
+Mesh SurveySurface::surroundings(const Plan &p) const {
+  // Only the free-standing survey camera needs this apron. Planet mode has
+  // its own streamed terrain. Reuse the exact rim stations of every patch.
+  auto n = p.side;
+  if (!n)
+    return {};
+  const double radius = .5 * p.pitch * n;
+  // Keep full shoreline detail for the visible apron around an overview.
+  // Beyond it, widen the strips and relax the split criterion together.
+  const double detailed = .22 * radius + 1800.;
+  Horizon horizon(p, detailed);
+  std::vector<unsigned> rim;
+  auto appendEdge = [&](unsigned i, unsigned offset, Point start, Point end) {
+    unsigned cuts = patches_[i].cuts;
+    for (unsigned k = 0; k < cuts; ++k) {
+      auto q = glm::mix(start, end, double(k) / cuts);
+      auto idx =
+          horizon.rim(vertex(p, i, q.x, q.y), float(p.cells[i].incision));
+      // Keep every inner segment. The base rings need only alternating
+      // stations and all four corners before the water-driven refinement.
+      if (!k && offset % 2 == 0)
+        rim.push_back(idx);
+    }
+  };
+  for (unsigned i = 0; i < n; ++i)
+    appendEdge(i, i, {0., 0.}, {1., 0.});
+  for (unsigned i = 0; i < n; ++i)
+    appendEdge((i + 1) * n - 1, i, {1., 0.}, {1., 1.});
+  for (unsigned i = 0; i < n; ++i)
+    appendEdge(n * n - 1 - i, i, {1., 1.}, {0., 1.});
+  for (unsigned i = 0; i < n; ++i)
+    appendEdge((n - 1 - i) * n, i, {0., 1.}, {0., 0.});
+
+  unsigned ringEnd = horizon.size();
+  auto last = rim;
+  std::vector<unsigned> next(rim.size());
+  double distance = 0.;
+  for (double step = std::max(1.5 * p.pitch, .021 * radius);
+       distance < 190000.;) {
+    distance += step;
+    if (distance > detailed)
+      step *= 1.5;
+    double scale = 1. + distance / radius;
+    for (unsigned i = 0; i < rim.size(); ++i)
+      next[i] = horizon.outer(rim[i], scale, distance);
+    for (unsigned i = 0; i < rim.size(); ++i) {
+      unsigned j = (i + 1) % rim.size();
+      horizon.refine(last[i], next[i], next[j]);
+      // A survey edge may have several segments. Subsequent rings have
+      // one initial segment each, then share any adaptive edge splits.
+      auto end = j ? last[j] : ringEnd;
+      for (unsigned k = last[i]; k < end; ++k)
+        horizon.refine(k, next[j], k + 1 == end ? last[j] : k + 1);
+    }
+    ringEnd = next.back() + 1;
     last.swap(next);
   }
-  return m;
+  return horizon.finish();
 }
 } // namespace omg::city::metro
