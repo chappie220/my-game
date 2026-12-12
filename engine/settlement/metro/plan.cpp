@@ -156,6 +156,7 @@ Id revision(const Plan &p) {
   };
   // A surveyed parcel is relative to this tangent frame and to the edge
   // of the actual right of way. Both affect journals and resident pages.
+  add(parcelCornerDomain, parcelUnitsPerMetre, parcelPrefixBits);
   real(p.frame.origin.x, p.frame.origin.y, p.frame.origin.z);
   real(p.initialTarget, p.budget.target, p.budget.development,
        p.budget.jurisdiction, p.pitch, p.housingScale, p.workplaceScale);
