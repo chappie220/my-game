@@ -1,3 +1,4 @@
+#include "engine/settlement/metro/components.hpp"
 #include "engine/settlement/metro/stages.hpp"
 #include <algorithm>
 #include <numbers>
@@ -132,7 +133,7 @@ void relief(Plan &p, std::vector<Rank> &ranked) {
   }
 }
 } // namespace
-void survey(Plan &p, Point approach) {
+std::vector<Link> survey(Plan &p, Point approach) {
   Chart chart(p, approach);
   // Enclose the jurisdiction with enough spare coastline to replace ocean.
   int n =
@@ -276,44 +277,18 @@ void survey(Plan &p, Point approach) {
     }
   if (assigned < .5 * quota)
     throw std::runtime_error("insufficient terrestrial area in survey");
-  // Compact settlements often straddle a ravine. Prefer the closest terrace
-  // that actually fits the target to a nearer but isolated dry knoll.
-  std::vector<double> fit;
-  if (p.scale <= Scale::Town) {
-    fit.resize(p.cells.size());
-    std::vector<unsigned> patch;
-    for (unsigned start = 0; start < p.cells.size(); ++start) {
-      auto dry = [&](unsigned i) {
-        return i != none && !fit[i] && p.cells[i].pattern != Pattern::Outside &&
-               p.cells[i].terrain == GroundType::Land;
-      };
-      if (!dry(start))
-        continue;
-      patch.clear();
-      patch.push_back(start);
-      fit[start] = -1.;
-      double area = 0.;
-      for (size_t h = 0; h < patch.size(); ++h) {
-        auto i = patch[h];
-        area += p.cells[i].area;
-        for (unsigned dir = 0; dir < 4; ++dir) {
-          auto j = p.neighbor(i, dir);
-          if (dry(j)) {
-            fit[j] = -1.;
-            patch.push_back(j);
-          }
-        }
-      }
-      for (unsigned i : patch)
-        fit[i] = area;
-    }
-  }
-  double best = std::numeric_limits<double>::infinity();
+  // A nearby knoll can have no usable exit. Only surveyed bridge decks
+  // connect opposite banks for siting, just as they do during expansion.
+  Components groups(p.cells.size());
+  auto dry = [&](unsigned i) {
+    return i != none && p.cells[i].pattern != Pattern::Outside &&
+           p.cells[i].terrain == GroundType::Land;
+  };
+  std::vector<unsigned char> approaches(p.cells.size());
   for (auto [distance, i] : ranked) {
     auto &c = p.cells[i];
     if (c.pattern == Pattern::Outside)
       continue;
-    unsigned count = 0;
     for (unsigned j = 0; j < 4; ++j) {
       auto k = p.neighbor(i, j);
       if (k == none || p.cells[k].pattern == Pattern::Outside)
@@ -324,16 +299,33 @@ void survey(Plan &p, Point approach) {
       c.waterfront |= terrain == GroundType::River ||
                       terrain == GroundType::Wetland ||
                       terrain == GroundType::Ocean;
-      count += terrain == GroundType::Land;
+      if (dry(k) && dry(i)) {
+        ++approaches[i];
+        if (i < k)
+          groups.join(i, k);
+      }
     }
-    if (c.terrain != GroundType::Land)
+  }
+  auto bridges = surveyCrossings(p);
+  for (auto &link : bridges)
+    groups.join(link.a, link.b);
+  std::vector<double> area(p.cells.size());
+  for (unsigned i = 0; i < p.cells.size(); ++i)
+    if (dry(i))
+      area[groups.find(i)] += p.cells[i].area;
+  double best = std::numeric_limits<double>::infinity();
+  const double target = p.budget.target * 1.e6;
+  for (auto [distance, i] : ranked) {
+    if (!dry(i))
       continue;
-    // Prefer a local terrace with room for several through routes.
-    double cost = distance + p.pitch * (7. * c.slope + .85 * (4 - count) -
-                                        .17 * c.waterfront);
-    if (!fit.empty() && fit[i] < p.budget.target * 1.e6) {
-      cost += 1.e6 + (p.budget.target * 1.e6 - fit[i]) / p.pitch;
-      if (fit[i] < compactTownArea * p.place.residents)
+    auto &c = p.cells[i];
+    double cost =
+        distance + p.pitch * (7. * c.slope + .85 * (4 - approaches[i]) -
+                              .17 * c.waterfront);
+    auto fit = area[groups.find(i)];
+    if (fit < target) {
+      cost += 1.e6 + (target - fit) / p.pitch;
+      if (p.scale <= Scale::Town && fit < compactTownArea * p.place.residents)
         cost += 1.e6;
     }
     if (cost < best) {
@@ -343,5 +335,6 @@ void survey(Plan &p, Point approach) {
   }
   if (p.core == none)
     throw LandShortfall("no buildable metropolitan terrace");
+  return bridges;
 }
 } // namespace omg::city::metro

@@ -100,6 +100,8 @@ def check(folder):
         assert isinstance(stats[field], str) and stats[field].isdecimal()
     assert f"metro_id={stats['metro_id']} " in stdout
     assert stats['budget_km2'] == {'built': 1431.83, 'development': 2135, 'jurisdiction': 7434.4}
+    fit = stats['floor_fit']
+    assert 0 < fit['housing'] <= 4 and 0 < fit['workplace'] <= 3 and 0 <= fit['infill'] <= 1
     assert set(stats['budget_source'].values()) == {'reference'}
     area, counts = stats['area_km2'], stats['counts']
     assert 0 < area['largest_dry'] <= area['main'] <= area['built'] + 1e-6

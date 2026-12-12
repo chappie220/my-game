@@ -156,6 +156,8 @@ Id revision(const Plan &p) {
   };
   real(p.initialTarget, p.budget.target, p.budget.development,
        p.budget.jurisdiction, p.pitch, p.housingScale, p.workplaceScale);
+  if (p.infill)
+    real(p.infill);
   add(p.budget.extraCenters, p.core, p.side, p.place.residents, p.place.jobs);
   auto &land = p.budget.rural;
   add(land.basis, land.year);
@@ -290,24 +292,25 @@ Plan plan(const GlobalPlan &g, Id place, Options options) {
   if (it == g.places.end())
     throw std::invalid_argument("unknown metropolitan place");
   auto r = it->region;
-  Plan p;
-  p.source = g.id;
-  p.world = g.config.world;
-  p.world.validate();
-  p.frame = planet::Tangent::at(planet::unitDirection(it->up) * p.world.radius);
-  p.place = *it;
-  p.policy = g.policies.at(r);
-  p.profile = p.policy.levels.back().id;
-  p.agriculture = g.agriculture.at(r);
-  p.region = g.regions.at(r);
-  p.farmBudget = farmAllocation(g, *it);
+  Plan brief;
+  brief.source = g.id;
+  brief.world = g.config.world;
+  brief.world.validate();
+  brief.frame =
+      planet::Tangent::at(planet::unitDirection(it->up) * brief.world.radius);
+  brief.place = *it;
+  brief.policy = g.policies.at(r);
+  brief.profile = brief.policy.levels.back().id;
+  brief.agriculture = g.agriculture.at(r);
+  brief.region = g.regions.at(r);
+  brief.farmBudget = farmAllocation(g, *it);
   for (auto &other : g.places)
     if (other.id != it->id && other.region == r)
-      p.reserves.push_back(other);
-  p.budget = options;
-  resolve(p, g.land.at(r));
-  p.initialTarget = p.budget.target;
-  p.id = identity(place, p.profile);
+      brief.reserves.push_back(other);
+  brief.budget = options;
+  resolve(brief, g.land.at(r));
+  brief.initialTarget = brief.budget.target;
+  brief.id = identity(place, brief.profile);
   using Clock = std::chrono::steady_clock;
   auto mark = Clock::now();
   auto lap = [&] {
@@ -318,38 +321,53 @@ Plan plan(const GlobalPlan &g, Id place, Options options) {
     return elapsed;
   };
   auto local = g.local(place);
+  // Each attempt starts from a pristine planning brief. A failed fit may
+  // already own blocks and routes, so no partial network can enter a retry.
+  Times elapsed;
   for (unsigned attempt = 0;; ++attempt) {
+    const bool canExpand = !options.jurisdiction && attempt < 7 &&
+                           brief.budget.jurisdiction <= 6000.;
+    Plan p = brief;
+    bool surveyed = false;
     try {
-      survey(p, local.region->corridor);
-      p.ms.survey += lap();
-      grow(p, g, options);
-      p.ms.growth += lap();
-      break;
+      auto bridges = survey(p, local.region->corridor);
+      elapsed.survey += lap();
+      surveyed = true;
+      grow(p, g, options, std::move(bridges));
+      elapsed.growth += lap();
     } catch (const LandShortfall &) {
-      // Expand the search on unbounded, compact sites only. A supplied
-      // administrative boundary is never changed to force a successful run.
-      if (options.jurisdiction || p.scale > Scale::Town || attempt >= 7 ||
-          p.budget.jurisdiction > 6000.)
+      // An explicit jurisdiction is never changed to force a fit.
+      if (!canExpand)
         throw;
-      p.ms.growth += lap();
-      p.budget.jurisdiction *= 2.;
-      p.core = none;
-      p.cells.clear();
-      p.boundary.clear();
-      p.centers.clear();
+      (surveyed ? elapsed.growth : elapsed.survey) += lap();
+      brief.budget.jurisdiction *= 2.;
+      continue;
     }
+    divide(p);
+    transition(p, g);
+    elapsed.districts += lap();
+    connect(p);
+    elapsed.roads += lap();
+    program(p);
+    lap();
+    elapsed.parcels += p.ms.parcels;
+    elapsed.buildings += p.ms.buildings;
+    if (!options.target && p.scale == Scale::Town &&
+        p.budget.target < p.initialTarget &&
+        (p.totals.capacity.residents < p.place.residents ||
+         p.totals.capacity.employment() < p.place.jobs)) {
+      if (!canExpand)
+        throw LandShortfall(
+            "insufficient housing or employment on town terrace");
+      brief.budget.jurisdiction *= 2.;
+      continue;
+    }
+    p.ms = elapsed;
+    p.continuity = analyze(p);
+    p.revision = revision(p);
+    p.ms.analysis = lap();
+    return p;
   }
-  divide(p);
-  transition(p, g);
-  p.ms.districts = lap();
-  connect(p);
-  p.ms.roads = lap();
-  program(p);
-  lap();
-  p.continuity = analyze(p);
-  p.revision = revision(p);
-  p.ms.analysis = lap();
-  return p;
 }
 Plan plan(const Study &s) {
   auto g = planSettlements(s.config());

@@ -364,6 +364,7 @@ struct Plan {
   Agronomy agriculture;
   Scale scale{};
   double housingScale{1.}, workplaceScale{1.};
+  double infill{}; // [0,1] on residential sites where floor caps bind
   std::array<CropArea, unsigned(Crop::Count)> crops{};
   double farmBudget{};    // m² reserved by regional land planning
   double initialTarget{}; // km² before detailed topographic constraints
