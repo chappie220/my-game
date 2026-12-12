@@ -440,9 +440,14 @@ owner = "procedural-city-engineer"
 input = "Phase 6 住宅基底、门中心、退台、地坪和 Phase 5 空气区"
 output = "可步行的门厅、房间、门洞与通向上层的楼梯，稳定室内标识及剖视调试"
 depends = ["OMG-CITY-006"]
-paths = ["engine/settlement", "game/runtime", "tests", "docs/BUILDING_SYSTEM.md"]
+paths = ["engine/settlement", "engine/physics", "engine/persistence", "game", "shaders", "engine/renderer", "engine/rhi", "engine/input", "tests", "docs", "tools", "README.md", "CMakeLists.txt", ".agents/skills"]
 acceptance = ["从街道穿过门厅到二层再返回，几何和碰撞无缝", "单楼卸载重建保持边界、通路及房间 ID，空气区与实际隔间对应"]
-status = "Ready"
+status = "In Progress"
+branch = "codex/livable-interiors"
+implementer = "procedural-city-engineer"
+# At 2a6bc6e4, freeze interior.hpp before dispatch. Studio CTO owns interfaces, layout, runtime, shaders, integration and docs.
+# Asset: furnishing.* + tests/furnishing.cpp. Physics: interior_motion.* + tests/interior_motion.cpp.
+# Environment: home_state.* + home_save.* + tests/home_state.cpp. Independent QA and review on the integrated candidate.
 
 [[task]]
 id = "OMG-CITY-007"
