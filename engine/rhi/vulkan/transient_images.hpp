@@ -37,8 +37,8 @@ class TransientImages {
             image = std::make_unique<Image>();
             VkImageUsageFlags usage =
                 hdr ? VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT : VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT;
-            if (shadow || hdr)
-                usage |= VK_IMAGE_USAGE_SAMPLED_BIT;
+            // D32 is also read by the optional depth-aware tone pass.
+            usage |= VK_IMAGE_USAGE_SAMPLED_BIT;
             image->create(adapter, device, hdr ? hdrFormat : VK_FORMAT_D32_SFLOAT,
                           shadow ? shadowExtent : extent, usage,
                           hdr ? VK_IMAGE_ASPECT_COLOR_BIT : VK_IMAGE_ASPECT_DEPTH_BIT);

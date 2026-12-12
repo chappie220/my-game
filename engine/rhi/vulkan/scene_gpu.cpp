@@ -191,7 +191,8 @@ struct SceneGpu::Impl {
         depthInfo.imageView = z.view;
         depthInfo.imageLayout = VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL;
         depthInfo.loadOp = VK_ATTACHMENT_LOAD_OP_CLEAR;
-        depthInfo.storeOp = shadowPass ? VK_ATTACHMENT_STORE_OP_STORE : VK_ATTACHMENT_STORE_OP_DONT_CARE;
+        depthInfo.storeOp = (shadowPass || frame.depthPost()) ? VK_ATTACHMENT_STORE_OP_STORE
+                                                               : VK_ATTACHMENT_STORE_OP_DONT_CARE;
         depthInfo.clearValue.depthStencil = {(!shadowPass && frame.reverseNear > 0) ? 0.f : 1.f, 0};
         VkRenderingAttachmentInfo colorInfo{};
         colorInfo.sType = VK_STRUCTURE_TYPE_RENDERING_ATTACHMENT_INFO;
@@ -200,6 +201,9 @@ struct SceneGpu::Impl {
         colorInfo.loadOp = VK_ATTACHMENT_LOAD_OP_CLEAR;
         colorInfo.storeOp = VK_ATTACHMENT_STORE_OP_STORE;
         colorInfo.clearValue.color = {{frame.clear.x, frame.clear.y, frame.clear.z, frame.fog.w>0.f ? 0.f : 1.f}};
+        // Clear to transparent black for atmospheric sky compositing behind glass.
+        if (frame.depthPost() && !frame.orthographic)
+            colorInfo.clearValue.color = {};
         VkRenderingInfo info{};
         info.sType = VK_STRUCTURE_TYPE_RENDERING_INFO;
         info.renderArea = {{0, 0}, size};
@@ -215,8 +219,8 @@ struct SceneGpu::Impl {
         vkCmdSetScissor(cmd, 0, 1, &scissor);
         auto selected = shadowPass ? pipelines.shadow
                         : useDepth ? (frame.reverseNear > 0 ? pipelines.reversed : pipelines.opaque)
-                        : pass == PassId::Tone ? pipelines.tone
-                                               : pipelines.triangle;
+                        : pass == PassId::Triangle ? pipelines.triangle
+                        : frame.depthPost() ? pipelines.walkTone : pipelines.tone;
         vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, selected);
         if (pass != PassId::Triangle)
             vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, bindings.layout, 0, 1,
@@ -285,6 +289,11 @@ struct SceneGpu::Impl {
         for (auto &[key, mesh] : meshes)
             mesh->used = false;
         if (!frame.triangle()) {
+            if (frame.depthPost()) {
+                if (frame.reverseNear > 0.f)
+                    throw std::invalid_argument("depth post requires a standard camera projection");
+                pipelines.ensure(bindings.layout, format, Variant::DepthPost);
+            }
             auto blend = [&](VkFormat target) {
                 VkFormatProperties caps{};
                 vkGetPhysicalDeviceFormatProperties(adapter, target, &caps);
@@ -423,7 +432,7 @@ void SceneGpu::resize(VkExtent2D extent) {
         return;
     gpu.images.resize(gpu.adapter, gpu.device, extent);
     gpu.bindings.update(gpu.uniforms, gpu.tileSampler, gpu.shadowSampler, gpu.albedo,
-                        gpu.images.get(ShadowMap), gpu.normal, gpu.images.get(Hdr));
+                        gpu.images.get(ShadowMap), gpu.normal, gpu.images.get(Hdr), gpu.images.get(Depth));
     gpu.extent = extent;
 }
 

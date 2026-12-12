@@ -86,6 +86,8 @@ public:
     }
     if (!config_.sequence.empty() && !std::filesystem::create_directories(config_.sequence))
       throw std::runtime_error("cannot create sequence directory");
+    if (config_.cityView == "walk")
+      s.frame.setDepthPost(true);
     if (!config_.graph.empty()) {
       std::ofstream out(config_.graph);
       out << s.frame.graph().dot();

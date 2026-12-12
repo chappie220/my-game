@@ -22,6 +22,7 @@ CONTRACT = {
     "overlay.frag": ([], [4], [5], True),
     "tone.vert": ([], [], [], False),
     "tone.frag": ([], [4], [0, 4], False),
+    "walk_tone.frag": ([], [4], [0, 4, 6], False),
 }
 
 

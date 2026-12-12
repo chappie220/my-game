@@ -36,7 +36,8 @@ if(NOT OMG_PCF_RADIUS MATCHES "^[01]$")
 endif()
 set(shader_sources debug/triangle.vert debug/triangle.frag material/mesh.vert
     material/mesh.frag material/home.frag postprocess/overlay.vert postprocess/overlay.frag
-    shadow/shadow.vert shadow/coverage.frag postprocess/tone.vert postprocess/tone.frag)
+    shadow/shadow.vert shadow/coverage.frag postprocess/tone.vert postprocess/tone.frag
+    postprocess/walk_tone.frag)
 set(shader_dependencies ${shader_sources} common/scene.glsl common/draw.glsl common/coverage.glsl
     lighting/brdf.glsl shadow/filter.glsl)
 list(TRANSFORM shader_dependencies PREPEND "shaders/")

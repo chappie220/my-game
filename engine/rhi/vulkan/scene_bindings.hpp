@@ -32,12 +32,14 @@ struct Bindings {
         vkDestroyDescriptorSetLayout(device, descriptorLayout, nullptr);
     }
     void create() {
-        std::array<VkDescriptorSetLayoutBinding, 6> bindings{};
+        std::array<VkDescriptorSetLayoutBinding, 7> bindings{};
         bindings[0] = {0, VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER, 1, objectStages, nullptr};
         for (unsigned i = 1; i < 5; ++i)
             bindings[i] = {i, VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, 1, VK_SHADER_STAGE_FRAGMENT_BIT,
                            nullptr};
         bindings[5] = {5, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, 1, VK_SHADER_STAGE_FRAGMENT_BIT, nullptr};
+        bindings[6] = {6, VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, 1, VK_SHADER_STAGE_FRAGMENT_BIT,
+                       nullptr};
         VkDescriptorSetLayoutCreateInfo set{};
         set.sType = VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO;
         set.bindingCount = bindings.size();
@@ -45,7 +47,7 @@ struct Bindings {
         check(vkCreateDescriptorSetLayout(device, &set, nullptr, &descriptorLayout),
               "create descriptor set layout");
         const VkDescriptorPoolSize sizes[] = {{VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER, 1},
-                                              {VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, 4},
+                                              {VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, 5},
                                               {VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, 1}};
         VkDescriptorPoolCreateInfo pi{};
         pi.sType = VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO;
@@ -80,19 +82,21 @@ struct Bindings {
         vkUpdateDescriptorSets(device, 1, &write, 0, nullptr);
     }
     void update(const Buffer &uniforms, VkSampler tile, VkSampler nearest, const Image &albedo,
-                const Image &shadow, const Image &normal, const Image &hdr) {
+                const Image &shadow, const Image &normal, const Image &hdr, const Image &depth) {
         VkDescriptorBufferInfo buffer{uniforms.handle, 0, sizeof(Uniforms)};
         const VkDescriptorImageInfo images[] = {
             {tile, albedo.view, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL},
             {nearest, shadow.view, VK_IMAGE_LAYOUT_DEPTH_STENCIL_READ_ONLY_OPTIMAL},
             {tile, normal.view, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL},
-            {nearest, hdr.view, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL}};
-        std::array<VkWriteDescriptorSet, 5> writes{};
+            {nearest, hdr.view, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL},
+            {nearest, depth.view, VK_IMAGE_LAYOUT_DEPTH_STENCIL_READ_ONLY_OPTIMAL}};
+        constexpr std::array<unsigned, 6> slots{0, 1, 2, 3, 4, 6}; // 5 belongs to the sparse overlay
+        std::array<VkWriteDescriptorSet, slots.size()> writes{};
         for (unsigned i = 0; i < writes.size(); ++i) {
             auto &w = writes[i];
             w.sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET;
             w.dstSet = descriptor;
-            w.dstBinding = i;
+            w.dstBinding = slots[i];
             w.descriptorCount = 1;
             w.descriptorType =
                 i ? VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER : VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER;

@@ -57,6 +57,8 @@ struct Frame {
 
   public:
     void setTriangle(bool enabled) { graph_ = makeSceneGraph(enabled); }
+    void setDepthPost(bool enabled) { graph_ = makeSceneGraph(false, enabled); }
+    bool depthPost() const { return graph_.reads(PassId::Tone, Depth); }
     const RenderGraph &graph() const { return graph_; }
     bool triangle() const { return graph_.executionOrder().front() == PassId::Triangle; }
     bool shadows = true;

@@ -6,7 +6,7 @@
 #include <optional>
 
 namespace omg::scene_detail {
-enum class Variant { Standard, Interior, Glass, Overlay };
+enum class Variant { Standard, Interior, Glass, Overlay, DepthPost };
 inline VkPipeline makePipeline(VkDevice device, VkPipelineLayout layout, VkFormat color, PassId pass,
                                bool reverse = false, bool transition = false,
                                Variant variant = Variant::Standard) {
@@ -24,6 +24,8 @@ inline VkPipeline makePipeline(VkDevice device, VkPipelineLayout layout, VkForma
     std::optional<Shader> fragment;
     if (overlay)
         fragment.emplace(device, "overlay.frag.spv");
+    else if (variant == Variant::DepthPost)
+        fragment.emplace(device, "walk_tone.frag.spv");
     else if (glass || variant == Variant::Interior)
         fragment.emplace(device, "home.frag.spv");
     else if (transition)
@@ -131,20 +133,23 @@ struct Pipelines {
     VkDevice device;
     VkPipeline triangle{}, opaque{}, reversed{}, shadow{}, tone{};
     VkPipeline transition{}, transitionReverse{}, transitionShadow{};
-    VkPipeline interior{}, glazing{}, overlay{};
+    VkPipeline interior{}, glazing{}, overlay{}, walkTone{};
     explicit Pipelines(VkDevice dev) : device(dev) {}
     Pipelines(const Pipelines &) = delete;
     ~Pipelines() {
-        for (auto p : {triangle, opaque, reversed, shadow, tone, transition, transitionReverse, transitionShadow, interior, glazing, overlay})
+        for (auto p : {triangle, opaque, reversed, shadow, tone, transition, transitionReverse, transitionShadow,
+                       interior, glazing, overlay, walkTone})
             vkDestroyPipeline(device, p, nullptr);
     }
     // Only build the extra pipelines when a frame actually requires them.
     void ensure(VkPipelineLayout layout, VkFormat format, Variant variant) {
-        auto &slot = variant == Variant::Overlay ? overlay : variant == Variant::Glass ? glazing : interior;
+        auto &slot = variant == Variant::Overlay ? overlay
+                    : variant == Variant::DepthPost ? walkTone
+                    : variant == Variant::Glass ? glazing : interior;
         if (!slot) {
-            bool ui = variant == Variant::Overlay;
-            slot = makePipeline(device, layout, ui ? format : hdrFormat, ui ? PassId::Tone : PassId::Opaque,
-                                false, false, variant);
+            bool display = variant == Variant::Overlay || variant == Variant::DepthPost;
+            slot = makePipeline(device, layout, display ? format : hdrFormat,
+                                display ? PassId::Tone : PassId::Opaque, false, false, variant);
         }
     }
     void rebuild(VkPipelineLayout layout, VkFormat format) {
@@ -160,6 +165,8 @@ struct Pipelines {
         if (interior) next.ensure(layout, format, Variant::Interior);
         if (glazing) next.ensure(layout, format, Variant::Glass);
         if (overlay) next.ensure(layout, format, Variant::Overlay);
+        if (walkTone) next.ensure(layout, format, Variant::DepthPost);
+        std::swap(walkTone, next.walkTone);
         std::swap(interior, next.interior);
         std::swap(glazing, next.glazing);
         std::swap(overlay, next.overlay);
