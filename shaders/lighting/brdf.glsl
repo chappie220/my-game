@@ -57,3 +57,10 @@ vec3 outdoorEnvironment(Surface s, vec3 N, vec3 V, vec3 up, vec3 haze) {
     return ambient*s.albedo*(1.-s.metal)*(1.-F)
            + reflected*F*(1.-.75*s.rough);
 }
+
+// The ground reference in outdoorEnvironment is calibrated at midday.
+// Apply the same sky adaptation to both levels of a walkable facade.
+vec3 walkIndirect(vec3 indirect, vec3 albedo, vec3 haze, float sunHeight) {
+    float daylight = smoothstep(-.13,.34,sunHeight);
+    return mix(indirect*vec3(.18,.27,.48)+haze*albedo*.22,indirect,daylight);
+}

@@ -126,7 +126,7 @@ void HomeScene::building(Frame &frame, Neighborhood &game, const Address &lot,
   clear.model = Model::Glass;
   Coverage coverage{0, weight};
   if (cut < 0) {
-    submit(frame, cache.roof, M(1), {}, coverage);
+    submit(frame, cache.roof, M(1), mat, coverage);
     submit(frame, game.frontage(b.id), transform, mat, coverage);
   }
   auto detail =
@@ -284,6 +284,12 @@ void HomeScene::draw(Frame &frame, Neighborhood &game, double seconds,
     lamp_ = std::make_shared<Mesh>(diffuser());
   glass_.clear();
   lamps_.clear();
+  // Compare projected angular sizes with the normal 67 degree walk lens.
+  // The circular image occupies .936 of the short axis. Keep resident
+  // leases on physical distance so releasing the viewer cannot thrash them.
+  float distanceScale =
+      std::max(1.f, frame.equidistantHalfAngle /
+                        (.936f * std::tan(glm::radians(33.5f))));
   for (auto &[id, lot] : game.lots()) {
     if (inspect && id != inspect)
       continue;
@@ -294,7 +300,9 @@ void HomeScene::draw(Frame &frame, Neighborhood &game, double seconds,
       continue;
     }
     auto &entry = meshes_[id];
-    float fit = inspect ? 1.f : 1.f - glm::smoothstep(14.f, 23.f, float(d));
+    float fit =
+        inspect ? 1.f
+                : 1.f - glm::smoothstep(14.f, 23.f, float(d) * distanceScale);
     if (fit > 0. && !game.residence(id).plan.levels.empty()) {
       building(frame, game, lot, entry, fit, d, inspect ? floor : -1, seconds);
     } else {

@@ -16,18 +16,18 @@ struct Paint {
 
 struct Builder {
   Mesh &m;
-  void quad(Vec a, Vec b, Vec c, Vec d, Paint paint) {
+  void quad(Vec a, Vec b, Vec c, Vec d, Paint paint, Vec uvOrigin = {}) {
     auto t = glm::normalize(b - a), n = glm::normalize(glm::cross(t, d - a)),
          bitangent = glm::cross(n, t);
     auto at = unsigned(m.vertices.size());
     for (auto p : {a, b, c, d})
-      m.vertices.push_back(
-          {V(p),
-           V(n),
-           paint.color,
-           finish(paint.kind, paint.roughness),
-           {float(glm::dot(p, t)), float(glm::dot(p, bitangent))},
-           {V(t), 1}});
+      m.vertices.push_back({V(p),
+                            V(n),
+                            paint.color,
+                            finish(paint.kind, paint.roughness),
+                            {float(glm::dot(p - uvOrigin, t)),
+                             float(glm::dot(p - uvOrigin, bitangent))},
+                            {V(t), 1}});
     m.indices.insert(m.indices.end(), {at, at + 1, at + 2, at, at + 2, at + 3});
   }
   void face(Box b, int axis, bool high, Paint paint, bool inward = false) {

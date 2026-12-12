@@ -377,6 +377,16 @@ void SettlementView::debug() {
   if (!(layers_ & (Slope | Flood | Hierarchy)) ||
       (layers_ & (Parcels | Footprints)))
     surfaceLots(*terrain_, s, layers_ & Parcels, layers_ & Footprints);
+  if (view_ == "walk") {
+    // Keep the survey's soil, water and plant distribution, including
+    // subtle changes across a parcel or a climate transition.
+    for (unsigned i = 0; i < terrain_->vertices.size(); ++i) {
+      auto &v = terrain_->vertices[i];
+      auto &g = grid.at(i);
+      v.metalRough = home::finish(home::Finish::GroundCover, .9f);
+      v.uv = {g.vegetation, std::max(g.water, g.river)};
+    }
+  }
   overlay_ = std::make_shared<Mesh>();
   auto &m = *overlay_;
   auto stroke = [&](Point a, Point b, double width, V tint, double lift = .42) {
@@ -598,6 +608,9 @@ void SettlementView::update(Frame &frame, Scene &scene, const Window &window,
   } else
     submitInstance(frame, Geometry{horizon_, {}}, glm::mat4(1), materials,
                    false);
+  if (walk_)
+    for (auto &material : materials)
+      material.model = Material::Model::Interior;
   submitInstance(frame, Geometry{terrain_, {}}, glm::mat4(1), materials, false);
   if (crossing_)
     submitInstance(frame, Geometry{crossing_, {}}, glm::mat4(1), materials);
@@ -607,6 +620,9 @@ void SettlementView::update(Frame &frame, Scene &scene, const Window &window,
   if (!overlay_->indices.empty())
     submitInstance(frame, Geometry{overlay_, {}}, glm::mat4(1), materials,
                    false);
+  if (walk_)
+    for (auto &material : materials)
+      material.model = Material::Model::Standard;
   bool buildings = !(
       layers_ & (Hierarchy | Parcels | Footprints | UtilitiesView | Capacity));
   ready_ = walk_ || config_.rings == 1 || pages_.draw(frame, data_, buildings);

@@ -189,13 +189,22 @@ vec3 resolve(ivec2 px,ivec2 limit,vec3 sky,float density,vec3 air) {
 // Sample the live perspective image at theta = radius * halfAngle.
 // Rectilinear sources use tan(theta), including at portrait aspect ratios.
 // Interpolate linear radiance before applying the display curve.
+vec3 weights(float t) {
+    return vec3(.5*(.5-t)*(.5-t),.75-t*t,.5*(.5+t)*(.5+t));
+}
 vec3 equidistant(vec2 coord, ivec2 size, vec3 sky) {
-    ivec2 p = ivec2(floor(coord));
-    vec2 k = fract(coord);
-    ivec2 a = clamp(p,ivec2(0),size-1);
-    ivec2 b = clamp(p+1,ivec2(0),size-1);
-    return mix(mix(sampleColor(a,sky),sampleColor(ivec2(b.x,a.y),sky),k.x),
-               mix(sampleColor(ivec2(a.x,b.y),sky),sampleColor(b,sky),k.x),k.y);
+    // A quadratic B-spline integrates neighbouring coverage samples instead
+    // of magnifying one pixel of a distant facade during a LOD handover.
+    ivec2 p = ivec2(floor(coord+.5));
+    vec2 k = coord-vec2(p);
+    vec3 x = weights(k.x), y = weights(k.y);
+    vec3 result = vec3(0.);
+    for (int j=0;j<3;++j)
+        for (int i=0;i<3;++i) {
+            ivec2 q = clamp(p+ivec2(i-1,j-1),ivec2(0),size-1);
+            result += sampleColor(q,sky)*(x[i]*y[j]);
+        }
+    return result;
 }
 void main() {
     ivec2 px = ivec2(gl_FragCoord.xy);
