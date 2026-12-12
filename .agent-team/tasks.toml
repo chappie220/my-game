@@ -549,3 +549,17 @@ evidence = ".agent-team/reports/phase6.md，geo-review 独立复核 1377 格楼�
 [task.gate.performance]
 result = "passed"
 evidence = "docs/PERFORMANCE.md，L3/L4/L6 新旧规划对照、14 场景 CPU/GPU、25 区缓存与七中心铺装对照、569 区域中心勘测"
+
+[[task]]
+id = "OMG-CIV-004"
+title = "全球陆地勘测、区域队列和行星多聚落显示"
+team = "Director"
+owner = "studio-cto"
+input = "9b633c0，种子 74821 已规划 569 中心，运行时只请求首个中心，行星场景没有聚落消费者"
+output = "按区域空间勘测、可重试任务与分层行星显示，全球图集和实机回归"
+depends = ["OMG-CIV-003"]
+paths = ["engine/settlement", "game/runtime", "tests", "tools", "CMakeLists.txt", "README.md", "docs", ".agent-team"]
+acceptance = ["六面全格扫描及跨陆块层级和道路，未建区可追溯", "并行与逆序重建一致、单区失败可恢复、实机连续查看多个地区"]
+status = "In Progress"
+branch = "codex/phase6-multi-region"
+implementer = "studio-cto"
