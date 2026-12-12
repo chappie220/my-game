@@ -18,8 +18,10 @@ bool overlaps(Vec feet, const Box &box, double clearance = 0.) {
 }
 
 bool inside(Point p, const Box &box) {
-  return p.x >= box.lo.x && p.x <= box.hi.x && p.y >= box.lo.y &&
-         p.y <= box.hi.y;
+  // An exact tread edge can move a few ulps through the rotated survey
+  // frame. Include it on both sides and resolve to the higher support.
+  return p.x >= box.lo.x - tolerance && p.x <= box.hi.x + tolerance &&
+         p.y >= box.lo.y - tolerance && p.y <= box.hi.y + tolerance;
 }
 
 bool intersects(Point p, const Box &box) {
@@ -138,7 +140,7 @@ Hit nextEdge(const Plan &plan, Vec feet, Point direction, double limit) {
     for (int i : {0, 1}) {
       if (direction[i] == 0.)
         continue;
-      for (double side : {box.lo[i], box.hi[i]}) {
+      for (double side : {box.lo[i] - tolerance, box.hi[i] + tolerance}) {
         double t = (side - feet[i]) / direction[i];
         // A numerically parallel motion can land exactly on a seam.
         // Do not spend the whole iteration budget revisiting that edge.
@@ -146,7 +148,8 @@ Hit nextEdge(const Plan &plan, Vec feet, Point direction, double limit) {
             (t == 0. && side + direction[i] * edgeProbe == side))
           continue;
         double other = feet[1 - i] + direction[1 - i] * t;
-        if (other >= box.lo[1 - i] && other <= box.hi[1 - i]) {
+        if (other >= box.lo[1 - i] - tolerance &&
+            other <= box.hi[1 - i] + tolerance) {
           Point n{};
           n[i] = direction[i] > 0. ? -1. : 1.;
           edge.record(t, n);

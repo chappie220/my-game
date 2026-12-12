@@ -32,6 +32,9 @@ Tour::Tour(Neighborhood &game, std::string_view destination)
   };
   auto x = p.doors.front().closed.center().x;
   Point ahead{0, 1}, back{0, -1};
+  Point pavement = Point(p.local(Vec(game.sidewalk(), 0.)));
+  Point facade = Point(x, 0.) - street;
+  visit(pavement, Point(x, 0.) - pavement, .053);
   visit({x, -1.26}, ahead, -.10);
   visit(at, ahead, -.10, .91, true);
   visit({x, .63}, ahead, -.075);
@@ -51,11 +54,20 @@ Tour::Tour(Neighborhood &game, std::string_view destination)
     visit(center, k ? back : ahead, -.06);
     visit(at, {side, .1}, -.14);
     // Leave a clear line behind the jamb and in front of the furniture.
-    visit(q + Point(.57 * side, 0), across, -.195);
-    visit(at, {side, -.34}, -.18, .96);
+    auto entry = q + Point(.54 * side, 0);
+    auto &room = *std::ranges::find(p.rooms, door->to, &Room::id);
+    auto vantage = entry;
+    vantage.y = std::min(room.clear.hi.y - .58,
+                         room.clear.center().y + room.clear.size().y * .29);
+    Point focus = Point(room.clear.center()) - vantage;
+    focus.x = side * std::max(.6, room.clear.size().x - .84);
+    visit(entry, across, -.19);
+    visit(vantage, focus, -.265, 1.34);
+    visit(at, focus, -.265, .76);
     if (!final) {
-      visit(at, across, -.21, .62, false, true);
-      visit(at, {side, 0}, -.15, .7, false, true);
+      visit(at, focus, -.265, .88, false, true);
+      visit(at, focus, -.265, .64, false, true);
+      visit(entry, {side, 0}, -.15, .7);
       visit(center, {side, -.01}, -.12);
     }
   };
@@ -91,7 +103,8 @@ Tour::Tour(Neighborhood &game, std::string_view destination)
   visit({x, -1.31}, back, -.13);
   visit(at, ahead, -.13);
   visit(at, ahead, -.13, .83, true);
-  visit(street, ahead, .105);
+  visit(pavement, Point(x, 0.) - pavement, .06);
+  visit(street, facade, .186);
 }
 void Tour::advance(Neighborhood &game, unsigned frame, unsigned frames) {
   if (!frames || frame >= frames)
