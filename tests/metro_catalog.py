@@ -182,12 +182,14 @@ with TemporaryDirectory() as tmp:
         check_gallery_motion(index)
     previous = index.read_bytes()
     stale = site / 'top.log'
-    other = data['guangzhou']
-    stale.write_text(f"Metropolitan id={other['metro_id']} revision={other['revision']} "
-                     f"place={other['place_id']} buildings={other['totals']['buildings']} edited=0\n"
-                     "Metro camera=0\nPresented=8\n", encoding='utf-8')
-    run(output, '--reindex', valid=False)
-    assert index.read_bytes() == previous
+    # A change in parcel addressing invalidates the image even if its place,
+    # budget and building count are unchanged.
+    for other in (data['guangzhou'], dict(media, revision=str(int(media['revision']) ^ 1))):
+        stale.write_text(f"Metropolitan id={other['metro_id']} revision={other['revision']} "
+                         f"place={other['place_id']} buildings={other['totals']['buildings']} edited=0\n"
+                         "Metro camera=0\nRendered=8\n", encoding='utf-8')
+        run(output, '--reindex', valid=False)
+        assert index.read_bytes() == previous
     for file in (*movies, png, stale):
         file.unlink()
     run(output, '--reindex')

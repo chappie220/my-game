@@ -50,8 +50,7 @@ void validateBase(const Plan &p, const Changes &edits) {
 
 // Reserve one byte from the block hash as a cheap rejection test. Even a
 // matching prefix still requires the complete, surveyed parcel key below.
-constexpr unsigned prefixBits = 8;
-constexpr unsigned surveyBits = 64 - prefixBits;
+constexpr unsigned surveyBits = 64 - parcelPrefixBits;
 constexpr Id surveyMask = (Id{1} << surveyBits) - 1;
 constexpr unsigned prefix(Id id) { return unsigned(id >> surveyBits); }
 
@@ -68,7 +67,8 @@ struct Plot {
     for (auto corner : q) {
       auto v = p.frame.planet({corner, 0.});
       for (double x : {v.x, v.y, v.z})
-        key = derive(key, 3182, Id(std::llround(x * 1000.)));
+        key = derive(key, parcelCornerDomain,
+                     Id(std::llround(x * parcelUnitsPerMetre)));
     }
     return (p.blocks[block].id & ~surveyMask) | (key & surveyMask);
   }
@@ -759,7 +759,7 @@ std::vector<unsigned> affectedBlocks(const Plan &p, const Changes &edits) {
   // A revision may have changed the subdivision without changing Plan::id.
   // Scan all block prefixes, including those after the last match, so that
   // duplicate addresses remain detectable. Only subdivide candidates.
-  std::bitset<1u << prefixBits> targets;
+  std::bitset<1u << parcelPrefixBits> targets;
   std::map<Id, bool> matched;
   for (auto &[id, edit] : edits.parcels) {
     if (edit.rgb > 0xffffff)
