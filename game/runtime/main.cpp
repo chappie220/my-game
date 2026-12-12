@@ -19,7 +19,8 @@ omg::RuntimeConfig parse(int argc, char **argv) {
         std::string_view arg(argv[i]);
         if (arg == "--settlement" || arg == "--city-view" || arg == "--route" ||
             arg == "--center" || arg == "--district" || arg == "--home-state" ||
-            arg == "--play" || arg == "--cutaway" || arg == "--hour" || arg == "--building")
+            arg == "--play" || arg == "--cutaway" || arg == "--hour" || arg == "--building" ||
+            arg == "--no-hud")
             repeatedSceneOption |= !sceneOptions.insert(arg).second;
         if (arg == "--settlement" && i+1<argc)
             config.settlement=argv[++i];
@@ -201,8 +202,12 @@ omg::RuntimeConfig parse(int argc, char **argv) {
         if (config.settlement.empty()) config.settlement = "plain";
     }
     const bool walk = config.cityView == "walk";
-    const bool homeTour = config.route == "home" || config.route == "living" || config.route == "upstairs";
+    const bool homeTour = config.route == "home" || config.route == "living" ||
+                          config.route == "upstairs" || config.route == "window" ||
+                          config.route == "lights-out";
     if (walk) {
+        if (!config.worldState.empty())
+            throw std::invalid_argument("use --home-state for walking sessions");
         if (repeatedSceneOption || config.layers || config.district || config.settlement == "metro" ||
             config.settlement.starts_with("metro-") || (config.route != "fixed" && !homeTour))
             throw std::invalid_argument("walking requires a local settlement survey and unique options");
