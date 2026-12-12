@@ -62,7 +62,7 @@ void panel(const Maker &m, const Joinery &j, double x0, double x1, double z0,
   }
 }
 
-void join(const Maker &m, const Joinery &j) {
+void join(const Maker &m, const Joinery &j, bool six) {
   auto w = j.width, h = j.height, thickness = 2. * j.half;
   auto wood = j.timber;
   double stile = j.d.from ? .111 : .131;
@@ -85,21 +85,75 @@ void join(const Maker &m, const Joinery &j) {
   rail(.012, bottom);
   rail(lower, upper);
   rail(top, h);
-  if (!j.d.from)
-    m.box({0., 0., (top + upper) * .5}, {.079, thickness, top - upper}, wood);
+  auto mullion = [&](double lo, double hi) {
+    m.box({0., 0., (lo + hi) * .5}, {.079, thickness, hi - lo}, wood);
+  };
+  double cap = top - .32;
+  if (!j.d.from) {
+    if (six) {
+      mullion(bottom, lower);
+      mullion(upper, cap);
+      rail(cap, cap + .079);
+      mullion(cap + .079, top);
+    } else
+      mullion(upper, top);
+  }
   for (double s : {-1., 1.}) {
-    panel(m, j, -a, a, bottom, lower, s);
-    if (j.d.from)
-      panel(m, j, -a, a, upper, top, s);
-    else {
-      panel(m, j, -a, -.0395, upper, top, s);
-      panel(m, j, .0395, a, upper, top, s);
+    auto pair = [&](double lo, double hi) {
+      panel(m, j, -a, -.0395, lo, hi, s);
+      panel(m, j, .0395, a, lo, hi, s);
+    };
+    if (six) {
+      pair(bottom, lower);
+      pair(upper, cap);
+      pair(cap + .079, top);
+    } else {
+      panel(m, j, -a, a, bottom, lower, s);
+      if (j.d.from)
+        panel(m, j, -a, a, upper, top, s);
+      else
+        pair(upper, top);
+    }
+    if (!j.d.from) {
       // A fine brass drip strip protects the foot of the entry.
       m.box({0., s * (j.half + .0015), .045}, {w - .027, .003, .019}, bronze);
       auto eye = m.at({0., s * j.half, 1.563}, X, s * Y);
       eye.turn({}, {{.018, 0.}, {.018, .004}, {.012, .007}}, bronze, 16);
       eye.turn({0., 0., .007}, {{.009, 0.}, {.008, .003}}, graphite, 16);
     }
+  }
+}
+
+// A flush plank leaf for newer houses. Narrow rebated joints and a
+// full-height metal inlay allow one continuous solid stile under the lock.
+void boards(const Maker &m, const Joinery &j, Id design) {
+  double w = j.width, h = j.height;
+  double edge = .5 * w, jamb = .145;
+  auto wood = tint(j.timber, .82f);
+  m.box({0., 0., (h + .012) * .5}, {w, 2. * j.half - .011, h - .012},
+        tint(wood, .37f));
+  for (double side : {-1., 1.}) {
+    double y = side * (j.half - .00325);
+    m.box({-edge + .5 * jamb, y, (h + .012) * .5}, {jamb, .0065, h - .012},
+          wood);
+    double strip = -edge + jamb + .012;
+    m.box({strip, y, (h + .012) * .5}, {.009, .0065, h - .012}, bronze);
+    constexpr int courses = 9;
+    double length = edge - strip - .012, pitch = (h - .012) / courses;
+    for (int i = 0; i < courses; ++i) {
+      auto block =
+          m.at({edge - length * .5, y, .012 + pitch * (i + .5)}, Z, -X);
+      auto grain = tint(wood, .82f + .05f * float((design >> (3 * i)) & 7));
+      auto first = m.start();
+      block.box({}, {pitch - .004, .0065, length}, grain);
+      for (auto n = first; n < m.start(); ++n)
+        m.fit.mesh.vertices[n].uv.y += float(i) * .79f;
+    }
+    auto eye = m.at({0., side * j.half, 1.563}, X, side * Y);
+    eye.turn({}, {{.017, 0.}, {.016, .005}, {.011, .006}}, bronze, 16);
+    eye.turn({0., 0., .006}, {{.009, 0.}, {.008, .002}}, graphite, 16);
+    m.box({0., side * (j.half + .0015), .041}, {w - .028, .003, .015},
+          graphite);
   }
 }
 
@@ -154,18 +208,33 @@ void hardware(const Joinery &j, const Maker &m, const Maker &handles,
 }
 } // namespace
 
-DoorLeaf buildDoor(const Door &d, Id design) {
+DoorLeaf buildDoor(const Door &d, Id design, Use use) {
   joinery::Joinery j(d, design);
-  Fitout panel, handles, bolt;
+  Fitout panel, handles, bolt, glass;
   auto m = j.make(panel);
-  join(m, j);
+  if (!d.from && use != Use::House && use != Use::Apartment) {
+    glazedEntry(j, m, j.make(glass), use, design);
+  } else if (!d.from && design % 3 == 2) {
+    boards(m, j, design);
+  } else {
+    bool six = !d.from && design % 3 == 1;
+    if (six) {
+      constexpr Color paint[] = {
+          {.029, .116, .091}, {.036, .076, .123}, {.216, .039, .028}};
+      j.timber = {paint[(design >> 9) % 3], Finish::Lacquer, .36f};
+    }
+    join(m, j, six);
+  }
   hardware(j, m, j.make(handles), j.make(bolt));
-  for (auto *part : {&panel.mesh, &handles.mesh, &bolt.mesh}) {
+  for (auto *part : {&panel.mesh, &handles.mesh, &bolt.mesh, &glass.mesh}) {
+    if (part->indices.empty())
+      continue;
     part->finalize();
     part->vertices.shrink_to_fit();
     part->indices.shrink_to_fit();
   }
-  return {std::move(panel.mesh), std::move(handles.mesh), std::move(bolt.mesh)};
+  return {std::move(panel.mesh), std::move(handles.mesh), std::move(bolt.mesh),
+          std::move(glass.mesh)};
 }
 
 DoorPose doorPose(const Door &d, double progress) {

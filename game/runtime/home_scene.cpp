@@ -120,6 +120,14 @@ void HomeScene::building(Frame &frame, Neighborhood &game, const Address &lot,
                         glm::distance(e, lens)});
     }
   }
+  auto pane = [&](const std::shared_ptr<const Mesh> &mesh, const M &matrix,
+                  Coverage mask) {
+    auto first = frame.draws.size();
+    submit(frame, mesh, matrix, clear, mask, false);
+    for (auto i = first; i < frame.draws.size(); ++i)
+      glass_.push_back(std::move(frame.draws[i]));
+    frame.draws.resize(first);
+  };
   for (unsigned k = 0; k < p.levels.size(); ++k) {
     if (cut >= 0 && int(k) != cut)
       continue;
@@ -184,14 +192,7 @@ void HomeScene::building(Frame &frame, Neighborhood &game, const Address &lot,
                         volume(house, *room, l.bulb, levelWeight),
                         rank});
     }
-    auto pane = [&](const Mesh &mesh, const M &matrix) {
-      auto first = frame.draws.size();
-      submit(frame, share(mesh), matrix, clear, coverage, false);
-      for (auto i = first; i < frame.draws.size(); ++i)
-        glass_.push_back(std::move(frame.draws[i]));
-      frame.draws.resize(first);
-    };
-    pane(asset->panes, transform);
+    pane(share(asset->panes), transform, coverage);
     for (auto &leaf : asset->sliders) {
       auto i = std::ranges::find(p.windows, leaf.window, &Window::id) -
                p.windows.begin();
@@ -202,7 +203,7 @@ void HomeScene::building(Frame &frame, Neighborhood &game, const Address &lot,
         q += std::clamp(open - q, -seconds * 1.9, seconds * 1.9);
       auto slider = translated(leaf.travel * glm::smoothstep(0., 1., q));
       submit(frame, share(leaf.rim), slider, mat, coverage);
-      pane(leaf.glass, slider);
+      pane(share(leaf.glass), slider, coverage);
     }
   }
   for (size_t i = 0; i < p.doors.size(); ++i) {
@@ -217,7 +218,7 @@ void HomeScene::building(Frame &frame, Neighborhood &game, const Address &lot,
       continue;
     auto &leaf = cache.panels[i];
     if (!leaf)
-      leaf = std::make_shared<DoorLeaf>(buildDoor(d, b.designKey()));
+      leaf = std::make_shared<DoorLeaf>(buildDoor(d, b.designKey(), b.use));
     auto pose = doorPose(d, s ? s->doors[i] : double(initiallyOpen(p, d)));
     auto part = [&](const Mesh &m, const M &matrix) {
       submit(frame, std::shared_ptr<const Mesh>(leaf, &m), transform * matrix,
@@ -226,6 +227,9 @@ void HomeScene::building(Frame &frame, Neighborhood &game, const Address &lot,
     part(leaf->panel, pose.panel);
     part(leaf->levers, pose.levers);
     part(leaf->latch, pose.latch);
+    if (!leaf->glass.indices.empty())
+      pane(std::shared_ptr<const Mesh>(leaf, &leaf->glass),
+           transform * pose.panel, {0.f, weight * factor});
   }
 }
 

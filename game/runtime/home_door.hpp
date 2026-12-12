@@ -5,12 +5,12 @@
 
 namespace omg::city::home {
 struct DoorLeaf {
-  Mesh panel, levers, latch;
+  Mesh panel, levers, latch, glass;
 };
 struct DoorPose {
   glm::mat4 panel, levers, latch;
 };
-DoorLeaf buildDoor(const Door &, Id design);
+DoorLeaf buildDoor(const Door &, Id design, Use use);
 DoorPose doorPose(const Door &, double progress);
 void doorFrame(Mesh &trim, Mesh &glass, const Door &, double wallThickness,
                Id design);
