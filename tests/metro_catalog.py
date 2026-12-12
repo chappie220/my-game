@@ -1,0 +1,147 @@
+"""Offline catalog CLI and lossless image conversion. No window or GPU needed."""
+import json
+from pathlib import Path
+import re
+import struct
+import subprocess
+import sys
+from tempfile import TemporaryDirectory
+import zlib
+
+sys.dont_write_bytecode = True
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+from tools import metro_catalog as catalog
+
+planner = Path(sys.argv[1]).resolve()
+
+
+def run(target, *args, valid=True):
+    result = subprocess.run([sys.executable, '-B', catalog.__file__, '--output', target, *args],
+                            capture_output=True, text=True, timeout=300)
+    if valid:
+        assert result.returncode == 0, (args, result.stdout, result.stderr)
+    else:
+        assert result.returncode > 0 and result.stderr and 'Traceback' not in result.stderr, result
+    return result.stdout
+
+
+def records(index):
+    html = index.read_text(encoding='utf-8')
+    assert 'http://' not in html and 'https://' not in html and 'fetch(' not in html
+    assert str(index.parent) not in html and str(planner) not in html
+    data = html.split('<script id="catalog" type="application/json">', 1)[1].split('</script>', 1)[0]
+    return {s['study']: s for s in json.loads(data)}
+
+
+def rgb_fixture(folder):
+    # Exercise the exact P6 readback layout, including whitespace-valued pixels.
+    w, h = 257, 127
+    pixels = bytes(range(10, 13)) + bytes(range(256)) * (w * h * 3 // 256 + 1)
+    pixels = pixels[:w * h * 3]
+    ppm, png = folder / 'test.ppm', folder / 'test.png'
+    ppm.write_bytes(f'P6\n{w} {h}\n255\n'.encode() + pixels)
+    catalog.convert(ppm, png)
+    with png.open('rb') as src:
+        assert src.read(8) == catalog.PNG
+        compressed = bytearray()
+        while True:
+            length, tag = struct.unpack('>I4s', src.read(8))
+            data = src.read(length)
+            assert struct.unpack('>I', src.read(4))[0] == zlib.crc32(tag + data)
+            if tag == b'IHDR':
+                assert struct.unpack('>IIBBBBB', data) == (w, h, 8, 2, 0, 0, 0)
+            elif tag == b'IDAT':
+                compressed.extend(data)
+            else:
+                assert tag == b'IEND' and not data and not src.read(1)
+                break
+    assert zlib.decompress(compressed) == b''.join(
+        b'\0' + pixels[pos:pos + w * 3] for pos in range(0, len(pixels), w * 3))
+    ppm.write_bytes(ppm.read_bytes()[:-1])
+    try:
+        catalog.convert(ppm, folder / 'bad.png')
+        raise AssertionError('accepted a partial readback')
+    except ValueError:
+        pass
+    return png
+
+
+with TemporaryDirectory() as tmp:
+    base = Path(tmp)
+    output = base / '离线 图集'
+    generate = ('--planner', planner, '--studies')
+    for args in ((*generate, 'global'), (*generate, '../escape'), (*generate, 'river', 'river'),
+                 (*generate, 'river', '--size', '640x360'), (*generate, 'river', '--validation'),
+                 (*generate, 'river', '--runtime', planner, '--size', '0x360'),
+                 ('--reindex',), ('--reindex', '--planner', planner)):
+        run(output, *args, valid=False)
+        assert not output.exists() and not (base / 'escape').exists()
+    output.mkdir()
+    # Feeding a planner the runtime options forces failure after the first export.
+    run(output, *generate, 'xiangzhou', '--runtime', planner, valid=False)
+    assert not list(output.iterdir()) and list(base.iterdir()) == [output]
+
+    log = run(output, *generate, 'guangzhou', 'xiangzhou')
+    index = output / 'index.html'
+    original = index.read_bytes()
+    data = records(index)
+    assert list(data) == ['guangzhou', 'xiangzhou']
+    for key, study in data.items():
+        summary = json.loads((output / key / 'summary.json').read_text(encoding='utf-8'))
+        for field in ('metro_id', 'revision', 'seed', 'totals', 'area_km2', 'budget_source',
+                      'budget_km2', 'continuity', 'reference_population', 'reference_urban_percent'):
+            assert study[field] == summary[field]
+        assert isinstance(study['metro_id'], str) and isinstance(study['revision'], str)
+        assert f"metro_id={study['metro_id']} revision={study['revision']}" in log
+        assert not study['images'] and not study['videos']
+        outline = study['outline']
+        assert len(outline['districts']) == summary['counts']['districts']
+        assert len(outline['centers']) == 1 + summary['counts']['secondary_centers']
+        assert all(re.fullmatch('[M0-9Z, -]+Z', path) for _, path in outline['districts'])
+    assert data['guangzhou']['budget_source']['built'] == 'reference'
+    assert data['xiangzhou']['budget_source']['built'] == 'model'
+    run(output, *generate, 'xiangzhou', valid=False)
+    assert index.read_bytes() == original
+
+    site = output / 'xiangzhou'
+    raw = {p: p.read_bytes() for p in site.iterdir()}
+    run(output, '--reindex')
+    assert index.read_bytes() == original
+    for name, replacement in [('summary.json', b'{}'), ('index.html', b'broken'),
+                              ('districts.csv', b'district_id\n'),
+                              ('boundaries.csv', b'layer,id\n'), ('street.png', b'not PNG')]:
+        file = site / name
+        file.write_bytes(replacement)
+        run(output, '--reindex', valid=False)
+        assert index.read_bytes() == original
+        if file in raw:
+            file.write_bytes(raw[file])
+        else:
+            file.unlink()
+
+    # Side-loaded test data must never be certified as an engine capture.
+    png = site / 'top.png'
+    rgb_fixture(base).rename(png)
+    movies = [site / name for name in ('descent.mp4', 'crossing.mp4')]
+    for movie in movies:
+        movie.write_bytes(b'link fixture')
+    run(output, '--reindex')
+    media = records(index)['xiangzhou']
+    assert media['images'] == {'top': {'width': 257, 'height': 127, 'verified': False}}
+    assert set(media['videos']) == {p.name for p in movies}
+    previous = index.read_bytes()
+    stale = site / 'top.log'
+    other = data['guangzhou']
+    stale.write_text(f"Metropolitan id={other['metro_id']} revision={other['revision']} "
+                     f"place={other['place_id']} buildings={other['totals']['buildings']} edited=0\n"
+                     "Metro camera=0\nPresented=8\n", encoding='utf-8')
+    run(output, '--reindex', valid=False)
+    assert index.read_bytes() == previous
+    for file in (*movies, png, stale):
+        file.unlink()
+    run(output, '--reindex')
+    assert index.read_bytes() == original and {p: p.read_bytes() for p in site.iterdir()} == raw
+    index.write_bytes(b'unrelated document')
+    run(output, '--reindex', valid=False)
+    assert index.read_bytes() == b'unrelated document'
+    print('Guangzhou and Xiangzhou verified. Offline reindex, rollback and RGB8 roundtrip passed.')
