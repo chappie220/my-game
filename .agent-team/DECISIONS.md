@@ -21,3 +21,5 @@
 基准为 0eb21be。区域的 Place 拥有人口和就业总账，四圈近场勘测只够一个局部布局。新规划以区域聚落身份、球面图幅和版本为根。行政范围、开发上限和已有街廓分别计量。街道、街廓和容量在发布前统一结算，建筑外壳在加载后生成，玩家增量另存。保留旧小聚落、工程勘测和旧档入口。
 
 工作分配采用同一张集成任务卡。studio-cto 负责公开头、勘测与生长、分区、建筑、流送、运行时、集成测试、CMake 和文档。procedural-city-engineer 在单独工作树负责 metro/network.cpp 的接续、路权与闭合街廓。tools-editor-engineer 独占 tools/metropolitan.cpp 的只读检查器。候选由 test-engineer 和 independent-code-reviewer 各自独立验收。
+
+近场街面由 rendering-engineer 在独立工作树实现，唯一写入 game/runtime/metro_streetscape.cpp。接口只追加一个街区的街面、绿化与公共空间。建筑、地形、镜头、加载和 GPU 提交继续由集成负责人维护。

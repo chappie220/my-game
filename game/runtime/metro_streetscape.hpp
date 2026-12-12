@@ -1,0 +1,11 @@
+#pragma once
+#include "engine/settlement/metro/detail.hpp"
+
+namespace omg::city::metro {
+// Append to an unfinalized page in metropolitan (east,north,elevation) metres.
+// The caller supplies the tessellated ground, building meshes, and the unique
+// street indices owned by this page. No references survive the call.
+void streetscape(Mesh &, const Plan &, const Page &,
+                 std::span<const unsigned> streets, Point focus,
+                 double detailRadius);
+} // namespace omg::city::metro

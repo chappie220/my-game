@@ -65,6 +65,9 @@ struct GlobalConfig {
   Id population{300000000};
   // Optional regional style references, keyed by canonical tile index.
   std::map<unsigned, Identity> identities{};
+  // Optional metropolitan catchments, debited before rank-size allocation.
+  // Their villages and satellite towns are accounted for by the metro plan.
+  std::map<unsigned, Id> regionalPopulation{};
 };
 struct RegionalBlend {
   Architecture architecture;

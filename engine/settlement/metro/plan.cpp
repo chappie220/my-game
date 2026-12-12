@@ -1,0 +1,258 @@
+#include "engine/settlement/metro/stages.hpp"
+#include <algorithm>
+#include <bit>
+#include <chrono>
+#include <numeric>
+#include <stdexcept>
+
+namespace omg::city::metro {
+Band band(Scale scale) {
+  constexpr std::array bounds{Band{.04, 4.},    Band{5., 30.},
+                              Band{30., 50.},   Band{50., 200.},
+                              Band{200., 600.}, Band{600., 1500.}};
+  return bounds.at(unsigned(scale));
+}
+std::string_view name(Scale v) {
+  constexpr std::array n{"Village",    "Town",      "SmallCity",
+                         "MediumCity", "LargeCity", "Metropolis"};
+  return n.at(unsigned(v));
+}
+std::string_view name(GroundType v) {
+  constexpr std::array n{"Land",    "Ocean",    "River",
+                         "Wetland", "Mountain", "Preserve"};
+  return n.at(unsigned(v));
+}
+std::string_view name(Pattern v) {
+  constexpr std::array n{"Outside", "Natural",        "Farmland",
+                         "Urban",   "Satellite",      "Village",
+                         "Farm",    "IndustrialPark", "LogisticsHub"};
+  return n.at(unsigned(v));
+}
+std::string_view name(Function v) {
+  constexpr std::array n{
+      "Core",       "Historic",   "HighDensity", "MediumDensity", "LowDensity",
+      "Commercial", "Industry",   "Logistics",   "Education",     "Health",
+      "Government", "Waterfront", "Ecology",     "Transit",       "Satellite",
+      "Village",    "Agriculture"};
+  return n.at(unsigned(v));
+}
+std::string_view name(StreetClass v) {
+  constexpr std::array n{"MetropolitanExpressway",
+                         "UrbanExpressway",
+                         "Primary",
+                         "Secondary",
+                         "Collector",
+                         "Local",
+                         "Residential",
+                         "Ramp"};
+  return n.at(unsigned(v));
+}
+std::string_view name(Space v) {
+  constexpr std::array n{"None",
+                         "CentralPark",
+                         "DistrictPark",
+                         "CommunityPark",
+                         "NeighborhoodGreen",
+                         "WaterfrontPark",
+                         "GreenCorridor",
+                         "Plaza",
+                         "Sports"};
+  return n.at(unsigned(v));
+}
+std::string_view name(Sector v) {
+  constexpr std::array n{"Commercial", "Industrial", "PublicService",
+                         "Transport", "Agriculture"};
+  return n.at(unsigned(v));
+}
+GlobalConfig Study::config() const {
+  GlobalConfig c;
+  c.world.seed = seed;
+  c.identities.emplace(region, identity);
+  c.population = worldPopulation;
+  if (catchment)
+    c.regionalPopulation.emplace(region, catchment);
+  return c;
+}
+const Study &study(std::string_view key) {
+  auto it = std::ranges::find(studies, key, &Study::key);
+  if (it == studies.end())
+    throw std::invalid_argument("unknown metropolitan study");
+  return *it;
+}
+Id Capacity::employment() const {
+  return std::accumulate(jobs.begin(), jobs.end(), Id{});
+}
+Capacity &Capacity::operator+=(const Capacity &b) {
+  residents += b.residents;
+  for (unsigned i = 0; i < jobs.size(); ++i)
+    jobs[i] += b.jobs[i];
+  return *this;
+}
+Totals &Totals::operator+=(const Totals &b) {
+  capacity += b.capacity;
+  assigned += b.assigned;
+  buildings += b.buildings;
+  footprint += b.footprint;
+  floors += b.floors;
+  publicSpace += b.publicSpace;
+  services += b.services;
+  return *this;
+}
+double Times::total() const {
+  return survey + growth + districts + roads + parcels + buildings + analysis;
+}
+
+double Plan::area(const Quad &q) const {
+  return world.radius * world.radius *
+         sphericalArea({up(q[0]), up(q[1]), up(q[2]), up(q[3])});
+}
+unsigned Plan::neighbor(unsigned i, unsigned edge) const {
+  if (i >= cells.size() || !side || edge >= 4)
+    throw std::out_of_range("invalid neighborhood address");
+  switch (edge) {
+  case 0:
+    return i >= side ? i - side : none;
+  case 1:
+    return i % side + 1 < side ? i + 1 : none;
+  case 2:
+    return i + side < cells.size() ? i + side : none;
+  default:
+    return i % side ? i - 1 : none;
+  }
+}
+unsigned Plan::nearest(Point p) const {
+  if (cells.empty() || !std::isfinite(p.x) || !std::isfinite(p.y))
+    throw std::invalid_argument("invalid metropolitan query");
+  auto it = std::ranges::min_element(cells, {}, [&](auto &c) {
+    auto d = c.center - p;
+    return glm::dot(d, d);
+  });
+  return unsigned(it - cells.begin());
+}
+Quad Plan::outline(const Block &b) const {
+  Quad q;
+  for (unsigned j = 0; j < 4; ++j)
+    q[j] = nodes.at(b.nodes[j]).point;
+  return q;
+}
+std::span<const Block> Plan::blocksOf(unsigned i) const {
+  auto &c = cells.at(i);
+  return std::span(blocks).subspan(c.firstBlock, c.blockCount);
+}
+
+namespace {
+void resolve(Plan &p, const LandUse &land) {
+  auto &o = p.budget;
+  for (double value : {o.target, o.development, o.jurisdiction})
+    if (!(value >= 0. && std::isfinite(value)))
+      throw std::invalid_argument("invalid metropolitan area");
+  if (o.generator != version || o.extraCenters > 32)
+    throw std::invalid_argument("unsupported metropolitan options");
+  auto &s = p.place;
+  auto &d = p.policy.demand;
+  // A jobs-rich regional hub needs more non-residential floor space, but can
+  // share infrastructure with a denser residential market.
+  double people = double(s.residents);
+  double effective = people + .55 * double(s.jobs);
+  double compactness = .78 + .21 * d.urban + .15 * d.commerce +
+                       .12 * p.region.features.accessibility;
+  double pressure = effective / (100. * p.region.density * compactness);
+  double available =
+      (land.urban + (s.type >= SettlementType::Town ? land.rural : 0.)) * 1.e-6;
+  if (!(available > 0.) || !s.residents || !(p.region.density > 0.))
+    throw std::invalid_argument("no regional urban demand or land");
+  bool small = s.type >= SettlementType::Town;
+  bool specified = o.target > 0.;
+  if (!specified) {
+    if (s.type >= SettlementType::Village)
+      pressure = people / 1800.;
+    else if (small)
+      pressure = people / 1850.;
+    else if (s.type == SettlementType::SmallCity)
+      pressure = people / 3200.;
+    o.target = std::min(pressure, available);
+  } else if (o.target > std::max(available, .04) || o.target > effective / 400.)
+    throw std::invalid_argument("target exceeds regional land or market");
+  p.scale =
+      small ? (s.type >= SettlementType::Village ? Scale::Village : Scale::Town)
+      : o.target >= 600. ? Scale::Metropolis
+      : o.target >= 200. ? Scale::LargeCity
+      : o.target >= 50.  ? Scale::MediumCity
+      : o.target >= 30.  ? Scale::SmallCity
+                         : Scale::Town;
+  auto [low, high] = band(p.scale);
+  if (specified && (o.target < low || o.target > high))
+    throw std::invalid_argument("unsupported metropolitan scale");
+  o.target = std::clamp(o.target, low, high);
+  if (!o.development)
+    o.development = o.target * (1.24 + .24 * d.urban);
+  if (!o.jurisdiction)
+    o.jurisdiction =
+        std::max(o.target * (4.7 + 1.8 * d.agriculture), o.development * 2.5);
+  if (o.development < o.target || o.jurisdiction < o.development ||
+      o.jurisdiction > 12000. || o.development > 4500.)
+    throw std::invalid_argument("invalid jurisdiction or development limit");
+  p.pitch = p.scale == Scale::Village ? 204.
+            : p.scale <= Scale::SmallCity
+                ? 324.
+                : 480. + 62. * (p.policy.blockSize[2] - p.policy.blockSize[0]);
+}
+} // namespace
+
+Plan plan(const GlobalPlan &g, Id place, Options options) {
+  auto it = std::ranges::find(g.places, place, &Place::id);
+  if (it == g.places.end())
+    throw std::invalid_argument("unknown metropolitan place");
+  auto r = it->region;
+  Plan p;
+  p.source = g.id;
+  p.world = g.config.world;
+  p.world.validate();
+  p.frame = planet::Tangent::at(planet::unitDirection(it->up) * p.world.radius);
+  p.place = *it;
+  p.policy = g.policies.at(r);
+  p.profile = p.policy.levels.back().id;
+  p.agriculture = g.agriculture.at(r);
+  p.region = g.regions.at(r);
+  p.farmBudget = g.land.at(r).farmland;
+  p.budget = options;
+  resolve(p, g.land.at(r));
+  p.id = derive(derive(place, 951, version), 952, p.profile);
+  p.revision = derive(p.id, 953, g.id);
+  for (double value :
+       {p.budget.target, p.budget.development, p.budget.jurisdiction})
+    p.revision = derive(p.revision, 954, std::bit_cast<Id>(value));
+  p.revision = derive(p.revision, 955, options.extraCenters);
+
+  using Clock = std::chrono::steady_clock;
+  auto mark = Clock::now();
+  auto lap = [&] {
+    auto now = Clock::now();
+    auto elapsed =
+        std::chrono::duration<double, std::milli>(now - mark).count();
+    mark = now;
+    return elapsed;
+  };
+  auto local = g.local(place);
+  survey(p, local.region->corridor);
+  p.ms.survey = lap();
+  grow(p);
+  p.ms.growth = lap();
+  divide(p);
+  p.ms.districts = lap();
+  connect(p);
+  p.ms.roads = lap();
+  program(p);
+  lap();
+  p.continuity = analyze(p);
+  p.ms.analysis = lap();
+  return p;
+}
+Plan plan(const Study &s) {
+  auto g = planSettlements(s.config());
+  auto it = std::ranges::find(g.centers, s.region, &city::Center::region);
+  if (it == g.centers.end())
+    throw std::runtime_error("no regional center at metropolitan study");
+  return plan(g, it->id, s.options);
+}
+} // namespace omg::city::metro

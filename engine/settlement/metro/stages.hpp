@@ -8,4 +8,5 @@ void grow(Plan &);
 void divide(Plan &);
 void connect(Plan &);
 void program(Plan &);
+void balance(Plan &);
 } // namespace omg::city::metro

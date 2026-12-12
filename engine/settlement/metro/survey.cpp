@@ -1,0 +1,191 @@
+#include "engine/settlement/metro/stages.hpp"
+#include <algorithm>
+#include <numbers>
+#include <numeric>
+
+namespace omg::city::metro {
+namespace {
+// Sample the corridor and shore once in the place's frame. No tile chooses
+// its own grid direction. Orthogonal curvature follows the regional style.
+struct Chart {
+  Point along, across;
+  double pitch, phase, bend;
+  Chart(const Plan &p, Point approach) {
+    if (glm::length(approach) < .5)
+      approach = {1., 0.};
+    Point water{};
+    for (int i = 0; i < 20; ++i) {
+      double a = std::numbers::pi * .1 * i;
+      Point d{std::cos(a), std::sin(a)};
+      for (double r : {2400., 6000., 12000., 22000.}) {
+        auto s = planet::sample(p.world, p.up(d * r));
+        water += d * ((s.water + .24 * s.incision) * (2400. / r));
+      }
+    }
+    if (glm::length(water) > .1) {
+      auto coast = glm::normalize(Point(-water.y, water.x));
+      if (glm::dot(coast, approach) < 0.)
+        coast = -coast;
+      double w = std::clamp(.18 + .54 * p.policy.architecture.coastal, .18, .8);
+      approach = glm::mix(approach, coast, w);
+    }
+    along = glm::normalize(approach);
+    across = {-along.y, along.x};
+    pitch = p.pitch;
+    phase = double(p.id % 10007) * .000628;
+    bend = .48 + .36 * p.region.morphology[2] +
+           .32 * p.policy.architecture.coastal;
+  }
+  Point at(double x, double y) const {
+    // Composed low-amplitude shears preserve shared corners and orientation.
+    double u =
+        x + bend * (2.4 * (std::sin(y * .106 + phase) - std::sin(phase)) +
+                    .32 * std::sin(y * .52 + x * .14));
+    double v =
+        y + bend * (1.86 * (std::sin(u * .138 - phase) + std::sin(phase)) +
+                    .27 * std::sin(u * .73 - y * .19));
+    return (along * u + across * v) * pitch;
+  }
+};
+struct Sample {
+  double height, slope, soil, water, channel, ice;
+};
+Sample probe(const Plan &p, Point point) {
+  auto up = p.up(point);
+  auto s = planet::sample(p.world, up);
+  double incline = glm::length(glm::cross(up, s.normal)) /
+                   std::max(.01, glm::dot(up, s.normal));
+  return {s.height, incline, s.soil, s.water, s.incision, s.ice};
+}
+
+Id address(Id parent, int x, int y) {
+  return derive(parent, 956, (Id(std::uint32_t(x)) << 32) | std::uint32_t(y));
+}
+} // namespace
+void survey(Plan &p, Point approach) {
+  Chart chart(p, approach);
+  // Enclose the jurisdiction with enough spare coastline to replace ocean.
+  int n =
+      int(std::ceil(.84 * std::sqrt(p.budget.jurisdiction * 1.e6) / p.pitch)) +
+      3;
+  if (n > 220)
+    throw std::invalid_argument(
+        "jurisdiction too large for neighborhood scale");
+  p.side = unsigned(2 * n + 1);
+  p.cells.resize(p.side * p.side);
+  std::vector<std::pair<double, unsigned>> ranked;
+  ranked.reserve(p.cells.size());
+  std::vector<Sample> probes(p.cells.size());
+  for (int y = -n; y <= n; ++y)
+    for (int x = -n; x <= n; ++x) {
+      unsigned i = unsigned(y + n) * p.side + unsigned(x + n);
+      auto &c = p.cells[i];
+      c.id = address(p.id, x, y);
+      c.corners = {chart.at(x - .5, y - .5), chart.at(x + .5, y - .5),
+                   chart.at(x + .5, y + .5), chart.at(x - .5, y + .5)};
+      c.center =
+          std::accumulate(c.corners.begin(), c.corners.end(), Point{}) * .25;
+      auto &s = probes[i];
+      s = probe(p, c.center);
+      c.elevation = s.height;
+      c.area = p.area(c.corners);
+      c.heights.fill(s.height);
+      if (s.height <= 0. || s.water >= .5) {
+        c.terrain = GroundType::Ocean;
+        continue;
+      }
+      // Administrative catchments include mountains and inland channels. Marine
+      // area never uses the land quota, even in the island/coast studies.
+      double radial = glm::length(c.center);
+      ranked.emplace_back(
+          .68 * radial + .32 * p.pitch * std::hypot(.86 * x, 1.14 * y) +
+              .35 * std::abs(s.height - p.region.features.elevation),
+          i);
+    }
+  std::ranges::sort(ranked);
+  const auto quota = p.budget.jurisdiction * 1.e6;
+  double assigned = 0.;
+  struct Corner {
+    Sample value{};
+    bool loaded{};
+  };
+  std::vector<Corner> samples((p.side + 1) * (p.side + 1));
+  for (auto [distance, i] : ranked) {
+    auto &c = p.cells[i];
+    if (assigned >= quota || (assigned > 0. && quota - assigned < .5 * c.area))
+      break;
+    c.pattern = Pattern::Natural;
+    assigned += c.area;
+    auto s = probes[i];
+    c.soil = s.soil;
+    c.slope = s.slope;
+    c.incision = s.channel;
+    double minZ = s.height, maxZ = s.height, ice = s.ice, grade = 0.;
+    unsigned corner = i + i / p.side;
+    unsigned indices[] = {corner, corner + 1, corner + p.side + 2,
+                          corner + p.side + 1};
+    for (unsigned j = 0; j < 4; ++j) {
+      auto &q = samples[indices[j]];
+      if (!q.loaded) {
+        q.value = probe(p, c.corners[j]);
+        q.loaded = true;
+      }
+      c.heights[j] = q.value.height;
+      minZ = std::min(minZ, c.heights[j]);
+      maxZ = std::max(maxZ, c.heights[j]);
+      ice = std::max(ice, q.value.ice);
+      c.incision = std::max(c.incision, q.value.channel);
+    }
+    for (unsigned j = 0; j < 4; ++j) {
+      auto k = (j + 1) % 4;
+      grade = std::max(grade, std::abs(c.heights[k] - c.heights[j]) /
+                                  glm::distance(c.corners[k], c.corners[j]));
+      if (c.incision > .48 && c.incision < .9625) {
+        auto h = probe(p, .5 * (c.corners[k] + c.corners[j]));
+        c.incision = std::max(c.incision, h.channel);
+      }
+    }
+    c.slope = std::max(c.slope, grade);
+    if (minZ < 6.)
+      c.terrain = GroundType::Wetland;
+    else if (ice > .2)
+      c.terrain = GroundType::Preserve;
+    else if (c.incision >= .9625)
+      c.terrain = GroundType::River;
+    else if (c.slope > .092 || grade > .055 || maxZ - minZ > .073 * p.pitch)
+      c.terrain = GroundType::Mountain;
+  }
+  if (assigned < .5 * quota)
+    throw std::runtime_error("insufficient terrestrial area in survey");
+  double best = std::numeric_limits<double>::infinity();
+  for (auto [distance, i] : ranked) {
+    auto &c = p.cells[i];
+    if (c.pattern == Pattern::Outside)
+      continue;
+    unsigned count = 0;
+    for (unsigned j = 0; j < 4; ++j) {
+      auto k = p.neighbor(i, j);
+      if (k == none || p.cells[k].pattern == Pattern::Outside)
+        p.boundary.push_back({c.corners[j], c.corners[(j + 1) % 4]});
+      if (k == none)
+        continue;
+      auto terrain = p.cells[k].terrain;
+      c.waterfront |= terrain == GroundType::River ||
+                      terrain == GroundType::Wetland ||
+                      terrain == GroundType::Ocean;
+      count += terrain == GroundType::Land;
+    }
+    if (c.terrain != GroundType::Land)
+      continue;
+    // Prefer a local terrace with room for several through routes.
+    double cost = distance + p.pitch * (7. * c.slope + .85 * (4 - count) -
+                                        .17 * c.waterfront);
+    if (cost < best) {
+      best = cost;
+      p.core = i;
+    }
+  }
+  if (p.core == none)
+    throw std::runtime_error("no buildable metropolitan terrace");
+}
+} // namespace omg::city::metro
