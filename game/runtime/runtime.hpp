@@ -23,7 +23,7 @@ struct RuntimeConfig {
     std::uint64_t seed{74821};
     std::filesystem::path worldState, tileLog, planetStats;
     int width{960}, height{640};
-    bool hidden{};
+    bool headless{};
     unsigned frames{}, fps{}, objects{12}, lights{2};
     bool visibilityTest{}, materialTest{}, farOrigin{}, moveCamera{}, stressResources{};
     double timeScale{1.0};

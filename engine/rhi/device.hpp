@@ -8,6 +8,7 @@ struct SDL_Window;
 
 namespace omg {
 struct Frame;
+enum class Presentation { Window, Offscreen };
 struct RenderStats {
     double gpuMs{-1}, shadowMs{-1}, opaqueMs{-1}, submitMs{}, uploadMs{};
     std::uint64_t allocatedBytes{};
@@ -23,7 +24,7 @@ struct RenderStats {
 // Main-thread owner. The window must outlive the device.
 class Device {
   public:
-    Device(SDL_Window *window, bool validation);
+    Device(SDL_Window *window, bool validation, Presentation = Presentation::Window);
     ~Device();
     Device(const Device &) = delete;
     Device &operator=(const Device &) = delete;

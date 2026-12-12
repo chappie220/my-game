@@ -40,6 +40,6 @@ struct Context {
     Context(const Context&) = delete;
     Context& operator=(const Context&) = delete;
     ~Context();
-    void initialize(SDL_Window* target, bool validation);
+    void initialize(SDL_Window* target, bool validation, bool windowSurface);
 };
 }

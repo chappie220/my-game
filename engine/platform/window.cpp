@@ -3,18 +3,30 @@
 #include <cmath>
 #include <stdexcept>
 #include <string>
+#include <string_view>
 
 namespace omg {
-Window::Window(int width, int height, bool resizable, bool hidden) {
+Window::Window(int width, int height, bool resizable, bool headless) : headless_(headless) {
     mapping_.bind("sideways", {{Button{Key::d}}, {Button{Key::a}, -1}, {PadAxis::leftX}});
     mapping_.bind("forward", {{Button{Key::w}}, {Button{Key::s}, -1}, {PadAxis::leftY, -1}});
     mapping_.bind("close", {{Button{Key::escape}}});
     mapping_.bind("toggleScene", {{Button{Key::tab}}});
-    if (!SDL_Init(SDL_INIT_VIDEO | SDL_INIT_GAMEPAD))
+    // An in-process SDL event target gives tests a real resize/input queue
+    // without opening a display connection or sampling the player's devices.
+    if (headless && !SDL_SetHintWithPriority(SDL_HINT_VIDEO_DRIVER, "dummy", SDL_HINT_OVERRIDE))
+        throw std::runtime_error("Cannot select SDL dummy driver");
+    const bool initialized = SDL_Init(headless ? SDL_INIT_VIDEO : SDL_INIT_VIDEO | SDL_INIT_GAMEPAD);
+    if (headless)
+        SDL_ResetHint(SDL_HINT_VIDEO_DRIVER);
+    if (!initialized)
         throw std::runtime_error(std::string("SDL_Init: ") + SDL_GetError());
-    SDL_WindowFlags flags = SDL_WINDOW_VULKAN | SDL_WINDOW_HIGH_PIXEL_DENSITY;
+    if (headless && (!SDL_GetCurrentVideoDriver() ||
+                     std::string_view(SDL_GetCurrentVideoDriver()) != "dummy")) {
+        SDL_Quit();
+        throw std::runtime_error("Refusing a real video driver during a headless run");
+    }
+    SDL_WindowFlags flags = headless ? 0 : SDL_WINDOW_VULKAN | SDL_WINDOW_HIGH_PIXEL_DENSITY;
     if (resizable) flags |= SDL_WINDOW_RESIZABLE;
-    if (hidden) flags |= SDL_WINDOW_HIDDEN;
     window_.reset(SDL_CreateWindow("Oh My Game", width, height, flags));
     if (!window_) {
         std::string error = SDL_GetError();
@@ -65,9 +77,11 @@ std::vector<WindowEvent> Window::poll() {
             events.push(WindowEvent::close);
             break;
         case SDL_EVENT_WINDOW_RESTORED:
+            suspended_ = false;
             events.push(WindowEvent::restore);
             break;
         case SDL_EVENT_WINDOW_MINIMIZED:
+            suspended_ = true;
             events.push(WindowEvent::minimize);
             break;
         case SDL_EVENT_WINDOW_PIXEL_SIZE_CHANGED:
