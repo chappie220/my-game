@@ -17,7 +17,7 @@
 | 独立测试 | multi-check，test-engineer，`build/2d9c179/` 的 Release、种子、跨页、故障、取消和重算记录，另有 `build/capture-test` 与 `build/c6b2ebb` 的回读及边界测试 |
 | 独立审查 | multi-review，independent-code-reviewer，在 9cea907、c6b2ebb 复核修复后，复核 2d9c179 的新增农业预算和测试，结论通过 |
 
-独立工作树位于 `~/.codex/worktrees/multi-*/my-game`。生成器没有引入新引擎、外部地图或运行库。工作线程判断复用现有线程局部池指针，仅增加只读 `TaskSystem::onWorker()`。没有更新主分支或远端引用。
+独立工作树原位于 `~/.codex/worktrees/multi-*/my-game`。上表中 multi-check 的 `build/` 日志已在本机归档至 `build/evidence/retired/multi-check/`，子路径不变。生成器没有引入新引擎、外部地图或运行库。工作线程判断复用现有线程局部池指针，仅增加只读 `TaskSystem::onWorker()`。没有更新主分支或远端引用。
 
 ## 固定种子 74821
 

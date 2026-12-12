@@ -14,7 +14,7 @@
 
 test-engineer 在独立目录 metro-skills-check 依照更新后的指引处理广州与香洲面积、跨区变化的实际请求。选中 procedural-city，按条件使用 planetary-generation 和 procedural-generation。首轮候选 `8de3fc5` 完成 Release 构建，都市圈 CTest 21/21、更宽的聚落筛选 65/65。额外按球面面积微元积分，广州 1431.88125 km²，香洲 147.35052 km²。跨区街边分别 1221、169 条。两地合计 12510 次前进和折返选页检查。GTX 1050 Ti 实跑香洲街景 8 帧，回读 960×640，目检首个就绪帧。这个单帧步骤不能证明运动过程中画面连续。
 
-在 metro-skills-final 核实最终候选与首轮候选 C++、CMake、运行时和都市圈测试无变化。重跑最新 Studio 检查和 12 项单测、4 项定向 C++ 回归。倒序复用同一二进制导出两地，稳定字段相同。global 省略面积成功，显式填 0 的三个选项分别被拒。角色、首读、可选、漏标反例均被拒绝。两处 Worktree 下的 build/qa 保留本机复验日志。
+在 metro-skills-final 核实最终候选与首轮候选 C++、CMake、运行时和都市圈测试无变化。重跑最新 Studio 检查和 12 项单测、4 项定向 C++ 回归。倒序复用同一二进制导出两地，稳定字段相同。global 省略面积成功，显式填 0 的三个选项分别被拒。角色、首读、可选、漏标反例均被拒绝。两组复验日志已在本机归档至 `build/evidence/retired/metro-skills-check/qa/` 和 `build/evidence/retired/metro-skills-final/qa/`。
 
 ## 独立审查
 

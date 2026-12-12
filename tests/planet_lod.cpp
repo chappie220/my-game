@@ -1,6 +1,8 @@
 #include "engine/planet/coordinates.hpp"
+#include <algorithm>
 #include <array>
 #include <bit>
+#include <cmath>
 #include <future>
 #include <gtest/gtest.h>
 #include <set>
@@ -146,6 +148,31 @@ TEST(PlanetLod, ClosedBalancedCoverAndFoot) {
       }
     }
   }
+}
+TEST(PlanetLod, SpiralGroundCoverage) {
+  constexpr Definition def{};
+  constexpr unsigned samples = 1000;
+  // Keep the angular step of the original ground-coverage survey.
+  constexpr double longitudeStep = 2.39996;
+  std::array<bool, 6> visited{};
+  for (unsigned i = 0; i < samples; ++i) {
+    const double latitude = std::asin(2. * (i + .5) / samples - 1.);
+    const auto up = geographic(latitude, i * longitudeStep);
+    const View view{.eye = up * (def.radius + 1.72),
+                    .forward = -up,
+                    .maxLevel = 19,
+                    .budget = 450};
+    const Tile foot = locate(view.eye, view.maxLevel);
+    SCOPED_TRACE(testing::Message()
+                 << "sample " << i << ", tile " << foot.key());
+    visited.at(foot.face) = true;
+    const auto selected = select(def, view);
+    ASSERT_LE(selected.size(), view.budget);
+    ASSERT_EQ(std::ranges::count(selected, foot,
+                                 [](const Request &r) { return r.patch.tile; }),
+              1);
+  }
+  EXPECT_TRUE(std::ranges::all_of(visited, [](bool seen) { return seen; }));
 }
 TEST(PlanetLod, ProjectionAndConcurrency) {
   Definition def;

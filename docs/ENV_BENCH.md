@@ -17,7 +17,7 @@ build/p5/env_bench >build/p5/raw.csv 2>build/p5/summary.csv
 
 ## 预集成 CPU 基线
 
-2026-12-12，CachyOS，i7-6800K 6 核 12 线程，Clang 23.1.5，按上方命令独立构建。工作树 codex/p5-air，文件集摘要通过 `sha256sum engine/environment/* | sha256sum` 计算，为 `4058d1939d489ee370a3be72ca50eac783c9c6c9d99679f73cc6c319ab3c7e52`。原始样本留在该工作树的 build/p5/raw.csv 和 summary.csv。此后气象代码有变，集成版应单独复测。
+2026-12-12，CachyOS，i7-6800K 6 核 12 线程，Clang 23.1.5，按上方命令独立构建。工作树 codex/p5-air，文件集摘要通过 `sha256sum engine/environment/* | sha256sum` 计算，为 `4058d1939d489ee370a3be72ca50eac783c9c6c9d99679f73cc6c319ab3c7e52`。这次测量的 1,512 条样本和分组摘要已在本机归档至 `build/evidence/retired/p5-air/p5/raw.csv` 和同目录的 `summary.csv`。此后气象代码有变，集成版应单独复测。
 
 | 组 | 区域与驻留块 | 陆地物种组 | 建筑/房间 | 常驻 B | P50 ms | P95 ms | 峰值 ms | 工作者 CPU |
 |---|---:|---:|---:|---:|---:|---:|---:|---:|
