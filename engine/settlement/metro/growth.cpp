@@ -323,7 +323,8 @@ void grow(Plan &p, const GlobalPlan &world, Options requested) {
     double available = 0.;
     for (auto i : order)
       available += p.cells[i].area;
-    if (available < target && available >= compactTownArea * p.place.residents) {
+    if (available < target &&
+        available >= compactTownArea * p.place.residents) {
       target = .91 * available;
       if (!requested.development)
         p.budget.development = available * 1.e-6;
@@ -347,7 +348,9 @@ void grow(Plan &p, const GlobalPlan &world, Options requested) {
   };
   // Each outlying settlement must use whole neighborhoods. Keep enough
   // slack for rounding, then return the balance to the compact urban edge.
-  extend(target - fringe - (large ? p.pitch * p.pitch * 9. : 0.));
+  unsigned extra = additionalMarkets(p);
+  extend(target - fringe -
+         p.pitch * p.pitch * ((large ? 9. : 0.) + 1.35 * extra));
   if (large) {
     unsigned satellites = p.scale == Scale::Metropolis ? 3 : 1;
     for (unsigned i = 0; i < satellites; i++)
@@ -363,6 +366,23 @@ void grow(Plan &p, const GlobalPlan &world, Options requested) {
     if (p.farmBudget > 0.)
       housing +=
           site.satellite(Pattern::Farm, Function::Agriculture, fringe * .02);
+  }
+  if (extra && next < order.size()) {
+    // Hold the next stretch of the urban frontier free of rural seeds.
+    // A market only uses urban acreage for its actual housing and yards.
+    auto begin = std::min(order.size(), size_t(next + 16 + 2 * extra));
+    auto rural =
+        marketSites(p, std::span(order).subspan(begin), site.road, extra);
+    for (auto i : rural) {
+      auto &c = p.cells[i];
+      if (housing + c.area > target)
+        continue;
+      site.add(i, Function::Agriculture, std::sqrt(c.area / std::numbers::pi));
+      site.include(i, Pattern::Farm);
+      housing += c.area;
+      for (unsigned j = site.reach[i].via; j != none; j = site.reach[j].via)
+        site.road[j] = true;
+    }
   }
   extend(target);
   if (housing < target)

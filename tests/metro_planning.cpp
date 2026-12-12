@@ -874,6 +874,15 @@ TEST(MetroPlanning, Guangxi) {
     EXPECT_NEAR(p.continuity.built / km2, ref.options.target, .3);
     EXPECT_GT(p.continuity.main, .9 * p.continuity.built);
     EXPECT_GT(p.continuity.bridges, 0u);
+    if (ref.identity == Identity::Nanning) {
+      std::set<unsigned> markets;
+      for (auto &c : p.cells)
+        if (c.pattern == Pattern::Farmland)
+          markets.insert(c.farmService);
+      EXPECT_GT(markets.size(), 12u);
+      EXPECT_LT(p.continuity.farmHaul.p95, 18000.);
+      EXPECT_EQ(p.continuity.unreachableFields, 0u);
+    }
     verify(p);
   }
 }
