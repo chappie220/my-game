@@ -118,83 +118,173 @@ double farmAllocation(const GlobalPlan &g, const Place &site) {
   return site.parent ? share * site.jobs : regional - share * ruralJobs;
 }
 
-void cultivate(Plan &p) {
+namespace {
+double farmDemand(const Plan &p) {
+  if (std::ranges::max(p.agriculture.scores) <= 0.)
+    return 0.;
   double demand =
       (.14 + .58 * p.policy.demand.agriculture + .45 * p.region.agriculture) *
       (p.budget.jurisdiction - p.budget.development) * 1.e6;
-  double remaining = std::min(p.farmBudget, demand);
-  auto potential = std::ranges::max(p.agriculture.scores);
-  if (remaining <= 0. || potential <= 0.)
-    return;
+  return std::min(p.farmBudget, demand);
+}
 
-  using Step = std::pair<double, unsigned>;
-  std::priority_queue<Step, std::vector<Step>, std::greater<>> crops;
+double quality(const Plan &p, const Neighborhood &c) {
+  if (c.terrain != GroundType::Land || c.pattern == Pattern::Outside ||
+      c.development || c.waterfront || c.frozenSoil || c.slope >= .052 ||
+      c.soil + .48 * p.region.agriculture <=
+          .46 + 3. * c.slope + .32 * c.incision)
+    return 0.;
+  return std::ranges::max(suitability(p, c)) /
+         std::ranges::max(p.agriculture.scores);
+}
+
+using Step = std::pair<double, unsigned>;
+// Incremental multi-source shortest paths. Opening a new rural market
+// only changes sites for which the new approach really costs less.
+struct Markets {
+  const Plan &p;
+  const std::vector<bool> &road;
+  std::vector<double> distance;
+  std::vector<unsigned> service, previous;
+  std::priority_queue<Step, std::vector<Step>, std::greater<>> pending;
+
+  void open(unsigned i) {
+    pending.emplace(0., i);
+    distance[i] = 0.;
+    service[i] = i;
+    previous[i] = none;
+  }
+  Markets(const Plan &plan, const std::vector<bool> &routes)
+      : p(plan), road(routes),
+        distance(p.cells.size(), std::numeric_limits<double>::infinity()),
+        service(p.cells.size(), none), previous(p.cells.size(), none) {
+    for (auto &s : p.centers)
+      if (s.role == Function::Agriculture || s.role == Function::Village)
+        open(s.cell);
+    if (p.scale <= Scale::SmallCity)
+      for (unsigned i = 0; i < p.cells.size(); ++i)
+        if (p.cells[i].urban())
+          open(i);
+  }
+  void cover() {
+    while (!pending.empty()) {
+      auto [cost, i] = pending.top();
+      pending.pop();
+      if (cost > distance[i])
+        continue;
+      for (unsigned j = 0; j < 4; ++j) {
+        auto k = p.neighbor(i, j);
+        if (k == none)
+          continue;
+        auto &c = p.cells[k];
+        if (c.terrain != GroundType::Land || c.pattern == Pattern::Outside ||
+            c.urban())
+          continue;
+        double step = glm::distance(p.cells[i].center, c.center);
+        double next = cost + step * (1. + 7. * c.slope + .86 * c.incision +
+                                     .74 * (1. - c.soil) - .28 * road[k]);
+        if (next < distance[k]) {
+          distance[k] = next;
+          service[k] = service[i];
+          previous[k] = i;
+          pending.emplace(next, k);
+        }
+      }
+    }
+  }
+};
+} // namespace
+
+unsigned additionalMarkets(const Plan &p) {
+  if (p.scale < Scale::SmallCity)
+    return 0;
+  // One rural service district per roughly 2,600 agricultural jobs.
+  // Protect the main city in places with a very large rural hinterland.
+  double demand = std::ceil(farmDemand(p) / (2600. * areaPerWorker));
+  double allowance = .025 * p.budget.target * 1.e6 / (p.pitch * p.pitch);
+  auto count = unsigned(std::min({demand, std::floor(allowance), 40.}));
+  unsigned initial = p.scale == Scale::SmallCity ? 0 : 4;
+  return count > initial ? count - initial : 0;
+}
+
+std::vector<unsigned> marketSites(const Plan &p,
+                                  std::span<const unsigned> sites,
+                                  const std::vector<bool> &road,
+                                  unsigned extra) {
+  Markets markets(p, road);
+  std::vector<unsigned> chosen;
+  std::vector<double> fit(p.cells.size());
+  for (auto i : sites)
+    fit[i] = quality(p, p.cells[i]);
+  // Favor broad cultivable terraces over an isolated dry point in a ravine.
+  // The neighborhood average also steers a market away from the survey rim.
   std::vector<Step> candidates;
-  std::vector<double> distances(p.cells.size(),
-                                std::numeric_limits<double>::infinity());
-  std::vector<unsigned> service(p.cells.size(), none);
-  std::vector<unsigned> previous(p.cells.size(), none);
+  for (auto i : sites) {
+    auto &c = p.cells[i];
+    if (!fit[i] || c.built() || c.slope > .037)
+      continue;
+    double value = 0.;
+    for (unsigned side = 0; side < 4; ++side) {
+      auto j = p.neighbor(i, side);
+      if (j != none && !p.cells[j].built())
+        value += fit[j];
+    }
+    if (value > .85)
+      candidates.emplace_back(.14 * fit[i] + .215 * value + .12 * road[i], i);
+  }
+  double radius = std::sqrt((p.budget.jurisdiction - p.budget.development) *
+                            1.e6 / (std::numbers::pi * (4. + extra)));
+  while (chosen.size() < extra) {
+    markets.cover();
+    unsigned best = none;
+    double score = 0.;
+    for (auto [fertility, i] : candidates) {
+      double gap = markets.distance[i] / radius;
+      if (gap < .92)
+        continue;
+      auto benefit = (.25 + fertility) * std::min(3.2, gap);
+      if (benefit > score) {
+        best = i;
+        score = benefit;
+      }
+    }
+    if (best == none)
+      break;
+    markets.open(best);
+    chosen.push_back(best);
+  }
+  return chosen;
+}
+
+void cultivate(Plan &p) {
+  double remaining = farmDemand(p);
+  if (remaining <= 0.)
+    return;
   std::vector<bool> road(p.cells.size());
   for (auto &link : p.links)
     road[link.a] = road[link.b] = true;
-  for (auto &s : p.centers)
-    if (s.role == Function::Agriculture || s.role == Function::Village) {
-      crops.emplace(0., s.cell);
-      distances[s.cell] = 0.;
-      service[s.cell] = s.cell;
-    }
-  // Small settlements can serve their own fields directly at the edge.
-  if (crops.empty() && p.scale <= Scale::SmallCity)
-    for (unsigned i = 0; i < p.cells.size(); ++i)
-      if (p.cells[i].urban()) {
-        crops.emplace(0., i);
-        distances[i] = 0.;
-        service[i] = i;
-      }
-
+  Markets markets(p, road);
+  markets.cover();
+  auto &previous = markets.previous;
+  auto &service = markets.service;
   // Resolve access before allocating the quota. A steep patch can be
   // traversed to reach a more productive terrace without being cultivated.
   double reach = std::max(4. * p.pitch,
                           std::sqrt(p.budget.target * 1.e6 / std::numbers::pi));
-  while (!crops.empty()) {
-    auto [cost, i] = crops.top();
-    crops.pop();
-    if (cost > distances[i])
-      continue;
+  std::vector<Step> candidates;
+  for (unsigned i = 0; i < p.cells.size(); ++i) {
     auto &c = p.cells[i];
-    if (!c.development && !c.waterfront && !c.frozenSoil && c.slope < .052 &&
-        c.soil + .48 * p.region.agriculture >
-            .46 + 3. * c.slope + .32 * c.incision) {
-      double quality = std::ranges::max(suitability(p, c)) / potential;
-      if (quality > 0.) {
-        double relief =
-            std::abs(c.elevation - .25 * (c.heights[0] + c.heights[1] +
-                                          c.heights[2] + c.heights[3]));
-        double preparation = 35. * c.slope + .96 * c.incision +
-                             1.5 * (1. - quality) + 45. * relief / p.pitch;
-        candidates.emplace_back(cost / reach + preparation, i);
-      }
-    }
-    for (unsigned j = 0; j < 4; ++j) {
-      auto k = p.neighbor(i, j);
-      if (k == none)
-        continue;
-      auto &nextCell = p.cells[k];
-      if (nextCell.terrain != GroundType::Land ||
-          nextCell.pattern == Pattern::Outside || nextCell.urban())
-        continue;
-      double step = glm::distance(c.center, nextCell.center);
-      double transport =
-          step * (1. + 7. * nextCell.slope + .86 * nextCell.incision +
-                  .74 * (1. - nextCell.soil) - .28 * road[k]);
-      double next = cost + transport;
-      if (next < distances[k]) {
-        distances[k] = next;
-        service[k] = service[i];
-        previous[k] = i;
-        crops.emplace(next, k);
-      }
-    }
+    double cost = markets.distance[i];
+    if (!std::isfinite(cost))
+      continue;
+    double score = quality(p, c);
+    if (score <= 0.)
+      continue;
+    double relief = std::abs(c.elevation - .25 * (c.heights[0] + c.heights[1] +
+                                                  c.heights[2] + c.heights[3]));
+    double preparation = 35. * c.slope + .96 * c.incision + 1.5 * (1. - score) +
+                         45. * relief / p.pitch;
+    candidates.emplace_back(cost / reach + preparation, i);
   }
   std::ranges::sort(candidates);
   for (auto [cost, i] : candidates) {

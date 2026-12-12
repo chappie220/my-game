@@ -14,6 +14,9 @@ struct Strip {
 };
 using Farm = std::array<Strip, 8>;
 Farm farmLayout(const Plan &, const Neighborhood &);
+unsigned additionalMarkets(const Plan &);
+std::vector<unsigned> marketSites(const Plan &, std::span<const unsigned>,
+                                  const std::vector<bool> &, unsigned);
 void cultivate(Plan &);
 void assignFarmJobs(Plan &);
 double farmAllocation(const GlobalPlan &, const Place &);
