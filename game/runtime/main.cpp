@@ -53,7 +53,7 @@ omg::RuntimeConfig parse(int argc, char **argv) {
             auto &id = (arg == "--district" ? config.district : config.building).emplace();
             auto [end, error] = std::from_chars(value.begin(), value.end(), id);
             if (error != std::errc{} || end != value.end() || !id)
-                throw std::invalid_argument("expected a positive uint64 ID");
+                throw std::invalid_argument(std::string(arg) + " requires a positive uint64 ID");
         }
         else if(arg=="--city-view" && i+1<argc){
             config.cityView=argv[++i];
