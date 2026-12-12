@@ -102,7 +102,7 @@ void arterial(Mesh &m, const Plan &p, const Street &s) {
     }
     return D(point, z + .16);
   };
-  quad(m, q(a, -v), q(b, -v), q(b, v), q(a, v), asphalt);
+  quad(m, q(a, -v), q(b, -v), q(b, v), q(a, v), s.farmTrack ? gravel : asphalt);
 }
 V coverColor(const Block &b) {
   if (b.space == Space::Plaza)

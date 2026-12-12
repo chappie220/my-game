@@ -120,6 +120,7 @@ aside details p{margin:8px 0}
       <label><input type="checkbox" value="2">公交走廊</label>
       <label><input type="checkbox" value="4" checked>轨道预留</label>
       <label><input type="checkbox" value="8">货运通道</label>
+      <label><input type="checkbox" value="32">机耕道</label>
     </div>
     <div class="zoom">
       <button id="plus" aria-label="放大">+</button><button id="minus" aria-label="缩小">−</button>
@@ -145,7 +146,8 @@ aside details p{margin:8px 0}
       <details><summary>就业结构</summary><div id="jobs"></div></details>
     </section>
     <section id="network"></section>
-    <details id="farm" hidden><summary>农田与需水量</summary><div id="crops"></div></details>
+    <details id="farm" hidden><summary>农田、运输与需水量</summary><div id="crops"></div>
+      <a href="farm_routes.csv" download>从农田到市场的分段路线 CSV ↓</a></details>
     <section id="seams"></section>
     <section id="regional" hidden></section>
     <a href="core_lots.csv" download>核心街坊地块 CSV ↓</a>
@@ -181,9 +183,9 @@ const patterns=['范围外','自然用地','农田','主城区','卫星城','村
 const land=['','#c9d9bf','#dbd08c','#7d9392','#e49857','#bb8257','#a5b165','#9d85b6','#67649a'];
 const spaces=['一般街廓','中央公园','城区公园','社区公园','邻里绿地','滨水公园','绿色廊道','公共广场','体育设施'];
 const parks=['#e2e4d5','#106542','#409259','#82bc70','#b5cc7b','#188c96','#6ab4a1','#d38959','#5678b5'];
-const roadNames=['都市快速路','城市快速路','主干道','次干道','集散路','支路','住宅街道','匝道','桥梁','隧道','公交走廊','轨道预留','货运通道'];
-const roadInk=['#a4382b','#d87439','#a3823c','#5b7367','#81988e','#a6b1a6','#bcc2b7','#c8683b','#156684','#62577c','#046851','#a82577','#5331a1'];
-const streetWidth=[2.7,2.1,1.45,1.15,.84,.68,.55,1.34,2.65,2.1,2,1.95,1.95];
+const roadNames=['都市快速路','城市快速路','主干道','次干道','集散路','支路','住宅街道','匝道','桥梁','隧道','公交走廊','轨道预留','货运通道','机耕道'];
+const roadInk=['#a4382b','#d87439','#a3823c','#5b7367','#81988e','#a6b1a6','#bcc2b7','#c8683b','#156684','#62577c','#046851','#a82577','#5331a1','#866239'];
+const streetWidth=[2.7,2.1,1.45,1.15,.84,.68,.55,1.34,2.65,2.1,2,1.95,1.95,.95];
 const uses=['住宅','商业','工业','公共服务','农业','混合用途'];
 const sector=['商业','工业','公共服务','交通','农业'];
 const layerNames=['城区分区','建筑密度','道路层级','人口','就业','公共空间','城乡腹地'];
@@ -223,6 +225,12 @@ if(S.crops.length){
   el('farm').hidden=false;
   const cropNames={wheat:'小麦',rice:'水稻',maize:'玉米',barley:'大麦',sugarcane:'甘蔗',fruit:'果树',vegetables:'蔬菜',tea:'茶树',forage:'牧草',timber:'用材林'};
   el('crops').innerHTML=pair('扣除田埂与道路',fmt(S.crops.reduce((sum,c)=>sum+c.planted_km2,0),2)+' km²')+
+    pair('机耕道',fmt(C.farm_track_km,1)+' km')+
+    pair('已接入市场的耕作单元',fmt(C.farm_haul_m.contacts))+
+    pair('未接入市场',fmt(C.unreachable_fields))+
+    pair('到市场的路程 · P95',fmt(C.farm_haul_m.p95/1000,2)+' km')+
+    pair('到市场的最远路程',fmt(C.farm_haul_m.maximum/1000,2)+' km')+
+    '<p class="muted">从田间路口沿分配路线到服务点。95% 的耕作单元路程不超过 P95。道路层可以单独显示机耕道。</p>'+
     '<table><tr><th>作物</th><th>种植 km²</th><th>需灌溉 m³/日</th></tr>'+
     S.crops.map(c=>'<tr><td>'+cropNames[c.crop]+'</td><td>'+fmt(c.planted_km2,2)+'</td><td>'+fmt(c.irrigation_l_day/1000,0)+'</td></tr>').join('')+'</table>'+
     '<p class="muted">按作物日需水量扣除区域降雨，尚未核算实际供水。</p>';
@@ -293,7 +301,7 @@ function legend(){
     roles.forEach((t,i)=>{if(present.has(i))items.push([districtsInk[i],t]);});
     note.push('双圈为主中心，实心点为次中心。');
   }else if(layer===2){
-    roadNames.forEach((t,i)=>{if(i<10||checked(1<<(i-9)))items.push([roadInk[i],t]);});
+    roadNames.forEach((t,i)=>{if(i<10||checked(i===13?32:1<<(i-9)))items.push([roadInk[i],t]);});
     note.push('放大查看集散路、支路和住宅街道。');
   }else if(layer===5){
     spaces.forEach((t,i)=>items.push([parks[i],t]));
@@ -458,22 +466,24 @@ function draw(){
   }
   const streets=Array.from({length:roadNames.length},()=>[]);
   const overlay=layer===2?[2,4,8].filter(checked):[];
+  const tracks=layer===2?checked(32):layer===6&&scale>.03;
   const rank=layer===2?(scale>.05?6:scale>.021?4:3):(scale>.08?6:scale>.025?4:2);
   for(const [a,b,kind,flags] of roads){
     if(kind>rank&&kind!==7&&!flags)continue;
     const [x,y]=nodes[a],[u,v]=nodes[b];
     if(!visible(x,y,u,v))continue;
     const add=i=>{const path=batch(streets[i]);path.moveTo(x,y);path.lineTo(u,v);};
+    if(flags&32){if(tracks)add(13);continue;}
     if(kind<=rank||kind===7)add(kind);
     if(flags&1)add(8);
     if(flags&16)add(9);
     for(const bit of overlay)if(flags&bit)add(9+Math.log2(bit));
   }
-  for(const i of [6,5,4,3,2,7,1,0,9,8,10,11,12]){
+  for(const i of [13,6,5,4,3,2,7,1,0,9,8,10,11,12]){
     const network=layer===2;
-    ctx.strokeStyle=network?roadInk[i]:i===8?'#305864cf':'#fffefacd';
+    ctx.strokeStyle=network||i===13?roadInk[i]:i===8?'#305864cf':'#fffefacd';
     ctx.lineWidth=(network?streetWidth[i]:.5*streetWidth[i])/scale;
-    if(i>=9)ctx.setLineDash([4/scale,3/scale]);
+    if(i>=9&&i!==13)ctx.setLineDash([4/scale,3/scale]);
     for(const {path} of streets[i])ctx.stroke(path);
   }
   ctx.setLineDash([]);

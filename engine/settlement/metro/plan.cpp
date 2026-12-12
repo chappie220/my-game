@@ -163,7 +163,8 @@ Id revision(const Plan &p) {
   }
   for (auto &c : p.cells) {
     add(c.id, c.terrain, c.pattern, c.development, c.waterfront, c.frozenSoil,
-        c.district, c.farmService, c.totals.assigned.residents);
+        c.district, c.farmService, c.farmParent, c.throughRoad,
+        c.totals.assigned.residents);
     for (auto jobs : c.totals.assigned.jobs)
       add(jobs);
     real(c.center.x, c.center.y, c.elevation, c.slope, c.soil, c.incision,
@@ -185,7 +186,7 @@ Id revision(const Plan &p) {
   }
   for (auto &s : p.streets) {
     add(s.id, s.a, s.b, s.cell, s.kind, s.crossing, s.transit, s.railReserve,
-        s.freight);
+        s.freight, s.farmTrack);
     real(s.width);
   }
   for (auto &b : p.blocks) {

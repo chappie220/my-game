@@ -82,7 +82,7 @@ Farm farmLayout(const Plan &p, const Neighborhood &c) {
   bool rotate =
       std::abs(h[0] + h[1] - h[2] - h[3]) > std::abs(h[0] + h[3] - h[1] - h[2]);
   const double track = std::min(.022, 3.2 / p.pitch);
-  const double gap = c.node == none ? track : std::min(.09, 20. / p.pitch);
+  const double gap = std::min(.09, (c.throughRoad ? 20. : 4.6) / p.pitch);
   auto point = [&](double x, double y) {
     double u = rotate ? 1. - y : x, v = rotate ? x : y;
     return glm::mix(glm::mix(c.corners[0], c.corners[1], u),
@@ -133,6 +133,7 @@ void cultivate(Plan &p) {
   std::vector<double> distances(p.cells.size(),
                                 std::numeric_limits<double>::infinity());
   std::vector<unsigned> service(p.cells.size(), none);
+  std::vector<unsigned> previous(p.cells.size(), none);
   std::vector<bool> road(p.cells.size());
   for (auto &link : p.links)
     road[link.a] = road[link.b] = true;
@@ -190,6 +191,7 @@ void cultivate(Plan &p) {
       if (next < distances[k]) {
         distances[k] = next;
         service[k] = service[i];
+        previous[k] = i;
         crops.emplace(next, k);
       }
     }
@@ -201,6 +203,12 @@ void cultivate(Plan &p) {
       c.pattern = Pattern::Farmland;
       c.farmService = service[i];
       remaining -= c.area;
+      // Publish only paths serving allocated holdings. Positive transport
+      // costs give every selected field a unique, acyclic way to market.
+      // A shared trunk needs just one predecessor per intermediate cell.
+      for (auto j = i; previous[j] != none && p.cells[j].farmParent == none;
+           j = previous[j])
+        p.cells[j].farmParent = previous[j];
     }
   }
 }

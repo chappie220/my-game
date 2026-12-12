@@ -1,3 +1,4 @@
+#include "engine/settlement/access.hpp"
 #include "engine/settlement/metro/stages.hpp"
 #include <algorithm>
 #include <cmath>
@@ -12,7 +13,7 @@ unsigned other(const Link &l, unsigned i) { return l.a == i ? l.b : l.a; }
 
 struct Route {
   StreetClass kind{Collector};
-  bool transit{}, rail{}, freight{};
+  bool transit{}, rail{}, freight{}, farmTrack{};
 };
 
 // One surveyed portal per side. Opposite directions differ by two.
@@ -195,7 +196,7 @@ struct Lattice {
     auto id = derive(derive(x, 2511), 2512, y);
     auto i = unsigned(p.streets.size());
     p.streets.push_back({id, a, b, cell, r.kind, crossing, width, r.transit,
-                         r.rail, r.freight});
+                         r.rail, r.freight, r.farmTrack});
     return i;
   }
   void surface(unsigned cell, unsigned u, unsigned v, unsigned axis,
@@ -205,7 +206,8 @@ struct Lattice {
     constexpr std::array<double, 7> widths{20., 16., 26., 18., 12., 8., 7.};
     if (index == none)
       index = edge(cell, a, b, route, Crossing::Surface,
-                   widths[unsigned(route.kind)]);
+                   route.farmTrack ? standard(RoadClass::Agricultural).width
+                                   : widths[unsigned(route.kind)]);
     else {
       auto &s = p.streets[index];
       s.kind = std::min(s.kind, route.kind);
@@ -239,9 +241,20 @@ struct Lattice {
   }
   void streets(unsigned i) {
     auto &c = p.cells[i];
-    if (!c.built() && std::ranges::all_of(backbone.ports[i],
-                                          [](auto v) { return v == none; }))
-      return;
+    std::array<bool, 4> tracks{};
+    if (!c.built()) {
+      c.throughRoad = std::ranges::any_of(backbone.ports[i],
+                                          [](auto v) { return v != none; });
+      for (unsigned side = 0; side < 4; ++side) {
+        // Backbone ports are east/north/west/south, CCW cell edges start
+        // on the south. Where possible, share the existing right of way.
+        auto j = p.neighbor(i, (side + 1) % 4);
+        tracks[side] =
+            j != none && (c.farmParent == j || p.cells[j].farmParent == i);
+      }
+      if (!c.throughRoad && !std::ranges::contains(tracks, true))
+        return;
+    }
     if (c.terrain != GroundType::Land)
       throw std::invalid_argument("unbuildable metropolitan road endpoint");
     c.node = node(i, 2, 2);
@@ -254,7 +267,8 @@ struct Lattice {
         for (unsigned step = 0; step < 4; ++step) {
           Route r;
           if (line == 2) {
-            auto port = backbone.ports[i][axis + (step < 2 ? 2 : 0)];
+            auto side = axis + (step < 2 ? 2 : 0);
+            auto port = backbone.ports[i][side];
             if (port != none) {
               r = backbone.routes[port];
               if (step % 2 == 0) {
@@ -263,8 +277,11 @@ struct Lattice {
                 bus += r.transit;
                 rail += r.rail;
               }
-            } else if (!c.built())
-              continue;
+            } else if (!c.built()) {
+              if (!tracks[side])
+                continue;
+              r = {Local, false, false, true, true};
+            }
           } else {
             auto role = p.districts[c.district].role;
             bool homes = role == Function::MediumDensity ||
@@ -281,6 +298,28 @@ struct Lattice {
     }
     c.access = std::min(1., .12 * count + .22 * major);
     c.transit = std::min(1., .29 * bus + .33 * rail);
+  }
+
+  void farmAccess(unsigned i) {
+    unsigned j = p.cells[i].farmParent;
+    if (j == none)
+      return;
+    bool vertical = i % p.side == j % p.side;
+    auto start = address(i, 2, 2);
+    unsigned step = vertical ? stride : 1;
+    if (j >= p.cells.size() || i == j ||
+        (i < j ? address(j, 2, 2) - start : start - address(j, 2, 2)) !=
+            4 * step)
+      throw std::invalid_argument("invalid farm approach");
+    auto &leg = p.farmLegs.emplace_back();
+    leg.cell = i;
+    for (unsigned k = 0; k < 4; ++k) {
+      unsigned base = i < j ? start + k * step : start - (k + 1) * step;
+      auto edge = vertices[base].next[vertical];
+      if (edge == none)
+        throw std::logic_error("missing farm access street");
+      leg.streets[k] = edge;
+    }
   }
 
   void bridge(const Link &link, Route r) {
@@ -517,6 +556,8 @@ void connect(Plan &p) {
   p.blocks.reserve(count * 12);
   for (unsigned i = 0; i < p.cells.size(); ++i)
     grid.streets(i);
+  for (unsigned i = 0; i < p.cells.size(); ++i)
+    grid.farmAccess(i);
   for (unsigned i = 0; i < p.links.size(); ++i)
     if (p.links[i].crossing == Crossing::RiverBridge)
       grid.bridge(p.links[i], backbone.routes[i]);

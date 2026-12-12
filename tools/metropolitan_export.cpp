@@ -56,8 +56,8 @@ void summary(Output &out, const Report &report) {
       << R"(,"core_offset_m":)"
       << planet::arcDistance(p.place.up, p.up(p.cells[p.core].center),
                              p.world.radius)
-      << R"(,"initial_target_km2":)" << p.initialTarget
-      << R"(,"scale":")" << name(p.scale) << R"(","budget_km2":{)"
+      << R"(,"initial_target_km2":)" << p.initialTarget << R"(,"scale":")"
+      << name(p.scale) << R"(","budget_km2":{)"
       << R"("built":)" << p.budget.target << R"(,"development":)"
       << p.budget.development << R"(,"jurisdiction":)" << p.budget.jurisdiction
       << R"(},"area_km2":{"built":)" << c.built / km2 << R"(,"main":)"
@@ -117,6 +117,8 @@ void summary(Output &out, const Report &report) {
       << std::ranges::count(p.streets, true, &Street::transit)
       << R"(,"freight_segments":)"
       << std::ranges::count(p.streets, true, &Street::freight)
+      << R"(,"farm_tracks":)"
+      << std::ranges::count(p.streets, true, &Street::farmTrack)
       << R"(,"satellite_cells":)"
       << std::ranges::count(p.cells, Pattern::Satellite, &Neighborhood::pattern)
       << R"(,"village_cells":)"
@@ -134,7 +136,11 @@ void summary(Output &out, const Report &report) {
       << R"(,"farthest_center_m":)" << c.farthestCenter << R"(,"core_density":)"
       << c.coreDensity << R"(,"fringe_density":)" << c.fringeDensity
       << R"(,"road_length_km":)" << c.roadLength / 1000.
-      << R"(,"adjacent_share":)" << c.adjacentShare
+      << R"(,"farm_track_km":)" << c.farmTrackLength / 1000.
+      << R"(,"unreachable_fields":)" << c.unreachableFields
+      << R"(,"farm_haul_m":)";
+  gradient(out, c.farmHaul);
+  out << R"(,"adjacent_share":)" << c.adjacentShare
       << R"(,"incomplete_frontages":)" << c.incompleteFrontages
       << R"(,"adjacent_density_delta":)";
   gradient(out, c.adjacentDensity);
@@ -327,7 +333,8 @@ void page(Output &out, const Report &report) {
     const bool bridge = s.crossing == Crossing::RiverBridge ||
                         s.crossing == Crossing::ValleyBridge;
     unsigned flags = bridge + 2 * s.transit + 4 * s.railReserve +
-                     8 * s.freight + 16 * (s.crossing == Crossing::Tunnel);
+                     8 * s.freight + 16 * (s.crossing == Crossing::Tunnel) +
+                     32 * s.farmTrack;
     out << '[' << s.a << ',' << s.b << ',' << unsigned(s.kind) << ',' << flags
         << ']';
   });
@@ -363,6 +370,9 @@ void printSummary(Output &out, const Report &report) {
       << " road_components=" << c.roadComponents
       << " unreachable_centers=" << c.unreachableCenters
       << " disconnected_blocks=" << c.disconnectedBlocks
+      << "\nfarm_track_km=" << c.farmTrackLength / 1000.
+      << " farm_haul_p95_m=" << c.farmHaul.p95
+      << " unreachable_fields=" << c.unreachableFields
       << "\nstreets=" << p.streets.size() << " road_km=" << c.roadLength / 1000.
       << " bridges=" << c.bridges << " ramps=" << c.ramps
       << " planet_tiles=" << c.planetTiles
@@ -408,6 +418,29 @@ void writeAtlas(const std::filesystem::path &directory, const Report &report) {
       out << e.id << ',' << e.from << ',' << e.to << ',' << e.corridor << ','
           << e.road << ',' << e.meters << ',' << e.ramp << ',' << e.transfer
           << '\n';
+  });
+  save("farm_routes.csv", [&](Output &out) {
+    auto &p = report.plan;
+    out << "cell_id,next_cell_id,market_cell_id,from_node,to_node,street_1,"
+           "street_2,street_3,street_4,meters,field_km2\n";
+    for (auto &leg : p.farmLegs) {
+      auto &c = p.cells[leg.cell];
+      auto &d = p.cells[c.farmParent];
+      out << c.id << ',' << d.id << ','
+          << (c.farmService == none ? 0 : p.cells[c.farmService].id) << ','
+          << p.nodes[c.node].id << ',' << p.nodes[d.node].id;
+      double length = 0.;
+      for (auto i : leg.streets) {
+        auto &s = p.streets[i];
+        auto &a = p.nodes[s.a], &b = p.nodes[s.b];
+        length += std::hypot(
+            planet::arcDistance(p.up(a.point), p.up(b.point), p.world.radius),
+            a.elevation - b.elevation);
+        out << ',' << s.id;
+      }
+      out << ',' << length << ','
+          << (c.pattern == Pattern::Farmland ? c.area / km2 : 0.) << '\n';
+    }
   });
   save("core_lots.csv", [&](Output &out) {
     auto &p = report.plan;

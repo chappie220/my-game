@@ -138,6 +138,8 @@ void fabric(const Plan &p) {
     if (c.pattern == Pattern::Farmland) {
       ASSERT_FALSE(c.development);
       ASSERT_EQ(c.terrain, GroundType::Land);
+      ASSERT_NE(c.node, none);
+      ASSERT_NE(c.farmParent, none);
       farm += area;
     }
     if (!c.built()) {
@@ -197,6 +199,9 @@ void fabric(const Plan &p) {
   EXPECT_NEAR(development, v.development, 1.);
   EXPECT_NEAR(built, v.built, 1.);
   EXPECT_NEAR(farm, v.farmland, 1.);
+  EXPECT_EQ(v.unreachableFields, 0u);
+  EXPECT_EQ(v.farmHaul.contacts, std::ranges::count(p.cells, Pattern::Farmland,
+                                                    &Neighborhood::pattern));
   EXPECT_NEAR(open, v.publicSpace, 1.);
   EXPECT_NEAR(open, p.totals.publicSpace, 1.);
   EXPECT_GE(built, p.budget.target * km2 - 1.);
@@ -620,6 +625,9 @@ TEST(MetroPlanning, Farmland) {
 }
 TEST(MetroPlanning, WorkingFieldsAgreeWithTheSurveyAndAllotment) {
   auto p = plan(study("farms"));
+  ASSERT_GT(p.continuity.farmTrackLength, 0.);
+  ASSERT_LT(p.continuity.farmTrackLength, p.continuity.roadLength);
+  ASSERT_GT(p.continuity.farmHaul.p95, 0.);
   std::set<Id> ids;
   std::set<unsigned> hubs;
   std::array<CropArea, unsigned(Crop::Count)> measured{};
@@ -681,6 +689,15 @@ TEST(MetroPlanning, WorkingFieldsAgreeWithTheSurveyAndAllotment) {
   EXPECT_EQ(Id(net / 42000.),
             p.totals.capacity.jobs[unsigned(Sector::Agriculture)]);
   EXPECT_THROW(farmLayout(p, p.cells[p.core]), std::invalid_argument);
+  // An intact urban component cannot conceal a missing field approach.
+  ASSERT_FALSE(p.farmLegs.empty());
+  auto &first = p.farmLegs.front();
+  first.streets[2] = first.streets.front();
+  auto missed = analyze(p);
+  EXPECT_EQ(missed.roadComponents, 1u);
+  EXPECT_GT(missed.unreachableFields, 0u);
+  EXPECT_EQ(missed.unreachableFields + missed.farmHaul.contacts,
+            p.continuity.farmHaul.contacts);
 }
 
 TEST(MetroPlanning, AgriculturalHoldingsShareOneRegionalAllocation) {

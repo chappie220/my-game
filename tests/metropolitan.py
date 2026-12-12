@@ -48,6 +48,34 @@ def check(folder):
     assert math.isclose(sum(stats['public_space_km2'].values()), area['public_space'])
     assert stats['continuity']['road_components'] == 1
     assert stats['continuity']['cross_tile_edges'] > 0
+    assert stats['continuity']['unreachable_fields'] == 0
+    assert 0 < stats['continuity']['farm_track_km'] < stats['continuity']['road_length_km']
+    trips = rows(folder / 'farm_routes.csv')
+    legs_by_cell = {r['cell_id']: r for r in trips}
+    assert len(legs_by_cell) == len(trips)
+    assert math.isclose(sum(float(r['field_km2']) for r in trips), area['farmland'])
+    lengths = []
+    for row in trips:
+        if row['market_cell_id'] == '0':
+            assert float(row['field_km2']) == 0
+            continue
+        path, leg = set(), row
+        length = 0.
+        while True:
+            assert leg['cell_id'] not in path
+            path.add(leg['cell_id'])
+            assert len({leg['street_' + str(k)] for k in range(1, 5)}) == 4
+            length += float(leg['meters'])
+            if leg['next_cell_id'] == row['market_cell_id']:
+                break
+            node = leg['to_node']
+            leg = legs_by_cell[leg['next_cell_id']]
+            assert node == leg['from_node']
+        lengths.append(length)
+    haul = stats['continuity']['farm_haul_m']
+    assert len(lengths) == haul['contacts'] > 0
+    assert math.isclose(max(lengths), haul['maximum'])
+    assert math.isclose(sorted(lengths)[math.ceil(.95 * len(lengths)) - 1], haul['p95'])
     assert all(math.isfinite(t) and t >= 0 for t in stats['timing_ms'].values())
     districts, centers = rows(folder / 'districts.csv'), rows(folder / 'centers.csv')
     district_ids = {d['district_id'] for d in districts}
@@ -112,6 +140,7 @@ def check(folder):
                for a, b, kind, flags in data['roads'])
     assert {r[2] for r in data['roads']} == set(range(8))
     assert sum(bool(r[3] & 4) for r in data['roads']) == counts['rail_reservations'] > 0
+    assert sum(bool(r[3] & 32) for r in data['roads']) == counts['farm_tracks'] > 0
 
 
 def check_census():
