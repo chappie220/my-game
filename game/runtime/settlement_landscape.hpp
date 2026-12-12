@@ -13,6 +13,7 @@ struct CropRows {
 CropRows cropRows(const Grid &, const Field &);
 std::shared_ptr<Mesh> farmMesh(const Snapshot &);
 bool onField(const Snapshot &, Point);
+std::shared_ptr<Mesh> surveySurface(const Snapshot &);
 void surfaceLots(Mesh &, const Snapshot &, bool parcels, bool footprints);
 struct Planting {
   struct Tree {

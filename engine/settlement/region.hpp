@@ -7,7 +7,7 @@ namespace omg::env {
 class World;
 }
 namespace omg::city {
-inline constexpr unsigned regionalVersion = 2;
+inline constexpr unsigned regionalVersion = 3;
 inline constexpr unsigned regionalAddressVersion = 1;
 enum class Crop {
   Wheat,

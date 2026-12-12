@@ -1,5 +1,6 @@
 #pragma once
 #include "game/runtime/environment_view.hpp"
+#include "game/runtime/civilization_session.hpp"
 #include "engine/core/frame_clock.hpp"
 #include "engine/persistence/planet_state.hpp"
 #include "engine/platform/window.hpp"
@@ -20,6 +21,7 @@ class Session {
 
   private:
     const RuntimeConfig &config_;
+    std::optional<city::CivilizationSession> civilization_;
     Definition def_;
     TileStream stream_;
     std::optional<env::EnvironmentView> environment_;
@@ -30,9 +32,10 @@ class Session {
     std::ofstream stats_, tiles_, events_;
     std::map<Patch, std::string> lastState_;
     std::vector<Request> target_;
-    bool ready_{}, debug_{};
+    bool ready_{}, debug_{}, presented_{};
     double walked_{}, pitch_{}, speed_{};
     uint64_t loggedEpoch_{};
+    unsigned terrainVisible_{};
     glm::dvec3 east_;
     void navigate(const Window &, const FrameTiming &, unsigned);
     void draw(Frame &, glm::dvec3 eye, glm::dvec3 forward);

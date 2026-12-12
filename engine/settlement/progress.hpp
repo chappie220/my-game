@@ -3,7 +3,17 @@
 #include <string>
 
 namespace omg::city {
-enum class Stage { Scan, Classification, Agriculture, Candidate, Land, Roads, Settlement, Detail };
+enum class Stage {
+  Scan,
+  Classification,
+  Agriculture,
+  Candidate,
+  Land,
+  Roads,
+  Reconcile,
+  Settlement,
+  Detail
+};
 enum class Progress { Waiting, Running, Complete, Failed, Cancelled };
 struct RegionProgress {
   Id id{};

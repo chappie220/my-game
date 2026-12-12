@@ -31,6 +31,8 @@ const std::map<std::string, Site> sites{
     {"edge", {{1, 0, 1}, 2300}},
     {"corner", {{1, 1, 1}, 120000}}};
 Site startingSite(const RuntimeConfig &c) {
+  if (c.route == "settlements")
+    return sites.at("globe");
   if (c.route == "walk")
     return sites.at("walk");
   if (c.route == "cross")
@@ -71,7 +73,11 @@ void logFile(std::ofstream &out, const std::filesystem::path &path,
 }
 } // namespace
 Session::Session(const RuntimeConfig &c, ResourceManager &catalog, Scene &scene, TaskSystem &workers)
-    : config_(c), def_{1, c.seed}, stream_(catalog, def_, 16, 48, 960),
+     : config_(c),
+      civilization_(c.terrainOnly ? std::nullopt :
+        std::optional<city::CivilizationSession>(std::in_place,c,catalog)),
+      def_(civilization_ ? civilization_->world() : Definition{1,c.seed}),
+      stream_(catalog, def_, 16, 48, 960),
       debug_(c.tileDebug) {
   const auto site = startingSite(c);
   if(c.environment) environment_.emplace(workers,def_,c);
@@ -169,6 +175,13 @@ void Session::update(Frame &frame, Scene &scene, const Window &window,
   const bool wasGrounded = state_.altitude <= 2.;
   if (ready_)
     navigate(window, time, index);
+  bool published = !civilization_ || civilization_->update(state_,window,index);
+  bool jump = civilization_ && civilization_->jumped();
+  if (jump) {
+    east_ = Tangent::at(state_.up).axes[0];
+    pitch_ = state_.altitude < 5000 ? 1.04 : 0.;
+    ready_ = false;
+  }
   if (window.input().button(Key::tab).pressed)
     debug_ = !debug_;
   const auto [w, h] = window.pixels();
@@ -193,9 +206,9 @@ void Session::update(Frame &frame, Scene &scene, const Window &window,
   }
   target_ = select(def_, view);
   stream_.update(target_,
-                 (!wasGrounded && altitude <= 2.) ||
+                 jump || (!wasGrounded && altitude <= 2.) ||
                      (config_.route == "churn" && index && index % 30 == 0));
-  if (stream_.settled() && !stream_.active().empty() && view.budget > 6)
+  if (published && stream_.settled() && !stream_.active().empty() && view.budget > 6)
     ready_ = true;
   footing_ = support(stream_.active(), up);
   if (footing_) {
@@ -266,16 +279,21 @@ void Session::draw(Frame &frame, D eye, D forward) {
       for (auto i = first; i < frame.draws.size(); ++i)
         frame.draws[i].debugLevel = 1 + tile->patch.tile.level;
   }
+  terrainVisible_ = frame.visible;
   if(environment_&&!debug_)environment_->plants(frame,def_,stream_.active(),eye);
+  if (civilization_ && !civilization_->draw(frame,eye,state_.altitude,debug_)
+      && (config_.route=="settlements" || !presented_))
+    ready_=false;
 }
-void Session::submitted(const RenderStats &gpu, const Frame &frame,
+void Session::submitted(const RenderStats &gpu, const Frame &,
                         unsigned index, double ms) {
   const auto &s = stream_.stats();
+  if (ready_) presented_=true;
   if (stats_.is_open()) {
     stats_ << (ready_ ? "run" : "loading") << ',' << index << ',' << s.epoch
            << ',' << ms << ',' << gpu.gpuMs << ',' << gpu.uploadMs << ','
            << gpu.transferMs << ',' << gpu.uploads << ',' << gpu.meshBytes
-           << ',' << s.cacheBytes << ',' << frame.visible << ','
+           << ',' << s.cacheBytes << ',' << terrainVisible_ << ','
            << stream_.active().size() << ',' << s.generated << ','
            << s.generationMs << ',' << s.meshMs << ',' << s.collisionMs << ','
            << s.latencyMs << ',' << s.cancelled << ',' << s.evicted << ','

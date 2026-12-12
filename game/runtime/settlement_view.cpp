@@ -156,6 +156,20 @@ bool clear(const Snapshot &s, Point p) {
   return true;
 }
 } // namespace
+std::shared_ptr<Mesh> surveySurface(const Snapshot &s) {
+  auto mesh = terrain(*s.grid, 0);
+  surfaceLots(*mesh, s, false, false);
+  // The planet and survey sample at different pitches. Blend the edge back
+  // under the planet surface while keeping the 2 m colour layer visible.
+  for (auto &v : mesh->vertices) {
+    auto d = std::max(std::abs(v.position.x), std::abs(v.position.y));
+    v.position.z +=
+        float(.065 - .32 * glm::smoothstep(s.grid->extent() - 10.,
+                                           s.grid->extent(), double(d)));
+  }
+  mesh->finalize();
+  return mesh;
+}
 SettlementView::SettlementView(const RuntimeConfig &c, ResourceManager &catalog,
                                Scene &scene)
     : stream_(catalog), pages_(catalog),

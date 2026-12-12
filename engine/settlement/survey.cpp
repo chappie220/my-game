@@ -110,6 +110,13 @@ RegionProfile surveyRegion(const PlanningClimate &climate, unsigned index,
                                    [&](unsigned i) { return lake(grid[i]); });
   double best = -std::numeric_limits<double>::infinity(), grade{};
   planet::Surface selected;
+  // Compare alternative foundations inside the same catchment. Preserve
+  // waterfront and valley evidence tied to the hydrological grid, and vetoes.
+  const auto &f = p.features;
+  const bool interior = !grid[index].ocean && f.cover != Cover::Ice &&
+                        f.cover != Cover::Wetland && f.protection <= .85 &&
+                        f.flood < .8 && f.slope <= .08 && f.river < .5 &&
+                        f.elevation > 40 && f.coast < .5;
   for (unsigned k = 0; k < count; ++k) {
     auto up = planet::direction(p.tile, probe[k % side], probe[k / side]);
     auto h = planet::sample(world, up);
@@ -128,7 +135,7 @@ RegionProfile surveyRegion(const PlanningClimate &climate, unsigned index,
       s.usableMask |= 1u << k;
       s.buildableArea += a;
     }
-    if (!grid[index].ocean)
+    if (!grid[index].ocean && (!interior || !usable))
       continue;
     // Favor viable foundations with freshwater, then terrain quality.
     bool supplied = freshwater(unit(p.features.precipitation / 4.), h) >=
@@ -136,6 +143,14 @@ RegionProfile surveyRegion(const PlanningClimate &climate, unsigned index,
     double score = 8. * usable + 4. * supplied + h.soil + .4 * h.vegetation +
                    .2 * h.incision - unit(4. * slope) -
                    .35 * unit(h.height / 3000.);
+    if (interior) {
+      if (h.height < 8 || h.ice > .1 || slope > .08)
+        continue;
+      // A nearby site can use existing river access more cheaply.
+      score = .48 * h.soil + .24 * h.vegetation + .12 * h.incision -
+              4. * slope - .00008 * h.height -
+              .035 * std::hypot(double(k % side) - 2., double(k / side) - 2.);
+    }
     if (score > best) {
       s.anchor = k;
       best = score;
@@ -152,6 +167,23 @@ RegionProfile surveyRegion(const PlanningClimate &climate, unsigned index,
   if (grid[index].ocean && s.dry) {
     s.recovered = true;
     recover(climate, p, s, selected, grade);
+  }
+  if (interior && s.anchor != 12) {
+    // Preserve shared catchment water and ecological masks. Sample the
+    // selected terrace's ground and lapse rate, not a second climate cell.
+    auto basin = p.features;
+    recover(climate, p, s, selected, grade);
+    auto &site = p.features;
+    site.coast = basin.coast;
+    site.flow = basin.flow;
+    site.flood = std::max(site.flood, basin.flood);
+    site.protection = std::max(site.protection, basin.protection);
+    site.river = .7 * basin.river + .3 * site.river;
+    site.water = basin.water;
+    site.moisture = basin.moisture;
+    site.depth = basin.depth;
+    site.drainage = basin.drainage;
+    site.nutrients = .7 * basin.nutrients + .3 * site.nutrients;
   }
   // Each interior edge and each cross-tile edge is sampled by one owner.
   // A dry endpoint alone cannot bridge the sea to another dry endpoint.

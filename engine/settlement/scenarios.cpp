@@ -4,7 +4,7 @@
 namespace omg::city {
 Config localStudy(const Study &s, GlobalPlan &p) {
   if (s.key == "pass" || s.key == "crossing") {
-    auto sites = refineTransport(p);
+    auto sites = refineTransport(p, 64);
     auto expected = s.key == "pass" ? Crossing::Tunnel : Crossing::RiverBridge;
     for (auto &x : sites)
       if (x.region == s.region &&
