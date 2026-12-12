@@ -224,12 +224,6 @@ Plan plan(const GlobalPlan &g, Id place, Options options) {
   p.budget = options;
   resolve(p, g.land.at(r));
   p.id = derive(derive(place, 951, version), 952, p.profile);
-  p.revision = derive(p.id, 953, g.id);
-  for (double value :
-       {p.budget.target, p.budget.development, p.budget.jurisdiction})
-    p.revision = derive(p.revision, 954, std::bit_cast<Id>(value));
-  p.revision = derive(p.revision, 955, options.extraCenters);
-
   using Clock = std::chrono::steady_clock;
   auto mark = Clock::now();
   auto lap = [&] {
@@ -240,10 +234,33 @@ Plan plan(const GlobalPlan &g, Id place, Options options) {
     return elapsed;
   };
   auto local = g.local(place);
-  survey(p, local.region->corridor);
-  p.ms.survey = lap();
-  grow(p);
-  p.ms.growth = lap();
+  for (unsigned attempt = 0;; ++attempt) {
+    try {
+      survey(p, local.region->corridor);
+      p.ms.survey += lap();
+      grow(p);
+      p.ms.growth += lap();
+      break;
+    } catch (const LandShortfall &) {
+      // Expand the search on unbounded, compact sites only. A supplied
+      // administrative boundary is never changed to force a successful run.
+      if (options.jurisdiction || p.scale > Scale::Town || attempt >= 7 ||
+          p.budget.jurisdiction > 6000.)
+        throw;
+      p.ms.growth += lap();
+      p.budget.jurisdiction *= 2.;
+      p.core = none;
+      p.cells.clear();
+      p.boundary.clear();
+      p.centers.clear();
+    }
+  }
+  p.revision = derive(p.id, 953, g.id);
+  for (double value :
+       {p.budget.target, p.budget.development, p.budget.jurisdiction})
+    p.revision = derive(p.revision, 954, std::bit_cast<Id>(value));
+  p.revision = derive(p.revision, 955, options.extraCenters);
+
   divide(p);
   p.ms.districts = lap();
   connect(p);

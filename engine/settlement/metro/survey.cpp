@@ -195,6 +195,38 @@ void survey(Plan &p, Point approach) {
     }
   if (assigned < .5 * quota)
     throw std::runtime_error("insufficient terrestrial area in survey");
+  // Compact settlements often straddle a ravine. Prefer the closest terrace
+  // that actually fits the target to a nearer but isolated dry knoll.
+  std::vector<double> fit;
+  if (p.scale <= Scale::Town) {
+    fit.resize(p.cells.size());
+    std::vector<unsigned> patch;
+    for (unsigned start = 0; start < p.cells.size(); ++start) {
+      auto dry = [&](unsigned i) {
+        return i != none && !fit[i] && p.cells[i].pattern != Pattern::Outside &&
+               p.cells[i].terrain == GroundType::Land;
+      };
+      if (!dry(start))
+        continue;
+      patch.clear();
+      patch.push_back(start);
+      fit[start] = -1.;
+      double area = 0.;
+      for (size_t h = 0; h < patch.size(); ++h) {
+        auto i = patch[h];
+        area += p.cells[i].area;
+        for (unsigned dir = 0; dir < 4; ++dir) {
+          auto j = p.neighbor(i, dir);
+          if (dry(j)) {
+            fit[j] = -1.;
+            patch.push_back(j);
+          }
+        }
+      }
+      for (unsigned i : patch)
+        fit[i] = area;
+    }
+  }
   double best = std::numeric_limits<double>::infinity();
   for (auto [distance, i] : ranked) {
     auto &c = p.cells[i];
@@ -218,12 +250,14 @@ void survey(Plan &p, Point approach) {
     // Prefer a local terrace with room for several through routes.
     double cost = distance + p.pitch * (7. * c.slope + .85 * (4 - count) -
                                         .17 * c.waterfront);
+    if (!fit.empty() && fit[i] < p.budget.target * 1.e6)
+      cost += 1.e6 + (p.budget.target * 1.e6 - fit[i]) / p.pitch;
     if (cost < best) {
       best = cost;
       p.core = i;
     }
   }
   if (p.core == none)
-    throw std::runtime_error("no buildable metropolitan terrace");
+    throw LandShortfall("no buildable metropolitan terrace");
 }
 } // namespace omg::city::metro

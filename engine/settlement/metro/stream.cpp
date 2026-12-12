@@ -13,7 +13,7 @@ SpatialIndex::SpatialIndex(const Plan &p)
     streets.at(p.streets[i].cell).push_back(i);
   // Bounds are from the warped chart. Neither row spacing nor tile numbers
   // are reliable distance tests at a coastline or at a planet face edge.
-  constexpr unsigned span = 8;
+  constexpr unsigned span = 12;
   for (unsigned y = 0; y < p.side; y += span)
     for (unsigned x = 0; x < p.side; x += span) {
       auto &chunk = chunks.emplace_back();

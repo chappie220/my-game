@@ -285,7 +285,7 @@ void grow(Plan &p) {
   }
   extend(target);
   if (housing < target)
-    throw std::runtime_error(
+    throw LandShortfall(
         "insufficient connected buildable terrain for metropolitan target");
   site.publishLinks();
 
