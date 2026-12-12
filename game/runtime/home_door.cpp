@@ -192,7 +192,7 @@ void hardware(const Joinery &j, const Maker &m, const Maker &handles,
     if (s < 0.) {
       cylinder.box({0., 0., .0135}, {.0034, .017, .002}, recess);
       cylinder.box({.0014, .004, .014}, {.005, .004, .002}, recess);
-    } else
+    } else if (j.d.from)
       cylinder.soft({0., 0., .018}, {.038, .010, .015}, .004, bright);
   }
   double s = -j.hand;
@@ -206,11 +206,25 @@ void hardware(const Joinery &j, const Maker &m, const Maker &handles,
     m.turn({j.axis, j.pin, z}, {{.008, -.023}, {.008, .023}}, bright, 10);
   }
 }
+
+void privacyBolt(const Joinery &j, const Maker &m, const Maker &thumb,
+                 const Maker &bolt) {
+  auto h = j.d.cylinder().z - j.base.z;
+  auto c = Vec{j.lock, j.half, h};
+  auto knob = thumb.at(c, X, Y);
+  knob.turn({0., 0., .013}, {{.013, 0.}, {.013, .008}, {.011, .010}}, bronze,
+            20);
+  knob.soft({0., 0., .026}, {.052, .017, .018}, .005, bright);
+  knob.box({0., 0., .035}, {.032, .0038, .001}, graphite);
+  double edge = -j.hand * .5 * j.width;
+  m.box({edge - j.hand * .0006, 0., h}, {.0012, .030, .068}, graphite);
+  bolt.box({edge + j.hand * .012, 0., h}, {.024, .016, .031}, bronze);
+}
 } // namespace
 
 DoorLeaf buildDoor(const Door &d, Id design, Use use) {
   joinery::Joinery j(d, design);
-  Fitout panel, handles, bolt, glass;
+  Fitout panel, handles, latch, glass, thumbturn, deadbolt;
   auto m = j.make(panel);
   if (!d.from && !d.hasViewer(use)) {
     glazedEntry(j, m, j.make(glass), use, design);
@@ -225,20 +239,27 @@ DoorLeaf buildDoor(const Door &d, Id design, Use use) {
     }
     join(m, j, six);
   }
-  hardware(j, m, j.make(handles), j.make(bolt));
-  for (auto *part : {&panel.mesh, &handles.mesh, &bolt.mesh, &glass.mesh}) {
+  hardware(j, m, j.make(handles), j.make(latch));
+  if (!d.from)
+    privacyBolt(j, m, j.make(thumbturn), j.make(deadbolt));
+  for (auto *part : {&panel.mesh, &handles.mesh, &latch.mesh, &glass.mesh,
+                     &thumbturn.mesh, &deadbolt.mesh}) {
     if (part->indices.empty())
       continue;
     part->finalize();
     part->vertices.shrink_to_fit();
     part->indices.shrink_to_fit();
   }
-  return {std::move(panel.mesh), std::move(handles.mesh), std::move(bolt.mesh),
-          std::move(glass.mesh)};
+  return {std::move(panel.mesh),     std::move(handles.mesh),
+          std::move(latch.mesh),     std::move(glass.mesh),
+          std::move(thumbturn.mesh), std::move(deadbolt.mesh)};
 }
 
-DoorPose doorPose(const Door &d, double progress) {
-  if (!(progress >= 0. && progress <= 1.))
+DoorPose doorPose(const Door &d, double progress, double deadbolt,
+                  double rattle) {
+  if (!(progress >= 0. && progress <= 1. && deadbolt >= 0. && deadbolt <= 1. &&
+        rattle >= 0. && rattle <= 1.) ||
+      ((progress != 0. || d.from) && (deadbolt != 0. || rattle != 0.)))
     throw std::invalid_argument("invalid hinge progress");
   joinery::Joinery j(d, 0);
   auto about = [](Vec p, Vec axis, double angle) {
@@ -248,8 +269,12 @@ DoorPose doorPose(const Door &d, double progress) {
   };
   auto leaf = about(Vec(d.hinge, 0.), joinery::Z, d.angle(progress));
   double release = Door::depression(progress);
-  auto lever = about(d.spindle(), j.v, j.hand * .34 * release);
-  auto bolt = glm::translate(leaf, j.u * (.015 * j.hand * release));
-  return {leaf, leaf * lever, bolt};
+  auto lever =
+      about(d.spindle(), j.v, j.hand * (.34 * release + .123 * rattle));
+  auto latch = glm::translate(leaf, j.u * (.015 * j.hand * release));
+  double secured = Door::ease(deadbolt);
+  auto knob = about(d.cylinder(), j.v, std::numbers::pi * .5 * secured);
+  auto bolt = glm::translate(leaf, j.u * (-.021 * j.hand * secured));
+  return {leaf, leaf * lever, latch, leaf * knob, bolt};
 }
 } // namespace omg::city::home

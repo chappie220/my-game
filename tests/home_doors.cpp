@@ -132,6 +132,65 @@ void aim(Neighborhood &game, const Plan &p, Vec target) {
   game.step(in, tick);
 }
 
+TEST(HomeDoors, LockDrivesASeparateKnobAndPreventsLeverOrWheelTravel) {
+  auto r = survey();
+  auto s = generate(r);
+  Neighborhood game(s, r.config, {}, r.key(), 16419026036488439445ULL);
+  auto &p = game.residence(game.start()).plan;
+  auto &d = p.doors.front();
+  std::vector<Kind> sounds;
+  auto capture = [&](const Neighborhood &g) {
+    for (auto &e : g.events())
+      if (e.kind == Kind::Lock || e.kind == Kind::Unlock ||
+          e.kind == Kind::Rattle)
+        sounds.push_back(e.kind);
+    if (!g.room())
+      EXPECT_FALSE(g.canTurnBolt(g.action()));
+  };
+  Tour(game, "locked").advance(game, 0, 1, capture);
+  auto &state = game.session().homes.at(p.building);
+  ASSERT_TRUE(state.locked());
+  ASSERT_EQ(state.deadbolt, 1.);
+  ASSERT_TRUE(game.canTurnBolt(game.action()));
+  auto leaf = buildDoor(d, 0, Use::House);
+  inspect(leaf.thumbturn);
+  inspect(leaf.deadbolt);
+  auto locked = doorPose(d, 0., state.deadbolt);
+  auto loose = doorPose(d, 0.);
+  auto press = doorPose(d, 0., 1., 1.);
+  auto cylinder = d.cylinder();
+  auto end = cylinder + Vec(.02, 0., 0.);
+  EXPECT_NEAR(transform(locked.thumbturn, end).z, cylinder.z - .02, 1.e-6);
+  EXPECT_EQ(locked.thumbturn, press.thumbturn);
+  EXPECT_EQ(locked.latch, press.latch);
+  EXPECT_EQ(locked.deadbolt, press.deadbolt);
+  EXPECT_NE(locked.levers, press.levers);
+  EXPECT_NEAR(glm::length(Vec(locked.deadbolt[3] - loose.deadbolt[3])), .021,
+              1.e-6);
+  EXPECT_THROW(doorPose(d, .22, .66), std::invalid_argument);
+  for (int i = 0; i < 9; ++i) {
+    game.step({.use = i == 0, .doorNotches = 3}, tick);
+    capture(game);
+    if (i == 2)
+      EXPECT_GT(game.rattle(p.building), .8);
+    EXPECT_EQ(state.doors.front(), 0.);
+    EXPECT_EQ(state.targetDegrees.front(), 0u);
+  }
+  game.step({.use = true, .bolt = true}, tick);
+  EXPECT_LT(state.deadbolt, 1.);
+  EXPECT_TRUE(state.locked());
+  EXPECT_EQ(state.targetDegrees.front(), 0u);
+  for (int i = 0; i < 24; ++i) {
+    game.step({}, tick);
+    capture(game);
+  }
+  EXPECT_EQ(sounds, (std::vector{Kind::Lock, Kind::Rattle, Kind::Unlock}));
+  EXPECT_FALSE(state.locked());
+  ASSERT_TRUE(game.use());
+  EXPECT_FALSE(game.turnBolt());
+  EXPECT_EQ(state.targetDegrees.front(), 90u);
+}
+
 TEST(HomeDoors, ViewerFollowsTheClosedResidentialEntryWithoutMovingTheBody) {
   auto r = survey();
   auto s = generate(r);

@@ -48,7 +48,7 @@ struct Intent {
   double turn{}, tilt{}; // radians since last update
   bool use{}, light{}, run{};
   int doorNotches{};
-  bool lookThrough{};
+  bool lookThrough{}, bolt{};
 };
 struct DoorViewer {
   Vec eyepiece, lens, direction;
@@ -77,6 +77,8 @@ class Neighborhood {
   std::set<Id> blocked_, swinging_;
   double bellReady_{};
   double peering_{};
+  double rattleUntil_{};
+  Id rattled_{};
   Id lastBell_{};
   void doors(double dt);
   void climate();
@@ -111,6 +113,9 @@ public:
   double streetHeight(Point p) const { return ground_.height(p); }
   bool persistent() const { return !slot_.empty(); }
   Action action() const;
+  bool canTurnBolt(Action) const;
+  bool turnBolt();
+  double rattle(Id building) const;
   bool use(int notches = 0);
   bool light();
   void step(Intent, double dt);

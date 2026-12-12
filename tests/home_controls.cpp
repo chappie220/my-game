@@ -79,6 +79,26 @@ TEST(HomeControls, DummyEventsDriveTheRealCameraFocusAndLatchedInput) {
   push(SDL_EVENT_WINDOW_FOCUS_GAINED);
   update(2);
   EXPECT_EQ(frame.eyeWorld, original);
+  auto turn = [&] {
+    push(SDL_EVENT_KEY_DOWN, SDL_SCANCODE_F);
+    push(SDL_EVENT_KEY_UP, SDL_SCANCODE_F);
+    update(0);
+    update(5);
+  };
+  turn();
+  push(SDL_EVENT_KEY_DOWN, SDL_SCANCODE_F5);
+  push(SDL_EVENT_KEY_UP, SDL_SCANCODE_F5);
+  update();
+  {
+    Neighborhood saved(s, request.config, {}, request.key(), {},
+                       options.homeState);
+    auto &state = saved.session().homes.at(address);
+    EXPECT_TRUE(state.boltTarget);
+    EXPECT_GT(state.deadbolt, 0.);
+    EXPECT_LT(state.deadbolt, 1.);
+  }
+  turn();
+  update(3);
   // A high-refresh frame may not have a physics tick. Preserve the
   // fractional wheel travel and consume it only once on the next tick.
   SDL_Event wheel{};

@@ -99,7 +99,7 @@ void ventilate(const Plan &p, State &s, env::Outdoor outside, double seconds,
           s.lights.size() == p.rooms.size() &&
           s.windows.size() == p.windows.size() &&
           s.doors.size() == p.doors.size() &&
-          s.targetDegrees.size() == p.doors.size());
+          s.targetDegrees.size() == p.doors.size() && s.validBolt(p));
   // Dynamic controls and the solver commit together, even if a later link or
   // the solver budget is invalid. Zero seconds only validates the network.
   auto air = s.air;

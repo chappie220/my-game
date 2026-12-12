@@ -7,9 +7,9 @@
 namespace omg::city::home {
 bool Tour::supports(std::string_view destination) {
   constexpr std::string_view names[]{
-      "home", "living",   "window",  "lights-out", "upstairs",
-      "door", "entrance", "foyer",   "hardware",   "bedroom-door",
-      "ajar", "doorstep", "peephole"};
+      "home", "living",   "window",   "lights-out", "upstairs",
+      "door", "entrance", "foyer",    "hardware",   "bedroom-door",
+      "ajar", "doorstep", "peephole", "locked",     "thumbturn"};
   return std::ranges::find(names, destination) != std::end(names);
 }
 Tour::Tour(Neighborhood &game, std::string_view destination)
@@ -49,7 +49,8 @@ Tour::Tour(Neighborhood &game, std::string_view destination)
   const bool peephole = destination == "peephole";
   if (peephole && !viewer)
     throw std::invalid_argument("address has no door viewer");
-  const bool doorstep = destination == "doorstep" || peephole;
+  const bool doorstep = destination == "doorstep" || peephole ||
+                        destination == "locked" || destination == "thumbturn";
   const bool doorway = destination == "door" || doorstep;
   if (doorway)
     visit(at, {.21, 2.48}, -.157, .95);
@@ -90,6 +91,22 @@ Tour::Tour(Neighborhood &game, std::string_view destination)
   visit(clear, ahead, -.05);
   visit(at, lookDoor, -.29);
   visit(at, lookDoor, -.29, doorway ? 1.66 : 1.04, {front.id, Target::Door});
+  if (doorstep && !peephole) {
+    // Come in close to turn the inside knob, then try the lever while
+    // the deadbolt is seated. The lock must not move with the handle.
+    auto here = Point(x - .25, p.thickness + .397);
+    Point knob = Point(front.cylinder()) - here;
+    Trigger bolt{.id = front.id, .type = Target::Door, .bolt = true};
+    visit(here, knob, -.949, 1.03);
+    visit(at, knob, -.949, .48);
+    if (destination == "thumbturn")
+      return;
+    visit(at, knob, -.949, .77, bolt);
+    if (destination == "locked")
+      return;
+    visit(at, knob, -.949, .84, {front.id, Target::Door});
+    visit(at, knob, -.949, .65, bolt);
+  }
   if (doorstep && viewer) {
     visit({x, p.thickness + .48}, back, -.091, 1.18);
     visit(at, back, -.091, .44);
@@ -258,7 +275,10 @@ void Tour::advance(Neighborhood &game, unsigned frame, unsigned frames,
               std::format("walk at building {} leg {} cannot reach control {}",
                           p.building, leg_, control.id));
         in.doorNotches = control.notches;
-        in.use = !control.notches;
+        if (control.bolt && !game.canTurnBolt(a))
+          throw std::runtime_error("unable to turn the entrance lock");
+        in.bolt = control.bolt;
+        in.use = !control.notches && !control.bolt;
       }
       in.light = control.light;
     }

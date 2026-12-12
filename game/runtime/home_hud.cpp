@@ -197,8 +197,12 @@ HudInfo displayed(HudInfo h) {
     h.lit = false;
   if (h.target == Target::None)
     h.open = false;
-  if (h.target != Target::Door || h.open || !h.inside)
+  if (h.target != Target::Door || h.open)
+    h.locked = false;
+  if (h.target != Target::Door || h.open || !h.inside) {
     h.viewer = false;
+    h.canBolt = false;
+  }
   if (!h.help)
     h.persistent = false;
   return h;
@@ -345,8 +349,10 @@ class Layout {
       add(tr(U"左键拖动", U"DRAG"), U"转动视角或用方向键",
           U"LOOK OR ARROW KEYS");
       add(U"E", U"开关门窗或按门铃", U"DOOR, WINDOW OR BELL");
+      add(U"F", U"从屋内反锁或解锁", U"TURN ENTRY LOCK");
       add(tr(U"滚轮", U"WHEEL"), U"调节开门角度", U"ADJUST DOOR ANGLE");
-      add(tr(U"按住右键", U"HOLD RMB"), U"从屋内看猫眼", U"LOOK THROUGH VIEWER");
+      add(tr(U"按住右键", U"HOLD RMB"), U"从屋内看猫眼",
+          U"LOOK THROUGH VIEWER");
       add(U"L", U"开关灯光", U"LIGHTS");
       add(U"TAB", U"楼层剖面", U"SECTION");
       add(U"[  ]", U"切换楼层", U"CHANGE FLOOR");
@@ -432,13 +438,22 @@ class Layout {
       break;
     }
     bool interact = text.empty();
+    View key = U"E";
     if (interact) {
       if (info.target == Target::Door) {
         door =
             info.open ? tr(U"关门", U"CLOSE DOOR") : tr(U"开门", U"OPEN DOOR");
+        if (info.locked && info.canBolt) {
+          key = U"F";
+          door = tr(U"解锁", U"UNLOCK");
+        } else if (info.locked) {
+          door = tr(U"已从屋内反锁", U"LOCKED FROM INSIDE");
+          interact = false;
+        } else if (info.canBolt)
+          door += tr(U"     F  反锁", U"     F  LOCK");
         if (info.viewer)
           door += tr(U"     按住右键  看猫眼", U"     HOLD RMB  PEEPHOLE");
-        else if (w >= px(540)) {
+        else if (w >= px(540) && !info.locked) {
           door += tr(U"     滚轮  ", U"     WHEEL  ");
           door += ascii(std::to_string(info.degrees));
           door += tr(U"度", U" DEG");
@@ -453,10 +468,10 @@ class Layout {
         return;
     }
     int width = 2 * px(14) + measure(text, 16) +
-                (interact ? keyWidth(U"E") + px(10) : 0);
+                (interact ? keyWidth(key) + px(10) : 0);
     Strip hint(font, px, width, bar, px(14));
     if (interact) {
-      hint.key(U"E", true);
+      hint.key(key, true);
       hint.gap(10);
     }
     hint.text(text, 16, interact ? paper : jade);

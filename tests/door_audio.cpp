@@ -13,8 +13,9 @@
 namespace omg::city::home {
 namespace {
 using Kind = DoorSound;
-constexpr std::array kinds{Kind::Release, Kind::Swing, Kind::Latch, Kind::Stop,
-                           Kind::Obstructed};
+constexpr std::array kinds{Kind::Release, Kind::Swing,      Kind::Latch,
+                           Kind::Stop,    Kind::Obstructed, Kind::Lock,
+                           Kind::Unlock,  Kind::Rattle};
 
 double energy(std::span<const float> samples, unsigned channel) {
   double sum{};

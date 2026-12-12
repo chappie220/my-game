@@ -11,7 +11,7 @@ struct HudInfo {
   unsigned floor{}, floors{};                  // one-based, 0 outside
   double hour{}, celsius{}, humidity{}, co2{}; // RH fraction and ppm
   Target target{};
-  bool open{}, powered{}, lit{}, viewer{};
+  bool open{}, powered{}, lit{}, viewer{}, canBolt{}, locked{};
   unsigned degrees{};
   enum class Notice {
     None,

@@ -170,7 +170,7 @@ std::string encode(std::string_view prefix, const HomeSave &s,
                 state.lights.size() == p.rooms.size() &&
                 state.doors.size() == p.doors.size() &&
                 state.targetDegrees.size() == p.doors.size() &&
-                state.windows.size() == p.windows.size(),
+                state.windows.size() == p.windows.size() && state.validBolt(p),
             "home state size mismatch");
     w.put(id);
     w.put(fingerprint(p));
@@ -189,7 +189,13 @@ std::string encode(std::string_view prefix, const HomeSave &s,
       // stops use literal degrees, which never conflict with 0 or 1.
       auto goal = state.targetDegrees[i];
       require(goal <= Door::full && goal % Door::notch == 0);
-      w.put(goal == Door::full ? 1 : goal);
+      // The old unbolted representation is unchanged. Codes 2 and 3
+      // carry the extension fraction for a closed entrance only.
+      if (!i && state.locked()) {
+        w.put(state.boltTarget ? 2 : 3);
+        w.number(state.deadbolt);
+      } else
+        w.put(goal == Door::full ? 1 : goal);
     }
     for (size_t i = 0; i < p.windows.size(); ++i) {
       w.put(p.windows[i].id);
@@ -229,6 +235,13 @@ HomeSave decode(std::string_view payload, const FindPlan &find) {
       r.expect(p.doors[j].id);
       state.doors[j] = r.number();
       auto goal = r.get();
+      if (!j && (goal == 2 || goal == 3)) {
+        state.targetDegrees[j] = 0;
+        state.boltTarget = goal == 2;
+        state.deadbolt = r.number();
+        require(state.locked() && state.validBolt(p));
+        continue;
+      }
       require(goal == 1 || (goal < Door::full && goal % Door::notch == 0));
       state.targetDegrees[j] = goal == 1 ? Door::full : unsigned(goal);
     }

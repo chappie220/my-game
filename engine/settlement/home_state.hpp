@@ -9,6 +9,17 @@ struct State {
   std::vector<double> doors; // actuator progress [0,1] including latch
   std::vector<unsigned> targetDegrees; // requested openings in 10 degree steps
   std::vector<bool> windows, lights;   // one per window and room respectively
+  // One thumbturn on the hall side of the main entrance. The mortise
+  // remains engaged until the bolt has fully retracted.
+  bool boltTarget{};
+  double deadbolt{};
+  bool locked() const { return boltTarget || deadbolt != 0.; }
+  bool validBolt(const Plan &p) const {
+    return !locked() ||
+           (deadbolt >= 0. && deadbolt <= 1. && !p.doors.empty() &&
+            !p.doors.front().from && !doors.empty() && doors.front() == 0. &&
+            !targetDegrees.empty() && targetDegrees.front() == 0);
+  }
   bool operator==(const State &) const = default;
 };
 bool initiallyOpen(const Plan &, const Door &);

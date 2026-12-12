@@ -239,7 +239,9 @@ void Neighborhood::step(Intent in, double dt) {
   session_.yaw = std::remainder(session_.yaw + in.turn, turn);
   session_.pitch = std::clamp(session_.pitch + in.tilt, -1.40, 1.40);
   events_.clear();
-  if (in.use || in.doorNotches)
+  if (in.bolt)
+    turnBolt();
+  else if (in.use || in.doorNotches)
     use(in.use ? 0 : in.doorNotches);
   if (in.light)
     light();

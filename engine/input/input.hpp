@@ -17,6 +17,7 @@ enum class Key : std::uint16_t {
     a = 4,
     d = 7,
     e = 8,
+    f = 9,
     h = 11,
     l = 15,
     s = 22,
