@@ -6,7 +6,7 @@
 
 - studio-cto 负责规划与运行时接口、集成、修复和本地验证。道路、农业、植被、气候、图集和岸带的独立工作按修改范围接收。更新本地技能的单独验收见 [OMG-STUDIO-002](skills-refresh.md)。
 - test-engineer 在独立目录 `metro-verify6/my-game` 复算球面面积、路网和容量并回读 Vulkan。independent-code-reviewer 在 `metro-review6/my-game` 以独立反例复核修改层、身份、输出、资源和时序。两者分别留证，不共用结论。增量复核按提交读取精确文件，核对影响范围并比对实测程序散列。
-- 两个工作树位于 `~/.codex/worktrees`。验收依据分别在 `build/accept/report-{aa3d688,a3c1f64,63e6c16,305105d,d14968c}.md` 和 `build/review/REVIEW-{aa3d688,7702f58,a3c1f64,63e6c16,305105d,d14968c}.md`。两份 `d14968c` 末尾已签至 `2197200`，其 SHA-256 分别为 `8e4b5924dad009653521a79eec1a5c33066431d46ea6b3e015d1b353afb96bdc` 和 `3cd93744ff8fcb920385ce911f3e6b3f138530509e78f9399e443f877c9e09b3`。
+- 两组验收报告已在本机归档至 `build/evidence/retired/`，分别见 `metro-verify6/accept/report-{aa3d688,a3c1f64,63e6c16,305105d,d14968c}.md` 和 `metro-review6/review/REVIEW-{aa3d688,7702f58,a3c1f64,63e6c16,305105d,d14968c}.md`。两份 `d14968c` 末尾已签至 `2197200`，其 SHA-256 分别为 `8e4b5924dad009653521a79eec1a5c33066431d46ea6b3e015d1b353afb96bdc` 和 `3cd93744ff8fcb920385ce911f3e6b3f138530509e78f9399e443f877c9e09b3`。
 - 运行时最后一次变更 `2197200` 把可选 Tracy 标记移到空等待之后。Release 关闭 Tracy，重新链接与 `d14968c` 的独立实测程序逐字节一致，SHA-256 为 `a5d0adb36869c8a9473c5e2a25c447a948eb726d11871ef4856f564b372d1f2c`。本机未装可选 Tracy，未采集该分支的性能轨迹。
 
 - 之后两次变更只修改无头浏览器夹具。独立复测的 Release 规划器 SHA-256 为 `2ede6be34c02d54df4b5ad7619152205223993ba67b22899938bf54ef2ecb0ef`。以下增量报告延续上方路径，编号对应文件名末段，列出的均为文件 SHA-256。
