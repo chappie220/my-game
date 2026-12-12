@@ -9,9 +9,11 @@ GenerationQueue::GenerationQueue(std::span<RegionProgress> progress,
                                  const Scheduling &options)
     : progress_(progress), done_(progress.size()), order_(progress.size()),
       cancellation_(progress.size()), retryLimit_(options.retryLimit),
-      workers_(std::min<unsigned>(options.workers, 32)), pool_(workers_) {
-  if (retryLimit_ > 16 || options.workers > 32)
+      workers_(options.workers) {
+  if (retryLimit_ > 16 || !workers_ || workers_ > 32)
     throw std::invalid_argument("invalid regional scheduling budget");
+  if (workers_ > 1 && !TaskSystem::onWorker())
+    pool_ = std::make_unique<TaskSystem>(workers_);
   for (auto [index, token] : options.cancellation)
     cancellation_.at(index) = token;
   for (auto [index, priority] : options.priorities) {
@@ -82,13 +84,20 @@ void GenerationQueue::run(Stage stage, unsigned dependencies,
       --active;
     }
   };
+  // Task::get forbids workers waiting even on a different pool. Decide
+  // before submitting anything so no drain can outlive this stack frame.
+  if (!pool_ || TaskSystem::onWorker()) {
+    drain();
+    peak_ = std::max(peak_, peak.load());
+    return;
+  }
   // All references remain live even if submission or another worker fails.
   std::vector<Task> tasks;
   tasks.reserve(workers_);
   std::exception_ptr failure;
   try {
     for (unsigned j = 0; j < workers_; ++j)
-      tasks.push_back(pool_.submit(drain));
+      tasks.push_back(pool_->submit(drain));
   } catch (...) {
     failure = std::current_exception();
   }

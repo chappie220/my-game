@@ -115,6 +115,9 @@ void RegionalStream::request(unsigned region, double meters,
   auto pageKey = std::format("region/{}/{}/{}", p.id, region, b.revision);
   auto key = pageKey;
   if (near) {
+    if (!p.progress.empty() &&
+        p.progress.at(region).state != Progress::Complete)
+      throw std::invalid_argument("unfinished regional plan");
     if (!r)
       r.emplace().config = b.center ? p.local(*b.center) : p.landscape(region);
     auto &c = r->config;
@@ -229,8 +232,15 @@ void RegionalSet::update(std::span<const Target> requested) {
   for (auto *t : order) {
     if (desired.size() == capacity)
       break;
-    if (!desired.contains(t->region))
+    if (desired.contains(t->region))
+      continue;
+    try {
       desired.emplace(t->region, t->local ? t->local->key() : "regional");
+    } catch (const std::invalid_argument &) {
+      // start() records the validation error and retry state for this slot.
+      // A corrected request always replaces this non-cacheable key.
+      desired.emplace(t->region, "invalid");
+    }
   }
   std::erase_if(live_, [&](const auto &pair) {
     auto it = desired.find(pair.first);

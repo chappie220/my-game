@@ -43,6 +43,10 @@ std::vector<Bid> evaluate(GlobalPlan &plan, GenerationQueue &queue) {
       reason = p.excluded;
       return;
     }
+    if (!(land.usableMask & (1u << land.anchor))) {
+      reason = "unsuitable anchor";
+      return;
+    }
     if (!p.capacity || !land.usable) {
       reason = "no buildable capacity";
       return;
@@ -178,6 +182,7 @@ void allocateLand(GlobalPlan &plan, GenerationQueue &queue, bool reconcile) {
   std::vector<Id> residents(plan.land.size());
   for (auto &c : plan.centers)
     residents[c.region] = c.population;
+  const Id population = plan.config.population - plan.unallocated;
   queue.run(
       reconcile ? Stage::Reconcile : Stage::Land,
       dependency(reconcile ? Stage::Roads : Stage::Candidate), [&](unsigned i) {
@@ -203,13 +208,17 @@ void allocateLand(GlobalPlan &plan, GenerationQueue &queue, bool reconcile) {
           double demand = residents[i] ? 1. : l.transport > 0 ? .65 : .0;
           // Rain-fed farms can supply their own district even without an urban
           // market. Uninhabited worlds never consume the agricultural budget.
-          if (plan.config.population && p.agriculture > .13 &&
-              p.features.water > .25)
+          if (population && p.agriculture > .13 && p.features.water > .25)
             demand =
                 std::max(demand, .25 * plan.policies[i].demand.agriculture);
           for (auto j : p.adjacent)
             if (residents[j])
               demand = std::max(demand, .42);
+          // A tiny settlement cannot supply an outlying production area.
+          // After routing, keep only reachable external markets.
+          if (!residents[i] &&
+              (population < 500 || (reconcile && !l.transport)))
+            demand = 0.;
           const double potential = std::ranges::max(plan.agriculture[i].scores);
           l.farmland = (available - l.urban - l.rural) * demand *
                        std::min(p.agriculture, potential) *
@@ -217,9 +226,28 @@ void allocateLand(GlobalPlan &plan, GenerationQueue &queue, bool reconcile) {
         }
         l.reserve =
             std::max(0., area - l.transport - l.urban - l.rural - l.farmland);
+        if (l.farmland)
+          l.farmIntensity = l.farmland / (l.farmland + l.reserve);
         partition(l, p, plan.policies[i]);
         plan.land[i] = std::move(l);
       });
+  // Cap the aggregate production envelope (including rotation and pasture)
+  // at eight hectares per resident. Reduce in canonical order, then return
+  // unused land to nature. Suitability is independent of market size.
+  double wanted = 0.;
+  for (auto &l : plan.land)
+    wanted += l.farmland;
+  const double budget = population * 80000.;
+  if (wanted > budget)
+    for (unsigned i = 0; i < plan.land.size(); ++i) {
+      auto &l = plan.land[i];
+      if (!l.farmland)
+        continue;
+      auto actual = l.farmland * (budget / wanted);
+      l.reserve += l.farmland - actual;
+      l.farmland = actual;
+      partition(l, plan.regions[i], plan.policies[i]);
+    }
 }
 } // namespace
 
@@ -242,7 +270,7 @@ Id planId(const GlobalConfig &config) {
   return key;
 }
 
-GlobalPlan planSettlements(const GlobalConfig &config,
+static GlobalPlan planOnce(const GlobalConfig &config,
                            const Scheduling &options) {
   GlobalPlan plan;
   Id key = planId(config);
@@ -275,10 +303,6 @@ GlobalPlan planSettlements(const GlobalConfig &config,
   queue.run(Stage::Classification, dependency(Stage::Scan), [&](unsigned i) {
     auto p = plan.regions[i];
     classifySurvey(p, plan.survey[i]);
-    auto &s = plan.survey[i];
-    if (!s.recovered)
-      p.capacity =
-          Id(p.capacity * std::min(1., s.buildableArea / p.features.area));
     plan.regions[i] = p;
   });
   auto incomplete = [&](unsigned i) {
@@ -309,47 +333,50 @@ GlobalPlan planSettlements(const GlobalConfig &config,
   plan.ms.agronomy = lap();
   auto bids = evaluate(plan, queue);
   plan.ms.candidates = lap();
-  distribute(plan, std::move(bids));
+  distribute(plan, bids);
   plan.ms.population = lap();
   allocateLand(plan, queue, false);
   plan.ms.land = lap();
   plan.transport =
       connectRegions(world, plan.regions, plan.centers, plan.land, &queue);
   plan.ms.routing = lap();
+  // Roads determine which sites can support a metropolitan population.
+  // Rebalance before publishing the hierarchy if a large hub has no link.
+  std::vector<bool> served(count);
+  for (auto &edge : plan.transport.corridors)
+    served[edge.a] = served[edge.b] = true;
+  if (std::ranges::any_of(plan.centers, [&](auto &c) {
+        return c.population >= 1000000 && !served[c.region];
+      })) {
+    for (auto &bid : bids)
+      if (!served[bid.region]) {
+        bid.capacity = std::min<Id>(bid.capacity, 199999);
+        plan.regions[bid.region].capacity = bid.capacity;
+      }
+    plan.centers.clear();
+    distribute(plan, std::move(bids));
+    plan.ms.population += lap();
+    plan.transport =
+        connectRegions(world, plan.regions, plan.centers, plan.land);
+    plan.ms.routing += lap();
+  }
   allocateLand(plan, queue, true);
   plan.ms.land += lap();
   populate(plan, queue);
   plan.ms.placement = lap();
   plan.peakActive = queue.peakActive();
-  // A permanently failed late stage invalidates its provisional demand and
-  // shared ports. Reconcile using an exclusion mask, never a half-built graph.
-  Scheduling retry = options;
-  bool reconcile = false;
-  std::stop_source skipped;
-  skipped.request_stop();
-  for (unsigned i = 0; i < count; ++i) {
-    if (!incomplete(i))
-      continue;
-    auto &r = plan.progress[i];
-    if (r.stage > Stage::Classification) {
-      retry.cancellation[i] = skipped.get_token();
-      reconcile = true;
+  for (unsigned i = 0; i < count; ++i)
+    if (incomplete(i)) {
+      auto &r = plan.progress[i];
+      plan.reason[i] =
+          r.state == Progress::Cancelled ? "cancelled" : "generation failed";
+      if (r.stage > Stage::Classification)
+        continue; // shared demand is invalid, caller will reconcile
+      auto &l = plan.land[i];
+      l = {};
+      l.reserve = plan.regions[i].features.area;
+      partition(l, plan.regions[i], plan.policies[i]);
     }
-    plan.reason[i] =
-        r.state == Progress::Cancelled ? "cancelled" : "generation failed";
-    auto &l = plan.land[i];
-    l.reserve = plan.regions[i].features.area;
-    partition(l, plan.regions[i], plan.policies[i]);
-  }
-  if (reconcile) {
-    auto result = planSettlements(config, retry);
-    for (unsigned i = 0; i < count; ++i)
-      if (incomplete(i)) {
-        result.progress[i] = plan.progress[i];
-        result.reason[i] = plan.reason[i];
-      }
-    return result;
-  }
   // Partial results cannot alias a complete plan in the resource cache.
   for (unsigned i = 0; i < count; ++i)
     if (incomplete(i))
@@ -364,6 +391,36 @@ GlobalPlan planSettlements(const GlobalConfig &config,
   check(plan.centers);
   check(plan.transport.corridors);
   return plan;
+}
+
+GlobalPlan planSettlements(const GlobalConfig &config,
+                           const Scheduling &options) {
+  Scheduling retry = options;
+  std::map<unsigned, RegionProgress> excluded;
+  std::stop_source skipped;
+  skipped.request_stop();
+  // A late failure invalidates provisional demand and shared road ports.
+  // Release each pool and plan before recomputing with a larger exclusion set.
+  for (;;) {
+    auto plan = planOnce(config, retry);
+    bool reconcile = false;
+    for (unsigned i = 0; i < plan.progress.size(); ++i) {
+      auto &r = plan.progress[i];
+      if (r.state == Progress::Complete)
+        continue;
+      excluded.try_emplace(i, r);
+      retry.cancellation[i] = skipped.get_token();
+      reconcile |= r.stage > Stage::Classification;
+    }
+    if (!reconcile) {
+      for (auto &[i, r] : excluded) {
+        plan.reason[i] =
+            r.state == Progress::Cancelled ? "cancelled" : "generation failed";
+        plan.progress[i] = std::move(r);
+      }
+      return plan;
+    }
+  }
 }
 
 // Compact radial interpolation on the sphere. Never choose a dominant cube

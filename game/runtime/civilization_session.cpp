@@ -24,7 +24,7 @@ CivilizationSession::CivilizationSession(const RuntimeConfig &c,
     : catalog_(catalog), plan_(std::make_shared<const GlobalPlan>(load(c))),
       stream_(catalog, plan_), overlay_(*plan_, stream_.network()),
       locations_(plan_->regions.size()), layer_(c.worldLayer),
-      touring_(c.route == "settlements") {
+      touring_(c.route == "settlements"), interactive_(c.frames == 0) {
   for (auto &p : plan_->places)
     locations_[p.region].push_back({p.region, p.id, p.up});
   // An itinerary is selected from the generated world, never from fixture
@@ -90,6 +90,9 @@ CivilizationSession::CivilizationSession(const RuntimeConfig &c,
             << " layer=" << layer_ << " tour_stops=" << tour_.size() << '\n';
 }
 void CivilizationSession::visit(Destination d, planet::Expedition &state) {
+  if (focus_ && focus_->region == d.region && focus_->place == d.place &&
+      stream_.status()[d.region].state == Progress::Failed)
+    stream_.retry(d.region);
   focus_ = d;
   state.up = d.up;
   state.altitude = 680.;
@@ -100,8 +103,11 @@ bool CivilizationSession::update(planet::Expedition &state,
                                  const Window &window, unsigned frame) {
   jumped_ = false;
   auto &keys = window.input();
+  auto pressed = [&](Key key) {
+    return interactive_ && keys.button(key).pressed;
+  };
   for (unsigned i = 0; i < 7; ++i)
-    if (keys.button(Key(i ? 29 + i : 39)).pressed)
+    if (pressed(Key(i ? 29 + i : 39)))
       layer_ = i;
   if (touring_) {
     unsigned stop = frame / 12 % tour_.size();
@@ -111,20 +117,18 @@ bool CivilizationSession::update(planet::Expedition &state,
     }
   } else if (visit_ && !focus_ && !frame) {
     visit(tour_.at(*visit_), state);
-  } else if (keys.button(Key(40)).pressed && !plan_->places.empty()) {
+  } else if (pressed(Key(40)) && !plan_->places.empty()) {
     auto p = std::ranges::min_element(plan_->places, {}, [&](const Place &x) {
       return glm::distance(state.up, x.up);
     });
     visit({p->region, p->id, p->up}, state);
-  } else if (keys.button(Key::space).pressed) {
+  } else if (pressed(Key::space)) {
     state.altitude = 10000000.;
     focus_.reset();
     landing_ = false;
     jumped_ = true;
-  } else if (!tour_.empty() && (keys.button(Key::right).pressed ||
-                                keys.button(Key::left).pressed)) {
-    unsigned step =
-        keys.button(Key::right).pressed ? 1u : unsigned(tour_.size() - 1);
+  } else if (!tour_.empty() && (pressed(Key::right) || pressed(Key::left))) {
+    unsigned step = pressed(Key::right) ? 1u : unsigned(tour_.size() - 1);
     cursor_ = visit_ ? unsigned((*visit_ + step) % tour_.size()) : 0;
     visit_ = cursor_;
     visit(tour_[cursor_], state);
@@ -192,8 +196,12 @@ bool CivilizationSession::update(planet::Expedition &state,
     auto &d = *focus_;
     auto &status = stream_.status()[d.region];
     if (status.state == Progress::Failed) {
+      // Retain the failed slot for inspection and explicit retry. Other
+      // destinations remain usable and a scripted tour can advance.
       if (landing_)
-        throw std::runtime_error("selected survey failed: " + status.error);
+        std::cerr << "Survey failed region=" << d.region << " place=" << d.place
+                  << " error=" << status.error << '\n';
+      landing_ = false;
       return ready;
     }
     if (auto lease = stream_.view(d.region).local) {
@@ -203,11 +211,19 @@ bool CivilizationSession::update(planet::Expedition &state,
         state.up = up;
         state.altitude =
             (s.site.layout.rings + .6) * s.site.layout.spacing * 2.55;
-        d.up = up;
         jumped_ = true;
         landing_ = false;
       }
       if (!residents_.contains(d.region)) {
+        // A foundation can lie beyond the lookup radius of the coarse
+        // anchor. Revisit it by its exact position after eviction.
+        d.up = up;
+        for (auto &point : locations_[d.region])
+          if (point.place == d.place)
+            point.up = up;
+        for (auto &point : tour_)
+          if (point.region == d.region && point.place == d.place)
+            point.up = up;
         auto &r = residents_.try_emplace(d.region, catalog_).first->second;
         r.local = lease;
         r.pages.init(s, targets.back().local->key());
@@ -229,7 +245,7 @@ bool CivilizationSession::draw(Frame &frame, D eye, double altitude,
                                bool debug) {
   if (debug)
     return true;
-  overlay_.draw(frame, eye, altitude, layer_);
+  overlay_.draw(frame, eye, altitude, layer_, stream_.status());
   bool ready = true;
   for (auto &[i, r] : residents_) {
     auto &s = *r.local;

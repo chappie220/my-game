@@ -59,7 +59,9 @@ TEST(LandSurvey, IslandRecoveryDoesNotBorrowWaterOrOverruleHabitat) {
     } else if (!s.recovered) {
       EXPECT_EQ(p.up, cells[i].up);
       EXPECT_EQ(p.excluded, baseline[i].excluded);
-      EXPECT_EQ(p.capacity, baseline[i].capacity);
+      EXPECT_EQ(p.capacity,
+                Id(baseline[i].capacity *
+                   std::min(1., s.buildableArea / p.features.area)));
     } else {
       ++recovered;
       auto h = planet::sample(c.definition, p.up);

@@ -53,6 +53,17 @@ const auto palette = [] {
   return out;
 }();
 
+// A never-requested page and a page retired by the LOD budget both leave
+// the global classification intact. Retried jobs can still be Running.
+bool active(const GlobalPlan &plan, unsigned i,
+            std::span<const RegionProgress> detail) {
+  if (i >= detail.size())
+    return false;
+  const auto &r = detail[i];
+  return r.id == plan.regions[i].id && r.stage == Stage::Detail && r.attempts &&
+         (r.state == Progress::Running || r.state == Progress::Failed);
+}
+
 struct Batch {
   const GlobalPlan &plan;
   double radius, scale, pixel, reach;
@@ -235,12 +246,22 @@ struct Batch {
     return mode == 2 && scale >= 100000. && scale <= 900000.;
   }
 
-  void land(unsigned mode) {
+  void streamStatus(D up, const RegionProgress &task) {
+    point(up, 7., task.state == Progress::Failed ? Rose : Gold, 8, 5);
+    if (task.retries)
+      point(up, 3., Ivory, 4, 6, false);
+  }
+
+  void land(unsigned mode, std::span<const RegionProgress> detail) {
     for (unsigned i = 0; i < plan.regions.size(); ++i) {
       const auto &r = plan.regions[i];
       if (mode == 6) {
-        if (near(r.up))
-          point(r.up, 3.6, status(i), 4, 4);
+        if (near(r.up)) {
+          if (active(plan, i, detail))
+            streamStatus(r.up, detail[i]);
+          else
+            point(r.up, 3.6, status(i), 4, 4);
+        }
         continue;
       }
       const auto &l = plan.land[i];
@@ -361,20 +382,35 @@ CivilizationOverlay::CivilizationOverlay(const GlobalPlan &p,
     : plan_(p), network_(n) {}
 
 void CivilizationOverlay::draw(Frame &frame, D eye, double altitude,
-                               unsigned mode) {
-  if (altitude < 5000.) {
+                               unsigned mode,
+                               std::span<const RegionProgress> detail) {
+  const bool local = altitude < 5000.;
+  D up = planet::unitDirection(eye);
+  decltype(tasks_) tasks;
+  if (mode == 6 && !detail.empty()) {
+    auto cell = planet::locate(up, plan_.config.level);
+    for (unsigned i = 0; i < std::min(detail.size(), plan_.regions.size()); ++i)
+      if (active(plan_, i, detail) && (!local || plan_.regions[i].tile == cell))
+        tasks.emplace_back(i, detail[i].state, detail[i].retries);
+  }
+  if (local && tasks.empty()) {
     mesh_.reset();
     scale_ = 0.;
     return;
   }
-  D up = planet::unitDirection(eye);
   double reach =
-      std::sqrt(2. * altitude / (altitude + plan_.config.world.radius));
-  if (layer_ != mode || altitude > scale_ * 1.35 || altitude < scale_ * .74 ||
+      local ? altitude / plan_.config.world.radius
+            : std::sqrt(2. * altitude / (altitude + plan_.config.world.radius));
+  if (layer_ != mode || tasks != tasks_ || (scale_ < 5000.) != local ||
+      altitude > scale_ * 1.35 || altitude < scale_ * .74 ||
       glm::distance(focus_, up) > reach * .15) {
     Batch batch(plan_, up, altitude);
-    if (mode == 0 || mode == 2 || mode == 4 || mode == 6)
-      batch.land(mode);
+    // At landing distance the regional anchor may be far off screen. Show
+    // only the transient request for the region under this camera.
+    if (local)
+      batch.streamStatus(up, detail[std::get<0>(tasks.front())]);
+    else if (mode == 0 || mode == 2 || mode == 4 || mode == 6)
+      batch.land(mode, detail);
     if (mode == 0 || mode == 5) {
       for (auto &link : network_.links)
         batch.road(network_.nodes[link.a].up, network_.nodes[link.b].up,
@@ -384,6 +420,7 @@ void CivilizationOverlay::draw(Frame &frame, D eye, double altitude,
       for (auto &p : plan_.places)
         batch.settlement(p, mode);
     mesh_ = batch.finish();
+    tasks_ = std::move(tasks);
     origin_ = batch.origin;
     focus_ = up;
     scale_ = altitude;

@@ -71,6 +71,7 @@ struct RegionProfile {
   glm::dvec3 up{};
   std::array<unsigned, 4> adjacent{};
   Features features;
+  bool blended{};
   Blend climate{}, geography{}, agroEcology{}, settlement{}, morphology{},
       culture{}, geological{}, industrial{}, ecological{};
   // Additive contributions to suitability before clamping and exclusions.

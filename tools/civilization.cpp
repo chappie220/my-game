@@ -170,6 +170,9 @@ int main(int argc, char **argv) {
       return 0;
     }
     GlobalConfig config;
+    Scheduling scheduling;
+    std::stop_source deferred;
+    deferred.request_stop();
     std::filesystem::path recipe, save, atlas;
     bool customized = false, fixed = false;
     std::string_view mode = "summary";
@@ -207,9 +210,13 @@ int main(int argc, char **argv) {
         parse(config.level);
       else if (arg == "--population")
         parse(config.population);
-      else if (arg == "audit" || arg == "regions" || arg == "corridors" ||
-               arg == "inspect" || arg == "roads" || arg == "map" ||
-               arg == "summary")
+      else if (arg == "--defer-region") {
+        unsigned index{};
+        parse(index);
+        scheduling.cancellation[index] = deferred.get_token();
+      } else if (arg == "audit" || arg == "regions" || arg == "corridors" ||
+                 arg == "inspect" || arg == "roads" || arg == "map" ||
+                 arg == "summary")
         mode = arg;
       else
         throw std::invalid_argument(
@@ -219,13 +226,16 @@ int main(int argc, char **argv) {
             "[--seed "
             "N] "
             "[--region-level 1..6] [--population N] [--study KEY|--replay "
-            "FILE] [--save FILE]");
+            "FILE] [--save FILE] [--defer-region INDEX]");
     }
     using Clock = std::chrono::steady_clock;
     auto start = Clock::now();
     if (!recipe.empty() && customized)
       throw std::invalid_argument("a saved plan cannot be overridden");
-    auto plan = recipe.empty() ? planSettlements(config) : replay(recipe);
+    if (!scheduling.cancellation.empty() && !save.empty())
+      throw std::invalid_argument("cannot save an incomplete plan");
+    auto plan =
+        recipe.empty() ? planSettlements(config, scheduling) : replay(recipe);
     if (!save.empty())
       saveRecipe(save, plan);
     auto ms =
@@ -234,7 +244,7 @@ int main(int argc, char **argv) {
       worldAtlas(plan, atlas);
     std::cout.precision(17);
     if (mode == "inspect" || mode == "roads") {
-      auto sections = refineTransport(plan);
+      auto sections = refineTransport(plan, 64);
       if (mode == "inspect")
         inspect(std::cout, plan);
       else {

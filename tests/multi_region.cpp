@@ -23,7 +23,7 @@ TEST(MultiRegion, FullPlanetConservesPopulationAndSeparatesSettlementCaps) {
     auto &r = p.regions[a.region];
     EXPECT_TRUE(r.excluded.empty());
     EXPECT_GT(s.landmass, 0u);
-    EXPECT_TRUE(s.usable);
+    EXPECT_TRUE(s.usableMask & (1u << s.anchor));
     EXPECT_EQ(planet::locate(a.up, p.config.level), r.tile);
     EXPECT_LT(planet::sample(p.config.world, a.up).water, .5);
     EXPECT_GT(a.radius, 0);
@@ -76,6 +76,62 @@ TEST(MultiRegion, FullPlanetConservesPopulationAndSeparatesSettlementCaps) {
   EXPECT_GT(farmland, 0u);
   EXPECT_GT(separate, 0u);
 }
+TEST(MultiRegion, ReplacingOneSurveyDoesNotBlendTheNeighborsTwice) {
+  auto plan = planSettlements({{}, 3});
+  auto raw = plan.regions;
+  auto i = plan.centers.front().region;
+  raw[i] = surveyRegion(*plan.climate, i, plan.survey[i]);
+  classifySurvey(raw[i], plan.survey[i]);
+  finishSurvey(*plan.climate, raw, plan.survey);
+  for (unsigned j = 0; j < raw.size(); ++j) {
+    EXPECT_EQ(plan.regions[j].capacity, raw[j].capacity);
+    EXPECT_EQ(plan.regions[j].culture, raw[j].culture);
+    EXPECT_EQ(plan.regions[j].morphology, raw[j].morphology);
+    EXPECT_EQ(plan.regions[j].roads, raw[j].roads);
+  }
+}
+TEST(MultiRegion, SparseWorldBoundsAgricultureAndHonorsTheActualFoundation) {
+  for (Id budget : {1, 499, 50000}) {
+    auto p = planSettlements({{}, 3, budget});
+    double area = 0.;
+    for (unsigned i = 0; i < p.land.size(); ++i) {
+      auto &l = p.land[i];
+      if (l.farmland && !l.transport)
+        EXPECT_TRUE(std::ranges::contains(p.centers, i, &Center::region));
+      area += l.farmland;
+    }
+    EXPECT_LE(area, 80000. * budget + .01);
+  }
+  GlobalConfig c;
+  c.world.seed = 42;
+  auto p = planSettlements(c);
+  for (auto &hub : p.centers) {
+    auto &s = p.survey[hub.region];
+    EXPECT_TRUE(s.usableMask & (1u << s.anchor));
+    if (hub.population >= 1000000)
+      EXPECT_GT(p.land[hub.region].transport, 0.);
+  }
+}
+TEST(MultiRegion, NestedPlanningAndMalformedQueueSizes) {
+  TaskSystem owner(1);
+  std::array<RegionProgress, 2> states{};
+  GenerationQueue queue(states, {});
+  owner
+      .submit([&] {
+        queue.run(Stage::Land, 0, [](unsigned) {
+          std::this_thread::sleep_for(std::chrono::milliseconds(2));
+        });
+        auto p = planSettlements({{}, 1});
+        EXPECT_FALSE(p.regions.empty());
+      })
+      .get();
+  EXPECT_EQ(states[1].state, Progress::Complete);
+  GlobalPlan p;
+  p.regions.resize(1);
+  EXPECT_THROW(connectRegions({}, p.regions, {}, {}, &queue),
+               std::invalid_argument);
+  EXPECT_THROW(populate(p, queue), std::invalid_argument);
+}
 TEST(MultiRegion, PriorityAndWorkerOrderCannotAffectPlanning) {
   GlobalConfig c;
   c.level = 3;
@@ -120,6 +176,13 @@ TEST(MultiRegion, PriorityAndWorkerOrderCannotAffectPlanning) {
             383);
   EXPECT_FALSE(std::ranges::contains(partial.centers, i, &Center::region));
   EXPECT_FALSE(partial.centers.empty());
+  TaskSystem pool(2);
+  ResourceManager catalog(pool);
+  auto snapshot = std::make_shared<const GlobalPlan>(std::move(partial));
+  RegionalStream stream(catalog, snapshot);
+  stream.request(i, 10000.);
+  EXPECT_EQ(stream.wait().detail(), Detail::Regional);
+  EXPECT_THROW(stream.request(i, 0.), std::invalid_argument);
 }
 TEST(MultiRegion, FailedWorkIsIsolatedAndResumeOnlyReplaysMissingDependencies) {
   std::array<RegionProgress, 4> states{};
@@ -174,7 +237,8 @@ TEST(MultiRegion, ConcurrentDetailsSurviveOtherFailureAndEviction) {
     r.deferPavement = true;
     targets.push_back({i, 10, r});
   }
-  targets.back().local->block = Id{999};
+  targets.back().local->edits.revision = 123;
+  targets.back().local->edits.base = 12;
   for (unsigned i = 1; i <= 7; ++i)
     targets.push_back({i, 0, {}});
   auto drain = [&] {
@@ -191,6 +255,13 @@ TEST(MultiRegion, ConcurrentDetailsSurviveOtherFailureAndEviction) {
   EXPECT_NE(a->site.layout.id, set.view(375).local->site.layout.id);
   EXPECT_EQ(set.status()[390].state, Progress::Failed);
   EXPECT_EQ(set.status()[390].attempts, 2u);
+  EXPECT_EQ(targets[2].local->edits.base, 12u);
+  targets[2].local->edits = {};
+  targets[2].local->block = Id{999};
+  drain();
+  EXPECT_EQ(set.status()[390].state, Progress::Failed);
+  EXPECT_EQ(set.status()[390].attempts, 2u);
+  EXPECT_EQ(a, set.view(13).local);
   targets[2].local->block.reset();
   drain();
   EXPECT_EQ(a, set.view(13).local);

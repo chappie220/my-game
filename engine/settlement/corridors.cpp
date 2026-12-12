@@ -214,6 +214,8 @@ TransportNetwork connectRegions(const planet::Definition &world,
                                 std::span<const Center> centers,
                                 std::span<const LandUse> land,
                                 GenerationQueue *queue) {
+  if (queue && queue->size() != regions.size())
+    throw std::invalid_argument("mismatched transport queue");
   if (!land.empty() && land.size() != regions.size())
     throw std::invalid_argument("missing land use");
   world.validate();

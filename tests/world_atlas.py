@@ -75,6 +75,19 @@ with TemporaryDirectory() as tmp:
     root = Path(tmp)
     cmd = check(root / 'world', 300000000)
     check(root / 'empty', 0)
+    partial = root / 'partial'
+    subprocess.run([exe, 'atlas', partial, '--region-level', '3',
+                    '--defer-region', '122'], check=True, timeout=90)
+    rows = read(partial / 'regions.csv')
+    assert sum(row['classified'] == '1' for row in rows) == 383
+    assert rows[122]['state'] == rows[122]['reason'] == 'cancelled'
+    assert rows[122]['classified'] == rows[122]['samples'] == '0'
+    assert rows[122]['population'] == '0'
+    assert (partial / 'status.svg').read_bytes() != (root / 'world/status.svg').read_bytes()
+    recipe = root / 'invalid.plan'
+    assert subprocess.run([exe, '--save', recipe, '--defer-region', '1'],
+                          capture_output=True, timeout=90).returncode > 0
+    assert not recipe.exists()
     report = root / 'world' / 'regions.csv'
     original = report.read_bytes()
     assert subprocess.run(cmd, capture_output=True, timeout=90).returncode > 0
