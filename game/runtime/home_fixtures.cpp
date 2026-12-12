@@ -157,7 +157,8 @@ void numeral(const Maker &m, unsigned d, double pitch) {
 // A fixed cell count retains leading zeroes, including at address 0000.
 void plaque(const Maker &m, Id number, unsigned digits, double pitch) {
   auto face = m.at({}, X, -Y);
-  double w = (.5 * digits + .42) * pitch, h = 1.09 * pitch;
+  auto size = plaqueSize(digits, pitch);
+  double w = size.x * .5, h = size.y * .5;
   face.soft({0., 0., .006}, {w * 2., h * 2., .012}, .014, brass);
   face.soft({0., 0., .011}, {w * 2. - .012, h * 2. - .012, .006}, .009, ink);
   for (double side : {-1., 1.}) {

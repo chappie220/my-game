@@ -169,8 +169,45 @@ TEST(HomeDetails, TheLampAndAddressStayOnTheGroundFloorFittings) {
   for (size_t i = 0; i < trim.vertices.size(); ++i)
     ASSERT_EQ(mesh.vertices[start + i].position, trim.vertices[i].position);
   EXPECT_THROW(detail::appendEntrance(mesh, p, b), std::invalid_argument);
-  // A nearby street window leaves too little masonry for a fixture.
-  p.windows[0].opening.hi.x = p.doors[0].closed.lo.x - .55;
+}
+
+TEST(HomeDetails, NarrowPiersFitASmallerAddressWithoutCoveringAWindow) {
+  auto p = smallHouse();
+  Building b{};
+  b.id = p.building;
+  auto jamb = p.doors[0].closed.lo.x;
+  auto center = p.doors[0].bellPosition().x;
+  // Coast, three rings, lot 1900499781451168776 has 548.931 mm.
+  for (double gap : {.548931, .55, .57, .591, .74}) {
+    SCOPED_TRACE(gap);
+    p.windows[0].opening.hi.x = jamb - gap;
+    Mesh near, far;
+    auto bulb = detail::appendEntrance(near, p, b);
+    ASSERT_TRUE(bulb);
+    ASSERT_EQ(bulb, detail::appendEntrance(far, p, b, true));
+    ASSERT_NEAR(bulb->x, center, 1.e-6);
+    ASSERT_TRUE(contains(near, Finish::Luminous));
+    ASSERT_TRUE(contains(near, Finish::Ceramic));
+    auto span = [&](const Mesh &mesh, glm::vec3 paint) {
+      double lo = center, hi = center;
+      for (auto &v : mesh.vertices) {
+        auto q = Vec(v.position);
+        if (std::abs(q.z - 1.72) > .08 || v.albedo != paint || q.x > jamb)
+          continue;
+        lo = std::min(lo, q.x);
+        hi = std::max(hi, q.x);
+      }
+      EXPECT_NEAR((hi + lo) * .5, center, 1.e-6);
+      EXPECT_LE(hi, jamb - .165 + 1.e-6);
+      EXPECT_GE(lo, jamb - gap + .085 - 1.e-6);
+      return hi - lo;
+    };
+    double width = span(near, craft::brass.color);
+    EXPECT_NEAR(width, span(far, craft::iron.color), 1.e-6);
+    EXPECT_NEAR(width, std::min(.32912, 2. * (gap - .415)), 1.e-6);
+  }
+  // Below the minimum legible pitch the plate would foul the sill.
+  p.windows[0].opening.hi.x = jamb - .53;
   EXPECT_FALSE(buildShell(p, b, 0).sconce);
   EXPECT_FALSE(contains(entrance(p, b), Finish::Luminous));
 }
