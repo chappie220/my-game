@@ -71,7 +71,6 @@ bool Display::stream(Point eye, double altitude, double seconds) {
     altitude_ = altitude;
     if (next != desired_) {
       desired_ = std::move(next);
-      logged_ = false;
       for (auto &[_, slot] : slots_)
         slot.wanted = 0;
       for (auto &s : desired_)
@@ -96,6 +95,7 @@ bool Display::stream(Point eye, double altitude, double seconds) {
     }
     if (!slot.wanted && !fade.active() && slot.page) {
       slot.previous = std::move(slot.page);
+      logged_ = false;
       fade.begin(0);
     }
     ready &= !fade.active();
@@ -115,6 +115,7 @@ bool Display::stream(Point eye, double altitude, double seconds) {
       continue;
     ready = false;
     if (!slot.task && launched < 18 && inFlight < 36) {
+      logged_ = false;
       slot.pending = id;
       slot.issued = Clock::now();
       slot.task = catalog_.request<GeometryPage>(

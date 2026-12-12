@@ -1,9 +1,10 @@
 #include "engine/settlement/access.hpp"
 #include "engine/planet/coordinates.hpp"
+#include "engine/settlement/metro/plan.hpp"
 #include <algorithm>
 #include <cmath>
+#include <numeric>
 #include <queue>
-#include <set>
 #include <tuple>
 
 namespace omg::city {
@@ -93,13 +94,13 @@ template <class T> auto sorted(const std::vector<T> &items) {
   return order;
 }
 void validate(const AccessNetwork &n) {
-  std::set<Id> ids;
+  // A flat scratch list bounds the cost of validating a large import.
+  std::vector<Id> ids;
+  ids.reserve(n.nodes.size() + n.links.size());
   for (auto &v : n.nodes)
-    if (!ids.insert(v.id).second)
-      throw std::invalid_argument("duplicate access node");
+    ids.push_back(v.id);
   for (auto &e : n.links) {
-    if (!ids.insert(e.id).second)
-      throw std::invalid_argument("duplicate access link");
+    ids.push_back(e.id);
     for (unsigned i : {e.a, e.b}) {
       auto kind = n.nodes.at(i).kind;
       bool restricted =
@@ -110,12 +111,17 @@ void validate(const AccessNetwork &n) {
         throw std::invalid_argument("uncontrolled motorway connection");
     }
   }
+  std::ranges::sort(ids);
+  if (std::ranges::adjacent_find(ids) != ids.end())
+    throw std::invalid_argument("duplicate access identity");
 }
 } // namespace
 AccessNetwork buildAccess(const GlobalPlan &plan) {
   plan.config.world.validate();
   AccessNetwork n;
   n.radius = plan.config.world.radius;
+  n.source = plan.id;
+  n.worldKey = plan.config.world.key();
   constexpr unsigned none = ~0u;
   std::map<Id, unsigned> places;
   std::vector<unsigned> hub(plan.regions.size(), none), interchange(hub);
@@ -322,6 +328,124 @@ Id AccessNetwork::attach(Id place, const Graph &graph, D surveyUp) {
   }
 }
 
+namespace {
+// Temporary, index-only connectivity checks. In particular, a pair of ramps
+// cannot repair a severed pedestrian connection between surface streets.
+struct Groups {
+  std::vector<unsigned> parent;
+  explicit Groups(size_t n) : parent(n) {
+    std::iota(parent.begin(), parent.end(), 0);
+  }
+  unsigned root(unsigned i) {
+    while (i != parent[i]) {
+      parent[i] = parent[parent[i]];
+      i = parent[i];
+    }
+    return i;
+  }
+  void unite(unsigned i, unsigned j) {
+    auto a = root(i), b = root(j);
+    parent[std::max(a, b)] = std::min(a, b);
+  }
+};
+} // namespace
+
+Id AccessNetwork::attach(const metro::Plan &p) {
+  using Class = metro::StreetClass;
+  auto it = std::ranges::find(nodes, p.place.id, &AccessNode::id);
+  if (it == nodes.end() || it->kind != AccessKind::Settlement)
+    throw std::out_of_range("unknown metropolitan settlement");
+  if (!source || source != p.source || radius != p.world.radius ||
+      worldKey != p.world.key() || p.generator != metro::version ||
+      p.profile != p.policy.levels.back().id ||
+      p.id != metro::identity(p.place.id, p.profile))
+    throw std::invalid_argument("foreign metropolitan plan");
+  auto frame = planet::Tangent::at(planet::unitDirection(p.place.up) * radius);
+  if (frame.origin != p.frame.origin || frame.axes != p.frame.axes ||
+      !(glm::distance(it->up, p.place.up) < 1.e-10))
+    throw std::invalid_argument("inconsistent metropolitan chart");
+  auto hub = unsigned(it - nodes.begin());
+  auto transferId = derive(p.place.id, 833);
+  if (std::ranges::contains(links, transferId, &AccessLink::id))
+    throw std::invalid_argument("place already has a street network");
+  if (p.core >= p.cells.size() || p.centers.empty() ||
+      p.centers.front().cell != p.core || p.streets.empty() ||
+      p.nodes.size() + nodes.size() > std::numeric_limits<unsigned>::max() ||
+      p.streets.size() + links.size() >= std::numeric_limits<unsigned>::max())
+    throw std::invalid_argument("incomplete metropolitan street network");
+  for (auto &center : p.centers) {
+    const auto &cell = p.cells.at(center.cell);
+    if (!cell.built() || cell.node >= p.nodes.size() ||
+        p.nodes[cell.node].elevated ||
+        !(glm::distance(p.nodes[cell.node].point, cell.center) < .001))
+      throw std::invalid_argument("invalid metropolitan center");
+  }
+  auto gate = p.cells[p.core].node;
+  unsigned base = unsigned(nodes.size());
+  const size_t oldLinks = links.size();
+  try {
+    nodes.reserve(base + p.nodes.size());
+    links.reserve(oldLinks + p.streets.size() + 1);
+    for (auto &v : p.nodes) {
+      if (v.cell >= p.cells.size() ||
+          p.cells[v.cell].terrain != metro::GroundType::Land ||
+          p.cells[v.cell].pattern == metro::Pattern::Outside ||
+          !std::isfinite(v.elevation))
+        throw std::invalid_argument("invalid metropolitan junction");
+      node(*this, v.id, p.frame.planet(D(v.point, 0.)),
+           v.elevated ? AccessKind::Interchange : AccessKind::Street);
+    }
+    Groups vehicles(p.nodes.size()), walking(p.nodes.size());
+    for (auto &s : p.streets) {
+      auto &a = p.nodes.at(s.a), &b = p.nodes.at(s.b);
+      // Keep the finer metropolitan classification alongside the intercity
+      // travel standard so that residential lanes remain identifiable.
+      auto road = std::array{Motorway, Expressway, Primary, Secondary,
+                             Tertiary, Local,      Local,   Secondary}
+                      .at(unsigned(s.kind));
+      bool ramp = s.kind == Class::Ramp, trunk = standard(road).controlled;
+      if (s.cell >= p.cells.size() ||
+          p.cells[s.cell].terrain != metro::GroundType::Land ||
+          p.cells[s.cell].pattern == metro::Pattern::Outside ||
+          !(s.width > 0. && std::isfinite(s.width)) ||
+          (trunk && !(a.elevated && b.elevated)) ||
+          (a.elevated || b.elevated) != (ramp || trunk) ||
+          (s.crossing == Crossing::Viaduct) != (ramp || trunk) ||
+          (!ramp && !trunk && s.crossing != Crossing::Surface &&
+           s.crossing != Crossing::RiverBridge))
+        throw std::invalid_argument("inconsistent metropolitan road class");
+      double grade = trunk ? .07 : ramp ? .10 : .12;
+      double run = glm::distance(a.point, b.point);
+      double rise = std::abs(b.elevation - a.elevation);
+      if (!(run > .01 && std::isfinite(run) && rise <= grade * run + .0001))
+        throw std::invalid_argument("invalid metropolitan grade");
+      auto u = base + s.a, v = base + s.b;
+      double arc = planet::arcDistance(nodes[u].up, nodes[v].up, radius);
+      join(*this, s.id, 0, u, v, road, ramp, 1., std::hypot(arc, rise));
+      links.back().crossing = s.crossing;
+      links.back().street = s.kind;
+      vehicles.unite(s.a, s.b);
+      if (!trunk && !ramp)
+        walking.unite(s.a, s.b);
+    }
+    for (unsigned i = 0; i < p.nodes.size(); ++i)
+      if (vehicles.root(i) != vehicles.root(gate) ||
+          (!p.nodes[i].elevated && walking.root(i) != walking.root(gate)))
+        throw std::invalid_argument("disconnected metropolitan streets");
+    // The regional settlement denotes the entire catchment. Its nominal
+    // position need not coincide with the buildable terrace selected later.
+    // This is a zero-cost address change, never an unsurveyed shortcut.
+    links.push_back(
+        {transferId, 0, hub, base + gate, Local, 0., 0., false, true});
+    validate(*this);
+    return nodes[base + gate].id;
+  } catch (...) {
+    nodes.resize(base);
+    links.resize(oldLinks);
+    throw;
+  }
+}
+
 Route AccessNetwork::route(Id from, Id to, Mode mode) const {
   auto index = [&](Id id) {
     auto it = std::ranges::find(nodes, id, &AccessNode::id);
@@ -330,14 +454,23 @@ Route AccessNetwork::route(Id from, Id to, Mode mode) const {
     return unsigned(it - nodes.begin());
   };
   auto start = index(from), finish = index(to);
-  std::vector<std::vector<unsigned>> adj(nodes.size());
-  for (unsigned k = 0; k < links.size(); ++k) {
+  if (start == finish)
+    return {0., {start}, {}};
+  // Keep adjacency contiguous and transient. Fill backwards so the final
+  // spans visit roads in input order without a separate cursor per node.
+  std::vector<size_t> offsets(nodes.size() + 1);
+  for (auto &e : links) {
+    if (e.a >= nodes.size() || e.b >= nodes.size())
+      throw std::out_of_range("invalid routing link");
+    ++offsets[e.a];
+    ++offsets[e.b];
+  }
+  std::partial_sum(offsets.begin(), offsets.end(), offsets.begin());
+  std::vector<unsigned> edges(offsets.back());
+  for (unsigned k = unsigned(links.size()); k-- > 0;) {
     auto &e = links[k];
-    if (mode == Mode::Pedestrian ? (e.ramp || standard(e.road).controlled)
-                                 : e.road == Pedestrian)
-      continue;
-    adj.at(e.a).push_back(k);
-    adj.at(e.b).push_back(k);
+    edges[--offsets[e.a]] = k;
+    edges[--offsets[e.b]] = k;
   }
   std::vector<double> time(nodes.size(),
                            std::numeric_limits<double>::infinity());
@@ -364,14 +497,19 @@ Route AccessNetwork::route(Id from, Id to, Mode mode) const {
       std::ranges::reverse(path.edges);
       return path;
     }
-    for (unsigned k : adj[i]) {
+    for (size_t pos = offsets[i]; pos < offsets[i + 1]; ++pos) {
+      auto k = edges[pos];
       auto &e = links[k];
+      if (mode == Mode::Pedestrian ? (e.ramp || standard(e.road).controlled)
+                                   : e.road == Pedestrian)
+        continue;
       unsigned j = e.a == i ? e.b : e.a;
       double speed = mode == Mode::Pedestrian
                          ? 1.4
                          : (e.ramp ? 35. : standard(e.road).speedKmh) / 3.6;
       double next =
           t + e.meters / speed + (nodes[j].kind == AccessKind::Toll ? 20. : 0.);
+      // A zero-length address transfer must never replace its own predecessor.
       if (next < time[j]) {
         time[j] = next;
         prev[j] = k;

@@ -13,9 +13,19 @@ void Readback::allocate(VkExtent2D extent) {
     vkGetBufferMemoryRequirements(ctx.device, buffer, &requirements);
     VkPhysicalDeviceMemoryProperties types{};
     vkGetPhysicalDeviceMemoryProperties(ctx.physical, &types);
-    uint32_t index = 0;
-    while (index < types.memoryTypeCount && (!(requirements.memoryTypeBits & (1u << index)) ||
-           !(types.memoryTypes[index].propertyFlags & VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT))) ++index;
+    // Prefer a CPU-cached mapping for repeated reads of tightly packed pixels.
+    // Invalidation in save() also covers non-coherent memory types.
+    uint32_t index = types.memoryTypeCount;
+    for (uint32_t i = 0; i < types.memoryTypeCount; ++i) {
+        auto flags = types.memoryTypes[i].propertyFlags;
+        if (!(requirements.memoryTypeBits & (1u << i)) || !(flags & VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT))
+            continue;
+        if (index == types.memoryTypeCount) index = i;
+        if (flags & VK_MEMORY_PROPERTY_HOST_CACHED_BIT) {
+            index = i;
+            break;
+        }
+    }
     if (index == types.memoryTypeCount) throw std::runtime_error("No host-visible memory for readback");
     VkMemoryAllocateInfo allocation{};
     allocation.sType = VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO;

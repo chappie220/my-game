@@ -5,16 +5,17 @@
 #include <string>
 
 namespace omg {
-Window::Window() {
+Window::Window(int width, int height, bool resizable, bool hidden) {
     mapping_.bind("sideways", {{Button{Key::d}}, {Button{Key::a}, -1}, {PadAxis::leftX}});
     mapping_.bind("forward", {{Button{Key::w}}, {Button{Key::s}, -1}, {PadAxis::leftY, -1}});
     mapping_.bind("close", {{Button{Key::escape}}});
     mapping_.bind("toggleScene", {{Button{Key::tab}}});
     if (!SDL_Init(SDL_INIT_VIDEO | SDL_INIT_GAMEPAD))
         throw std::runtime_error(std::string("SDL_Init: ") + SDL_GetError());
-    window_.reset(
-        SDL_CreateWindow("Oh My Game", 960, 640,
-                         SDL_WINDOW_VULKAN | SDL_WINDOW_RESIZABLE | SDL_WINDOW_HIGH_PIXEL_DENSITY));
+    SDL_WindowFlags flags = SDL_WINDOW_VULKAN | SDL_WINDOW_HIGH_PIXEL_DENSITY;
+    if (resizable) flags |= SDL_WINDOW_RESIZABLE;
+    if (hidden) flags |= SDL_WINDOW_HIDDEN;
+    window_.reset(SDL_CreateWindow("Oh My Game", width, height, flags));
     if (!window_) {
         std::string error = SDL_GetError();
         SDL_Quit();

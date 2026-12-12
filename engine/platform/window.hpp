@@ -14,7 +14,7 @@ struct Controls {
 };
 class Window {
   public:
-    Window();
+    explicit Window(int width = 960, int height = 640, bool resizable = true, bool hidden = false);
     ~Window();
     Window(const Window &) = delete;
     Window &operator=(const Window &) = delete;

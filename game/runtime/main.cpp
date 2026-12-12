@@ -16,7 +16,7 @@ omg::RuntimeConfig parse(int argc, char **argv) {
             config.settlement=argv[++i];
         else if(arg=="--city-view" && i+1<argc){
             config.cityView=argv[++i];
-            if(config.cityView!="street" && config.cityView!="junction" && config.cityView!="skyline")
+            if(config.cityView!="street" && config.cityView!="junction" && config.cityView!="skyline" && config.cityView!="bridge")
                 throw std::invalid_argument("invalid city view");
         }
         else if(arg=="--city-plan" && i+1<argc)
@@ -117,6 +117,20 @@ omg::RuntimeConfig parse(int argc, char **argv) {
             config.checkWindow = true;
         else if (arg == "--profile" && i + 1 < argc)
             config.profile = argv[++i];
+        else if (arg == "--hidden")
+            config.hidden = true;
+        else if (arg == "--size" && i + 1 < argc) {
+            std::string_view s(argv[++i]);
+            auto end = s.data() + s.size();
+            auto [next, ec] = std::from_chars(s.data(), end, config.width);
+            if (ec != std::errc{} || next == end || *next != 'x')
+                throw std::invalid_argument("expected window size WIDTHxHEIGHT");
+            auto [pos, error] = std::from_chars(next + 1, end, config.height);
+            if (error != std::errc{} || pos != end || config.width <= 0 || config.height <= 0)
+                throw std::invalid_argument("invalid window dimensions");
+        }
+        else if (arg == "--capture-sequence" && i + 1 < argc)
+            config.sequence=argv[++i];
         else if (arg == "--capture" && i + 1 < argc)
             config.capture = argv[++i];
         else if ((arg == "--frames" || arg == "--fps") && i + 1 < argc) {
@@ -136,6 +150,23 @@ omg::RuntimeConfig parse(int argc, char **argv) {
         throw std::invalid_argument("study regions select their own density and seed");
     if ((global || metroStudy) && explicitRings)
         throw std::invalid_argument("global settlement size is selected by population");
+    if (config.route == "metro" || config.cityView == "bridge") {
+        if (!metroStudy && config.settlement != "metro")
+            throw std::invalid_argument("metropolitan camera requires --settlement metro or metro-<study>");
+        if (config.route == "metro" && (config.frames < 2 || !config.cityView.empty() ||
+                                         config.orthographic || config.moveCamera))
+            throw std::invalid_argument("metro route requires --frames >= 2 and selects its own camera");
+    }
+    if (config.hidden && (!config.frames || config.checkWindow))
+        throw std::invalid_argument("hidden capture requires a bounded run without window checks");
+    if (!config.sequence.empty()) {
+        if (!config.frames || !config.capture.empty())
+            throw std::invalid_argument("capture sequence requires a frame count and its own output directory");
+        if (std::filesystem::exists(config.sequence))
+            throw std::invalid_argument("capture sequence directory must be new");
+        omg::env::distinctOutputs({config.sequence, config.capture, config.graph, config.profile,
+                                   config.planetStats, config.tileLog, config.environmentLog});
+    }
     if (metroStudy && explicitSeed)
         throw std::invalid_argument("fixed metropolitan studies select their own seed");
     if ((metroStudy || config.settlement=="metro") && config.layers)

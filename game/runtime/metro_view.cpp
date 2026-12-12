@@ -61,7 +61,10 @@ Stand street(const Plan &p, unsigned center) {
 View::View(const RuntimeConfig &config, ResourceManager &catalog, Entity camera,
            std::shared_ptr<const GlobalPlan> g, Id place)
     : camera_(camera), ortho_(config.orthographic), motion_(config.moveCamera),
-      shadows_(config.shadows) {
+      shadows_(config.shadows), interactive_(!config.frames),
+      traverseFrames_(config.route == "metro" ? config.frames : 0) {
+  if (config.cityView == "bridge")
+    mode_ = Mode::Bridge;
   if (config.cityView == "street")
     mode_ = Mode::Street;
   if (config.cityView == "junction")
@@ -80,7 +83,17 @@ View::View(const RuntimeConfig &config, ResourceManager &catalog, Entity camera,
         config.cityChanges);
   }
 }
-void View::frameSite(const Plan &p, float aspect) {
+void View::frameSite(const CityModel &city, float aspect) {
+  const auto &p = city.plan;
+  bool animate = initialized_;
+  if (animate && ortho_) {
+    // Start the perspective flight at the same ground footprint.
+    current_.fov = .08;
+    auto old = current_.range;
+    current_.range = .5 * old / std::tan(.5 * current_.fov);
+    current_.eye -= current_.forward() * (current_.range - old);
+    ortho_ = false;
+  }
   initialized_ = true;
   target_ = p.cells[p.centers.at(center_).cell].center;
   yaw_ = -.52;
@@ -97,8 +110,8 @@ void View::frameSite(const Plan &p, float aspect) {
     target_ = (lo + hi) * .5;
     yaw_ = 0.;
     pitch_ = ortho_ ? 1.57079 : 1.15;
-    extent_ = std::max((hi.x - lo.x) / aspect, hi.y - lo.y);
-    range_ = extent_ * (ortho_ ? 1.11 : 1.24);
+    auto extent = std::max((hi.x - lo.x) / aspect, hi.y - lo.y);
+    range_ = extent * (ortho_ ? 1.11 : 1.24);
     break;
   }
   case Mode::Skyline:
@@ -113,6 +126,38 @@ void View::frameSite(const Plan &p, float aspect) {
     pitch_ = .86;
     yaw_ = -std::atan2(stand.forward.x, stand.forward.y) - .39;
     break;
+  case Mode::Bridge: {
+    const Link *best = nullptr;
+    double nearest = 1.e20;
+    for (auto &l : p.links) {
+      if (l.deck.empty())
+        continue;
+      double d = glm::distance(target_, Point(l.deck[l.deck.size() / 2]));
+      if (d < nearest) {
+        best = &l;
+        nearest = d;
+      }
+    }
+    if (!best) {
+      if (!animate)
+        throw std::invalid_argument(
+            "this metropolitan survey contains no river bridge");
+      mode_ = Mode::Skyline;
+      frameSite(city, aspect);
+      return;
+    }
+    auto &deck = best->deck;
+    auto forward = glm::normalize(Point(deck.back() - deck.front()));
+    if (glm::distance(target_, Point(deck.front())) <
+        glm::distance(target_, Point(deck.back())))
+      forward = -forward;
+    target_ = Point(deck[deck.size() / 2]);
+    yaw_ = -std::atan2(forward.x, forward.y) + .51;
+    pitch_ = .385;
+    range_ =
+        std::clamp(.58 * glm::distance(deck.front(), deck.back()), 340., 1400.);
+    break;
+  }
   case Mode::Street:
     target_ = stand.at;
     range_ = 1.86;
@@ -120,71 +165,128 @@ void View::frameSite(const Plan &p, float aspect) {
     yaw_ = -std::atan2(stand.forward.x, stand.forward.y);
     break;
   }
+  desiredRange_ = range_;
+  if (animate)
+    flight_.emplace(current_, pose(city));
   std::cout << std::format(
       "Metro camera={} center={} role={} x={:.2f} y={:.2f} range={:.2f}\n",
       unsigned(mode_), p.centers.at(center_).id, name(p.centers[center_].role),
       target_.x, target_.y, range_);
 }
+Shot View::pose(const CityModel &city) const {
+  auto &p = city.plan;
+  bool walking = mode_ == Mode::Street;
+  auto aim =
+      project(p, target_, height(city, target_) + (walking ? range_ : 1.));
+  Shot shot{aim, yaw_, pitch_, range_, glm::radians(walking ? 67. : 52.)};
+  if (!walking)
+    shot.eye -= shot.forward() * range_;
+  return shot;
+}
+
+Shot View::travel(const CityModel &city, unsigned index) {
+  auto &p = city.plan;
+  if (!traverse_) {
+    traverse_.emplace(p);
+    std::cout << std::format(
+        "Metro traverse from={} to={} distance_m={:.2f} frames={}\n",
+        p.districts[p.cells[traverse_->before].district].id,
+        p.districts[p.cells[traverse_->after].district].id,
+        traverse_->to - traverse_->from, traverseFrames_);
+  }
+  double t = double(index) / (traverseFrames_ - 1);
+  auto &trip = *traverse_;
+  auto q = trip.location(t);
+  auto cell = city.index.locate(p, q);
+  if (cell != none && p.cells[cell].district != none &&
+      p.cells[cell].district != routeDistrict_) {
+    routeDistrict_ = p.cells[cell].district;
+    auto &d = p.districts[routeDistrict_];
+    std::cout << std::format(
+        "Metro crossing frame={} district={} role={} density={:.4f}\n", index,
+        d.id, name(d.role), p.cells[cell].density);
+  }
+  auto ease = glm::smoothstep(0., 1., t);
+  auto altitude = std::lerp(475., 178., ease);
+  auto eye = project(p, q, height(city, q) + altitude);
+  auto yaw = -std::atan2(trip.direction.x, trip.direction.y) + .27 - .49 * ease;
+  double pitch = .555 + .37 * ease;
+  return {eye, yaw, pitch, altitude / std::sin(pitch), glm::radians(57.)};
+}
+
 bool View::update(Frame &frame, Scene &scene, const Window &window,
-                  const FrameTiming &timing, float aspect) {
+                  const FrameTiming &timing, float aspect,
+                  unsigned frameIndex) {
   auto city = display_->poll();
   if (!city)
     return false;
   auto &p = city->plan;
   auto &keys = window.input();
-  auto input = window.controls();
-  if (!initialized_)
-    frameSite(p, aspect);
-  for (unsigned i = 0; i < 4; ++i)
-    if (keys.button(Key(30 + i)).pressed) {
-      mode_ = Mode(i);
-      ortho_ = mode_ == Mode::Overview;
-      frameSite(p, aspect);
+  auto input = interactive_ ? window.controls() : Controls{};
+  double dt = std::min(.05, timing.variableDelta);
+  if (!interactive_ && !motion_)
+    dt = 0.;
+  if (traverseFrames_)
+    current_ = travel(*city, frameIndex);
+  else {
+    if (!initialized_)
+      frameSite(*city, aspect);
+    for (unsigned i = 0; i < 5; ++i)
+      if (interactive_ && keys.button(Key(30 + i)).pressed) {
+        mode_ = Mode(i);
+        frameSite(*city, aspect);
+      }
+    if (interactive_ &&
+        (keys.button(Key::left).pressed || keys.button(Key::right).pressed)) {
+      auto n = unsigned(p.centers.size());
+      center_ = (center_ + (keys.button(Key::left).pressed ? n - 1 : 1)) % n;
+      if (mode_ == Mode::Overview)
+        mode_ = Mode::Skyline;
+      frameSite(*city, aspect);
     }
-  if (keys.button(Key::left).pressed || keys.button(Key::right).pressed) {
-    auto n = unsigned(p.centers.size());
-    center_ = (center_ + (keys.button(Key::left).pressed ? n - 1 : 1)) % n;
-    if (mode_ == Mode::Overview) {
-      mode_ = Mode::Skyline;
-      ortho_ = false;
+    if (flight_) {
+      current_ = flight_->advance(timing.elapsed);
+      if (flight_->arrived())
+        flight_.reset();
+    } else {
+      bool walking = mode_ == Mode::Street;
+      yaw_ += input.drag * .005;
+      if (motion_ && frameIndex)
+        yaw_ += dt * .25;
+      if (interactive_ && keys.mouseWheel().y)
+        desiredRange_ = std::clamp(
+            desiredRange_ * std::exp(-.145 * keys.mouseWheel().y),
+            walking ? 1.7 : 9., walking ? 180. : p.pitch * p.side * 1.55);
+      range_ = std::lerp(range_, desiredRange_, 1. - std::exp(-dt * 13.));
+      pitch_ = std::clamp(pitch_ + dt * (int(keys.button(Key::up).down) -
+                                         int(keys.button(Key::down).down)),
+                          walking ? -1.45 : .04, 1.57079);
+      Point right{std::cos(yaw_), std::sin(yaw_)}, forward{-right.y, right.x};
+      double speed = walking ? std::max(5., range_) : range_ * .44;
+      if (input.sideways || input.forward) {
+        auto next = target_ + dt * speed *
+                                  (double(input.sideways) * right +
+                                   double(input.forward) * forward);
+        if (city->index.locate(p, next) != none)
+          target_ = next;
+      }
+      current_ = pose(*city);
     }
-    frameSite(p, aspect);
   }
-  bool walking = mode_ == Mode::Street;
-  double dt = timing.variableDelta;
-  yaw_ += input.drag * .005;
-  if (motion_)
-    yaw_ += dt * .25;
-  range_ =
-      std::clamp(range_ * std::exp(-.145 * keys.mouseWheel().y),
-                 walking ? 1.7 : 9., walking ? 180. : p.pitch * p.side * .9);
-  pitch_ = std::clamp(pitch_ + dt * (int(keys.button(Key::up).down) -
-                                     int(keys.button(Key::down).down)),
-                      walking ? -1.45 : .04, 1.57079);
-  Point right{std::cos(yaw_), std::sin(yaw_)}, forward{-right.y, right.x};
-  double speed = walking ? std::max(5., range_) : range_ * .44;
-  target_ += dt * speed *
-             (double(input.sideways) * right + double(input.forward) * forward);
-  double limit = .315 * p.side * p.pitch;
-  target_ = glm::clamp(target_, Point{-limit}, Point{limit});
-  auto aim =
-      project(p, target_, height(*city, target_) + (walking ? range_ : 1.));
-  auto look = D(forward * std::cos(pitch_), -std::sin(pitch_));
-  auto eye = walking ? aim : aim - look * range_;
+  auto eye = current_.eye;
+  auto look = current_.forward();
   auto floor = height(*city, Point(eye));
-  if (!walking)
-    eye.z = std::max(eye.z, project(p, Point(eye), floor).z + 2.);
-  if (!walking)
-    look = glm::normalize(aim - eye);
-  auto &pose = scene.transform(camera_);
-  pose.position = eye;
-  pose.rotation = glm::quatLookAtRH(V(look), up);
+  auto minHeight = project(p, Point(eye), floor).z;
+  eye.z = std::max(eye.z, minHeight + 1.7);
+  auto &transform = scene.transform(camera_);
+  transform.position = eye;
+  transform.rotation = glm::quatLookAtRH(V(look), up);
   auto &lens = *scene.entities().get<Camera>(camera_);
   lens.mode = ortho_ ? Projection::Orthographic : Projection::Perspective;
   lens.nearPlane = ortho_ ? 1.f : .12f;
   lens.farPlane = 400000.f;
-  lens.orthographicHeight = float(range_);
-  lens.verticalFov = glm::radians(walking ? 67.f : 52.f);
+  lens.orthographicHeight = float(current_.range);
+  lens.verticalFov = float(current_.fov);
   frame.orthographic = ortho_;
   frame.draws.clear();
   frame.residentMeshes.clear();
@@ -193,7 +295,7 @@ bool View::update(Frame &frame, Scene &scene, const Window &window,
   frame.reverseNear = ortho_ ? 0.f : lens.nearPlane;
   frame.eyeWorld = {};
   frame.materialOrigin = V(eye);
-  auto altitude = std::max(0., eye.z - project(p, Point(eye), floor).z);
+  auto altitude = eye.z - minHeight;
   frame.altitude = float(altitude);
   frame.clear = {.261, .48, .847};
   frame.sky = {0, 0, 1, .16};
@@ -202,9 +304,9 @@ bool View::update(Frame &frame, Scene &scene, const Window &window,
                       : float(std::min(.00011, .071 / std::max(1., altitude)))};
   frame.exposure = 1.08f;
   auto sun = glm::normalize(V{-.54, -.68, .76});
-  float radius =
-      std::clamp(float(range_ * .88), walking ? 91.f : 145.f, 2700.f);
-  auto shift = V(look) * std::min(.59f * radius, float(range_ * .79 + 28.));
+  float radius = std::clamp(float(current_.range * .88), 91.f, 2700.f);
+  auto shift =
+      V(look) * std::min(.59f * radius, float(current_.range * .79 + 28.));
   auto shadow = glm::orthoRH_ZO(-radius, radius, -radius, radius, 1.f,
                                 6 * radius + 450.f);
   shadow[1][1] *= -1;
@@ -212,7 +314,8 @@ bool View::update(Frame &frame, Scene &scene, const Window &window,
   frame.light = {sun, shadow * glm::lookAtRH(shift + sun * (3 * radius + 200.f),
                                              shift, up)};
   frame.light.intensity = 5.1f;
-  return display_->draw(frame, glm::translate(glm::mat4{1}, -V(eye)),
-                        Point(eye), altitude, timing.elapsed);
+  return display_->draw(
+      frame, glm::translate(glm::mat4{1}, -V(eye)), Point(eye), altitude,
+      traverseFrames_ && frameIndex ? 1. / 30. : timing.elapsed);
 }
 } // namespace omg::city::metro
