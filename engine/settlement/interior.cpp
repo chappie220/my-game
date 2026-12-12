@@ -4,10 +4,16 @@
 
 namespace omg::city::home {
 namespace {
-constexpr double partition = partitionThickness, doorWidth = .81, coreWidth = 2.40;
+constexpr double partition = partitionThickness, doorWidth = .81,
+                 coreWidth = 2.40;
 constexpr double tolerance = .00001;
 constexpr double going = .27;
 constexpr double maxRise = .18;
+constexpr double porchLanding = .78, porchTread = .32;
+struct Porch {
+  int count;
+  double rise, depth, foundation;
+};
 void add(std::vector<Box> &out, Vec lo, Vec hi) {
   if (glm::all(glm::greaterThan(hi - lo, Vec(tolerance))))
     out.push_back({lo, hi});
@@ -137,13 +143,13 @@ void wing(Plan &p, Use use, Room hall, bool right, double limit) {
     add(p.barriers, {l, bottom, a.z + 2.14}, {r, top, b.z});
     auto side = right ? 1. : -1.;
     auto face = x + side * (.5 * partition - .022);
-    p.doors.push_back({derive(id, 972),
-                       hall.id,
-                       id,
-                       {{face - .022, bottom, a.z}, {face + .022, top, a.z + 2.14}},
-                       {x + side * (.5 * partition + .007),
-                        i ? bottom + .006 : top - .006},
-                       side * (i ? -1. : 1.) * std::numbers::pi / 2.});
+    p.doors.push_back(
+        {derive(id, 972),
+         hall.id,
+         id,
+         {{face - .022, bottom, a.z}, {face + .022, top, a.z + 2.14}},
+         {x + side * (.5 * partition + .007), i ? bottom + .006 : top - .006},
+         side * (i ? -1. : 1.) * std::numbers::pi / 2.});
   }
 }
 
@@ -172,12 +178,10 @@ void glazing(Plan &p, const Envelope &e) {
     }
   }
 }
-} // namespace
 
-std::optional<Plan> layout(const Envelope &e, double thresholdRise) {
+std::optional<Plan> assemble(const Envelope &e, Porch porch) {
   if (!e.building || e.footprint.size() != 4 || e.floors.empty() ||
       !e.entrance.id || e.entrance.wall != 0 || e.entrance.floor ||
-      !(thresholdRise >= -.12 && thresholdRise <= 1.15) ||
       !(e.wallThickness >= .12 && e.wallThickness <= .50) ||
       e.use == Use::Factory)
     return {};
@@ -235,12 +239,11 @@ std::optional<Plan> layout(const Envelope &e, double thresholdRise) {
   front.sweep = -std::numbers::pi / 2.;
   p.doors.push_back(front);
   // A flush porch and as many risers as the measured grade requires.
-  auto count = std::max(1, int(std::ceil(thresholdRise / maxRise)));
-  for (int i = 0; i < count; ++i) {
-    double start = i ? -.78 - .32 * (i - 1) : 0.;
-    double h = -i * std::max(0., thresholdRise) / count;
-    add(p.surfaces, {l.x - .34, -.78 - .32 * i, h - .20},
-        {r.x + .34, start, h});
+  for (int i = 0; i < porch.count; ++i) {
+    double start = i ? -porch.depth - porchTread * (i - 1) : 0.;
+    add(p.surfaces,
+        {l.x - .34, -porch.depth - porchTread * i, -porch.foundation},
+        {r.x + .34, start, -i * porch.rise});
   }
   auto steps = unsigned(std::ceil((height - tolerance) / (2 * maxRise)));
   double landingDepth = 1.12;
@@ -283,27 +286,51 @@ std::optional<Plan> layout(const Envelope &e, double thresholdRise) {
   return p;
 }
 
+} // namespace
+
+std::optional<Plan> layout(const Envelope &e, double thresholdRise) {
+  if (!(thresholdRise >= -.12 && thresholdRise <= 1.15))
+    return {};
+  int count = std::max(1, int(std::ceil(thresholdRise / maxRise)));
+  return assemble(e, {count, std::max(0., thresholdRise) / count, porchLanding,
+                      std::max(.20, thresholdRise + .10)});
+}
+
 std::optional<Plan> layout(const Building &b, const Utilities &utilities,
                            const Survey &terrain) {
   if (b.footprint.size() != 4 || !terrain)
     return {};
   auto out = glm::normalize(b.footprint[0] - b.footprint[3]);
-  // On a downhill approach each additional tread moves the toe farther
-  // from the facade. Never reduce the count again on a local grade change.
-  double rise = -.12;
-  for (int count = 1; count <= 7;) {
-    auto toe = b.entrance + out * (.78 + .32 * (count - 1) + .26);
-    auto height = b.base - terrain(toe).height - approachLift;
-    if (!(height >= -.12 && height <= 1.15))
+  Point across{-out.y, out.x};
+  // The diagonal path can miss either side of the stair. Test the exposed
+  // soil both at the toe and where a walker's shins first meet the riser.
+  // Re-sample after every extension, as the site can slope away from us.
+  for (int count = 1; count <= 7; ++count) {
+    double run = porchTread * (count - 1);
+    double depth = std::min(porchLanding, b.apron - run);
+    if (depth < .68 - tolerance)
+      break;
+    Point toe = b.entrance + out * (depth + run);
+    double drop = 0.;
+    for (double x : {-.76, -.38, 0., .38, .76})
+      for (double dy : {0., .16, .30}) {
+        double z = terrain(toe + across * x + out * dy).height;
+        if (!std::isfinite(z))
+          return {};
+        drop = std::max(drop, b.base - z);
+      }
+    // Leave at most 20 cm at the exposed edge. Prefer even risers from
+    // the paved centre, sharing any extra drop across the whole stair.
+    if (drop > .20 + (count - 1) * maxRise)
+      continue;
+    double paved = b.base - terrain(toe + out * .26).height - approachLift;
+    if (!(paved >= -.12 && paved <= 1.15))
       return {};
-    rise = std::max(rise, height);
-    int required = std::max(1, int(std::ceil(rise / maxRise)));
-    if (required <= count) {
-      if (.78 + .32 * (count - 1) > b.apron)
-        return {};
-      return layout(envelope(b, utilities), rise);
-    }
-    count = required;
+    double minimum = count > 1 ? (drop - .19) / (count - 1) : 0.;
+    double rise = std::clamp(std::max(paved / count, minimum), 0., maxRise);
+    return assemble(
+        envelope(b, utilities),
+        {count, rise, depth, std::max({.20, b.foundation, drop + .06})});
   }
   return {};
 }

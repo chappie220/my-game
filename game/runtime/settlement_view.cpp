@@ -1,5 +1,6 @@
 #include "game/runtime/settlement_view.hpp"
 #include "engine/planet/coordinates.hpp"
+#include "engine/settlement/approach.hpp"
 #include "engine/settlement/global.hpp"
 #include "engine/settlement/replay.hpp"
 #include "engine/settlement/scenarios.hpp"
@@ -390,24 +391,7 @@ void SettlementView::debug() {
   overlay_ = std::make_shared<Mesh>();
   auto &m = *overlay_;
   auto stroke = [&](Point a, Point b, double width, V tint, double lift = .42) {
-    double len = glm::distance(a, b);
-    if (len < 1e-6)
-      return;
-    Point v = (b - a) / len;
-    Point n = Point(-v.y, v.x) * (.5 * width);
-    unsigned segments = unsigned(std::ceil(len / 2.));
-    for (unsigned k = 0; k <= segments; ++k) {
-      auto p = glm::mix(a, b, double(k) / segments);
-      unsigned i = m.vertices.size();
-      for (auto q : {p - n, p + n}) {
-        auto clamped =
-            glm::clamp(q, Point(-grid.extent()), Point(grid.extent()));
-        m.vertices.push_back({V(q, grid(clamped).height + lift), up, tint});
-      }
-      if (k)
-        m.indices.insert(m.indices.end(),
-                         {i - 2, i, i + 1, i - 2, i + 1, i - 1});
-    }
+    appendGroundStrip(m, grid, a, b, width, tint, lift);
   };
   auto outline = [&](const Polygon &p, double width, V tint,
                      double lift = .45) {
@@ -457,11 +441,11 @@ void SettlementView::debug() {
         stroke(a, c, glm::length(pad[3] - pad[0]), {.18, .18, .17}, .08);
         outline(pad, .13, {.88, .83, .63}, .10);
       }
-      auto u = glm::normalize(parcel->boundary[1] - parcel->boundary[0]);
-      auto apron = parcel->access + .8 * Point(u.y, -u.x);
-      stroke(apron, b.entrance, layers_ & Footprints ? 1.55 : 1.91,
-             layers_ & Footprints ? V{1, .94, .72} : V{.53, .46, .34},
-             layers_ & Footprints ? .68 : home::approachLift);
+      if (layers_ & Footprints)
+        stroke(home::approachStart(*parcel), b.entrance, 1.55,
+               {1, .94, .72}, .68);
+      else
+        home::appendApproach(m, grid, *parcel, b);
     }
   if (layers_ & Boundary)
     outline(site.layout.boundary, 1.7, {1, .85, .05});

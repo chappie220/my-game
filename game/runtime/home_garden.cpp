@@ -1,4 +1,5 @@
 #include "game/runtime/home_garden.hpp"
+#include "engine/settlement/approach.hpp"
 #include "game/runtime/home_garden_plants.hpp"
 #include <array>
 
@@ -113,12 +114,12 @@ struct Tile {
   }
 };
 
-// Match the stroke in settlement_view: the ground below each cross-section
+// Match appendGroundStrip: the ground below each cross-section
 // is sampled only at its ends; the left-to-right diagonal splits each quad.
 void pavers(Builder &m, const Court &court, Point door, double toe) {
   auto delta = door - court.start;
   auto length = glm::length(delta);
-  auto side = Point{-delta.y, delta.x} * (.955 / length);
+  auto side = Point{-delta.y, delta.x} * (.5 * approachWidth / length);
   int count = int(std::ceil(length / 2.));
   constexpr double seams[] = {0., .083, .363, .637, .917, 1.};
   for (int k = 0; k < count; ++k) {
@@ -278,9 +279,7 @@ Fitout garden(const Plan &p, const Building &b, const Parcel &parcel,
     throw std::invalid_argument("invalid garden site");
   auto local = [&](Point q) { return Point(p.local(Vec(q, 0.))); };
   auto access = local(parcel.access);
-  auto front = glm::normalize(parcel.boundary[1] - parcel.boundary[0]);
-  Court court{
-      p, grid, local(parcel.access + .8 * Point(front.y, -front.x)), {}};
+  Court court{p, grid, local(approachStart(parcel)), {}};
   for (auto q : parcel.boundary)
     court.lot.push_back(local(q));
   for (auto q : b.serviceBay) {

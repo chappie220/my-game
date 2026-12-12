@@ -5,6 +5,48 @@
 #include <numbers>
 
 namespace omg::city::home {
+namespace {
+struct WindowVisit {
+  Point turn, target;
+  Id pane;
+};
+
+WindowVisit approachWindow(Residence &home, const Room &room, Id door,
+                           Point start) {
+  home.fit();
+  auto &p = home.plan;
+  std::vector<double> openings;
+  for (auto &leaf : p.doors)
+    openings.push_back(double(leaf.id == door || initiallyOpen(p, leaf)));
+  Collision c{p, home.furniture, openings, {}};
+  // Probe both legs against the actual furniture and open handle. A clear
+  // destination alone does not rule out crossing a shelf. A side table may
+  // leave only one side of the opening accessible.
+  bool operable = false;
+  for (auto &pane : p.windows) {
+    if (pane.room != room.id || pane.wall || !pane.operable)
+      continue;
+    operable = true;
+    for (double offset : {.94, .72, .55, .42, .32}) {
+      Point turn{start.x, room.clear.lo.y + offset};
+      auto corner = walk(c, Vec(start, room.clear.lo.z), turn - start);
+      if (glm::distance(Point(corner), turn) > .001)
+        continue;
+      for (double fraction : {.5, .25, .75}) {
+        auto x = std::lerp(pane.opening.lo.x, pane.opening.hi.x, fraction);
+        Point target{x, turn.y};
+        auto end = walk(c, corner, target - turn);
+        if (glm::distance(Point(end), target) <= .001)
+          return {turn, target, pane.id};
+      }
+    }
+  }
+  if (!operable)
+    throw std::invalid_argument("room has no operable street window");
+  throw std::runtime_error("access to the street window is obstructed");
+}
+} // namespace
+
 bool Tour::supports(std::string_view destination) {
   constexpr std::string_view names[]{
       "home", "living",   "window",   "lights-out", "upstairs",
@@ -167,18 +209,11 @@ Tour::Tour(Neighborhood &game, std::string_view destination)
       return;
     }
     if (destination == "window") {
-      auto pane = std::ranges::find_if(p.windows, [&](auto &w) {
-        return w.room == room.id && !w.wall && w.operable;
-      });
-      if (pane == p.windows.end())
-        throw std::invalid_argument("room has no operable street window");
-      // The wall beside the hall is the reserved circulation strip.
-      // Cross towards the handle only after clearing the coffee table.
-      auto target = Point(pane->opening.center());
-      double y = room.clear.lo.y + .94;
-      visit({entry.x, y}, back, -.12);
-      visit({target.x, y}, back, .035);
-      visit(at, back, .035, 1.45, {pane->id, Target::Window});
+      auto window =
+          approachWindow(game.residence(address_), room, door->id, vantage);
+      visit(window.turn, back, -.12);
+      visit(window.target, back, .035);
+      visit(at, back, .035, 1.45, {window.pane, Target::Window});
       return;
     }
     if (!final) {
