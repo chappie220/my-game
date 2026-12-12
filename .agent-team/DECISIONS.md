@@ -27,3 +27,5 @@
 补充要求包含移动和地区交界的平滑过渡。集成负责人维护渲染帧、Vulkan、GLSL 和实时采样，过渡期间新旧表示按互补的屏幕覆盖范围同时提交，完整覆盖继续使用原管线。procedural-city-engineer 完成初版 tests/metro_planning.cpp 后交回集成负责人。样区扩充至九个具名标尺和五个地理压力场景，使用同一套生成接口。签核仍交给独立测试与审查角色。
 
 接收流送、地表、农场与图集各候选后，集成负责人维护公开接口及已交接文件。基于 dfb1f25 单独派发滨水植被，environment-engineer 负责 game/runtime/metro_groves.cpp、metro_geometry.cpp 的岸带索引初始化、engine/settlement/metro/stream.* 与 tests/metro_surface.cpp、metro_stream.cpp。使用勘测后的实际三角面和气候场，保护水道、农田、道路和桥头，不改变林地面积账。
+
+勘测按可通行的整块土地选核心，桥只在既有坡度与净空规则下参加合并。自动搜索、紧凑住宅和程序化地块不更改显式辖区，不能改写全球分配。公园边缘、步道与树位跨表示复用。集成负责人维护交付文档和图集。测试工程师与审查员分别在同一冻结提交的只读工作树验收，构建与证据写到各自的 build 目录。

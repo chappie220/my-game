@@ -1,5 +1,7 @@
 # Phase 6 全球文明使用指南
 
+从区域总账继续进入城市时，可以用 `omg_metropolitan global --center ID` 复算某个聚落，用 `global --census` 检查所有聚落。区域种子、人口与分辨率应保持一致。面积档位、影像与容量在[大都市规划](METROPOLITAN.md)中说明。
+
 `omg_civilization` 在无窗口的情况下运行全球规划并导出检查数据。`omg_runtime` 可在[整球场景](MULTI_REGION.md)中浏览不同陆块，也可加载同一配置的一个聚落或固定样区。以下命令从仓库根目录执行。
 
 ```bash

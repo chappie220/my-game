@@ -1,12 +1,22 @@
 # Oh My Game
 
-OMG 是以 C++23、SDL3 和 Vulkan 1.3 实现的独立引擎。当前 Runtime 可以切换三角形与带多光源、方向光阴影和 HDR 色调映射的 PBR 材质测试场景。网格、渲染图、Vulkan 后端、基础 ECS 和任务系统均在此仓库中。
+OMG 是以 C++23、SDL3 和 Vulkan 1.3 实现的独立引擎。当前可在程序化行星上从全球交通和农业网络进入多中心城市，按需生成街坊、住宅、公共空间与农田。
+
+## 大都市巡览
+
+[构建 Release](#cachyos-构建与运行) 后，运行 `build/release/omg_runtime --settlement metro-guangzhou`。按 2 看天际线，4 看街道，Page Up 和 Page Down 换城区，0 回到全域。用 `--settlement metro-xiangzhou --city-view bridge` 查看香洲式海湾。两地采用不同的统计范围、地形与气候。
+
+![广州级样区的天际线](docs/images/metro/guangzhou-skyline.png)
+
+用 `build/release/omg_metropolitan guangzhou build/gz` 导出离线地图，在浏览器打开 `build/gz/index.html`。广州级样区建成区实算 1,431.99 km²，连续主城 1,404.36 km²。参阅[十四个都市圈样区与七图层图集](docs/METROPOLITAN.md)、[九个具名地区的统计来源](docs/METRO_REFERENCES.md)以及[性能测量](docs/PERFORMANCE.md)。
+
+## 整球与局部测区
 
 运行 `./build/release/omg_runtime --settlement global` 查看[全球多区域聚落](docs/MULTI_REGION.md)。左右方向键切换城市、城镇、村庄和农场，回车进入最近聚落，空格回到整球，数字键 0 至 6 切换图层。运行 `./build/release/omg_civilization atlas build/world` 后打开 `build/world/index.html`，查看六张地图、区域状态与未建原因。
 
 ![整球区域交通与聚落](docs/images/multi-region/world.png)
 
-用 `./build/release/omg_runtime --settlement study-xiangzhou` 查看沿海样区，或用 `./build/release/omg_civilization inspect >build/civilization.html` 打开分层检查器。[十四个固定样区和实机图集](docs/STUDY_INDEX.md)可重生成。[开发与验收记录](.agent-team/reports/phase6.md)列出模型精度和未覆盖的场景。
+用 `./build/release/omg_runtime --settlement study-xiangzhou` 查看沿海样区，或用 `./build/release/omg_civilization inspect >build/civilization.html` 打开分层检查器。[十四个局部勘测样区和实机图集](docs/STUDY_INDEX.md)可重生成。[开发与验收记录](.agent-team/reports/phase6.md)列出模型精度和未覆盖的场景。
 
 
 使用 `./build/release/omg_runtime --environment 30 --site walk` 进入有昼夜与植被的环境预览。参见[模拟、存档与离线地图](docs/ENVIRONMENT.md)。

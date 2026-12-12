@@ -1,5 +1,7 @@
 # 三级聚落流送
 
+本页的三层对应全球、区域与原局部聚落请求。主城市另以[都市圈四层表示](METROPOLITAN.md#怎样避免过界突变)共用一份不可变规划。行星相机选中城市后由 [WorldLayer](../game/runtime/metro_world.cpp) 预热目的地，渐变交接地表、远景和阴影，保留半途返回的路径。分区边缘没有独立的城市生成任务。
+
 [RegionalStream](../engine/settlement/regional_stream.hpp) 在资源目录的所有者线程操作。先完成 [GlobalPlan](GLOBAL_SETTLEMENT.md) 和可选桥隧勘测，再把规划以 `shared_ptr<const GlobalPlan>` 发布。调用方不得经其他别名继续写入。构造时同步构建一次交通图，建立从区域索引到聚落、走廊、节点、路段的索引。全局常驻成本随规划单元、聚落和交通记录增长，不含详细建筑、农田网格或建筑 ECS 对象。
 
 | 到指定目标的距离 | 发布内容 |
