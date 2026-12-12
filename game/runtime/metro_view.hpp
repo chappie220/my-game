@@ -21,6 +21,8 @@ private:
   Mode mode_{Mode::Overview};
   bool initialized_{}, ortho_{}, motion_{}, shadows_{}, interactive_{};
   unsigned center_{}, traverseFrames_{}, descentFrames_{}, routeDistrict_{none};
+  std::optional<Id> district_;
+  std::int64_t districtSteps_{};
   Point target_{};
   double range_{}, desiredRange_{}, yaw_{}, pitch_{};
   Shot current_{};
