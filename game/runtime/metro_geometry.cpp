@@ -4,6 +4,7 @@
 #include <algorithm>
 #include <chrono>
 #include <numeric>
+#include <optional>
 
 namespace omg::city::metro {
 using D = glm::dvec3;
@@ -100,9 +101,7 @@ void arterial(Mesh &m, const Plan &p, const Street &s) {
     }
     return D(point, z + .16);
   };
-  bool raised = a.elevated || b.elevated || s.crossing != Crossing::Surface;
-  V color = raised ? V{.24, .255, .25} : V{.082, .092, .098};
-  quad(m, q(a, -v), q(b, -v), q(b, v), q(a, v), color);
+  quad(m, q(a, -v), q(b, -v), q(b, v), q(a, v), asphalt);
 }
 V coverColor(const Block &b) {
   if (b.space == Space::Plaza)
@@ -198,6 +197,7 @@ CityModel::CityModel(Plan input, const std::filesystem::path &edits,
                             : readChanges(edits, plan.id)),
       editKey(editId(changes)) {
   auto start = Clock::now();
+  const auto edited = affectedBlocks(plan, changes);
   overview.reserve(index.chunks.size());
   for (auto &chunk : index.chunks) {
     auto &out = overview.emplace_back();
@@ -216,8 +216,21 @@ CityModel::CityModel(Plan input, const std::filesystem::path &edits,
                           .25 - 2 * gap, .5 - 2 * gap),
                     cropTint(derive(c.id, 973, k)), .16);
       }
-      for (auto &b : plan.blocksOf(i))
-        aggregate(m, plan, b);
+      // Aggregate strips span multiple parcels. Replace a touched block
+      // with its surviving proxies even when no page is resident.
+      std::optional<Page> replacement;
+      for (unsigned j = 0; j < c.blockCount; ++j) {
+        auto k = c.firstBlock + j;
+        if (edited.empty() || !std::ranges::binary_search(edited, k)) {
+          aggregate(m, plan, plan.blocks[k]);
+          continue;
+        }
+        if (!replacement)
+          replacement.emplace(generate(plan, i, changes));
+        for (auto &lot : replacement->lots)
+          if (lot.block == k)
+            appendBuildingProxy(m, lot.building, false);
+      }
       for (auto s : index.streets[i])
         arterial(m, plan, plan.streets[s]);
       if (m.indices.size() != first)

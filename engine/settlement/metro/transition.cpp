@@ -8,12 +8,13 @@ using Weights = std::array<double, unsigned(Agriculture) + 1>;
 struct Influence {
   Weights roles{};
   double density{};
-  double fringe{};
+  double fringe{}, shore{};
   void add(const Influence &other, double k) {
     for (unsigned i = 0; i < roles.size(); ++i)
       roles[i] += other.roles[i] * k;
     density += other.density * k;
     fringe += other.fringe * k;
+    shore += other.shore * k;
   }
 };
 } // namespace
@@ -38,6 +39,7 @@ void transition(Plan &p, const GlobalPlan &global) {
     f.architecture = blend.architecture;
     auto &local = data[c.fabric];
     local.density = c.density;
+    local.shore = c.waterfront ? 1. : 0.;
     local.roles[unsigned(p.districts[c.district].role)] = 1.;
     // Geography gradually shifts style even inside the same region.
     f.architecture.shade =
@@ -45,7 +47,7 @@ void transition(Plan &p, const GlobalPlan &global) {
     f.architecture.lightness =
         std::clamp(f.architecture.lightness + .05 * blend.geography[0], 0., 1.);
   }
-  for (unsigned step = 0; step < 5; ++step) {
+  for (unsigned step = 0; step < 8; ++step) {
     for (auto i : cells) {
       auto &c = p.cells[i];
       auto &value = next[c.fabric];
@@ -56,8 +58,8 @@ void transition(Plan &p, const GlobalPlan &global) {
         if (j == none)
           continue;
         auto &d = p.cells[j];
-        if (c.urban() && !d.built() && d.terrain == GroundType::Land &&
-            d.pattern != Pattern::Outside)
+        if (step < 5 && c.urban() && !d.built() &&
+            d.terrain == GroundType::Land && d.pattern != Pattern::Outside)
           value.fringe += .17;
         if (d.pattern != c.pattern)
           continue;
@@ -79,13 +81,19 @@ void transition(Plan &p, const GlobalPlan &global) {
     f.historic = v.roles[unsigned(Historic)];
     f.retail = v.roles[unsigned(Commercial)] + f.core;
     f.high = v.roles[unsigned(HighDensity)];
+    f.civic = v.roles[unsigned(Health)] + v.roles[unsigned(Education)] +
+              v.roles[unsigned(Government)];
+    f.hub = v.roles[unsigned(Transit)];
+    f.freight = v.roles[unsigned(Industry)] + v.roles[unsigned(Logistics)];
+    f.waterfront =
+        std::clamp(v.shore + .35 * v.roles[unsigned(Waterfront)], 0., 1.);
     f.low = v.roles[unsigned(LowDensity)] + .65 * v.roles[unsigned(Ecology)];
     f.fringe = p.scale >= Scale::MediumCity ? v.fringe : 0.;
     double distance = glm::distance(c.center, p.cells[p.core].center);
     f.skyline =
         p.scale < Scale::MediumCity
             ? 0.
-            : std::exp(-distance * distance / (p.budget.target * 6500.));
+            : std::exp(-distance * distance / (p.budget.target * 1850.));
     if (c.urban()) {
       c.density = std::clamp(std::lerp(c.density, v.density, .82) *
                                  (1. - .48 * f.fringe),

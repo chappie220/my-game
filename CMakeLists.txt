@@ -93,7 +93,7 @@ target_link_libraries(omg_settlement PUBLIC omg_environment_core)
 target_compile_options(omg_settlement PRIVATE -ffp-contract=off)
 add_executable(omg_civilization tools/civilization.cpp tools/world_atlas.cpp tools/civilization_map.cpp tools/civilization_audit.cpp tools/inspector.cpp tools/study.cpp tools/study_maps.cpp)
 target_link_libraries(omg_civilization PRIVATE omg_settlement)
-add_executable(omg_metropolitan tools/metropolitan.cpp tools/metropolitan_export.cpp)
+add_executable(omg_metropolitan tools/metropolitan.cpp tools/metropolitan_export.cpp tools/metropolitan_route.cpp)
 target_link_libraries(omg_metropolitan PRIVATE omg_settlement)
 add_executable(omg_settlement_bench tools/settlement_bench.cpp)
 target_link_libraries(omg_settlement_bench PRIVATE omg_settlement)
@@ -120,6 +120,7 @@ if(BUILD_TESTING)
       tests/metro_camera.cpp game/runtime/metro_camera.cpp
       tests/metro_surface.cpp game/runtime/metro_surface.cpp
       tests/metro_yards.cpp game/runtime/metro_yards.cpp
+      tests/metro_edits.cpp game/runtime/metro_geometry.cpp game/runtime/metro_streetscape.cpp
       tests/region.cpp tests/multi_region.cpp tests/survey.cpp tests/fields.cpp tests/corridors.cpp tests/global.cpp tests/studies.cpp tests/policy.cpp tests/land.cpp tests/zoning.cpp tests/population.cpp tests/access.cpp tests/highway.cpp tests/irrigation.cpp tests/agronomy.cpp tests/industry.cpp tests/envelope.cpp tests/replay.cpp tests/regional_stream.cpp tools/inspector.cpp)
   target_link_libraries(omg_settlement_tests PRIVATE omg_settlement GTest::gtest_main)
   gtest_discover_tests(omg_settlement_tests DISCOVERY_MODE PRE_TEST)

@@ -103,7 +103,7 @@ Continuity analyze(const Plan &p) {
 
   // The urban land test is deliberately independent of the road connectivity
   // test. A lone radial highway to a village never joins the two footprints.
-  std::vector<double> area(p.cells.size());
+  std::vector<double> area(p.cells.size()), heights(p.cells.size());
   std::vector<bool> served(p.cells.size(), true);
   // Each shared street quarter is an actual edge referenced by two blocks.
   // Count only opposite owners. Internal streets cannot close a missing seam.
@@ -132,6 +132,7 @@ Continuity analyze(const Plan &p) {
         continue;
       double size = p.area(p.outline(b));
       area[i] += size;
+      heights[i] += b.meanHeight * b.buildings;
       out.built += size;
       if (b.space != Space::None)
         out.publicSpace += size;
@@ -166,7 +167,8 @@ Continuity analyze(const Plan &p) {
   out.fringeDensity = outer.value();
   Components dry(p.cells.size());
   unsigned touching = 0, expected = 0;
-  std::vector<double> differences, district;
+  std::vector<double> differences, district, within;
+  std::vector<double> deltaHeight[2], far[2], coreHeight;
   for (unsigned i = 0; i < p.cells.size(); ++i) {
     if (!p.cells[i].urban() || area[i] == 0.)
       continue;
@@ -175,12 +177,25 @@ Continuity analyze(const Plan &p) {
       if (j == none || !p.cells[j].urban())
         continue;
       ++expected;
-      auto delta = std::abs(p.cells[i].density - p.cells[j].density);
-      differences.push_back(delta);
-      if (p.cells[i].district != p.cells[j].district)
-        district.push_back(delta);
       const auto count = frontage[i][dir - 1];
       out.incompleteFrontages += count != 4;
+      const auto &a = p.cells[i], &b = p.cells[j];
+      if (count) {
+        bool boundary = a.district != b.district;
+        auto delta = std::abs(a.density - b.density);
+        differences.push_back(delta);
+        (boundary ? district : within).push_back(delta);
+        if (a.totals.buildings && b.totals.buildings) {
+          auto h = std::abs(heights[i] / a.totals.buildings -
+                            heights[j] / b.totals.buildings);
+          deltaHeight[boundary].push_back(h);
+          far[boundary].push_back(
+              std::abs(a.totals.floors / a.area - b.totals.floors / b.area));
+          if (boundary && (a.district == p.cells[p.core].district ||
+                           b.district == p.cells[p.core].district))
+            coreHeight.push_back(h);
+        }
+      }
       if (count && area[j] > 0. && served[i] && served[j]) {
         ++touching;
         dry.join(i, j);
@@ -189,6 +204,12 @@ Continuity analyze(const Plan &p) {
   }
   out.adjacentDensity = gradient(differences);
   out.districtDensity = gradient(district);
+  out.withinDensity = gradient(within);
+  out.withinHeight = gradient(deltaHeight[0]);
+  out.districtHeight = gradient(deltaHeight[1]);
+  out.coreHeight = gradient(coreHeight);
+  out.withinFar = gradient(far[0]);
+  out.districtFar = gradient(far[1]);
   out.adjacentShare = expected ? double(touching) / expected : 0.;
   auto areas = [&](Components &groups) {
     std::map<unsigned, double> sums;

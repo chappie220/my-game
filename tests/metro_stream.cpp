@@ -291,7 +291,7 @@ TEST(MetroStream, ChangesFollowParcelIdsAndInvalidateCachedGeometry) {
   auto initial = pageKey(p, selection, editId(changes));
   // Expansion renumbers raster offsets. Exercise two surviving logical
   // addresses whose edits must apply even with the larger raster.
-  auto expanded = plan(world(), p.place.id, {18., 27., 90., 2});
+  const auto expanded = plan(world(), p.place.id, {18., 27., 90., 2});
   auto updated = generate(expanded, expanded.core);
   ASSERT_EQ(updated.id, baseline.id);
   ASSERT_NE(updated.cell, baseline.cell);
@@ -307,6 +307,15 @@ TEST(MetroStream, ChangesFollowParcelIdsAndInvalidateCachedGeometry) {
   appendChange(file, changes, paint, {false, 0x2488f0});
   auto saved = readChanges(file, p.id);
   EXPECT_EQ(changes, saved);
+  for (auto *city : {&p, &expanded}) {
+    auto page = generate(*city, city->core);
+    std::set<unsigned> expected;
+    for (auto &lot : page.lots)
+      if (saved.parcels.contains(lot.id))
+        expected.insert(lot.block);
+    EXPECT_EQ(affectedBlocks(*city, saved),
+              std::vector<unsigned>(expected.begin(), expected.end()));
+  }
   EXPECT_NE(pageKey(p, selection, editId(saved)), first);
   auto other = saved;
   other.parcels[paint].rgb = 0;
@@ -315,6 +324,7 @@ TEST(MetroStream, ChangesFollowParcelIdsAndInvalidateCachedGeometry) {
   EXPECT_THROW(readChanges(file, p.id + 1), std::runtime_error);
   other.base = p.id + 1;
   EXPECT_THROW(generate(p, p.core, other), std::invalid_argument);
+  EXPECT_THROW(affectedBlocks(p, other), std::invalid_argument);
   EXPECT_EQ(readChanges(file, p.id), saved);
 
   auto edited = [&](Page page) {
@@ -330,6 +340,47 @@ TEST(MetroStream, ChangesFollowParcelIdsAndInvalidateCachedGeometry) {
   samePage(edited(baseline), generate(restored, restored.core, saved));
   samePage(edited(updated), generate(expanded, expanded.core, saved));
   samePage(baseline, generate(p, p.core));
+}
+
+TEST(MetroStream, EditedKeysRequireExactlyOneBuildableParcel) {
+  const auto &p = sampleCity();
+  EXPECT_TRUE(affectedBlocks(p, {}).empty());
+  EXPECT_TRUE(affectedBlocks(p, {p.id, 0, {}}).empty());
+  EXPECT_THROW(affectedBlocks(p, {p.id + 1, 0, {}}), std::invalid_argument);
+  auto page = generate(p, p.core);
+  ASSERT_GE(page.lots.size(), 3u);
+  auto first = page.lots.front();
+  auto last = page.lots.back();
+  ASSERT_NE(first.block, last.block);
+  Changes edited{p.id, 3, {}};
+  edited.parcels[last.id] = {false, 0xffffff};
+  edited.parcels[first.id] = {true, 0};
+  ASSERT_EQ(page.lots[1].block, first.block);
+  edited.parcels[page.lots[1].id] = {false, 0};
+  EXPECT_EQ(affectedBlocks(p, edited),
+            (std::vector<unsigned>{first.block, last.block}));
+
+  auto invalid = edited;
+  invalid.base = 0;
+  EXPECT_THROW(affectedBlocks(p, invalid), std::invalid_argument);
+  for (bool demolished : {false, true}) {
+    invalid = edited;
+    invalid.parcels[first.id] = {demolished, 0x1000000};
+    EXPECT_THROW(affectedBlocks(p, invalid), std::invalid_argument);
+    EXPECT_THROW(generate(p, p.core, invalid), std::invalid_argument);
+  }
+
+  edited.parcels.erase(last.id);
+  auto broken = p;
+  broken.blocks[last.block] = broken.blocks[first.block];
+  EXPECT_THROW(affectedBlocks(broken, edited), std::invalid_argument);
+  broken.blocks[last.block] = p.blocks[last.block];
+  // Preserve the key while over-subdividing its frontage beyond the minimum
+  // physical width. A demolition must not mask the invalid source building.
+  broken.blocks[first.block].lots[0] = 1000;
+  EXPECT_THROW(affectedBlocks(broken, edited), std::invalid_argument);
+  broken.blocks[first.block].space = Space::Plaza;
+  EXPECT_THROW(affectedBlocks(broken, edited), std::invalid_argument);
 }
 } // namespace
 } // namespace omg::city::metro

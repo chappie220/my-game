@@ -19,6 +19,10 @@ struct Page {
   std::vector<Field> fields;
   double parcelMs{}, buildingMs{};
 };
+// Validate the complete journal against an immutable revision once at load
+// or before committing a change. Returns sorted, unique block indices.
+// Page generation alone cannot detect edits that no longer have a target.
+std::vector<unsigned> affectedBlocks(const Plan &, const Changes &);
 Page generate(const Plan &, unsigned cell, const Changes & = {});
 Point coordinates(const Neighborhood &, Point);
 double ground(const Neighborhood &, Point);

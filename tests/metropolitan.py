@@ -34,6 +34,7 @@ def check(folder):
         assert isinstance(stats[field], str) and stats[field].isdecimal()
     assert f"metro_id={stats['metro_id']} " in stdout
     assert stats['budget_km2'] == {'built': 1431.83, 'development': 2135, 'jurisdiction': 7434.4}
+    assert set(stats['budget_source'].values()) == {'reference'}
     area, counts = stats['area_km2'], stats['counts']
     assert 0 < area['largest_dry'] <= area['main'] <= area['built'] + 1e-6
     assert 1431.8 < area['built'] < area['development'] < area['jurisdiction']
@@ -52,6 +53,25 @@ def check(folder):
     assert all(c['district_id'] in district_ids and -90 <= float(c['latitude_deg']) <= 90
                and -180 <= float(c['longitude_deg']) <= 180 for c in centers)
     assert all(d['center_id'] in center_ids and float(d['area_km2']) > 0 for d in districts)
+    continuity = stats['continuity']
+    assert continuity['within_density_delta']['contacts'] + continuity['district_density_delta']['contacts'] == continuity['adjacent_density_delta']['contacts']
+    for field in ('district_height_delta_m', 'core_height_delta_m', 'within_far_delta', 'district_far_delta'):
+        metric = continuity[field]
+        assert metric['contacts'] > 0 and 0 < metric['mean'] <= metric['maximum']
+        assert 0 < metric['p95'] <= metric['maximum']
+    route = stats['external_route']
+    legs = rows(folder / 'access.csv')
+    assert route['center_id'] in center_ids and route['region'] != stats['region']
+    assert len(legs) == route['segments'] and legs[0]['from_node'] == route['start_node']
+    assert legs[-1]['to_node'] == route['destination'] and route['seconds'] > 0
+    assert all(a['to_node'] == b['from_node'] for a, b in zip(legs, legs[1:]))
+    assert math.isclose(sum(float(e['meters']) for e in legs), route['meters'])
+    assert any(e['corridor_id'] != '0' for e in legs)
+    assert sum(e['transfer'] == '1' for e in legs) == 1
+    assert all((float(e['meters']) == 0) == (e['transfer'] == '1') for e in legs)
+    lots = rows(folder / 'core_lots.csv')
+    assert all(float(e['height_m']) > 0 for e in lots)
+    assert len({e['parcel_id'] for e in lots}) == len(lots)
     totals = stats['totals']
     for field in ('residents', 'resident_capacity', 'jobs', 'job_capacity', 'buildings', 'services'):
         assert sum(int(d[field]) for d in districts) == totals[field], field
@@ -92,6 +112,28 @@ def check(folder):
 with TemporaryDirectory() as tmp:
     out = Path(tmp) / 'atlas'
     check(out)
+    other = Path(tmp) / 'coastal'
+    run('xiangzhou', other)
+    coast = json.loads((other / 'summary.json').read_text(encoding='utf-8'))
+    assert coast['budget_source'] == {'built': 'model', 'development': 'model', 'jurisdiction': 'reference'}
+    assert coast['budget_km2']['jurisdiction'] == 539.76
+    journal = Path(tmp) / 'changes.city'
+    lot = rows(other / 'core_lots.csv')[0]['parcel_id']
+    verify = ('xiangzhou', '--city-edits', journal)
+    write = (*verify, '--parcel', lot)
+    for cmd in (verify, write, (*write, '--paint', 'af123z'),
+                (*write, '--paint', 'f1'), (*write, '--demolish', '--paint', '000000'),
+                (*verify, '--parcel', '0', '--demolish'), (*write, '--demolish', other)):
+        run(*cmd, valid=False)
+        assert not journal.exists()
+    assert 'journal_revision=1' in run(*write, '--paint', 'FFa044')
+    changed = journal.read_bytes()
+    assert lot.encode() in changed and b'CITY1' in changed
+    assert 'edited_parcels=1' in run(*verify)
+    run('guilin', '--city-edits', journal, '--parcel', lot, '--demolish', valid=False)
+    assert changed == journal.read_bytes()
+    assert 'journal_revision=2' in run(*write, '--demolish')
+    assert journal.read_bytes().startswith(changed)
     first = (out / 'summary.json').read_bytes()
     run('guangzhou', out, valid=False)
     assert (out / 'summary.json').read_bytes() == first

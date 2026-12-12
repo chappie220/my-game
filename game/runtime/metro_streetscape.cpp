@@ -11,7 +11,7 @@ using D = glm::dvec3;
 using V = glm::vec3;
 constexpr D up{0, 0, 1};
 constexpr double asphaltHeight = .16, curb = .13, parapet = .38;
-constexpr V asphalt{.074, .081, .088}, paving{.49, .465, .41},
+constexpr V paving{.49, .465, .41},
     white{.88, .86, .75}, yellow{.95, .58, .076}, cement{.39, .39, .36},
     steel{.107, .127, .132}, timber{.225, .122, .065};
 Point left(Point u) { return {-u.y, u.x}; }

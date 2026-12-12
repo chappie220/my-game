@@ -1,4 +1,5 @@
 #include "tools/metropolitan_export.hpp"
+#include "engine/settlement/metro/detail.hpp"
 #include "tools/metropolitan_page.hpp"
 #include <algorithm>
 #include <cmath>
@@ -121,6 +122,18 @@ void summary(Output &out, const Report &report) {
   gradient(out, c.adjacentDensity);
   out << R"(,"district_density_delta":)";
   gradient(out, c.districtDensity);
+  out << R"(,"within_density_delta":)";
+  gradient(out, c.withinDensity);
+  out << R"(,"within_height_delta_m":)";
+  gradient(out, c.withinHeight);
+  out << R"(,"district_height_delta_m":)";
+  gradient(out, c.districtHeight);
+  out << R"(,"core_height_delta_m":)";
+  gradient(out, c.coreHeight);
+  out << R"(,"within_far_delta":)";
+  gradient(out, c.withinFar);
+  out << R"(,"district_far_delta":)";
+  gradient(out, c.districtFar);
   out << R"(},"timing_ms":{"survey":)" << t.survey << R"(,"growth":)"
       << t.growth << R"(,"districts":)" << t.districts << R"(,"roads":)"
       << t.roads << R"(,"parcels":)" << t.parcels << R"(,"buildings":)"
@@ -128,6 +141,25 @@ void summary(Output &out, const Report &report) {
       << t.total() << R"(,"wall_including_global":)" << report.wallMs
       << R"(},"planning_peak_rss_kib":)" << report.peakKiB << R"(,"totals":)";
   totals(out, p.totals);
+  auto method = [&](double request) {
+    return !request                      ? "model"
+           : report.scenario == "global" ? "user"
+                                         : "reference";
+  };
+  auto &r = report.requested;
+  out << R"(,"budget_source":{"built":")" << method(r.target)
+      << R"(","development":")" << method(r.development)
+      << R"(","jurisdiction":")" << method(r.jurisdiction) << R"("})";
+  auto &route = report.journey;
+  out << R"(,"external_route":)";
+  if (route.legs.empty())
+    out << "null";
+  else
+    out << R"({"center_id":")" << route.center << R"(","start_node":")"
+        << route.departure << R"(","destination":")" << route.destination
+        << R"(","region":)" << route.region << R"(,"meters":)" << route.meters
+        << R"(,"seconds":)" << route.seconds << R"(,"segments":)"
+        << route.legs.size() << '}';
   out << '}';
 }
 
@@ -298,6 +330,9 @@ void printSummary(Output &out, const Report &report) {
       << " secondary_centers=" << secondary(p) << " blocks=" << p.blocks.size()
       << " buildings=" << t.buildings << " core_density=" << c.coreDensity
       << " fringe_density=" << c.fringeDensity
+      << "\ndistrict_density_delta_p95=" << c.districtDensity.p95
+      << " district_height_delta_p95_m=" << c.districtHeight.p95
+      << " district_far_delta_p95=" << c.districtFar.p95
       << "\ndry_components=" << c.dryComponents
       << " main_components=" << c.mainComponents
       << " road_components=" << c.roadComponents
@@ -342,6 +377,23 @@ void writeAtlas(const std::filesystem::path &directory, const Report &report) {
   save("districts.csv", [&](Output &out) { districts(out, report.plan); });
   save("centers.csv", [&](Output &out) { centers(out, report.plan); });
   save("boundaries.csv", [&](Output &out) { boundaries(out, report.plan); });
+  save("access.csv", [&](Output &out) {
+    out << "edge_id,from_node,to_node,corridor_id,kind,meters,ramp,transfer\n";
+    for (auto &e : report.journey.legs)
+      out << e.id << ',' << e.from << ',' << e.to << ',' << e.corridor << ','
+          << e.road << ',' << e.meters << ',' << e.ramp << ',' << e.transfer
+          << '\n';
+  });
+  save("core_lots.csv", [&](Output &out) {
+    auto &p = report.plan;
+    out << "parcel_id,building_id,block_id,street_id,x_m,y_m,floors,height_m\n";
+    auto page = generate(p, p.core);
+    for (auto &lot : page.lots)
+      out << lot.id << ',' << lot.building.id << ',' << p.blocks[lot.block].id
+          << ',' << p.streets[lot.street].id << ',' << lot.building.entrance.x
+          << ',' << lot.building.entrance.y << ',' << lot.building.floors << ','
+          << lot.building.height << '\n';
+  });
   save("index.html", [&](Output &out) { page(out, report); });
 }
 } // namespace omg::city::metro
