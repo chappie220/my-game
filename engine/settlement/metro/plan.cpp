@@ -142,6 +142,62 @@ std::span<const Block> Plan::blocksOf(unsigned i) const {
 }
 
 namespace {
+// The place owns parcel journals across plan changes. Streamed pages and
+// spatial indices, on the other hand, must match the resolved layout and
+// facade preferences, even when a survey was refined at the same budget.
+// Fold explicit values only. Never hash object padding or stage timings.
+Id revision(const Plan &p) {
+  Id hash = derive(p.id, 953, p.source);
+  auto add = [&](auto... words) {
+    ((hash = (hash ^ Id(words)) * 1099511628211ULL), ...);
+  };
+  auto real = [&](auto... values) {
+    add(std::bit_cast<Id>(double(values))...);
+  };
+  real(p.initialTarget, p.budget.target, p.budget.development,
+       p.budget.jurisdiction, p.pitch, p.housingScale, p.workplaceScale);
+  add(p.budget.extraCenters, p.core, p.side, p.place.residents, p.place.jobs);
+  for (auto &c : p.centers) {
+    add(c.id, c.role, c.cell, c.district, c.secondary);
+    real(c.influence);
+  }
+  for (auto &c : p.cells) {
+    add(c.id, c.terrain, c.pattern, c.development, c.waterfront, c.frozenSoil,
+        c.district, c.farmService, c.totals.assigned.residents);
+    for (auto jobs : c.totals.assigned.jobs)
+      add(jobs);
+    real(c.center.x, c.center.y, c.elevation, c.slope, c.soil, c.incision,
+         c.density, c.access, c.transit);
+    for (unsigned i = 0; i < 4; ++i)
+      real(c.corners[i].x, c.corners[i].y, c.heights[i]);
+  }
+  for (auto &f : p.fabric) {
+    auto &a = f.architecture;
+    real(a.pitched, a.timber, a.lightness, a.shade, a.coastal, a.insulation,
+         a.balcony, a.courtyard, f.core, f.historic, f.retail, f.high, f.low,
+         f.fringe, f.skyline, f.waterfront, f.civic, f.hub, f.freight);
+    for (unsigned i = 0; i < a.height.size(); ++i)
+      real(a.height[i], a.footprint[i]);
+  }
+  for (auto &n : p.nodes) {
+    add(n.id, n.cell, n.elevated);
+    real(n.point.x, n.point.y, n.elevation);
+  }
+  for (auto &s : p.streets) {
+    add(s.id, s.a, s.b, s.cell, s.kind, s.crossing, s.transit, s.railReserve,
+        s.freight);
+    real(s.width);
+  }
+  for (auto &b : p.blocks) {
+    add(b.id, b.cell, b.use, b.space, b.axis, b.lots[0], b.lots[1],
+        b.buildings);
+    real(b.density, b.meanHeight, b.coverage);
+    for (unsigned i = 0; i < 4; ++i)
+      add(b.nodes[i], b.frontage[i], b.otherFrontage[i]);
+  }
+  return derive(p.id, 954, hash);
+}
+
 void resolve(Plan &p, const LandUse &land) {
   auto &o = p.budget;
   for (double value : {o.target, o.development, o.jurisdiction})
@@ -259,12 +315,6 @@ Plan plan(const GlobalPlan &g, Id place, Options options) {
       p.centers.clear();
     }
   }
-  p.revision = derive(p.id, 953, g.id);
-  for (double value :
-       {p.budget.target, p.budget.development, p.budget.jurisdiction})
-    p.revision = derive(p.revision, 954, std::bit_cast<Id>(value));
-  p.revision = derive(p.revision, 955, options.extraCenters);
-
   divide(p);
   transition(p, g);
   p.ms.districts = lap();
@@ -273,6 +323,7 @@ Plan plan(const GlobalPlan &g, Id place, Options options) {
   program(p);
   lap();
   p.continuity = analyze(p);
+  p.revision = revision(p);
   p.ms.analysis = lap();
   return p;
 }

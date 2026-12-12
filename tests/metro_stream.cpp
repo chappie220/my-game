@@ -80,6 +80,27 @@ const Plan &sampleCity() {
   return p;
 }
 
+TEST(MetroStream, RefinedFacadeSurveyInvalidatesPagesAtTheSameBudget) {
+  auto &p = sampleCity();
+  auto g = world();
+  for (auto &policy : g.policies)
+    policy.architecture.timber = .123456;
+  auto revised = plan(g, p.place.id, p.budget);
+  ASSERT_EQ(p.id, revised.id);
+  ASSERT_EQ(p.source, revised.source);
+  ASSERT_EQ(p.blocks.size(), revised.blocks.size());
+  ASSERT_NE(p.fabric.front().architecture.timber,
+            revised.fabric.front().architecture.timber);
+  EXPECT_NE(p.revision, revised.revision);
+  SpatialIndex old(p);
+  auto q = p.cells[p.core].center;
+  EXPECT_THROW(old.locate(revised, q), std::invalid_argument);
+  auto selection = old.select(p, q, 1.);
+  ASSERT_FALSE(selection.empty());
+  EXPECT_NE(pageKey(p, selection.front(), 0),
+            pageKey(revised, selection.front(), 0));
+}
+
 TEST(MetroStream, BothSidesOfAnActualDistrictLineStayResident) {
   auto &p = sampleCity();
   SpatialIndex index(p);
