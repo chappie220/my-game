@@ -1,5 +1,5 @@
 #pragma once
-#include "engine/settlement/policy.hpp"
+#include "engine/settlement/land.hpp"
 #include "engine/settlement/site.hpp"
 #include <map>
 
@@ -25,9 +25,6 @@ struct TransportNetwork {
 TransportNetwork connectRegions(const planet::Definition &,
                                 std::span<const RegionProfile>,
                                 std::span<const Center>);
-struct LandUse {
-  double urban{}, rural{}, farmland{}, transport{}, reserve{}; // m²
-};
 struct GlobalConfig {
   planet::Definition world;
   unsigned level{4};

@@ -138,6 +138,7 @@ void allocateLand(GlobalPlan &plan) {
     }
     l.reserve =
         std::max(0., area - l.transport - l.urban - l.rural - l.farmland);
+    partition(l, p, plan.policies[i]);
   }
 }
 } // namespace
@@ -163,13 +164,7 @@ GlobalPlan planSettlements(const GlobalConfig &config) {
   plan.id = key;
   plan.climate = std::make_shared<PlanningClimate>(world, config.level);
   plan.regions = classifyRegions(*plan.climate);
-  plan.policies.reserve(plan.regions.size());
-  for (unsigned i = 0; i < plan.regions.size(); ++i) {
-    auto it = config.identities.find(i);
-    plan.policies.push_back(
-        policy(plan.regions[i],
-               it == config.identities.end() ? Identity::Auto : it->second));
-  }
+  plan.policies = policies(plan.regions, config.identities);
   distribute(plan);
   plan.transport = connectRegions(world, plan.regions, plan.centers);
   allocateLand(plan);
@@ -243,6 +238,7 @@ Config GlobalPlan::local(Id center) const {
                                        : Kind::Village;
   auto &design = c.region.emplace();
   design.plan = id;
+  design.zoning = designation(policies[i], p, l);
   design.climate = climate;
   design.density = p.density;
   design.architecture = p.architecture;

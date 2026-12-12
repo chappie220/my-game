@@ -185,6 +185,13 @@ Id Config::key() const {
         throw std::invalid_argument("invalid regional weight");
       h = derive(h, 605, std::bit_cast<Id>(x));
     };
+    const auto &z = r.zoning;
+    h = derive(h, 606, z.parent);
+    auto &d = z.demand;
+    for (auto v : {d.urban, d.agriculture, d.industry, d.commerce, d.housing,
+                   d.green, d.protection, z.industry, z.green, z.commerce,
+                   z.civic, z.energy, z.water, z.accessibility})
+      fraction(v);
     auto &a = r.architecture;
     for (auto v :
          {a.timber, a.pitched, a.lightness, r.farming.share, r.farming.water})

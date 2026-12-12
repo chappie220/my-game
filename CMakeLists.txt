@@ -79,7 +79,7 @@ add_library(omg_settlement engine/settlement/site.cpp engine/settlement/roads.cp
     engine/settlement/pavement.cpp engine/settlement/neighborhoods.cpp engine/settlement/lots.cpp engine/settlement/buildings.cpp
     engine/settlement/utilities.cpp engine/settlement/edits.cpp engine/settlement/stream.cpp
     engine/settlement/contact.cpp engine/settlement/region.cpp engine/settlement/corridors.cpp
-    engine/settlement/fields.cpp engine/settlement/global.cpp engine/settlement/policy.cpp)
+    engine/settlement/fields.cpp engine/settlement/global.cpp engine/settlement/policy.cpp engine/settlement/land.cpp)
 target_link_libraries(omg_settlement PUBLIC omg_environment_core)
 target_compile_options(omg_settlement PRIVATE -ffp-contract=off)
 add_executable(omg_civilization tools/civilization.cpp tools/civilization_map.cpp tools/civilization_audit.cpp)
@@ -99,7 +99,7 @@ endif()
 if(BUILD_TESTING)
   add_test(NAME civilization.export COMMAND "${Python3_EXECUTABLE}" "${PROJECT_SOURCE_DIR}/tests/civilization.py" $<TARGET_FILE:omg_civilization>)
   add_executable(omg_settlement_tests tests/settlement.cpp tests/city_roads.cpp tests/city_utilities.cpp tests/city_lots.cpp tests/city_morphology.cpp
-      tests/region.cpp tests/fields.cpp tests/corridors.cpp tests/global.cpp tests/studies.cpp)
+      tests/region.cpp tests/fields.cpp tests/corridors.cpp tests/global.cpp tests/studies.cpp tests/policy.cpp tests/land.cpp)
   target_link_libraries(omg_settlement_tests PRIVATE omg_settlement GTest::gtest_main)
   gtest_discover_tests(omg_settlement_tests DISCOVERY_MODE PRE_TEST)
   add_executable(omg_environment_tests tests/weather.cpp tests/hydrology.cpp tests/indoor.cpp tests/environment.cpp)
