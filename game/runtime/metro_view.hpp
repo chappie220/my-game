@@ -28,6 +28,7 @@ private:
   // Aliases into the immutable overview. Never pin detailed pages after
   // eviction, even while retaining the skyline of a destination.
   std::vector<std::shared_ptr<const Mesh>> destination_;
+  std::optional<glm::mat4> arrival_;
   size_t prepared_{};
   bool redirect_{};
   void warmDestination(Frame &, float aspect);

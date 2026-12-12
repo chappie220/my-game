@@ -17,7 +17,8 @@ public:
   const CityModel *poll();
   std::shared_ptr<const CityModel> snapshot() const { return data_; }
   bool draw(Frame &, const glm::mat4 &model, Point eye, double altitude,
-            double seconds, float opacity = 1.f);
+            double seconds, float opacity = 1.f,
+            const std::optional<glm::mat4> &destination = {});
 
 private:
   using Clock = std::chrono::steady_clock;

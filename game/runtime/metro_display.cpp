@@ -172,7 +172,8 @@ void Display::report() const {
       highLatency_, requests_, published_, evicted_, cancelled_, peakKiB());
 }
 bool Display::draw(Frame &frame, const glm::mat4 &model, Point eye,
-                   double altitude, double seconds, float opacity) {
+                   double altitude, double seconds, float opacity,
+                   const std::optional<glm::mat4> &destination) {
   if (!poll())
     return false;
   bool ready = stream(eye, altitude, seconds);
@@ -227,8 +228,13 @@ bool Display::draw(Frame &frame, const glm::mat4 &model, Point eye,
     if (!page || page->mesh.indices.empty() || coverage.empty())
       return;
     auto first = frame.draws.size();
-    submitInstance(frame, {std::shared_ptr<const Mesh>(page, &page->mesh), {}},
-                   model, palette);
+    auto mesh = std::shared_ptr<const Mesh>(page, &page->mesh);
+    submitInstance(frame, {mesh, {}}, model, palette);
+    // Pages outside the intermediate view may be visible from the landing
+    // point. Stage them as they arrive, while respecting the stream budget.
+    if (destination && frame.draws.size() == first &&
+        intersectsFrustum(mesh->bounds, *destination))
+      frame.residentMeshes.push_back(std::move(mesh));
     if (frame.draws.size() != first)
       frame.draws.back().coverage = coverage;
   };
