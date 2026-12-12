@@ -87,9 +87,11 @@ def check_motion(folder):
                          .replace('</html>', checks + '</html>'), encoding='utf-8')
         result = subprocess.run([browser, '--headless', '--disable-gpu', '--no-first-run',
                                  '--disable-background-networking', '--user-data-dir=' + tmp,
-                                 '--dump-dom', probe.as_uri()], capture_output=True, text=True, timeout=90)
-        assert result.returncode == 0, result.stderr
-        assert '<body data-motion="passed">' in result.stdout, result.stdout.partition('<body')[2][:160]
+                                 '--dump-dom', probe.as_uri()], capture_output=True, timeout=90)
+        # Chrome may quote a single non-UTF-8 byte in a platform diagnostic.
+        assert result.returncode == 0, result.stderr.decode('utf-8', errors='backslashreplace')
+        dom = result.stdout.decode('utf-8')
+        assert '<body data-motion="passed">' in dom, dom.partition('<body')[2][:160]
 
 
 def check(folder):
