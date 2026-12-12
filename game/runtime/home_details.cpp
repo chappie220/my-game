@@ -125,6 +125,63 @@ void plaque(const Maker &m, Id number, unsigned digits, double pitch) {
   }
 }
 
+// Clad only the clear pier between door trim and the nearest window.
+// Returns the material-dependent outer surface for the light and plaque.
+double pier(const Maker &m, const Building &building, double side, double span,
+            double top) {
+  auto use = building.use;
+  constexpr double inset = .16;
+  double depth = side < 0 ? .025 : .014;
+  auto mid = side * (inset + span * .5);
+  m.box({mid, -.003, top * .5}, {span, .006, top}, iron);
+  auto skin = [&](double offset, double width, Paint paint) {
+    m.box({side * (inset + offset), -depth * .5, top * .5}, {width, depth, top},
+          paint);
+  };
+  auto key = building.designKey();
+  if (use == Use::Shop) {
+    Paint sage{{.041, .119, .093}, Finish::Lacquer, .39f};
+    skin(span * .5, span - .004, sage);
+    for (double pos : {.025, span - .025})
+      m.box({side * (inset + pos), -depth - .002, top * .5}, {.006, .004, top},
+            brass);
+    for (double z : {.116, .888, top - .113})
+      m.box({mid, -depth - .004, z}, {span, .008, .029}, brass);
+    for (double z : {.061, top - .061})
+      m.box({mid, -depth - .009, z}, {span + .009, .018, .081}, sage);
+  } else if (use == Use::Office || use == Use::Factory) {
+    constexpr Paint alloy{{.103, .15, .18}, Finish::Steel, .39f};
+    skin(span * .5, span - .006, alloy);
+    for (double pos : {.015, span - .014})
+      m.box({side * (inset + pos), -depth - .004, top * .5}, {.009, .008, top},
+            steel);
+    for (double z : {.255, .91, top - .097})
+      m.box({mid, -depth - .001, z}, {span - .015, .002, .009}, iron);
+  } else if (use == Use::Civic || key % 3 == 1) {
+    constexpr Paint stone{{.612, .544, .432}, Finish::Stone, .71f};
+    constexpr int courses = 8;
+    double step = top / courses;
+    for (int i = 0; i < courses; ++i) {
+      auto block = stone;
+      block.color *= .895f + .029f * float((key >> (3 * i)) & 7);
+      m.box({mid, -depth * .5, step * (i + .5)}, {span, depth, step - .006},
+            block);
+    }
+    for (double z : {.082, top - .052})
+      m.box({mid, -depth - .013, z}, {span + .015, .026, .09}, stone);
+  } else {
+    int count = int(std::ceil(span / (key % 3 == 2 ? .158 : .073)));
+    double pitch = span / count;
+    for (int i = 0; i < count; ++i) {
+      auto slat = (key & 4) ? walnut : oak;
+      slat.finish = Finish::Walnut;
+      slat.color *= .89f + .041f * float((3 * i) % 5);
+      skin(pitch * (i + .5), pitch - .009, slat);
+    }
+  }
+  return depth;
+}
+
 void portal(const Maker &base, const Plan &plan, const Building &building) {
   auto [l, h] = plan.doors.front().closed;
   auto end = plan.levels.front().inside.hi.x + plan.thickness;
@@ -147,23 +204,20 @@ void portal(const Maker &base, const Plan &plan, const Building &building) {
       continue;
     auto m = base.at({jamb, 0, 0});
     double top = h.z + .13;
-    int count = int(std::ceil(span / .073));
-    double pitch = span / count;
-    double depth = side < 0 ? .025 : .014;
-    auto panel = building.designKey() & 4 ? walnut : oak;
-    panel.finish = Finish::Walnut;
-    m.box({side * (inset + span * .5), -.003, top * .5}, {span, .006, top},
-          iron);
-    for (int i = 0; i < count; ++i) {
-      auto slat = panel;
-      slat.color *= .89f + .041f * float((3 * i) % 5);
-      m.box({side * (inset + pitch * (i + .5)), -depth * .5, top * .5},
-            {pitch - .009, depth, top}, slat);
-    }
+    double depth = pier(m, building, side, span, top);
     if (side > 0 || span < .344)
       continue;
     plaque(m.at({-.33, -depth, 1.72}), building.id, 4, .068);
     auto light = m.at({-.33, -depth, 2.13});
+    if (building.use == Use::Office || building.use == Use::Factory) {
+      light.box({0, -.051, 0}, {.124, .102, .352}, iron);
+      light.box({0, -.104, 0}, {.080, .009, .30},
+                plan.powered ? Paint{{.89, .727, .475}, Finish::Luminous, .43f}
+                             : china);
+      for (double z : {-.13, .13})
+        light.box({0, -.109, z}, {.118, .012, .01}, steel);
+      continue;
+    }
     light.box({0, -.021, 0}, {.13, .042, .309}, iron);
     light.turn({0, -.080, -.149}, {{.079, 0}, {.079, .035}}, brass);
     auto shade =
