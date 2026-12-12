@@ -4,6 +4,10 @@ OMG 是以 C++23、SDL3 和 Vulkan 1.3 实现的独立引擎。当前可在程�
 
 ## 大都市巡览
 
+自动图形测试和截图请用[无头模式](docs/METROPOLITAN.md#先用无头模式核对结果)。例如 `build/release/omg_runtime --headless --fps 30 --frames 6 --settlement metro-xiangzhou --city-view street --capture build/xiangzhou.ppm` 会直接保存 Vulkan 回读，不在桌面创建窗口。
+
+### 手动进入城市
+
 [构建 Release](#cachyos-构建与运行) 后，运行 `build/release/omg_runtime --settlement metro-guangzhou`。按 2 看天际线，4 看街道，Page Up 和 Page Down 换城区，0 回到全域。用 `--settlement metro-xiangzhou --city-view bridge` 查看香洲式海湾。两地采用不同的统计范围、地形与气候。
 
 ![广州级样区的天际线](docs/images/metro/guangzhou-skyline.png)

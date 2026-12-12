@@ -19,14 +19,73 @@
 
 辖区越大，保护地和水域也需要更多采样。南宁虽比广州少约 27 万栋建筑，仍需勘测约 9,947 km²。山地自动搜索可能重试，失败尝试计入阶段耗时。全局逐点检查的极端例子为种子 98765 区域 1428，镇中心相对原锚点偏移约 33 km，重试后约 4.44 s。此类输出要核对 `core_offset_m`、`initial_target_km2`、`target_km2` 和辖区，不能将所有独立测区相加当作互斥的土地清单。
 
-### 历史窗口下降路线
+### 无头图集的规划阶段
 
-下方命令记录历史构建的参数。当前自动测试统一使用 `--headless`，旧拼写 `--hidden` 也会启用离屏输出。有关输出读法见[渲染说明](RENDERING.md)。
+交付图集采用 `63e6c16` 的规划器。下表为同一台机器生成图集时的独立进程单次观测。各阶段以 ms 计，内存单位为 MiB。后续镜头调整只涉及运行时，导出的 14 份 `summary.json` 提供全部阶段与用地明细。此次有其他程序共享 CPU 和 GPU，不根据两次单次观测判断速度变化。
+
+| 样区 | 勘测 | 扩展 | 城区 | 路网 | 地块 | 建筑 | 分析 | 规划 | 全程 | RSS |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|
+| 广州 | 3075.4 | 266.0 | 311.1 | 411.4 | 27.9 | 738.2 | 221.5 | 5051.5 | 5436.0 | 111.20 |
+| 香洲 | 254.9 | 11.5 | 16.0 | 9.4 | 1.0 | 45.0 | 8.4 | 346.2 | 877.3 | 25.54 |
+| 深圳 | 375.6 | 26.2 | 112.8 | 90.0 | 11.7 | 342.4 | 70.9 | 1029.5 | 1333.1 | 51.61 |
+| 珠海 | 434.2 | 32.3 | 19.7 | 22.0 | 3.6 | 64.8 | 20.3 | 596.8 | 964.5 | 35.23 |
+| 桂林 | 1257.7 | 78.3 | 37.3 | 39.2 | 6.5 | 90.5 | 26.3 | 1535.8 | 2049.9 | 45.61 |
+| 南宁 | 2818.8 | 478.7 | 61.0 | 185.5 | 34.0 | 489.5 | 249.0 | 4316.5 | 4761.5 | 125.06 |
+
+### 无头下降路线
+
+在 `2197200` 的 Release 上交替运行两座城市，各三轮。使用同一台 GTX 1050 Ti，不启用验证、录屏或截图。以下命令在每次运行时写入独立文件。
 
 ```sh
-SDL_VIDEO_DRIVER=x11 build/release/omg_runtime --hidden --size 960x540 \
-  --settlement metro-guangzhou --route metro-descent --frames 270 --profile build/gz-descent.csv
+out=$(mktemp -d)
+run=0
+for site in guangzhou xiangzhou xiangzhou guangzhou guangzhou xiangzhou
+do
+  round=$((run / 2 + 1))
+  nice -n 16 build/release/omg_runtime --headless --fps 30 --frames 270 --size 960x540 \
+    --settlement "metro-$site" --route metro-descent --profile "$out/$site-$round.csv" \
+    >"$out/$site-$round.log" 2>&1
+  run=$((run + 1))
+done
 ```
+
+每轮先移除 10 行启动记录，读取前一次 GPU 提交耗时的列再移除 1 行。表中每格依次为 P50、P95 和最大值，各自取三轮的中位数。CPU 帧从更新开始计到绘制返回，包含等待设备和上传的时间，不含外层限帧。GPU 时间取设备时间戳。两者不能相加推算桌面帧率。
+
+| 指标 | 广州 | 香洲 |
+|---|---:|---:|
+| CPU 帧，ms | 1.249 / 7.505 / 34.429 | 0.594 / 4.205 / 21.275 |
+| CPU 更新，ms | 0.638 / 1.114 / 5.005 | 0.370 / 0.453 / 1.539 |
+| CPU 网格上传，ms | 0.000 / 4.106 / 25.718 | 0.000 / 1.895 / 20.692 |
+| GPU 帧，ms | 5.468 / 8.822 / 12.300 | 2.829 / 6.009 / 10.954 |
+| 场景设备内存，MiB | 206.01 / 298.81 / 300.68 | 102.59 / 103.64 / 106.71 |
+
+下表为各轮日志统计量的中位数。首帧等待包含规划与首次上传。启动最长帧只统计产生提交的帧。页数、代理和近景外壳取路线末端。两个样区的离屏颜色附件均另占 2,457,600 字节。场景设备内存不含附件、驱动开销和其他程序，峰值 RSS 属于整个运行时进程。
+
+| 样区 | 首帧等待 / 规划，s | 启动最长帧，ms | 流送平均 / 峰值延时，ms | 页 / 代理 / 外壳 | 峰值 RSS，MiB |
+|---|---:|---:|---:|---:|---:|
+| 广州 | 12.717 / 6.522 | 408.66 | 34.71 / 137.07 | 283 / 20,605 / 33 | 839.29 |
+| 香洲 | 1.580 / 0.302 | 38.46 | 34.30 / 104.66 | 187 / 12,168 / 37 | 350.88 |
+
+首次调查还没有绘制项或预取网格时，无头模式继续处理事件，省去空画面提交。固定 640×360、3 帧、同镜头的前后对照中，广州俯视与街景的启动提交从 257、361 次降至 1、31 次，香洲从 62、89 次降至 1、27 次。四张硬件回读和两张 lavapipe 回读均与各自基线逐字节相同。共享负载下广州俯视启动等待从 9.27 s 变为 11.25 s，观测支持减少空提交，未显示稳定的启动加速。
+
+14 个样区另以 1280×720、8 帧、验证开启，各拍摄俯视、街景和天际线一次。对比 `63e6c16` 与 `2197200`，所有 42 个 PNG 的 SHA-256 一一相同。启动提交次数按镜头合计，前后两次生成时间不同，避免把空提交的减少解读成等比例的耗时或功耗下降。
+
+| 镜头 | 张数 | 原启动提交 | 当前启动提交 |
+|---|---:|---:|---:|
+| 俯视 | 14 | 2,686 | 14 |
+| 街景 | 14 | 2,937 | 414 |
+| 天际线 | 14 | 2,749 | 415 |
+| 合计 | 42 | 8,372 | 843 |
+
+### 地块修改与路面阴影
+
+- 修改校验固定为核心街坊首个地块的一条拆除记录。相同规划上各运行五次 `affectedBlocks`，交替三轮后取各轮中位数的中位数。相比全量检查，[分街廓筛选](METROPOLITAN.md#独立重建与玩家修改)使广州的查找时间从 204.66 降到 1.28 ms，香洲从 7.89 降到 0.051 ms。两地核心街坊远近建筑网格校验值分别一致。这里不含读文件和重建几何的时间。修改遍布全部前缀时仍需完整检查。
+- 桂林街景固定在 960×540。将开阴影与关阴影的 RGB 均值相减，检查道路局部区域 `x ∈ [330,805), y ∈ [422,540)`。采用[连续权重过滤](SHADOW_SYSTEM.md)后，平均暗化量由 16.37 调至 16.33 色阶，横纵相邻差超过 4 色阶的像素对由 3,309 减至 161。该局部指标用于核查地面条纹，不能覆盖所有阴影角度。
+- 同一桂林街景切换过滤代码，交替各跑三轮，每轮 120 帧、不回读，去掉前 20 条记录。GPU 总耗时 P50 从 3.853 增至 4.090 ms，P95 从 7.844 变为 7.206 ms。阴影深度通道 P50 为 0.544 与 0.545 ms，不透明着色 P50 为 3.202 与 3.439 ms。材质球对照中 GPU P50 从 0.854 变为 0.866 ms。新过滤的主要成本位于接收阴影的片元。
+
+### 历史窗口下降路线
+
+历史样本为 960×540 的广州下降路线，共 270 帧。当时用 SDL 的 X11 后端运行。当前自动测试统一使用 `--headless`，旧拼写 `--hidden` 也会启用离屏输出。有关输出读法见[渲染说明](RENDERING.md)。
 
 窗口经 XWayland 呈现，关闭验证和回读。修改前后交替各测 3 轮，每轮剔除前 10 帧，按线性插值求分位数，再对各轮取中位数。以下来自 `fcda08b`。桌面同时有其他负载。帧墙钟含提交等待和限速。GPU 时间戳对应上一提交。不要把 GPU 和 CPU 时间相加。
 
@@ -53,12 +112,12 @@ SDL_VIDEO_DRIVER=x11 build/release/omg_runtime --hidden --size 960x540 \
 
 ## Phase 1 帧测量基线
 
-`--profile 文件.csv` 每个成功呈现的帧写一行。使用 Release、相同视角与分辨率，关闭验证和截图。保留原始样本，记录合成器、设备、驱动和预热策略。Vulkan 时间戳仅在队列支持时启用，首次读数或无支持时为 -1。
+`--profile 文件.csv` 每个成功绘制且已就绪的帧写一行。下列复测命令使用当前的无头模式。历史表格保留各自注明的窗口环境与测量结果。使用 Release、相同视角与分辨率，关闭验证和截图。保留原始样本，记录合成器、设备、驱动和预热策略。Vulkan 时间戳仅在队列支持时启用，首次读数或无支持时为 -1。
 
 ```bash
 cmake --preset release
 cmake --build --preset release
-./build/release/omg_runtime --frames 240 --profile build/release/frames.csv
+./build/release/omg_runtime --headless --frames 240 --profile build/release/frames.csv
 ./build/release/omg_memory_bench
 ```
 
@@ -119,7 +178,7 @@ CachyOS 原生 Wayland，GTX 1050 Ti，NVIDIA 580.196.07，960×640，FIFO 三�
 ```bash
 cmake --preset release
 cmake --build --preset release
-SDL_VIDEO_DRIVER=wayland python3 tools/render_bench.py build/release/omg_runtime build/measurements
+python3 tools/render_bench.py build/release/omg_runtime build/measurements
 ```
 
 | 对象 / 局域灯 | 帧墙钟 P50 / P95 | GPU P50 / P95 | 阴影 P50 | PBR P50 | CPU 提交 P50 | 首帧网格上传 P50 | 绘制 | 稳态场景字节 |
@@ -224,7 +283,7 @@ for k in 1 2 3; do
     case "$name" in village) n=1;; town) n=2;; urban) n=4;; esac
     prefix=build/p6/replay/$name-$k
     build/release/omg_settlement_bench "$name" >"$prefix-cpu.csv" 2>"$prefix-site.csv"
-    SDL_VIDEO_DRIVER=wayland build/release/omg_runtime --settlement plain --rings "$n" \
+    build/release/omg_runtime --headless --settlement plain --rings "$n" \
       --frames 90 --profile "$prefix-frame.csv" >"$prefix.log" 2>&1
   done
 done
@@ -273,7 +332,7 @@ done
 
 ```bash
 build/release/omg_settlement_bench urban >build/urban-cpu.csv 2>build/urban-site.csv
-SDL_VIDEO_DRIVER=wayland build/release/omg_runtime --settlement plain \
+build/release/omg_runtime --headless --settlement plain \
   --seed 74821 --rings 4 --frames 90 --profile build/urban-frame.csv
 ```
 
@@ -441,7 +500,7 @@ L4 的 1,536 格与 L6 的 24,576 格分别完成 38,400 与 614,400 个基础�
 ### 运行帧与跨区等待
 
 ```bash
-build/release/omg_runtime --planet --route settlements --frames 74 --validation --planet-stats build/tour-stats.csv
+build/release/omg_runtime --headless --planet --route settlements --frames 74 --validation --planet-stats build/tour-stats.csv
 ```
 
 GTX 1050 Ti，960×640，Vulkan 核心与同步验证开启，未截图。每 12 个完成帧跨区切换，经过 6 个区域后回到首站。74 条 `run` 记录中，`frame_ms` 为 CPU 侧更新至提交的墙钟时间，中位 12.382 ms、P95 22.351 ms。GPU 时间戳中位 3.583 ms、P95 5.092 ms。另有 439 条 `loading` 记录，包含地形与细节数据等待。计入启动和切换，程序报告平均每个完成帧 64.569 ms。该巡览有大距离跳转，不能用已就绪帧的中位数估算跨区帧率。局部资产发布和地形加载的等待仍需优化。
