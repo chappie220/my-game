@@ -10,7 +10,7 @@ folder.mkdir(parents=True, exist_ok=True)
 def capture(name, *args, settlement='plain'):
     path = folder / f'{name}.ppm'
     path.unlink(missing_ok=True)
-    result = subprocess.run([runtime, '--settlement', settlement, '--validation',
+    result = subprocess.run([runtime, '--headless', '--settlement', settlement, '--validation',
                              '--frames', '4', '--capture', path, *args],
                             check=True, stdout=subprocess.PIPE, text=True, timeout=75)
     assert 'buildings=' in result.stdout and 'buildings=0' not in result.stdout

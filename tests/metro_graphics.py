@@ -1,4 +1,4 @@
-"""Read the real swapchain across districts, farm approaches and street descent."""
+"""Read the offscreen Vulkan target across districts, farm approaches and street descent."""
 import csv
 import json
 import math
@@ -14,11 +14,15 @@ outputs.mkdir(parents=True, exist_ok=True)
 
 
 def run(program, *args, valid=True):
+    if program == runtime:
+        args = ('--headless', '--fps', '30', *args)
     result = subprocess.run([program, *args], capture_output=True, text=True, timeout=180)
     log = result.stdout + result.stderr
     assert 'VUID-' not in log and 'Validation Error' not in log, log
     if valid:
         assert result.returncode == 0, log
+        if program == runtime:
+            assert '[Vulkan] offscreen ' in log and '[Vulkan] swapchain' not in log, log
     else:
         assert result.returncode > 0 and result.stderr, (args, log)
     return log
@@ -49,7 +53,7 @@ def capture(name, *scene, sequence=0):
         path.unlink(missing_ok=True)
     profile = outputs / (name + '.csv')
     profile.unlink(missing_ok=True)
-    log = run(runtime, '--hidden', '--size', '640x360', '--validation',
+    log = run(runtime, '--size', '640x360', '--validation',
               '--frames', str(n), '--profile', profile,
               '--capture-sequence' if sequence else '--capture', path, *scene)
     (outputs / (name + '.log')).write_text(log, encoding='utf-8')
@@ -138,10 +142,10 @@ with TemporaryDirectory(dir=outputs) as staging:
     tmp = Path(staging)
     for args in (('--target', 'nan'), ('--jurisdiction', '0'), ('--extra-centers', '33'),
                  ('--target', '4', '--target', '5'), ('--route', 'metro-nonexistent')):
-        run(runtime, '--hidden', '--frames', '4', '--settlement', 'metro', *args, valid=False)
-    run(runtime, '--hidden', '--frames', '4', '--settlement', 'metro-xiangzhou',
+        run(runtime, '--frames', '4', '--settlement', 'metro', *args, valid=False)
+    run(runtime, '--frames', '4', '--settlement', 'metro-xiangzhou',
         '--target', '150', valid=False)
-    run(runtime, '--hidden', '--frames', '4', '--settlement', 'metro-guangzhou',
+    run(runtime, '--frames', '4', '--settlement', 'metro-guangzhou',
         '--route', 'metro', '--orthographic', valid=False)
     for conflict in (('--frames', '1'), ('--frames', '3', '--orthographic'),
                      ('--frames', '3', '--city-view', 'street'),
@@ -180,7 +184,7 @@ with TemporaryDirectory(dir=outputs) as staging:
         assert '--district' in log
     town = ('--population', '750000', '--region-level', '2', '--target', '14',
             '--development', '20')
-    log = run(runtime, '--hidden', '--frames', '3', '--validation', '--settlement', 'metro',
+    log = run(runtime, '--frames', '3', '--validation', '--settlement', 'metro',
               '--route', 'metro-fringe', *town, '--jurisdiction', '20', valid=False)
     assert 'metro-fringe requires a working field' in log
     custom = (*town, '--jurisdiction', '60', '--extra-centers', '3')
@@ -218,7 +222,7 @@ with TemporaryDirectory(dir=outputs) as staging:
     district_camera(tmp / 'guangzhou', 'Agriculture', 'farm-overview', 0, *city)
     district_camera(tmp / 'coast', 'Village', 'village-skyline', 1,
                     '--settlement', 'metro-xiangzhou', '--city-view', 'skyline')
-    mismatch = run(runtime, '--hidden', '--frames', '1', '--validation',
+    mismatch = run(runtime, '--frames', '1', '--validation',
                    '--settlement', 'metro-xiangzhou', '--district', core['district'], valid=False)
     assert 'unknown district ' + core['district'] in mismatch
 
@@ -242,7 +246,7 @@ with TemporaryDirectory(dir=outputs) as staging:
     assert not attributes(log, 'Metro endpoint')
     # Two samples leave no time for a fade. Both ends must still be complete.
     short = tmp / 'endpoints'
-    log = run(runtime, '--hidden', '--validation', '--size', '640x360', '--frames', '2',
+    log = run(runtime, '--validation', '--size', '640x360', '--frames', '2',
               '--capture-sequence', short, '--settlement', 'metro-xiangzhou',
               '--route', 'metro-descent')
     assert len(list(short.glob('*.ppm'))) == 2

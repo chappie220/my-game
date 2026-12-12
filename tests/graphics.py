@@ -1,4 +1,4 @@
-"""Exercise real presentation, compare GPU readbacks and check SDL lifecycle."""
+"""Compare Vulkan offscreen readbacks and exercise the SDL virtual lifecycle."""
 import os
 import json
 import hashlib
@@ -14,10 +14,12 @@ directory.mkdir(parents=True, exist_ok=True)
 def capture(name, *options):
     path = directory / (name + ".ppm")
     path.unlink(missing_ok=True)
-    command = [runtime, "--validation", "--frames", "6", "--capture", str(path), *options]
+    command = [runtime, "--headless", "--validation", "--frames", "6", "--capture", str(path), *options]
     result = subprocess.run(command, timeout=25, stderr=subprocess.PIPE, text=True)
     print(result.stderr, file=sys.stderr)
     result.check_returncode()
+    assert "[Vulkan] offscreen " in result.stderr and "[Vulkan] swapchain" not in result.stderr
+    assert "Rendered=6 " in result.stderr
     with path.open("rb") as stream:
         assert stream.readline().strip() == b"P6"
         width, height = map(int, stream.readline().split())
@@ -77,9 +79,20 @@ r, g, b = color(.5, .38)
 assert b > r and b > g, "Rear geometry overwrote nearer surface"
 r, g, b = color(.99, .41)
 assert g > r and g > b, "Frustum clipped a crossing sphere"
-# Wayland does not standardize restoring a minimized toplevel from the client.
-# Exercise the window manager round trip using SDL's X11 backend in that session.
+# Conflicting desktop environment hints must never redirect an automated test.
 env = os.environ.copy()
-if env.get("WAYLAND_DISPLAY") and env.get("DISPLAY"):
-    env["SDL_VIDEO_DRIVER"] = "x11"
-subprocess.run([runtime, "--validation", "--window-check", "--stress-resources"], env=env, check=True, timeout=25)
+for variable in ("DISPLAY", "WAYLAND_DISPLAY", "WAYLAND_SOCKET", "XAUTHORITY"):
+    env.pop(variable, None)
+env["SDL_VIDEO_DRIVER"] = "x11"
+cycle = subprocess.run([runtime, "--headless", "--validation", "--window-check", "--stress-resources"],
+                       env=env, check=True, timeout=30, stderr=subprocess.PIPE, text=True)
+assert "window_check=passed" in cycle.stderr, cycle.stderr
+assert "offscreen 960x640" in cycle.stderr and "offscreen 720x480" in cycle.stderr, cycle.stderr
+assert "[Vulkan] swapchain" not in cycle.stderr, cycle.stderr
+# Keep the legacy spelling usable by old capture scripts without a desktop.
+alias = subprocess.run([runtime, "--hidden", "--frames", "1", "--validation", "--size", "321x199"],
+                       env=env, check=True, timeout=25, stderr=subprocess.PIPE, text=True)
+assert "offscreen 321x199" in alias.stderr and "Rendered=1 " in alias.stderr
+unbounded = subprocess.run([runtime, "--headless"], env=env, timeout=10,
+                           stderr=subprocess.PIPE, text=True)
+assert unbounded.returncode > 0 and "--headless requires" in unbounded.stderr
