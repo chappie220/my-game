@@ -1,5 +1,6 @@
 #pragma once
 
+#include "engine/settlement/metro/options.hpp"
 #include <cstdint>
 #include <filesystem>
 #include <string>
@@ -9,6 +10,7 @@ namespace omg {
 struct RuntimeConfig {
     std::string settlement;
     std::string cityView;
+    city::metro::Options metroOptions;
     unsigned rings{1}, layers{};
     std::optional<std::uint64_t> center, population;
     std::optional<unsigned> regionLevel;

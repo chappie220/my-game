@@ -3,6 +3,8 @@
 #include "game/runtime/runtime.hpp"
 #include "engine/environment/paths.hpp"
 #include <charconv>
+#include <cmath>
+#include <set>
 #include <stdexcept>
 #include <string_view>
 
@@ -10,6 +12,7 @@ namespace {
 omg::RuntimeConfig parse(int argc, char **argv) {
     omg::RuntimeConfig config;
     bool explicitRings = false, explicitSeed = false;
+    std::set<std::string_view> metroOverrides;
     for (int i = 1; i < argc; ++i) {
         std::string_view arg(argv[i]);
         if (arg == "--settlement" && i+1<argc)
@@ -30,6 +33,24 @@ omg::RuntimeConfig parse(int argc, char **argv) {
             auto [end,err]=std::from_chars(value.begin(),value.end(),n);
             if(err!=std::errc{}||end!=value.end()||(arg=="--rings"?(!n||n>4):n>4095))
                 throw std::invalid_argument("invalid settlement size or layer mask");
+        }
+        else if ((arg == "--target" || arg == "--development" || arg == "--jurisdiction" ||
+                  arg == "--extra-centers") && i + 1 < argc) {
+            if (!metroOverrides.insert(arg).second)
+                throw std::invalid_argument("duplicate metropolitan option");
+            auto &o = config.metroOptions;
+            std::string_view value(argv[++i]);
+            if (arg == "--extra-centers") {
+                auto [end, err] = std::from_chars(value.begin(), value.end(), o.extraCenters);
+                if (err != std::errc{} || end != value.end() || o.extraCenters > 32)
+                    throw std::invalid_argument("expected 0..32 extra centers");
+            } else {
+                auto &area = arg == "--target" ? o.target :
+                             arg == "--development" ? o.development : o.jurisdiction;
+                auto [end, err] = std::from_chars(value.begin(), value.end(), area);
+                if (err != std::errc{} || end != value.end() || !std::isfinite(area) || area <= 0.)
+                    throw std::invalid_argument("expected a positive metropolitan area in km2");
+            }
         }
         else if ((arg == "--center" || arg == "--population" || arg == "--region-level") && i+1<argc) {
             std::string_view value(argv[++i]);
@@ -144,8 +165,10 @@ omg::RuntimeConfig parse(int argc, char **argv) {
     }
     const bool global = config.settlement=="global" || config.settlement=="metro";
     const bool metroStudy = config.settlement.starts_with("metro-");
+    if (!metroOverrides.empty() && config.settlement != "metro")
+        throw std::invalid_argument("area and center-count overrides require --settlement metro");
     if (!config.cityPlan.empty() && ((!config.planet && !global) || explicitSeed || config.population || config.regionLevel))
-        throw std::invalid_argument("use --city-plan with --settlement global and no plan overrides");
+        throw std::invalid_argument("use --city-plan with --planet, --settlement global or --settlement metro without global overrides");
     if (config.settlement.starts_with("study-") && (explicitRings || config.seed!=74821))
         throw std::invalid_argument("study regions select their own density and seed");
     if ((global || metroStudy) && explicitRings)
