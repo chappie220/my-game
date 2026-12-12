@@ -161,7 +161,7 @@ void cultivate(Plan &p) {
     if (cost > distances[i])
       continue;
     auto &c = p.cells[i];
-    if (!c.development && !c.waterfront && c.slope < .052 &&
+    if (!c.development && !c.waterfront && !c.frozenSoil && c.slope < .052 &&
         c.soil + .48 * p.region.agriculture >
             .46 + 3. * c.slope + .32 * c.incision) {
       double quality = std::ranges::max(suitability(p, c)) / potential;

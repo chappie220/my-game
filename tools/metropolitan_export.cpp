@@ -56,6 +56,7 @@ void summary(Output &out, const Report &report) {
       << R"(,"core_offset_m":)"
       << planet::arcDistance(p.place.up, p.up(p.cells[p.core].center),
                              p.world.radius)
+      << R"(,"initial_target_km2":)" << p.initialTarget
       << R"(,"scale":")" << name(p.scale) << R"(","budget_km2":{)"
       << R"("built":)" << p.budget.target << R"(,"development":)"
       << p.budget.development << R"(,"jurisdiction":)" << p.budget.jurisdiction
