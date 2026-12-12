@@ -1,4 +1,5 @@
 #include "game/runtime/metro_geometry.hpp"
+#include "engine/settlement/metro/farming.hpp"
 #include "game/runtime/metro_streetscape.hpp"
 #include "game/runtime/metro_yards.hpp"
 #include <algorithm>
@@ -144,18 +145,26 @@ void aggregate(Mesh &m, const Plan &p, const Block &b) {
            roof * (.86f + .27f * random01(b.id, 8 + i)));
   }
 }
-V cropTint(Id id) {
-  return glm::mix(V{.087, .241, .055}, V{.47, .38, .112}, random01(id, 7));
+V cropTint(Crop crop, double quality, Id id) {
+  constexpr std::array<V, unsigned(Crop::Count)> canopy{{{.41, .337, .104},
+                                                         {.057, .213, .142},
+                                                         {.196, .282, .055},
+                                                         {.379, .305, .093},
+                                                         {.094, .237, .068},
+                                                         {.069, .182, .044},
+                                                         {.154, .28, .073},
+                                                         {.06, .204, .073},
+                                                         {.172, .263, .084},
+                                                         {.044, .146, .063}}};
+  auto pigment = glm::mix(V{.293, .251, .111}, canopy.at(unsigned(crop)),
+                          .76f + .24f * float(quality));
+  return pigment * (.84f + .28f * random01(id, 7));
 }
 void fields(Mesh &m, const Neighborhood &c, const Page &page, bool close) {
   for (auto &field : page.fields) {
     Quad q;
     std::ranges::copy(field.boundary, q.begin());
-    auto color = cropTint(field.id);
-    if (field.practice == Practice::Paddy)
-      color = glm::mix(color, V{.047, .224, .184}, .68f);
-    if (field.practice == Practice::Orchard)
-      color = {.069, .192, .04};
+    auto color = cropTint(field.crop, field.suitability, field.id);
     pavedQuad(m, c, q, color, .16);
     if (!close)
       continue;
@@ -209,12 +218,9 @@ CityModel::CityModel(Plan input, const std::filesystem::path &edits,
       unsigned first = m.indices.size();
       if (c.pattern == Pattern::Farmland) {
         ++farms;
-        double gap = c.node == none ? .025 : std::min(.09, 20. / plan.pitch);
-        for (unsigned k = 0; k < 8; ++k)
-          pavedQuad(m, c,
-                    patch(c.corners, (k % 4) * .25 + gap, (k / 4) * .5 + gap,
-                          .25 - 2 * gap, .5 - 2 * gap),
-                    cropTint(derive(c.id, 973, k)), .16);
+        for (auto &strip : farmLayout(plan, c))
+          pavedQuad(m, c, strip.boundary,
+                    cropTint(strip.crop, strip.suitability, strip.id), .16);
       }
       // Aggregate strips span multiple parcels. Replace a touched block
       // with its surviving proxies even when no page is resident.

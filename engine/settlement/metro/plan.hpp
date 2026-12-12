@@ -177,6 +177,7 @@ struct Neighborhood {
   unsigned district{none}, node{none}, fabric{none};
   double density{}, access{}, transit{};
   unsigned firstBlock{}, blockCount{};
+  unsigned farmService{none}; // nearest gateway by traversable farm paths
   Totals totals;
   bool built() const { return pattern >= Pattern::Urban; }
   bool urban() const { return pattern == Pattern::Urban; }
@@ -264,6 +265,10 @@ struct Continuity {
   Gradient withinHeight, districtHeight, coreHeight, withinFar, districtFar;
   std::vector<double> componentAreas; // m², descending
 };
+struct CropArea {
+  unsigned plots{};
+  double area{}, irrigation{}; // net planted m² and requested litres/day
+};
 struct Plan {
   Id id{}, revision{}, source{}, profile{};
   unsigned generator{version};
@@ -274,6 +279,7 @@ struct Plan {
   Agronomy agriculture;
   Scale scale{};
   double housingScale{1.}, workplaceScale{1.};
+  std::array<CropArea, unsigned(Crop::Count)> crops{};
   double farmBudget{}; // m² reserved by regional land planning
   Options budget;      // resolved targets, km²
   planet::Tangent frame{};

@@ -1,4 +1,5 @@
 #include "engine/settlement/metro/detail.hpp"
+#include "engine/settlement/metro/farming.hpp"
 #include <algorithm>
 #include <cmath>
 #include <gtest/gtest.h>
@@ -534,6 +535,88 @@ TEST(MetroPlanning, Farmland) {
   }
   EXPECT_GT(area, 0.);
   EXPECT_LT(area, it->area);
+}
+TEST(MetroPlanning, WorkingFieldsAgreeWithTheSurveyAndAllotment) {
+  auto p = plan(study("farms"));
+  std::set<Id> ids;
+  std::set<unsigned> hubs;
+  std::array<CropArea, unsigned(Crop::Count)> measured{};
+  double net = 0.;
+  for (unsigned i = unsigned(p.cells.size()); i--;) {
+    auto &c = p.cells[i];
+    if (c.pattern != Pattern::Farmland) {
+      ASSERT_EQ(c.farmService, none);
+      continue;
+    }
+    ASSERT_LT(c.farmService, p.cells.size());
+    auto &hub = p.cells[c.farmService];
+    ASSERT_TRUE(hub.pattern == Pattern::Village ||
+                hub.pattern == Pattern::Farm);
+    ASSERT_NE(hub.node, none);
+    hubs.insert(c.farmService);
+    auto far = farmLayout(p, c);
+    auto near = generate(p, i);
+    ASSERT_EQ(near.fields.size(), far.size());
+    double s = 0.;
+    for (unsigned k = 0; k < far.size(); ++k) {
+      auto &a = near.fields[k];
+      auto &b = far[k];
+      ASSERT_EQ(a.id, b.id);
+      ASSERT_TRUE(ids.insert(a.id).second);
+      ASSERT_EQ(a.crop, b.crop);
+      ASSERT_EQ(a.practice, b.practice);
+      ASSERT_TRUE(std::ranges::equal(a.boundary, b.boundary));
+      ASSERT_GT(a.suitability, 0.);
+      ASSERT_LE(a.suitability, p.agriculture.scores[unsigned(a.crop)]);
+      ASSERT_LT(c.slope, needs(a.crop).slope);
+      ASSERT_LT(c.elevation, needs(a.crop).elevation);
+      ASSERT_NEAR(a.area, measure(b.boundary, p.world.radius), .001);
+      double demand =
+          std::max(0., needs(a.crop).water - p.agriculture.rainfall) * a.area;
+      ASSERT_NEAR(a.irrigation, demand, 1.e-5);
+      auto &record = measured[unsigned(a.crop)];
+      ++record.plots;
+      record.area += a.area;
+      record.irrigation += demand;
+      s += a.area;
+    }
+    ASSERT_GT(s, 0.);
+    ASSERT_LT(s, c.area);
+    net += s;
+  }
+  unsigned varieties = 0;
+  for (unsigned i = 0; i < measured.size(); ++i) {
+    auto &expected = measured[i];
+    auto &actual = p.crops[i];
+    EXPECT_EQ(actual.plots, expected.plots);
+    EXPECT_NEAR(actual.area, expected.area, .001);
+    EXPECT_NEAR(actual.irrigation, expected.irrigation, .01);
+    varieties += expected.plots != 0;
+  }
+  EXPECT_GE(varieties, 3u);
+  EXPECT_GE(hubs.size(), 2u);
+  EXPECT_LT(net, p.continuity.farmland);
+  EXPECT_EQ(Id(net / 42000.),
+            p.totals.capacity.jobs[unsigned(Sector::Agriculture)]);
+  EXPECT_THROW(farmLayout(p, p.cells[p.core]), std::invalid_argument);
+}
+
+TEST(MetroPlanning, AgriculturalHoldingsShareOneRegionalAllocation) {
+  GlobalConfig config;
+  config.level = 2;
+  config.population = 750000;
+  auto world = planSettlements(config);
+  std::map<unsigned, double> used;
+  unsigned rural = 0;
+  for (auto &place : world.places) {
+    double area = farmAllocation(world, place);
+    ASSERT_GE(area, 0.);
+    used[place.region] += area;
+    rural += (place.parent != 0);
+  }
+  EXPECT_GT(rural, 0u);
+  for (auto [region, area] : used)
+    EXPECT_NEAR(area, world.land[region].farmland, .01);
 }
 TEST(MetroPlanning, Xiangzhou) {
   auto p = plan(study("xiangzhou"));

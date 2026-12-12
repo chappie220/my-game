@@ -1,3 +1,4 @@
+#include "engine/settlement/metro/farming.hpp"
 #include "engine/settlement/metro/stages.hpp"
 #include "engine/settlement/traversal.hpp"
 #include <algorithm>
@@ -361,7 +362,7 @@ void grow(Plan &p, const GlobalPlan &world) {
   std::vector<double> costToServe(p.cells.size(),
                                   std::numeric_limits<double>::infinity());
   for (auto i : order)
-    if (site.road[i]) {
+    if (p.cells[i].built()) {
       costToServe[i] = 0.;
       reserve.emplace(0., i);
     }
@@ -383,11 +384,26 @@ void grow(Plan &p, const GlobalPlan &world) {
       if (k == none || !available(p.cells[k]) || p.cells[k].development)
         continue;
       auto &other = p.cells[k];
-      double constraint = 22. * other.slope + 3. * other.incision +
-                          .54 * other.soil + 1.8 * other.waterfront;
+      // Preserve productive flood plains between the axes. A village road
+      // can lower transport costs, but does not make its whole length a
+      // strip of future urban land.
+      double terrace = glm::smoothstep(
+          -12., 16., other.elevation - p.region.features.elevation);
+      double soil =
+          other.soil * (1. - glm::smoothstep(.006, .025, other.slope));
+      double priority = std::max(site.corridor[k], .51 * site.road[k]);
+      double constraint = 18. * other.slope + 4. * other.incision +
+                          2.4 * other.waterfront +
+                          soil * (1.3 + 2.5 * (1. - terrace));
       double step = glm::distance(other.center, c.center);
-      double candidate =
-          cost + step * (1. + constraint) * (1. - .69 * site.corridor[k]);
+      double candidate = cost + step * (1. + constraint) * (1. - .7 * priority);
+      if (c.built())
+        candidate +=
+            p.pitch * (1. - priority) *
+            (3. * (1. - terrace) + 5. * soil +
+             (c.pattern == Pattern::Village || c.pattern == Pattern::Farm
+                  ? 3.
+                  : 0.));
       if (candidate < costToServe[k]) {
         costToServe[k] = candidate;
         reserve.emplace(candidate, k);
@@ -405,46 +421,6 @@ void grow(Plan &p, const GlobalPlan &world) {
             {c.corners[dir], c.corners[(dir + 1) % 4]});
     }
   }
-  // Farm service catchments start at agricultural villages and spread over
-  // adjoining workable soils. Protect steep, channel and reserved urban land.
-  std::priority_queue<Step, std::vector<Step>, std::greater<>> crops;
-  std::vector<bool> visited(p.cells.size());
-  for (auto &s : p.centers) {
-    if (s.role == Function::Agriculture || s.role == Function::Village)
-      crops.emplace(0., s.cell);
-  }
-  double demand =
-      (.14 + .58 * p.policy.demand.agriculture + .45 * p.region.agriculture) *
-      (p.budget.jurisdiction - p.budget.development) * 1.e6;
-  double remaining = std::min(p.farmBudget, demand);
-  auto potential = std::ranges::max(p.agriculture.scores);
-  while (!crops.empty() && remaining > 0. && potential > 0.) {
-    auto [cost, i] = crops.top();
-    crops.pop();
-    if (visited[i])
-      continue;
-    visited[i] = true;
-    auto &c = p.cells[i];
-    if (!c.development && !c.waterfront && c.slope < .052 &&
-        c.soil + .48 * p.region.agriculture >
-            .46 + 3. * c.slope + .32 * c.incision &&
-        remaining >= c.area) {
-      c.pattern = Pattern::Farmland;
-      remaining -= c.area;
-    }
-    for (unsigned j = 0; j < 4; ++j) {
-      auto k = p.neighbor(i, j);
-      if (k == none || visited[k])
-        continue;
-      auto &nextCell = p.cells[k];
-      if (!available(nextCell) || nextCell.urban())
-        continue;
-      double step = glm::distance(c.center, nextCell.center);
-      double transport =
-          step * (1. + 7. * nextCell.slope + .86 * nextCell.incision +
-                  .74 * (1. - nextCell.soil) - .28 * site.road[k]);
-      crops.emplace(cost + transport, k);
-    }
-  }
+  cultivate(p);
 }
 } // namespace omg::city::metro

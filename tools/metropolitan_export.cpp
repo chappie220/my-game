@@ -53,6 +53,9 @@ void summary(Output &out, const Report &report) {
       << p.world.radius << R"(,"region":)" << p.place.region
       << R"(,"place_id":")" << p.place.id << R"(","place_residents":)"
       << p.place.residents << R"(,"place_jobs":)" << p.place.jobs
+      << R"(,"core_offset_m":)"
+      << planet::arcDistance(p.place.up, p.up(p.cells[p.core].center),
+                             p.world.radius)
       << R"(,"scale":")" << name(p.scale) << R"(","budget_km2":{)"
       << R"("built":)" << p.budget.target << R"(,"development":)"
       << p.budget.development << R"(,"jurisdiction":)" << p.budget.jurisdiction
@@ -75,7 +78,21 @@ void summary(Output &out, const Report &report) {
   for (const auto &b : p.blocks)
     if (b.space != Space::None)
       publicAreas.at(unsigned(b.space)) += b.area;
-  out << R"(]},"street_segments":{)";
+  out << R"(]},"farmland_budget_km2":)" << p.farmBudget / km2
+      << R"(,"crops":[)";
+  bool first = true;
+  for (unsigned i = 0; i < p.crops.size(); ++i) {
+    auto &crops = p.crops[i];
+    if (!crops.plots)
+      continue;
+    if (!first)
+      out << ',';
+    first = false;
+    out << R"({"crop":")" << city::name(Crop(i)) << R"(","plots":)"
+        << crops.plots << R"(,"planted_km2":)" << crops.area / km2
+        << R"(,"irrigation_l_day":)" << crops.irrigation << '}';
+  }
+  out << R"(],"street_segments":{)";
   for (unsigned i = 0; i < classes.size(); ++i) {
     if (i)
       out << ',';

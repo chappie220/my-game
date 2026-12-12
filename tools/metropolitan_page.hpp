@@ -145,6 +145,7 @@ aside details p{margin:8px 0}
       <details><summary>就业结构</summary><div id="jobs"></div></details>
     </section>
     <section id="network"></section>
+    <details id="farm" hidden><summary>农田与需水量</summary><div id="crops"></div></details>
     <section id="seams"></section>
     <section id="regional" hidden></section>
     <a href="core_lots.csv" download>核心街坊地块 CSV ↓</a>
@@ -210,6 +211,14 @@ el('network').innerHTML='<b>连续性分析</b>'+
   pair('道路连通分量',fmt(C.road_components))+pair('未接入中心',fmt(C.unreachable_centers))+
   pair('跨行星分块路段',fmt(C.cross_tile_edges))+pair('路网总长',fmt(C.road_length_km,1)+' km')+
   pair('农田',fmt(A.farmland,2)+' km²')+pair('河道与湿地',fmt(A.water,2)+' km²');
+if(S.crops.length){
+  el('farm').hidden=false;
+  const cropNames={wheat:'小麦',rice:'水稻',maize:'玉米',barley:'大麦',sugarcane:'甘蔗',fruit:'果树',vegetables:'蔬菜',tea:'茶树',forage:'牧草',timber:'用材林'};
+  el('crops').innerHTML=pair('扣除田埂与道路',fmt(S.crops.reduce((sum,c)=>sum+c.planted_km2,0),2)+' km²')+
+    '<table><tr><th>作物</th><th>种植 km²</th><th>需灌溉 m³/日</th></tr>'+
+    S.crops.map(c=>'<tr><td>'+cropNames[c.crop]+'</td><td>'+fmt(c.planted_km2,2)+'</td><td>'+fmt(c.irrigation_l_day/1000,0)+'</td></tr>').join('')+'</table>'+
+    '<p class="muted">按作物日需水量扣除区域降雨，尚未核算实际供水。</p>';
+}
 el('seams').innerHTML='<b>街道两侧的变化</b><p class="muted">比较共用街边的相邻街坊。表格显示绝对差的第 95 百分位。楼高、容积率只比较两侧都有建筑的街坊。</p>'+
   '<table><tr><th>指标</th><th>同城区</th><th>跨城区</th></tr>'+
   [['density_delta','规划强度',3],['height_delta_m','均高（米）',1],['far_delta','容积率',2]].map(([key,title,digits])=>
@@ -222,7 +231,7 @@ const journey=S.external_route;
 if(journey){
   el('regional').hidden=false;
   el('regional').innerHTML='<b>通往邻区的车行路线</b>'+
-    pair('目的区域',fmt(journey.region))+pair('行驶距离',fmt(journey.meters/1000,1)+' km')+
+    pair('区域锚点至中心',fmt(S.core_offset_m,1)+' m')+pair('目的区域',fmt(journey.region))+pair('行驶距离',fmt(journey.meters/1000,1)+' km')+
     pair('无拥堵估时',fmt(journey.seconds/3600,2)+' 小时')+
     '<p class="muted">始于城内中心，沿实际街路和跨区走廊抵达相邻区域。层级间地址交接不计里程。</p>'+
     '<a href="access.csv" download>沿途路段 CSV ↓</a>';
