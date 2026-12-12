@@ -100,12 +100,11 @@ struct Site {
     for (unsigned i = 0; i < surface.indices.size(); i += 3)
       planes.emplace_back(at(i), at(i + 1), at(i + 2));
     const auto &c = p.cells[s.cell];
-    auto traffic = [&](unsigned k) {
-      if (k == none)
-        return;
-      for (auto index : city.index.streets[k]) {
+    auto traffic = [&](std::span<const unsigned> indices, bool bridges) {
+      for (auto index : indices) {
         auto &road = p.streets[index];
-        if (road.crossing == Crossing::Tunnel)
+        if (road.crossing == Crossing::Tunnel ||
+            (road.crossing == Crossing::RiverBridge) != bridges)
           continue;
         auto a = p.nodes[road.a].point, b = p.nodes[road.b].point;
         auto length = glm::distance(a, b);
@@ -114,9 +113,17 @@ struct Site {
         roads.push_back({a, (b - a) / length, length, .5 * road.width});
       }
     };
-    traffic(s.cell);
-    for (unsigned side = 0; side < 4; ++side)
-      traffic(p.neighbor(s.cell, side));
+    traffic(city.index.streets[s.cell], false);
+    for (unsigned side = 0; side < 4; ++side) {
+      auto j = p.neighbor(s.cell, side);
+      if (j == none)
+        continue;
+      traffic(city.index.streets[j], false);
+      auto diagonal = p.neighbor(j, (side + 1) % 4);
+      if (diagonal != none)
+        traffic(city.index.streets[diagonal], false);
+    }
+    traffic(city.index.bridges, true);
   }
   void patch(Mesh &m, const Quad &q, V tint, double lift) const {
     Point lo = q.front(), hi = lo;
@@ -131,28 +138,109 @@ struct Site {
       plane.plant(m, q, tint, lift);
     }
   }
-  void grow(Canopy &canopy, Point q, Id id, double height, double radius,
-            V color, double lift) const {
-    for (const auto &road : roads)
-      if (!road.clear(q, radius))
-        return;
+  struct Ground {
+    double z, water, up;
+  };
+  std::optional<Ground> groundAt(Point q) const {
     for (const auto &plane : planes) {
       if (glm::clamp(q, plane.boundsMin, plane.boundsMax) != q)
         continue;
       auto w = plane.weights(q);
       if (std::min({w.x, w.y, w.z}) < -1.e-8)
         continue;
-      if (glm::dot(plane.water, w) > .12 || plane.normal.z < .73f)
-        return;
-      double z = glm::dot(plane.heights, w) + lift;
-      double d = glm::distance(view.focus, q);
-      if (view.lod != Lod::Building || d > 192.)
-        d = std::numeric_limits<double>::infinity();
-      canopy.trees.push_back({{q, z}, id, height, radius, d, color});
-      return;
+      auto water = glm::dot(plane.water, w);
+      if (water > .12 || plane.normal.z < .73f)
+        return {};
+      return Ground{glm::dot(plane.heights, w), water, plane.normal.z};
     }
+    return {};
+  }
+  void grow(Canopy &canopy, Point q, Id id, double height, double radius,
+            V color, double lift, std::optional<Ground> soil = {}) const {
+    for (const auto &road : roads)
+      if (!road.clear(q, radius))
+        return;
+    if (!soil)
+      soil = groundAt(q);
+    if (!soil)
+      return;
+    double d = glm::distance(view.focus, q);
+    if (view.lod != Lod::Building || d > 192.)
+      d = std::numeric_limits<double>::infinity();
+    canopy.trees.push_back({{q, soil->z + lift}, id, height, radius, d, color});
   }
 };
+
+// Low, discontinuous riparian growth is not a forest allocation. The
+// 48-hour planning climate is immutable while these pages stream.
+void margin(const Site &site, Canopy &canopy, const Plan &p, unsigned i) {
+  const auto &c = p.cells[i];
+  // A street or cultivated frontage exposes the outer bank. Reduce both
+  // recruitment and stature over the last few crown widths, while sharing
+  // full shelter across neighboring natural cells.
+  std::array<bool, 4> exposed;
+  std::array<Point, 4> inward;
+  for (unsigned k = 0; k < 4; ++k) {
+    auto j = p.neighbor(i, k);
+    exposed[k] = j != none && (p.cells[j].built() ||
+                               p.cells[j].pattern == Pattern::Farmland);
+    auto e = glm::normalize(c.corners[(k + 1) % 4] - c.corners[k]);
+    inward[k] = {-e.y, e.x};
+  }
+  const auto &f = p.region.features;
+  double kelvin = f.temperature - .0065 * (c.elevation - f.elevation);
+  double warmth = glm::smoothstep(270., 286., kelvin) *
+                  (1. - glm::smoothstep(306., 319., kelvin));
+  double climate = warmth * (.24 + .76 * glm::smoothstep(.04, .65, f.moisture));
+  unsigned rows = std::max(1u, unsigned(std::round(std::sqrt(c.area) / 13.)));
+  for (unsigned y = 0; y < rows; ++y)
+    for (unsigned x = 0; x < rows; ++x) {
+      auto id = derive(c.id, 3142, y * rows + x);
+      auto recruitment = random01(id, 0);
+      if (recruitment >= climate)
+        continue;
+      double u = (x + .1 + .8 * random01(id, 1)) / rows;
+      double v = (y + .1 + .8 * random01(id, 2)) / rows;
+      auto q = uv(c.corners, u, v);
+      auto root = site.groundAt(q);
+      if (!root)
+        continue;
+      double shelter = glm::smoothstep(.92, .998, root->up) *
+                       (1. - glm::smoothstep(0., .12, root->water));
+      double setback = p.pitch, gap = p.pitch;
+      for (unsigned k = 0; k < 4; ++k) {
+        double distance = glm::dot(q - c.corners[k], inward[k]);
+        gap = std::min(gap, distance);
+        if (exposed[k])
+          setback = std::min(setback, distance);
+      }
+      shelter *= .27 + .73 * glm::smoothstep(0., 72., setback);
+      if (recruitment >= climate * shelter)
+        continue;
+      // Reject both real inundation and a wet interpolant. The latter
+      // can differ from the analytic channel on a coarse triangle.
+      auto s = planet::sample(p.world, p.up(q));
+      if (s.height <= 0. || s.ice > .2f || s.incision >= .9625f)
+        continue;
+      double soil = glm::smoothstep(.04f, .58f, s.vegetation);
+      double moisture = glm::smoothstep(.48f, .89f, s.incision);
+      const auto &h = c.heights;
+      double grade =
+          std::lerp(std::lerp(h[0], h[1], u), std::lerp(h[3], h[2], u), v);
+      double drainage = glm::smoothstep(-1., 1.5, s.height - grade);
+      double vigor =
+          climate * soil * moisture * shelter * (1. - .67 * drainage);
+      if (recruitment >= vigor)
+        continue;
+      double height = (4.5 + 9. * vigor) * (.62 + .51 * random01(id, 3));
+      double radius = height * (.31 + .12 * random01(id, 4));
+      if (gap <= radius)
+        continue;
+      auto leaves = glm::mix(V(.044, .123, .048), V(.138, .264, .053),
+                             .65f * random01(id, 5) + .35f * float(vigor));
+      site.grow(canopy, q, id, height, radius, leaves, 0., root);
+    }
+}
 
 void stand(const Site &site, Canopy &canopy, const Plan &p, unsigned i) {
   const auto &c = p.cells[i];
@@ -230,11 +318,14 @@ void groves(Mesh &m, Canopy &canopy, const CityModel &city, const Page &page,
   const auto &p = city.plan;
   auto &c = p.cells[page.cell];
   bool detail = selection.lod >= Lod::Neighborhood;
-  if (page.fields.empty() && (!detail || c.canopy < .04f))
+  bool bank = city.index.banks[page.cell];
+  if (page.fields.empty() && (!detail || (c.canopy < .04f && !bank)))
     return;
   Site site(city, selection);
   if (c.canopy >= .04f)
     stand(site, canopy, p, page.cell);
+  else if (detail && bank)
+    margin(site, canopy, p, page.cell);
   for (const auto &field : page.fields) {
     Quad q;
     std::ranges::copy(field.boundary, q.begin());

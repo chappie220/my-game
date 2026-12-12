@@ -4,6 +4,7 @@
 #include <algorithm>
 #include <gtest/gtest.h>
 #include <map>
+#include <ranges>
 
 namespace omg::city::metro {
 namespace {
@@ -436,6 +437,153 @@ TEST(MetroSurface, OrchardsAndWoodlandUseStableRootsOnDrySubmittedTriangles) {
       auto far = city.index.select(p, p.cells[i].center, 1900.);
       EXPECT_FALSE(std::ranges::contains(far, i, &Selection::cell));
     }
+  }
+}
+
+TEST(MetroSurface, DryRiverMarginsRecruitAcrossTheSurveyWithoutTakingLand) {
+  for (auto key : {"guangzhou", "xiangzhou"}) {
+    SCOPED_TRACE(key);
+    CityModel city(plan(study(key)), {}, false);
+    auto &p = city.plan;
+    auto woodland = p.continuity.woodland;
+    // Probe dry and submerged parts of real crossings, including bridge
+    // segments owned by a distant bank. Also sample the outer chart.
+    std::map<unsigned, Mesh> banks;
+    auto sample = [&](unsigned i) {
+      const auto &c = p.cells[i];
+      if (c.built() || c.pattern == Pattern::Farmland || c.canopy >= .04f ||
+          c.frozenSoil || c.vegetation < .18f || !city.index.streets[i].empty())
+        return;
+      Mesh m;
+      city.surface.append(m, p, i);
+      auto dry = std::ranges::count_if(
+          m.vertices, [](const Vertex &v) { return v.metalRough.x < .05f; });
+      if (dry > .25 * m.vertices.size() &&
+          std::ranges::any_of(m.vertices, [](const Vertex &v) {
+            return v.metalRough.x >= .5f;
+          }))
+        banks.emplace(i, std::move(m));
+    };
+    for (const auto &link : p.links) {
+      if (link.deck.empty())
+        continue;
+      auto [a, b] = std::minmax(link.a, link.b);
+      unsigned step = a % p.side == b % p.side ? p.side : 1;
+      for (unsigned i = a + step; i < b; i += step)
+        sample(i);
+      if (banks.size() >= 4)
+        break;
+    }
+    ASSERT_FALSE(banks.empty());
+    auto inside = banks.size();
+    for (unsigned i = 0; i < p.cells.size() && banks.size() < inside + 2; ++i) {
+      const auto &c = p.cells[i];
+      if (c.pattern == Pattern::Outside && c.incision >= .9625 &&
+          c.terrain != GroundType::Ocean)
+        sample(i);
+    }
+    ASSERT_GT(banks.size(), inside);
+    auto near = [&](unsigned i) {
+      return city.index.select(p, p.cells[i].center, 2., {.pages = 1});
+    };
+    auto grow = [&](unsigned i, Lod lod) {
+      Page page;
+      page.cell = i;
+      Mesh m;
+      Canopy out;
+      groves(m, out, city, page, {i, lod, p.cells[i].center});
+      return out;
+    };
+    unsigned wet = none;
+    for (unsigned i = 0; i < p.cells.size(); ++i) {
+      const auto &c = p.cells[i];
+      // Even sparsely vegetated sand bars that qualify for a page must
+      // provide some actual cover under the reference climates.
+      if (city.index.banks[i] && c.vegetation < .25f)
+        EXPECT_FALSE(grow(i, Lod::Neighborhood).trees.empty()) << i;
+      if (wet != none || c.terrain != GroundType::River ||
+          !city.index.streets[i].empty())
+        continue;
+      Mesh m;
+      city.surface.append(m, p, i);
+      if (std::ranges::all_of(m.vertices, [](const Vertex &v) {
+            return v.metalRough.x >= .5f;
+          }))
+        wet = i;
+    }
+    ASSERT_NE(wet, none);
+    EXPECT_FALSE(std::ranges::contains(near(wet), wet, &Selection::cell));
+    EXPECT_TRUE(grow(wet, Lod::Building).trees.empty());
+    std::map<unsigned, Canopy> reference;
+    unsigned trees = 0, dryTrees = 0, bridgeTests = 0;
+    for (auto &[i, mesh] : banks) {
+      SCOPED_TRACE(i);
+      ASSERT_TRUE(std::ranges::contains(near(i), i, &Selection::cell));
+      auto &plants = reference[i] = grow(i, Lod::Neighborhood);
+      ASSERT_FALSE(plants.trees.empty());
+      auto visual = geometry(city, {i, Lod::Neighborhood});
+      EXPECT_EQ(visual.trees, plants.trees.size());
+      EXPECT_FALSE(visual.mesh.indices.empty());
+      EXPECT_TRUE(grow(i, Lod::District).trees.empty());
+      EXPECT_NE(p.cells[i].rural, RuralUse::Woodland);
+      trees += plants.trees.size();
+      auto moisture = p.region.features.moisture;
+      p.region.features.moisture = 0.;
+      dryTrees += grow(i, Lod::Neighborhood).trees.size();
+      p.region.features.moisture = moisture;
+      for (auto &tree : plants.trees) {
+        auto q = Point(tree.root);
+        auto at = rendered(mesh, q);
+        ASSERT_TRUE(at);
+        EXPECT_LE(at->water, .1201);
+        for (Point axis :
+             {Point(1., 0.), Point(0., 1.), Point(-1., 0.), Point(0., -1.)}) {
+          auto edge = rendered(mesh, q + tree.radius * axis);
+          ASSERT_TRUE(edge);
+          EXPECT_LT(edge->water, .5);
+        }
+        EXPECT_NEAR(tree.root.z, at->height, .01);
+        EXPECT_LT(tree.height, 16.);
+        auto s = planet::sample(p.world, p.up(q));
+        EXPECT_LT(s.incision, .9625f);
+        EXPECT_GT(s.vegetation, 0.f);
+        EXPECT_LE(s.ice, .2f);
+      }
+      for (const auto &road : p.streets) {
+        auto a = p.nodes[road.a].point, d = p.nodes[road.b].point - a;
+        if (road.crossing == Crossing::Tunnel ||
+            glm::distance(a, p.cells[i].center) >
+                1.5 * p.pitch + glm::length(d))
+          continue;
+        bridgeTests += road.crossing == Crossing::RiverBridge;
+        for (auto &tree : plants.trees) {
+          auto q = Point(tree.root);
+          double t = std::clamp(glm::dot(q - a, d) / glm::dot(d, d), 0., 1.);
+          EXPECT_GT(glm::distance(q, a + d * t), tree.radius + .5 * road.width);
+        }
+      }
+    }
+    EXPECT_GT(bridgeTests, 0u);
+    EXPECT_GT(trees, dryTrees);
+    for (auto &[i, expected] : std::views::reverse(reference)) {
+      auto close = grow(i, Lod::Building);
+      ASSERT_EQ(close.trees.size(), expected.trees.size());
+      for (size_t j = 0; j < close.trees.size(); ++j) {
+        auto &a = close.trees[j], &b = expected.trees[j];
+        EXPECT_EQ(a.id, b.id);
+        EXPECT_EQ(a.root, b.root);
+        EXPECT_EQ(a.radius, b.radius);
+        EXPECT_EQ(a.height, b.height);
+      }
+      Mesh m;
+      close.append(m);
+      EXPECT_LE(m.vertices.size(), Canopy::limit);
+      EXPECT_NO_THROW(m.finalize());
+    }
+    p.region.features.temperature = 245.;
+    for (auto &[i, _] : banks)
+      EXPECT_TRUE(grow(i, Lod::Building).trees.empty());
+    EXPECT_EQ(woodland, p.continuity.woodland);
   }
 }
 } // namespace

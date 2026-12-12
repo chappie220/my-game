@@ -6,11 +6,14 @@
 
 namespace omg::city::metro {
 SpatialIndex::SpatialIndex(const Plan &p)
-    : revision(p.revision), streets(p.cells.size()) {
+    : revision(p.revision), streets(p.cells.size()), banks(p.cells.size()) {
   if (!p.side || p.side * size_t(p.side) != p.cells.size())
     throw std::invalid_argument("incomplete metropolitan raster");
-  for (unsigned i = 0; i < p.streets.size(); ++i)
+  for (unsigned i = 0; i < p.streets.size(); ++i) {
     streets.at(p.streets[i].cell).push_back(i);
+    if (p.streets[i].crossing == Crossing::RiverBridge)
+      bridges.push_back(i);
+  }
   // Bounds are from the warped chart. Neither row spacing nor tile numbers
   // are reliable distance tests at a coastline or at a planet face edge.
   constexpr unsigned span = 12;
@@ -23,7 +26,19 @@ SpatialIndex::SpatialIndex(const Plan &p)
         for (unsigned k = x; k < std::min(p.side, x + span); ++k) {
           auto id = j * p.side + k;
           chunk.cells.push_back(id);
-          for (auto q : p.cells[id].corners) {
+          const auto &c = p.cells[id];
+          // Inside the survey incision includes the corners. Outside, a
+          // narrow channel can miss the centre of a refined valley patch.
+          const auto &f = p.region.features;
+          auto kelvin = f.temperature - .0065 * (c.elevation - f.elevation);
+          banks[id] = c.canopy < .04f && !c.frozenSoil && c.vegetation > .06f &&
+                      kelvin > 270. && kelvin < 319. &&
+                      ((c.pattern == Pattern::Natural &&
+                        (c.terrain == GroundType::River ||
+                         c.terrain == GroundType::Wetland)) ||
+                       (c.pattern == Pattern::Outside &&
+                        c.terrain == GroundType::Land && c.incision > .62));
+          for (auto q : c.corners) {
             chunk.minimum = glm::min(chunk.minimum, q);
             chunk.maximum = glm::max(chunk.maximum, q);
           }
@@ -71,7 +86,7 @@ SpatialIndex::select(const Plan &p, Point eye, double altitude,
   std::map<unsigned, Selection> last;
   for (auto s : previous)
     last.emplace(s.cell, s);
-  using Candidate = std::tuple<double, unsigned, double>;
+  using Candidate = std::tuple<double, bool, unsigned, double>;
   std::vector<Candidate> order;
   for (auto &chunk : chunks) {
     if (glm::distance(eye, glm::clamp(eye, chunk.minimum, chunk.maximum)) >
@@ -81,7 +96,7 @@ SpatialIndex::select(const Plan &p, Point eye, double altitude,
       auto &c = p.cells[i];
       const bool vegetationOnly =
           !c.built() && c.pattern != Pattern::Farmland && streets[i].empty();
-      if (vegetationOnly && c.canopy < .04f)
+      if (vegetationOnly && c.canopy < .04f && !banks[i])
         continue;
       // Use the distance to the closest point on the actual cell. This
       // includes both owners when standing on a shared street.
@@ -104,14 +119,16 @@ SpatialIndex::select(const Plan &p, Point eye, double altitude,
           d > budget.neighborhoodRadius * (retain ? 1.13 : 1.))
         continue;
       if (d <= budget.districtRadius * (retain ? keep : 1.))
-        order.emplace_back(d * (retain ? .965 : 1.), i, d);
+        // Keep a closer street, building or field ahead of a retained bank.
+        order.emplace_back(d * (retain && !banks[i] ? .965 : 1.), banks[i], i,
+                           d);
     }
   }
   std::ranges::sort(order);
   std::vector<Selection> result;
   result.reserve(std::min<size_t>(order.size(), budget.pages));
   auto snapped = glm::round(eye / 64.) * 64.;
-  for (auto [priority, i, distance] : order) {
+  for (auto [priority, bank, i, distance] : order) {
     if (result.size() >= budget.pages)
       break;
     auto prev = last.find(i);

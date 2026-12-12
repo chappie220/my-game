@@ -157,6 +157,44 @@ TEST(MetroStream, BothSidesOfAnActualDistrictLineStayResident) {
   EXPECT_GT(crossings, 1u);
 }
 
+TEST(MetroStream, RetainedRiverMarginsYieldToCloserHomesAndFields) {
+  auto p = sampleCity();
+  auto i = p.core, j = p.neighbor(i, 1);
+  ASSERT_NE(j, none);
+  p.streets.clear();
+  auto &bank = p.cells[i];
+  bank.pattern = Pattern::Natural;
+  bank.terrain = GroundType::River;
+  bank.canopy = 0.f;
+  bank.vegetation = .6f;
+  bank.frozenSoil = false;
+  auto &f = p.region.features;
+  f.temperature = 291.;
+  f.elevation = bank.elevation;
+  auto edge = .5 * (bank.corners[1] + bank.corners[2]);
+  auto across = glm::normalize(p.cells[j].center - edge);
+  StreamBudget budget{1, 1, 800., 400., 80.};
+  for (auto pattern : {Pattern::Urban, Pattern::Farmland}) {
+    p.cells[j].pattern = pattern;
+    SpatialIndex index(p);
+    EXPECT_FALSE(index.banks[j]);
+    auto previous = index.select(p, edge - across, 2., budget);
+    ASSERT_EQ(previous.size(), 1u);
+    EXPECT_EQ(previous.front().cell, i);
+    for (auto q : {edge, edge + .1 * across}) {
+      auto closer = index.select(p, q, 2., budget, previous);
+      ASSERT_EQ(closer.size(), 1u);
+      EXPECT_EQ(closer.front().cell, j);
+      EXPECT_EQ(closer.front().lod, Lod::Building);
+    }
+    auto far = index.select(p, edge, 470., budget, previous);
+    EXPECT_FALSE(std::ranges::contains(far, i, &Selection::cell));
+  }
+  bank.frozenSoil = true;
+  auto frozen = SpatialIndex(p).select(p, bank.center, 2., budget);
+  EXPECT_FALSE(std::ranges::contains(frozen, i, &Selection::cell));
+}
+
 TEST(MetroStream, HysteresisRespectsBudgetAndRejectsStaleIndexes) {
   auto &p = sampleCity();
   SpatialIndex index(p);
