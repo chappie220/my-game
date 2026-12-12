@@ -227,19 +227,14 @@ void View::warmDestination(Frame &frame, float aspect) {
   if (flight_ && redirect_) {
     redirect_ = false;
     auto city = display_->snapshot();
-    // A tilted lens at approach altitude can see behind tower roofs
-    // which will occlude the same sector after reaching the street.
-    std::array<glm::mat4, 9> views;
-    for (unsigned j = 0; j < views.size(); ++j) {
-      auto shot = flight_->sample(1. - .05 * j);
-      Camera camera;
-      camera.nearPlane = .12f;
-      camera.farPlane = float(std::max(400000., 2. * shot.range));
-      camera.verticalFov = float(shot.fov);
-      auto orientation = glm::lookAtRH(V{}, V(shot.forward()), up);
-      views[j] = camera.projection(aspect) * orientation *
-                 glm::translate(glm::mat4{1}, -V(shot.eye));
-    }
+    const auto &end = flight_->to;
+    Camera camera;
+    camera.nearPlane = .12f;
+    camera.farPlane = float(std::max(400000., 2. * end.range));
+    camera.verticalFov = float(end.fov);
+    auto orientation = glm::lookAtRH(V{}, V(end.forward()), up);
+    arrival_ = camera.projection(aspect) * orientation *
+               glm::translate(glm::mat4{1}, -V(end.eye));
     std::unordered_set<const Mesh *> previous;
     for (auto &v : frame.draws)
       previous.insert(v.mesh.get());
@@ -247,10 +242,7 @@ void View::warmDestination(Frame &frame, float aspect) {
       previous.insert(v.get());
     destination_.clear();
     auto include = [&](const Mesh &mesh) {
-      if (!mesh.indices.empty() &&
-          std::ranges::any_of(views, [&](const auto &vp) {
-            return intersectsFrustum(mesh.bounds, vp);
-          }))
+      if (!mesh.indices.empty() && intersectsFrustum(mesh.bounds, *arrival_))
         destination_.emplace_back(city, &mesh);
     };
     include(city->horizon);
@@ -264,6 +256,7 @@ void View::warmDestination(Frame &frame, float aspect) {
   frame.residentMeshes.clear();
   if (!flight_ || (descentFrames_ && current_.eye == flight_->to.eye)) {
     destination_.clear();
+    arrival_.reset();
     prepared_ = 0;
     return;
   }
@@ -397,6 +390,7 @@ bool View::update(Frame &frame, Scene &scene, const Window &window,
   return display_->draw(
       frame, glm::translate(glm::mat4{1}, -V(eye)), Point(eye), altitude,
       (traverseFrames_ || descentFrames_) && frameIndex ? 1. / 30.
-                                                        : timing.elapsed);
+                                                        : timing.elapsed,
+      1.f, arrival_);
 }
 } // namespace omg::city::metro
