@@ -2,6 +2,8 @@
 
 OMG 是以 C++23、SDL3 和 Vulkan 1.3 实现的独立引擎。当前 Runtime 可以切换三角形与带多光源、方向光阴影和 HDR 色调映射的 PBR 材质测试场景。网格、渲染图、Vulkan 后端、基础 ECS 和任务系统均在此仓库中。
 
+使用 `./build/release/omg_civilization map >build/atlas.svg` 导出全球聚落地图，或用 `./build/release/omg_runtime --settlement global` 加载最大人口中心的局部街区。地图上的中心 ID 可交给 `--center`。详见[全球聚落、交通走廊和农业](docs/CIVILIZATION.md)。
+
 使用 `./build/release/omg_runtime --environment 30 --site walk` 进入有昼夜与植被的环境预览。参见[模拟、存档与离线地图](docs/ENVIRONMENT.md)。
 
 ![环境预览](docs/images/environment-walk.png)

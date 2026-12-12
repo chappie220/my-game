@@ -9,9 +9,37 @@
 namespace {
 omg::RuntimeConfig parse(int argc, char **argv) {
     omg::RuntimeConfig config;
+    bool explicitRings = false;
     for (int i = 1; i < argc; ++i) {
         std::string_view arg(argv[i]);
-        if (arg == "--planet")
+        if (arg == "--settlement" && i+1<argc)
+            config.settlement=argv[++i];
+        else if(arg=="--city-view" && i+1<argc){
+            config.cityView=argv[++i];
+            if(config.cityView!="street" && config.cityView!="junction" && config.cityView!="skyline")
+                throw std::invalid_argument("invalid city view");
+        }
+        else if(arg=="--city-edits" && i+1<argc)
+            config.cityChanges=argv[++i];
+        else if((arg=="--rings"||arg=="--layers") && i+1<argc){
+            std::string_view value(argv[++i]);
+            explicitRings |= arg=="--rings";
+            auto &n=arg=="--rings"?config.rings:config.layers;
+            auto [end,err]=std::from_chars(value.begin(),value.end(),n);
+            if(err!=std::errc{}||end!=value.end()||(arg=="--rings"?(!n||n>4):n>4095))
+                throw std::invalid_argument("invalid settlement size or layer mask");
+        }
+        else if ((arg == "--center" || arg == "--population" || arg == "--region-level") && i+1<argc) {
+            std::string_view value(argv[++i]);
+            std::uint64_t n{};
+            auto [end,err]=std::from_chars(value.begin(),value.end(),n);
+            if (err!=std::errc{} || end!=value.end() || (arg=="--region-level" && (!n||n>6)))
+                throw std::invalid_argument("invalid global settlement option");
+            if (arg=="--center") config.center=n;
+            else if (arg=="--population") config.population=n;
+            else config.regionLevel=unsigned(n);
+        }
+        else if (arg == "--planet")
             config.planet = true;
         else if ((arg == "--environment" || arg == "--weather-speed") && i+1<argc) {
             config.planet=config.environment=true;
@@ -90,6 +118,17 @@ omg::RuntimeConfig parse(int argc, char **argv) {
         } else
             throw std::invalid_argument("Unknown or incomplete option: " + std::string(arg));
     }
+    if (config.settlement=="global" && explicitRings)
+        throw std::invalid_argument("global settlement size is selected by population");
+    if (config.settlement!="global" && (config.center || config.population || config.regionLevel))
+        throw std::invalid_argument("global options require --settlement global");
+    if(!config.settlement.empty()){
+        if(config.planet||config.triangle)throw std::invalid_argument("conflicting scene modes");
+        omg::env::distinctOutputs({config.cityChanges, config.capture, config.graph, config.profile});
+        if(!config.cityView.empty()&&(config.moveCamera||config.orthographic))
+            throw std::invalid_argument("conflicting settlement cameras");
+    }else if(!config.cityView.empty()||!config.cityChanges.empty()||config.layers||config.rings!=1)
+        throw std::invalid_argument("settlement options require --settlement");
     if(config.environment){
         std::vector<std::filesystem::path> paths{config.environmentLog,config.capture,config.planetStats,config.tileLog,config.graph,config.profile};
         if(!config.tileLog.empty())paths.emplace_back(config.tileLog.string()+".events.csv");
