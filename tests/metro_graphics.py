@@ -234,6 +234,16 @@ with TemporaryDirectory(dir=outputs) as staging:
     assert [v['camera'] for v in attributes(log, 'Metro camera')] == ['0', '3']
     levels = attributes(log, 'Metro stream')
     assert levels[0]['pages'] == '0' and int(levels[-1]['facades']) > 0
+    assert not attributes(log, 'Metro endpoint')
+    # Two samples leave no time for a fade. Both ends must still be complete.
+    short = tmp / 'endpoints'
+    log = run(runtime, '--hidden', '--validation', '--size', '640x360', '--frames', '2',
+              '--capture-sequence', short, '--settlement', 'metro-xiangzhou',
+              '--route', 'metro-descent')
+    assert len(list(short.glob('*.ppm'))) == 2
+    assert image(short / '00000.ppm') != image(short / '00001.ppm')
+    assert int(attributes(log, 'Metro endpoint')[0]['extra_steps']) > 0
+    assert attributes(log, 'Metro stream')[-1]['facades'] == levels[-1]['facades']
     matches(fringe('xiangzhou'), coast)
     inland = fringe('guangzhou')
     assert inland['revision'] == survey['revision']

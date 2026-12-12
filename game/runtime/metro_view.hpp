@@ -20,6 +20,7 @@ private:
   Entity camera_;
   Mode mode_{Mode::Overview};
   bool initialized_{}, ortho_{}, motion_{}, shadows_{}, interactive_{};
+  bool recording_{};
   unsigned center_{}, traverseFrames_{}, descentFrames_{}, fringeFrames_{};
   unsigned routeDistrict_{none}, routeCell_{none};
   std::optional<Id> district_;

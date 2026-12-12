@@ -63,7 +63,7 @@ const CityModel *Display::poll() {
       data_->overviewMs, data_->bytes, Ms(Clock::now() - started_).count());
   return data_.get();
 }
-bool Display::stream(Point eye, double altitude, double seconds) {
+bool Display::stream(Point eye, double altitude, double seconds, bool recorded) {
   auto &p = data_->plan;
   if (!last_ || *last_ != eye || altitude_ != altitude) {
     auto next = data_->index.select(p, eye, altitude, {}, desired_);
@@ -107,7 +107,7 @@ bool Display::stream(Point eye, double altitude, double seconds) {
     ++evicted_;
     return true;
   });
-  unsigned launched = 0, consumed = 0;
+  unsigned launched = 0;
   for (auto &s : desired_) {
     auto &slot = slots_.at(s.cell);
     auto id = slot.wanted;
@@ -125,18 +125,26 @@ bool Display::stream(Point eye, double altitude, double seconds) {
       ++requests_;
       ++inFlight;
     }
-    if (slot.task && consumed < 18 &&
-        catalog_.state(*slot.task) != ResourceState::loading) {
+  }
+  // Queue the full batch before awaiting any worker. A recorded descent
+  // samples at 30 Hz even on a slow host. Keep the work per sample bounded
+  // and charge the actual wait to update_ms. Live views never wait here.
+  unsigned consumed = 0;
+  for (auto &s : desired_) {
+    auto &slot = slots_.at(s.cell);
+    if (slot.task &&
+        (recorded || catalog_.state(*slot.task) != ResourceState::loading)) {
       catalog_.wait(*slot.task);
       slot.previous = std::move(slot.page);
       slot.page = catalog_.get(*slot.task);
-      slot.fade.begin(id);
+      slot.fade.begin(slot.wanted);
       release(slot);
       double latency = Ms(Clock::now() - slot.issued).count();
       accumulated_ += latency;
       highLatency_ = std::max(highLatency_, latency);
-      ++consumed;
       ++published_;
+      if (++consumed == 18)
+        break;
     }
   }
   if (ready && !logged_) {
@@ -176,10 +184,20 @@ void Display::report() const {
 }
 bool Display::draw(Frame &frame, const glm::mat4 &model, Point eye,
                    double altitude, double seconds, float opacity,
-                   const std::optional<glm::mat4> &destination) {
+                   const std::optional<glm::mat4> &destination, Paging pacing) {
   if (!poll())
     return false;
-  bool ready = stream(eye, altitude, seconds);
+  bool ready = stream(eye, altitude, seconds, pacing != Paging::Live);
+  // Very short exports can have just two samples, the overview and the
+  // street. Finish the fixed destination without dropping a requested frame.
+  if (pacing == Paging::Endpoint && !ready) {
+    unsigned steps = 0;
+    do {
+      ready = stream(eye, altitude, 1. / 30., true);
+      ++steps;
+    } while (!ready);
+    std::cout << std::format("Metro endpoint extra_steps={}\n", steps);
+  }
   constexpr std::array<Material, 1> palette{};
   if (!data_->horizon.indices.empty())
     submitInstance(frame,
