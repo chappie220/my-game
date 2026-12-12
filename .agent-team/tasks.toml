@@ -672,3 +672,44 @@ evidence = ".agent-team/reports/skills-refresh.md，初审问题均经修复后�
 [task.gate.performance]
 result = "not-applicable"
 evidence = "技能与工作室工具无引擎热路径变更，流送夹具另验证有限预算"
+
+[[task]]
+id = "OMG-CLEAN-001"
+title = "复核历史工作树，保留行星覆盖回归与验收证据"
+team = "Director"
+owner = "studio-cto"
+input = "fa06a25，10 个含未提交内容的旧分支和 66 个分离工作树"
+output = "将有用的独立探针纳入已有测试，迁移证据，保留可还原快照与过期引用、工作树清单"
+depends = ["OMG-METRO-001"]
+paths = ["tests/planet_lod.cpp", "docs/PLANET_COORDINATES.md", "docs/PERFORMANCE.md", "docs/ENV_BENCH.md", "docs/RENDER_GRAPH_DESIGN.md", ".agent-team"]
+acceptance = ["按文件比较旧实现与集成版本，保护暂存、未暂存和未跟踪文件", "千点螺旋覆盖测试可复验并检出缺块，保留原始诊断与性能样本", "不回退现有引擎行为，验证每棵旧工作树可恢复的提交与文件状态"]
+status = "Completed"
+candidate = "a6cd5022918af12fd1ca3165217ef47035908bb3a0002f7b8d0669fa469d5b2f"
+branch = "codex/recover-worktree-tests"
+implementer = "studio-cto"
+
+[task.gate.build]
+result = "passed"
+evidence = ".agent-team/reports/worktree-recovery.md，Release 全量构建及 Debug、ASan + UBSan、TSan 的行星与渲染图测试目标"
+
+[task.gate.test]
+result = "passed"
+by = "test-engineer"
+evidence = ".agent-team/reports/worktree-recovery.md，独立重算千点地址并注入缺块、重复和超预算，检查 7,432 份归档及 6,012 条性能样本"
+
+[task.gate.static]
+result = "passed"
+evidence = "git diff --check，tests/planet_lod.cpp 定向 clang-tidy，Studio 账本与路由测试"
+
+[task.gate.interface]
+result = "passed"
+evidence = "对照 189 项文件记录，未改引擎和运行时接口。新测试由原有目标自动发现，原工作区暂存与未跟踪文件均已还原比对"
+
+[task.gate.review]
+result = "passed"
+by = "independent-code-reviewer"
+evidence = ".agent-team/reports/worktree-recovery.md，复核旧文件、脚下覆盖断言与归档索引，a6cd502 未发现阻塞项"
+
+[task.gate.performance]
+result = "not-applicable"
+evidence = "仅新增测试和更新文档，无运行时开销变更。独立测量记录了千点测试耗时，无硬性计时断言"

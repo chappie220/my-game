@@ -27,4 +27,4 @@
 
 可在 Debug 配置下构建 `omg_graph_tests` 后执行 `ctest --preset debug -R '^RenderGraph[.]'`。这些用例检查 CPU 图编译结果，实际图像布局和执行还需运行集成后的 Vulkan 图形回归。
 
-集成后用 `--graph build/scene.dot` 导出启动时的图。TransientImages 用一致的场景图编译结果索引物理槽，Display 由交换链提供。仅向 Frame 开放已配套管线和描述符的场景与校准两种图，避免将任意测试图提交给固定的 GPU 录制器。
+集成后用 `--graph build/scene.dot` 导出启动时的图。`TransientImages` 用一致的场景图编译结果索引物理槽。`Display` 在窗口模式下来自交换链，在无头模式下来自设备持有的离屏图像。仅向 Frame 开放已配套管线和描述符的场景与校准两种图，避免将任意测试图提交给固定的 GPU 录制器。
