@@ -1,6 +1,6 @@
 #include "engine/rhi/vulkan/scene_gpu.hpp"
 #include "engine/rhi/vulkan/scene_pipeline.hpp"
-#include "mesh_upload.hpp"
+#include "mesh_buffers.hpp"
 #include "scene_bindings.hpp"
 #include "overlay_gpu.hpp"
 #include "transient_images.hpp"
@@ -64,48 +64,6 @@ VkSampler sampler(VkDevice device, VkFilter filter, VkSamplerAddressMode address
     check(vkCreateSampler(device, &info, nullptr, &result), "create sampler");
     return result;
 }
-struct MeshBuffers {
-    bool used{};
-    Buffer geometry;
-    VkDeviceSize indexOffset{};
-    std::uint32_t count{};
-    std::shared_ptr<const Mesh> source;
-
-    static constexpr VkDeviceSize page = 26 * 1024;
-    bool pooled{};
-    void write(VkPhysicalDevice adapter, VkDevice device, VkCommandBuffer cmd,
-               std::shared_ptr<const Mesh> mesh, Buffer *upload, MeshUpload &transfers) {
-        source = std::move(mesh);
-        if (!source || source->vertices.empty() || source->indices.empty() ||
-            source->indices.size() > std::numeric_limits<std::uint32_t>::max() ||
-            std::ranges::any_of(source->indices,
-                                [this](auto index) { return index >= source->vertices.size(); }))
-            throw std::invalid_argument("invalid indexed mesh");
-        count = static_cast<std::uint32_t>(source->indices.size());
-        indexOffset = source->vertices.size() * sizeof(Vertex);
-        const auto bytes = indexOffset + count * sizeof(std::uint32_t);
-        if (upload && bytes > page)
-            throw std::length_error("stream page exceeded");
-        pooled = upload != nullptr;
-        const auto size = pooled ? page : bytes;
-        if (!geometry.handle)
-            geometry.create(adapter, device, size,
-                            VK_BUFFER_USAGE_TRANSFER_DST_BIT | VK_BUFFER_USAGE_VERTEX_BUFFER_BIT |
-                                VK_BUFFER_USAGE_INDEX_BUFFER_BIT,
-                            nullptr, true);
-        if (!pooled) {
-            transfers.write(adapter, device, cmd, geometry.handle, *source);
-            return;
-        }
-        if (!upload->handle)
-            upload->create(adapter, device, size, VK_BUFFER_USAGE_TRANSFER_SRC_BIT);
-        std::memcpy(upload->mapped, source->vertices.data(), indexOffset);
-        std::memcpy(static_cast<std::byte *>(upload->mapped) + indexOffset, source->indices.data(),
-                    bytes - indexOffset);
-        const VkBufferCopy copy{0, 0, bytes};
-        vkCmdCopyBuffer(cmd, upload->handle, geometry.handle, 1, &copy);
-    }
-};
 } // namespace
 
 struct SceneGpu::Impl {
@@ -118,6 +76,7 @@ struct SceneGpu::Impl {
     OverlayGpu overlay;
     std::unique_ptr<Buffer> staging;
     MeshUpload transfers;
+    WalkingGeometry walking;
     std::vector<std::unique_ptr<MeshBuffers>> freePages;
     std::vector<std::unique_ptr<Buffer>> uploadPages;
     std::unordered_map<const Mesh *, std::unique_ptr<MeshBuffers>> meshes;
@@ -237,7 +196,6 @@ struct SceneGpu::Impl {
             auto bound = selected;
             const auto transition = shadowPass ? pipelines.transitionShadow
                 : frame.reverseNear > 0 ? pipelines.transitionReverse : pipelines.transition;
-            constexpr VkDeviceSize offset = 0;
             for (const auto &draw : frame.draws) {
                 if (shadowPass ? (!draw.castsShadow || !frame.shadows) : !draw.visible)
                     continue;
@@ -263,8 +221,9 @@ struct SceneGpu::Impl {
                                 {m.emissive, m.roughness},
                                 {m.ao, m.normalScale, m.albedoWeight, packed}, draw.climate};
                 vkCmdPushConstants(cmd, bindings.layout, objectStages, 0, sizeof(data), &data);
-                vkCmdBindVertexBuffers(cmd, 0, 1, &mesh.geometry.handle, &offset);
-                vkCmdBindIndexBuffer(cmd, mesh.geometry.handle, mesh.indexOffset, VK_INDEX_TYPE_UINT32);
+                auto geometry = mesh.handle();
+                vkCmdBindVertexBuffers(cmd, 0, 1, &geometry, &mesh.offset);
+                vkCmdBindIndexBuffer(cmd, geometry, mesh.offset + mesh.indexOffset, VK_INDEX_TYPE_UINT32);
                 vkCmdDrawIndexed(cmd, draw.count, 1, draw.first, 0, 0);
                 ++stats.draws;
             }
@@ -354,7 +313,8 @@ struct SceneGpu::Impl {
                     if (pooled && pagesUsed == uploadPages.size())
                         uploadPages.push_back(std::make_unique<Buffer>());
                     auto *upload = pooled ? uploadPages[pagesUsed++].get() : nullptr;
-                    buffer->write(adapter, device, cmd, source, upload, transfers);
+                    buffer->write(adapter, device, cmd, source, upload, transfers,
+                                  frame.depthPost() ? &walking : nullptr);
                     ++stats.uploads;
                     stats.uploadMs +=
                         std::chrono::duration<double, std::milli>(Clock::now() - start).count();
@@ -410,12 +370,15 @@ struct SceneGpu::Impl {
                 ++it;
                 continue;
             }
+            mesh->releaseSlice();
             if (mesh->pooled && freePages.size() < 512) {
                 mesh->source.reset();
                 freePages.push_back(std::move(mesh));
             }
             it = meshes.erase(it);
         }
+        // All leases, including shadow-only draws, are now accounted for.
+        stats.meshBytes += walking.collect();
         stats.allocatedBytes = overlay.bytes() + images.bytes() + albedo.allocated + normal.allocated + uniforms.allocated +
                                (staging ? staging->allocated : 0);
         for (auto &[key, mesh] : meshes)
