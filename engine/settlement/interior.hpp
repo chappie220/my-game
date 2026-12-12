@@ -62,6 +62,13 @@ struct Door {
     return b;
   }
   Vec bellPosition() const { return {closed.lo.x - .33, -.085, closed.lo.z + 1.309}; }
+  static constexpr double viewerHeight = 1.563;
+  bool hasViewer(Use use) const {
+    return !from && (use == Use::House || use == Use::Apartment);
+  }
+  Vec eyepiece() const {
+    return {closed.center().x, closed.hi.y + .010, closed.lo.z + viewerHeight};
+  }
   Vec spindle() const {
     auto b = panel();
     auto c = b.center();

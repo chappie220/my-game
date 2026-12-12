@@ -186,17 +186,47 @@ vec3 resolve(ivec2 px,ivec2 limit,vec3 sky,float density,vec3 air) {
     display = mix(display,diagonal,amount*max(0.,.48*corner-.95*coverage));
     return display*display;
 }
+// Sample the live perspective image at theta = radius * halfAngle.
+// Rectilinear sources use tan(theta), including at portrait aspect ratios.
+// Interpolate linear radiance before applying the display curve.
+vec3 equidistant(vec2 coord, ivec2 size, vec3 sky) {
+    ivec2 p = ivec2(floor(coord));
+    vec2 k = fract(coord);
+    ivec2 a = clamp(p,ivec2(0),size-1);
+    ivec2 b = clamp(p+1,ivec2(0),size-1);
+    return mix(mix(sampleColor(a,sky),sampleColor(ivec2(b.x,a.y),sky),k.x),
+               mix(sampleColor(ivec2(a.x,b.y),sky),sampleColor(b,sky),k.x),k.y);
+}
 void main() {
     ivec2 px = ivec2(gl_FragCoord.xy);
     ivec2 size = textureSize(depthImage,0);
     Lens lens = camera(vec2(size));
-    vec2 ray = (gl_FragCoord.xy-.5*vec2(size))*lens.pitch;
+    vec2 offset = gl_FragCoord.xy-.5*vec2(size);
+    vec2 ray = offset*lens.pitch;
+    vec2 coord = gl_FragCoord.xy-.5;
+    float halfAngle = -scene.settings.z;
+    float radial = 0.;
+    if (halfAngle>0.) {
+        float lengthPx = length(offset);
+        radial = lengthPx/(.468*float(min(size.x,size.y)));
+        ray = offset/max(.0001,lengthPx)*tan(min(1.,radial)*halfAngle);
+        coord = ray/lens.pitch+.5*vec2(size)-.5;
+        px = clamp(ivec2(floor(coord+.5)),ivec2(0),size-1);
+    }
     float depth = texelFetch(depthImage,px,0).r;
     float z = linearZ(lens,depth);
     float visibilityFactor = depth<1. ? visibility(lens,px,size-1,ray,z) : 1.;
-    visibilityFactor = filterVisibility(px,visibilityFactor,z,lens.pitch.y*(lens.ortho ? 1. : z));
+    if (halfAngle<=0.)
+        visibilityFactor = filterVisibility(px,visibilityFactor,z,lens.pitch.y*(lens.ortho ? 1. : z));
     float mist = lens.ortho || depth>=1. ? 0. : 1.-exp2(-.0018*max(0.,z-8.));
     vec3 sky = lens.ortho ? vec3(0.) : skyRadiance(ray);
-    vec3 color = resolve(px,size-1,sky,visibilityFactor*(1.-mist),scene.fog.rgb*mist);
+    vec3 color;
+    if (halfAngle>0.) {
+        vec3 radiance = mix(equidistant(coord,size,sky)*visibilityFactor,scene.fog.rgb,mist);
+        float optical = .93*(1.-.39*radial*radial)*(1.-smoothstep(.954,1.,radial));
+        color = film(radiance*max(optical,0.));
+    } else {
+        color = resolve(px,size-1,sky,visibilityFactor*(1.-mist),scene.fog.rgb*mist);
+    }
     outColor=vec4(color,1.);
 }

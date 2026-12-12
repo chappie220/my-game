@@ -93,6 +93,9 @@ struct Frame {
     std::vector<LightVolume> volumes; // absent, or one per light
     float exposure{1};
     bool orthographic{};
+    // Circular equidistant projection in the depth post pass. Zero keeps
+    // the rectilinear lens. Angle in radians from the axis to the rim.
+    float equidistantHalfAngle{};
     DirectionalLight light = DirectionalLight::referenceLight();
     glm::mat4 viewProjection{1.0f};
     glm::vec3 eyeWorld{4.0f, 3.0f, 5.0f};

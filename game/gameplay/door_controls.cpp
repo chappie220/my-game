@@ -101,7 +101,31 @@ Action Neighborhood::action() const {
   return best;
 }
 
+std::optional<DoorViewer> Neighborhood::viewer() const {
+  if (!room_)
+    return {};
+  auto &p = residents_.at(nearby_).plan;
+  auto &front = p.doors.front();
+  auto &state = session_.homes.at(nearby_);
+  if (front.to != room_ || !front.hasViewer(lots_.at(nearby_).building->use) ||
+      state.doors.front() != 0. || state.targetDegrees.front())
+    return {};
+  auto inside = front.eyepiece();
+  auto origin = p.local(eye());
+  auto delta = inside - origin;
+  auto range = glm::length(delta);
+  if (delta.y >= 0. || std::abs(delta.x) > .40 || range > 1.05 ||
+      glm::dot(p.world(inside) - eye(), facing()) < .91 * range ||
+      occluded(p, origin, inside))
+    return {};
+  auto outside = inside;
+  outside.y = front.closed.lo.y - .011;
+  return DoorViewer{p.world(inside), p.world(outside), Vec(-p.y, 0.)};
+}
+
 bool Neighborhood::use(int notches) {
+  if (peering_ > 0.)
+    return false;
   auto a = action();
   if (a.target == Target::None || (notches && a.target != Target::Door))
     return false;

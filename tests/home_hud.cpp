@@ -65,6 +65,23 @@ TEST(HomeHud, SparseReadOnlyPatchesAndRoundedCache) {
   state.co2 += 2.;
   EXPECT_NE(weather, hud.draw(state)->patches.at(1).pixels);
 }
+TEST(HomeHud, ViewerHintRequiresAClosedDoorOnTheInside) {
+  auto state = example();
+  Hud hud;
+  auto plain = hud.draw(state);
+  state.viewer = true;
+  auto active = hud.draw(state);
+  ASSERT_NE(active, plain);
+  EXPECT_NE(active->patches.back().pixels, plain->patches.back().pixels);
+  state.inside = false;
+  auto outside = hud.draw(state);
+  state.viewer = false;
+  EXPECT_EQ(hud.draw(state), outside);
+  state.inside = state.open = true;
+  auto opened = hud.draw(state);
+  state.viewer = true;
+  EXPECT_EQ(hud.draw(state), opened);
+}
 TEST(HomeHud, TourNeverAdvertisesInteractiveControls) {
   auto state = example();
   state.tour = true;

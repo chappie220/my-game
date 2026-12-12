@@ -83,6 +83,17 @@ with tempfile.TemporaryDirectory(dir=root) as work:
     closed, log = shot('doorstep', '--route', 'doorstep', '--capture-audio', visit, frames=19)
     once, _ = shot('single', '--route', 'doorstep', '--capture-audio', other)
     assert change(once, closed, 4) < .005 and 'room=0 ' not in log
+    # The optical path sees the live street without taking the body outside.
+    # On load the player is still looking at a closed door from the hall.
+    optical_slot = ['--home-state', Path(work)/'optical']
+    view, eye = shot('peephole', '--route', 'peephole', *optical_slot)
+    interior, body = shot('viewer-released', '--paused', *optical_slot)
+    assert pose(eye) == pose(body) and 'room=0 ' not in eye
+    assert change(view, interior) > .4
+    assert not any(view[:401*6*3]) and not any(view[-401*6*3:])
+    assert sum(view[(y*401+x)*3] for y in range(104,164) for x in range(140,260)) > 7200*35
+    run('shop-viewer', '--play', '--building', '6420633451704098691',
+        '--route', 'peephole', ok=False)
     assert visit.read_bytes() == other.read_bytes()
     ticks = int(re.search(r'sequence_ticks=(\d+)', log)[1])
     with wave.open(str(visit), 'rb') as sound:
