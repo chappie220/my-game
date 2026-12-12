@@ -409,6 +409,44 @@ TEST(MetroStream, ChangesFollowParcelIdsAndInvalidateCachedGeometry) {
   samePage(baseline, generate(p, p.core));
 }
 
+TEST(MetroStream, SharedBlockPrefixesDoNotAliasEdits) {
+  const auto &p = sampleCity();
+  std::map<unsigned, Id> first;
+  std::map<Id, unsigned> lots;
+  Changes all{p.id, 1, {}};
+  std::set<unsigned> blocks;
+  for (unsigned i = 0; i < p.cells.size(); ++i) {
+    if (!p.cells[i].totals.buildings)
+      continue;
+    for (const auto &lot : generate(p, i).lots) {
+      ASSERT_TRUE(lots.emplace(lot.id, lot.block).second);
+      auto bucket = unsigned(p.blocks[lot.block].id >> 56);
+      ASSERT_EQ(lot.id >> 56, bucket);
+      first.try_emplace(bucket, lot.id);
+      all.parcels[lot.id] = {true, 0};
+      blocks.insert(lot.block);
+    }
+  }
+  ASSERT_GT(blocks.size(), first.size());
+  Changes sparse{p.id, 1, {}};
+  std::set<unsigned> targets;
+  for (auto [bucket, id] : first) {
+    if (bucket % 2 == 0) {
+      sparse.parcels[id] = {false, 0x123456};
+      targets.insert(lots.at(id));
+    }
+  }
+  ASSERT_FALSE(targets.empty());
+  EXPECT_EQ(affectedBlocks(p, sparse),
+            std::vector<unsigned>(targets.begin(), targets.end()));
+  EXPECT_EQ(affectedBlocks(p, all),
+            std::vector<unsigned>(blocks.begin(), blocks.end()));
+  Id missing = sparse.parcels.begin()->first ^ 1;
+  ASSERT_FALSE(lots.contains(missing));
+  sparse.parcels[missing] = {true, 0};
+  EXPECT_THROW(affectedBlocks(p, sparse), std::invalid_argument);
+}
+
 TEST(MetroStream, EditedKeysRequireExactlyOneBuildableParcel) {
   const auto &p = sampleCity();
   EXPECT_TRUE(affectedBlocks(p, {}).empty());
