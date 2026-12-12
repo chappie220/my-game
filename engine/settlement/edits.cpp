@@ -3,6 +3,7 @@
 #include <format>
 #include <sstream>
 #include <sys/file.h>
+#include <sys/stat.h>
 #include <unistd.h>
 namespace omg::city {
 namespace {
@@ -15,9 +16,15 @@ struct File {
   int fd;
   explicit File(const std::filesystem::path &p, bool write)
       : fd(open(p.c_str(),
-                O_CLOEXEC | O_NOFOLLOW | (write ? O_RDWR | O_CREAT : O_RDONLY),
+                O_CLOEXEC | O_NOFOLLOW | O_NONBLOCK |
+                    (write ? O_RDWR | O_CREAT : O_RDONLY),
                 0600)) {
     require(fd >= 0);
+    struct stat info{};
+    if (fstat(fd, &info) || !S_ISREG(info.st_mode)) {
+      close(fd);
+      throw std::runtime_error("settlement journal must be a regular file");
+    }
     if (flock(fd, write ? LOCK_EX : LOCK_SH)) {
       close(fd);
       throw std::runtime_error("journal lock");

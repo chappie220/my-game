@@ -154,6 +154,9 @@ Id revision(const Plan &p) {
   auto real = [&](auto... values) {
     add(std::bit_cast<Id>(double(values))...);
   };
+  // A surveyed parcel is relative to this tangent frame and to the edge
+  // of the actual right of way. Both affect journals and resident pages.
+  real(p.frame.origin.x, p.frame.origin.y, p.frame.origin.z);
   real(p.initialTarget, p.budget.target, p.budget.development,
        p.budget.jurisdiction, p.pitch, p.housingScale, p.workplaceScale);
   if (p.infill)
@@ -204,8 +207,10 @@ Id revision(const Plan &p) {
     for (auto &r : b.rows)
       real(r.meanHeight, r.peakHeight, r.footprint, r.width, r.setback,
            r.facade.x, r.facade.y, r.facade.z);
-    for (unsigned i = 0; i < 4; ++i)
+    for (unsigned i = 0; i < 4; ++i) {
       add(b.nodes[i], b.frontage[i], b.otherFrontage[i]);
+      real(b.halfWidth[i]);
+    }
   }
   return derive(p.id, 954, hash);
 }

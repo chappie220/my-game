@@ -7,6 +7,7 @@
 #include <gtest/gtest.h>
 #include <iterator>
 #include <stdexcept>
+#include <sys/stat.h>
 
 namespace omg::city::metro {
 namespace {
@@ -222,6 +223,15 @@ TEST_F(MetroEdits, MissingParcelStopsPublicationAndRestoringTheSourceRetries) {
   EXPECT_EQ(catalog.state(invalid), ResourceState::unloaded);
   EXPECT_TRUE(catalog.release(restored));
   EXPECT_EQ(bytes(), original);
+}
+
+TEST_F(MetroEdits, OnlyRegularFilesCanBeJournals) {
+  ASSERT_EQ(::mkfifo(journal.c_str(), 0600), 0);
+  EXPECT_THROW(readChanges(journal, 1), std::runtime_error);
+  Changes changes{1, 0, {}};
+  EXPECT_THROW(appendChange(journal, changes, 2, {true, 0}), std::runtime_error);
+  EXPECT_TRUE(fs::is_fifo(journal));
+  EXPECT_EQ(changes.revision, 0u);
 }
 
 TEST_F(MetroEdits, RejectsCompleteCorruptRecordsAndPreservesPartialTail) {

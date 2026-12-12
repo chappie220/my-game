@@ -265,6 +265,7 @@ void samePage(const Page &a, const Page &b) {
     ASSERT_EQ(x.access, y.access);
     auto &u = x.building, &v = y.building;
     ASSERT_EQ(u.id, v.id);
+    ASSERT_EQ(u.designSeed, v.designSeed);
     ASSERT_EQ(u.parcel, v.parcel);
     ASSERT_EQ(u.footprint, v.footprint);
     ASSERT_EQ(u.entrance, v.entrance);
@@ -348,16 +349,21 @@ TEST(MetroStream, ChangesFollowParcelIdsAndInvalidateCachedGeometry) {
   auto changes = readChanges(file, p.id);
   auto selection = Selection{p.core, Lod::Building};
   auto initial = pageKey(p, selection, editId(changes));
-  // Expansion renumbers raster offsets. Exercise two surviving logical
-  // addresses whose edits must apply even with the larger raster.
+  // Expansion renumbers raster offsets. Edits must survive on the same land.
   const auto expanded = plan(world(), p.place.id, {18., 27., 90., 2});
   auto updated = generate(expanded, expanded.core);
   ASSERT_EQ(updated.id, baseline.id);
   ASSERT_NE(updated.cell, baseline.cell);
   std::vector<Id> retained;
-  for (auto &lot : baseline.lots)
-    if (std::ranges::contains(updated.lots, lot.id, &Lot::id))
+  for (auto &lot : baseline.lots) {
+    auto it = std::ranges::find(updated.lots, lot.id, &Lot::id);
+    if (it != updated.lots.end()) {
+      for (unsigned j = 0; j < 4; ++j)
+        EXPECT_LT(glm::distance(it->boundary[j], lot.boundary[j]), .002);
+      EXPECT_EQ(it->building.id, lot.building.id);
       retained.push_back(lot.id);
+    }
+  }
   ASSERT_GE(retained.size(), 2u);
   auto remove = retained.front(), paint = retained.back();
   appendChange(file, changes, remove, {true, 0});
@@ -434,10 +440,17 @@ TEST(MetroStream, EditedKeysRequireExactlyOneBuildableParcel) {
   broken.blocks[last.block] = broken.blocks[first.block];
   EXPECT_THROW(affectedBlocks(broken, edited), std::invalid_argument);
   broken.blocks[last.block] = p.blocks[last.block];
-  // Preserve the key while over-subdividing its frontage beyond the minimum
-  // physical width. A demolition must not mask the invalid source building.
-  broken.blocks[first.block].lots[0] = 1000;
+  // The slot and block still exist but a changed subdivision, road reserve
+  // or survey origin must not attach a demolition to a different footprint.
+  ++broken.blocks[first.block].lots[0];
   EXPECT_THROW(affectedBlocks(broken, edited), std::invalid_argument);
+  broken.blocks[first.block] = p.blocks[first.block];
+  ++broken.blocks[first.block].halfWidth[0];
+  EXPECT_THROW(affectedBlocks(broken, edited), std::invalid_argument);
+  broken.blocks[first.block] = p.blocks[first.block];
+  broken.frame.origin.x += 5.;
+  EXPECT_THROW(affectedBlocks(broken, edited), std::invalid_argument);
+  broken.frame = p.frame;
   broken.blocks[first.block].space = Space::Plaza;
   EXPECT_THROW(affectedBlocks(broken, edited), std::invalid_argument);
 }

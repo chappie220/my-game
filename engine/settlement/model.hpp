@@ -148,7 +148,7 @@ struct Parcel {
 enum class Use { House, Apartment, Shop, Office, Factory, Civic };
 enum class Roof { Gable, Flat, Hip };
 struct Building {
-  Id id, parcel;
+  Id id{}, parcel{};
   Use use;
   Polygon footprint;
   Point entrance;
@@ -161,6 +161,8 @@ struct Building {
   double apron{};       // clear depth to the frontage, m
   Polygon serviceBay{}; // off-street loading or short-stay parking
   std::optional<Architecture> style{};
+  // Metro frontage patterns may survive subdivision. Persistent IDs cannot.
+  Id designSeed{id};
 };
 Blocks polygonize(const Layout &, const Graph &);
 void planNeighborhoods(const Layout &, const Graph &, Blocks &, const Survey &);

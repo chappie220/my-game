@@ -48,20 +48,31 @@ void validateBase(const Plan &p, const Changes &edits) {
 }
 
 struct Plot {
-  Id id;
+  Id seed;
   unsigned block, side;
   Quad q;
+
+  // The same street slot can move when a plan grows, changes scale, widens
+  // a road or repartitions a row. Bind edits to all four surveyed corners in
+  // planet coordinates (millimetres), independent of page and raster indices.
+  Id parcel(const Plan &p) const {
+    Id key = seed;
+    for (auto corner : q) {
+      auto v = p.frame.planet({corner, 0.});
+      for (double x : {v.x, v.y, v.z})
+        key = derive(key, 3182, Id(std::llround(x * 1000.)));
+    }
+    return key;
+  }
 };
-// Keep ID enumeration independent of the ground survey. Loading a sparse
-// journal only needs the physical outlines of parcels it actually touches.
 struct Address {
-  Id id;
+  Id seed;
   unsigned side, slot, count;
   Plot split(const Quad &q, unsigned block) const {
     Quad front{q[side], q[(side + 1) % 4], q[(side + 2) % 4],
                q[(side + 3) % 4]};
     return {
-        id, block, side,
+        seed, block, side,
         patch(front, double(slot) / count, 0., double(slot + 1) / count, .5)};
   }
 };
@@ -118,12 +129,12 @@ std::optional<Mass> mass(const Plan &p, const Plot &lot) {
   auto &c = p.cells[b.cell];
   auto role = p.districts[c.district].role;
   auto &f = p.fabric[c.fabric];
-  auto use = activity(b, role, lot.id, f);
+  auto use = activity(b, role, lot.seed, f);
   // Under pressure convert the better served house plots first. Village
   // housing, farmsteads and the market are independent of urban infill.
   double infill = c.urban() && role != Function::Village ? p.infill : 0.;
   if (infill > 0. && use == Use::House && b.use == Zone::Residential &&
-      rand01(lot.id, 997) < infill * (.72 + .28 * c.access))
+      rand01(lot.seed, 997) < infill * (.72 + .28 * c.access))
     use = Use::Apartment;
   bool store = b.use == Zone::Agricultural && lot.side >= 2;
   if (store)
@@ -132,7 +143,7 @@ std::optional<Mass> mass(const Plan &p, const Plot &lot) {
   if (village && b.use == Zone::Commercial)
     use = Use::Shop;
   double intensity = b.density;
-  double step = rand01(lot.id, 969);
+  double step = rand01(lot.seed, 969);
   double market = std::clamp(
       double(p.place.residents) / p.budget.target / 12000., .35, 1.6);
   double jobs =
@@ -167,7 +178,7 @@ std::optional<Mass> mass(const Plan &p, const Plot &lot) {
     // much taller office towers. Keep the distribution continuous across CBD
     // edges instead of handing every lot the same height bonus.
     if (p.budget.target > 5.) {
-      double premium = std::pow(rand01(lot.id, 970), 6.);
+      double premium = std::pow(rand01(lot.seed, 970), 6.);
       double floorDemand =
           std::clamp(std::sqrt(double(p.place.jobs) / 3500000.), .35, 1.35);
       levels += f.core * glm::smoothstep(5., 50., p.budget.target) *
@@ -254,7 +265,7 @@ std::optional<Mass> mass(const Plan &p, const Plot &lot) {
     return {};
   // Compact sites can take up spare frontage inside the side setbacks
   // without growing into neighboring lots or lifting the height limit.
-  double fill = .83 + .16 * rand01(lot.id, 971);
+  double fill = .83 + .16 * rand01(lot.seed, 971);
   if (use == Use::Apartment)
     fill = std::lerp(fill, 1., glm::smoothstep(1.5, 4., p.housingScale));
   double width = (hi - lo) * fill;
@@ -263,16 +274,16 @@ std::optional<Mass> mass(const Plan &p, const Plot &lot) {
   if (store)
     width = std::min(width, 18. + 15. * step);
   width = std::max(width * horizontal, 5.);
-  double shift = lo + (hi - lo - width) * rand01(lot.id, 972);
+  double shift = lo + (hi - lo - width) * rand01(lot.seed, 972);
   double shortSide = std::min(width, back - front);
   // A slim lot cannot take the same tower as an entire commercial podium.
-  double slenderness = 4. + 3.35 * rand01(lot.id, 995) + f.skyline;
+  double slenderness = 4. + 3.35 * rand01(lot.seed, 995) + f.skyline;
   levels = std::min(
       levels, 5. + glm::smoothstep(12., 21., shortSide) *
                        std::max(0., shortSide * slenderness / storey - 5.));
   auto floors = std::max(1u, unsigned(std::round(levels)));
   Roof roof = store               ? Roof::Gable
-              : use == Use::House ? (lot.id % 2 ? Roof::Gable : Roof::Hip)
+              : use == Use::House ? (lot.seed % 2 ? Roof::Gable : Roof::Hip)
                                   : Roof::Flat;
   double height = floors * storey + (roof != Roof::Flat ? 4.4
                                      : floors >= 12     ? 2.8
@@ -284,14 +295,14 @@ std::optional<Mass> mass(const Plan &p, const Plot &lot) {
   return Mass{outline, width, back - front, height, front, use, roof, floors};
 }
 
-void account(Totals &t, const Mass &m, Function role, Zone zone, Id parcel,
+void account(Totals &t, const Mass &m, Function role, Zone zone, Id seed,
              const Architecture &style) {
   double surface = m.width * m.depth;
   ++t.buildings;
   t.footprint += surface;
   // Allow for setbacks, then deduct cores and circulation. These are
   // planning capacities, not surveyed net lettable or habitable areas.
-  BuildingProfile profile(derive(parcel, 210), m.floors, m.roof, m.use, m.width,
+  BuildingProfile profile(derive(seed, 210), m.floors, m.roof, m.use, m.width,
                           m.depth, m.shape[3].y > m.shape[0].y,
                           style.courtyard);
   double floor = profile.floorArea(m.width, m.depth);
@@ -342,7 +353,7 @@ glm::vec3 color(const Fabric &f, Use use, Id id) {
   return value * float(.73 + .33 * f.architecture.lightness);
 }
 
-Lot materialize(const Plan &p, const Plot &plot, const Mass &m) {
+Lot materialize(const Plan &p, const Plot &plot, Id parcel, const Mass &m) {
   auto &b = p.blocks[plot.block];
   auto &c = p.cells[b.cell];
   auto u = glm::normalize(m.shape[1] - m.shape[0]);
@@ -353,7 +364,6 @@ Lot materialize(const Plan &p, const Plot &plot, const Mass &m) {
     high = std::max(high, z);
     low = std::min(low, z);
   }
-  auto parcel = plot.id;
   Building model{derive(parcel, 210),
                  parcel,
                  m.use,
@@ -365,9 +375,10 @@ Lot materialize(const Plan &p, const Plot &plot, const Mass &m) {
                  high - low + (m.floors >= 8 ? 3.1 : .7),
                  m.floors,
                  m.roof,
-                 color(p.fabric[c.fabric], m.use, plot.id),
+                 color(p.fabric[c.fabric], m.use, plot.seed),
                  0,
                  m.apron};
+  model.designSeed = derive(plot.seed, 210);
   model.style = p.fabric[c.fabric].architecture;
   auto frontage = b.frontage[plot.side];
   Point access;
@@ -458,7 +469,7 @@ SurveyedBlock evaluate(const Plan &p, unsigned k, bool subdividing) {
       trial.failed = lot.side / 2;
       return;
     }
-    account(trial.totals, *shape, role, b.use, lot.id,
+    account(trial.totals, *shape, role, b.use, lot.seed,
             p.fabric[c.fabric].architecture);
     trial.height += shape->height;
     auto &r = trial.rows[lot.side / 2];
@@ -467,7 +478,7 @@ SurveyedBlock evaluate(const Plan &p, unsigned k, bool subdividing) {
     r.width += float(shape->width);
     r.footprint += float(shape->width * shape->depth);
     r.setback += float(shape->apron * shape->width);
-    r.facade += color(p.fabric[c.fabric], shape->use, lot.id);
+    r.facade += color(p.fabric[c.fabric], shape->use, lot.seed);
   });
   return trial;
 }
@@ -671,7 +682,8 @@ std::vector<Building> rowBuildings(const Plan &p, unsigned k, unsigned row) {
     if (address.side / 2 != row)
       return;
     auto plot = address.split(q, k);
-    result.push_back(materialize(p, plot, mass(p, plot).value()).building);
+    result.push_back(
+        materialize(p, plot, plot.parcel(p), mass(p, plot).value()).building);
   });
   return result;
 }
@@ -710,14 +722,15 @@ Page generate(const Plan &p, unsigned i, const Changes &edits) {
       std::chrono::duration<double, std::milli>(split - start).count();
   page.lots.reserve(plots.size());
   for (auto &plot : plots) {
-    auto it = edits.parcels.find(plot.id);
+    auto parcel = plot.parcel(p);
+    auto it = edits.parcels.find(parcel);
     if (it != edits.parcels.end()) {
       if (it->second.rgb > 0xffffff)
         throw std::invalid_argument("invalid metropolitan facade color");
       if (it->second.demolished)
         continue;
     }
-    auto lot = materialize(p, plot, mass(p, plot).value());
+    auto lot = materialize(p, plot, parcel, mass(p, plot).value());
     if (it != edits.parcels.end()) {
       auto rgb = it->second.rgb;
       lot.building.facade =
@@ -747,17 +760,17 @@ std::vector<unsigned> affectedBlocks(const Plan &p, const Changes &edits) {
   }
   std::vector<unsigned> blocks;
   for (unsigned k = 0; k < p.blocks.size(); ++k) {
-    auto &b = p.blocks[k];
-    addresses(b, [&](Address address) {
-      auto it = matched.find(address.id);
+    parcels(p, k, [&](const Plot &plot) {
+      auto parcel = plot.parcel(p);
+      auto it = matched.find(parcel);
       if (it == matched.end())
         return;
       if (it->second)
         throw std::invalid_argument(
-            std::format("duplicate metropolitan parcel {}", address.id));
-      if (!mass(p, address.split(interior(p, b), k)))
+            std::format("duplicate metropolitan parcel {}", parcel));
+      if (!mass(p, plot))
         throw std::invalid_argument(
-            std::format("infeasible metropolitan parcel {}", address.id));
+            std::format("infeasible metropolitan parcel {}", parcel));
       it->second = true;
       if (blocks.empty() || blocks.back() != k)
         blocks.push_back(k);
