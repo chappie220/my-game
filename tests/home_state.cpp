@@ -203,11 +203,36 @@ TEST_F(HomeSlot, RecoveryPreservesIntactGenerationAndAllItsHomes) {
   EXPECT_EQ(contents(prev), first);
   EXPECT_EQ(loadHome(path, world, find).value().seconds, 99);
   fs::resize_file(path, 14);
-  EXPECT_TRUE(loadHome(path, world, find).value().recovered);
+  auto recovered = loadHome(path, world, find).value();
+  EXPECT_TRUE(recovered.recovered);
+  recovered.seconds = 32.;
+  saveHome(path, world, find, recovered);
+  EXPECT_EQ(loadHome(path, world, find).value().seconds, 32.);
+  EXPECT_EQ(contents(prev), first);
   fs::remove(path);
   EXPECT_TRUE(loadHome(path, world, find).value().recovered);
   fs::resize_file(prev, 2);
   EXPECT_THROW(loadHome(path, world, find), std::runtime_error);
+}
+
+TEST_F(HomeSlot, ReusedRevisionAfterRecoveryRejectsStaleWriter) {
+  HomeSave stale;
+  stale.seconds = 10.;
+  saveHome(path, world, find, stale);
+  stale.seconds = 20.;
+  saveHome(path, world, find, stale);
+  fs::resize_file(path, fs::file_size(path) - 2);
+  auto fresh = loadHome(path, world, find).value();
+  ASSERT_TRUE(fresh.recovered);
+  fresh.seconds = 320.;
+  saveHome(path, world, find, fresh);
+  ASSERT_EQ(fresh.revision, stale.revision);
+  ASSERT_NE(fresh.sourceChecksum, stale.sourceChecksum);
+  stale.seconds = 21.;
+  EXPECT_THROW(saveHome(path, world, find, stale), std::runtime_error);
+  EXPECT_EQ(loadHome(path, world, find).value().seconds, 320.);
+  saveHome(path, world, find, fresh);
+  EXPECT_EQ(fresh.revision, 3u);
 }
 
 TEST_F(HomeSlot, RejectChangedWorldMissingPlanAndIncompatibleGeometry) {
@@ -266,6 +291,7 @@ TEST_F(HomeSlot, DoesNotReplaceUnrelatedPrimaryBackupOrSymlink) {
   saveHome(path, world, find, s);
   auto original = contents(path);
   writeFile(prev, "unrelated");
+  EXPECT_THROW(loadHome(path, world, find), std::runtime_error);
   EXPECT_THROW(saveHome(path, world, find, s), std::runtime_error);
   EXPECT_EQ(contents(prev), "unrelated");
   EXPECT_EQ(contents(path), original);

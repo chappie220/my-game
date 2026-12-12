@@ -311,6 +311,10 @@ std::string_view payload(std::string_view bytes, std::string_view prefix) {
   return bytes.substr(prefix.size(), bytes.size() - prefix.size() - 8);
 }
 
+Id generation(std::string_view bytes) {
+  return Reader{bytes.substr(bytes.size() - 8)}.get();
+}
+
 struct Slot {
   File dir;
   Path previous;
@@ -318,20 +322,20 @@ struct Slot {
   std::optional<std::string> current, backup;
   std::optional<HomeSave> latest;
 
-  bool valid(std::string_view data, bool writing) const {
-    if (!writing && prefix.starts_with(data))
-      return false; // torn header, attempt a complete backup
+  bool valid(std::string_view data) const {
+    // A torn identity can be replaced only alongside an intact generation.
+    // Do not mistake arbitrary short text for a recognized file.
+    if (data.empty() || (data.starts_with(magic) && prefix.starts_with(data)))
+      return false;
     if (!data.starts_with(prefix)) {
       if (data.starts_with(magic))
         throw std::runtime_error("home basename or world mismatch");
       require(!data.starts_with("OMG-HOME-"), "unsupported home version");
-      require(!writing, "cannot overwrite unrecognized home file");
-      return false;
+      throw std::runtime_error("cannot overwrite unrecognized home file");
     }
     if (data.size() < prefix.size() + 8)
       return false;
-    return Reader{data.substr(data.size() - 8)}.get() ==
-           checksum(data.substr(0, data.size() - 8));
+    return generation(data) == checksum(data.substr(0, data.size() - 8));
   }
 
   Slot(const Path &path, std::string_view world, const FindPlan &find,
@@ -343,12 +347,13 @@ struct Slot {
     require(dir.fd >= 0 && !flock(dir.fd, writing ? LOCK_EX : LOCK_SH),
             "home directory unavailable");
     current = readFile(path);
-    if (current && valid(*current, writing))
+    if (current && valid(*current)) {
       latest = decode(payload(*current, prefix), find);
-    if (latest && !writing)
-      return;
+      latest->sourceChecksum = generation(*current);
+    }
+    // Check both reserved names on entry, before the user starts playing.
     backup = readFile(previous);
-    if (backup && valid(*backup, writing)) {
+    if (backup && valid(*backup)) {
       auto bytes = payload(*backup, prefix);
       if (latest)
         require(Reader{bytes}.get() <= latest->revision,
@@ -356,6 +361,7 @@ struct Slot {
       else {
         latest = decode(bytes, find);
         latest->recovered = true;
+        latest->sourceChecksum = generation(*backup);
       }
     } else if (!latest && (current || backup)) {
       throw std::runtime_error("no intact home snapshot");
@@ -372,8 +378,11 @@ std::optional<HomeSave> loadHome(const Path &path, std::string_view world,
 void saveHome(const Path &path, std::string_view world, const FindPlan &find,
               HomeSave &save) {
   Slot slot(path, world, find, true);
+  // Recovery can reuse a lost revision number for different gameplay.
   require(save.revision != UINT64_MAX &&
-              save.revision == (slot.latest ? slot.latest->revision : 0),
+              save.revision == (slot.latest ? slot.latest->revision : 0) &&
+              save.sourceChecksum ==
+                  (slot.latest ? slot.latest->sourceChecksum : 0),
           "stale home snapshot");
   auto bytes = encode(slot.prefix, save, find);
   // Check the exact reader against the proposed state before rotating files.
@@ -383,6 +392,7 @@ void saveHome(const Path &path, std::string_view world, const FindPlan &find,
     publish(slot.previous, slot.dir.fd, *slot.current, slot.backup.has_value());
   publish(path, slot.dir.fd, bytes, slot.current.has_value());
   ++save.revision;
+  save.sourceChecksum = generation(bytes);
   save.recovered = false;
 }
 } // namespace omg::city::home

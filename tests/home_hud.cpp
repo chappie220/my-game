@@ -122,7 +122,7 @@ TEST(HomeHud, ResizesNoticesAndDegenerateFramesRespectUploadBudget) {
   state.co2 = std::numeric_limits<double>::max();
   for (auto notice : {HudInfo::Notice::Saved, HudInfo::Notice::Recovered,
                       HudInfo::Notice::NoSlot, HudInfo::Notice::Loaded,
-                      HudInfo::Notice::Blocked}) {
+                      HudInfo::Notice::Blocked, HudInfo::Notice::SaveFailed}) {
     state.notice = notice;
     validate(state, *hud.draw(state));
   }

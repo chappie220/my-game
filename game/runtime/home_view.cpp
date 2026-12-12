@@ -75,8 +75,13 @@ void View::controls(const omg::Window &window, const FrameTiming &time) {
       inspect(0);
   }
   if (pressed(Key::f5)) {
-    game_.save();
-    notice_ = game_.persistent() ? Notice::Saved : Notice::NoSlot;
+    try {
+      game_.save();
+      notice_ = game_.persistent() ? Notice::Saved : Notice::NoSlot;
+    } catch (const std::exception &error) {
+      std::cerr << "Home save failed: " << error.what() << '\n';
+      notice_ = Notice::SaveFailed;
+    }
     notification_ = 2.4;
   }
   auto drag =
