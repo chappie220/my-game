@@ -441,6 +441,21 @@ class Layout {
     View key = U"E";
     if (interact) {
       if (info.target == Target::Door) {
+        // Keep the primary binding on a narrow display. Fallback glyphs
+        // can be substantially wider than the localised text.
+        auto append = [&](View extra, View compact) {
+          auto fits = [&](View part) {
+            auto previous = door.size();
+            door += part;
+            int width = 2 * px(14) + keyWidth(key) + px(10) + measure(door, 16);
+            if (width <= w)
+              return true;
+            door.resize(previous);
+            return false;
+          };
+          if (!fits(extra) && !compact.empty())
+            fits(compact);
+        };
         door =
             info.open ? tr(U"关门", U"CLOSE DOOR") : tr(U"开门", U"OPEN DOOR");
         if (info.locked && info.canBolt) {
@@ -450,13 +465,16 @@ class Layout {
           door = tr(U"已从屋内反锁", U"LOCKED FROM INSIDE");
           interact = false;
         } else if (info.canBolt)
-          door += tr(U"     F  反锁", U"     F  LOCK");
+          append(tr(U"     F  反锁", U"     F  LOCK"),
+                 tr(U"  F 反锁", U"  F LOCK"));
         if (info.viewer)
-          door += tr(U"     按住右键  看猫眼", U"     HOLD RMB  PEEPHOLE");
+          append(tr(U"     按住右键  看猫眼", U"     HOLD RMB  PEEPHOLE"),
+                 tr(U"  右键 猫眼", U"  RMB PEEK"));
         else if (w >= px(540) && !info.locked) {
-          door += tr(U"     滚轮  ", U"     WHEEL  ");
-          door += ascii(std::to_string(info.degrees));
-          door += tr(U"度", U" DEG");
+          Text wheel{tr(U"     滚轮  ", U"     WHEEL  ")};
+          wheel += ascii(std::to_string(info.degrees));
+          wheel += tr(U"度", U" DEG");
+          append(wheel, {});
         }
         text = door;
       } else if (info.target == Target::Bell)

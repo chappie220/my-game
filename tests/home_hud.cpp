@@ -65,6 +65,29 @@ TEST(HomeHud, SparseReadOnlyPatchesAndRoundedCache) {
   state.co2 += 2.;
   EXPECT_NE(weather, hud.draw(state)->patches.at(1).pixels);
 }
+TEST(HomeHud, NarrowViewKeepsThePrimaryDoorActionWhenHintsCompete) {
+  auto state = example();
+  Hud hud;
+  state.height = 302;
+  state.canBolt = true;
+  for (auto width : {320u, 401u, 432u, 501u, 640u}) {
+    state.width = width;
+    for (bool viewer : {false, true})
+      for (bool locked : {false, true}) {
+        state.viewer = viewer;
+        state.locked = locked;
+        auto frame = hud.draw(state);
+        validate(state, *frame);
+        ASSERT_FALSE(frame->patches.empty());
+        auto &action = frame->patches.back();
+        EXPECT_LE(action.width, width);
+        EXPECT_EQ(action.x, (width - action.width) / 2);
+        EXPECT_GT(action.y, state.height / 2);
+        EXPECT_GT(action.width, 70u);
+      }
+  }
+}
+
 TEST(HomeHud, ViewerHintRequiresAClosedDoorOnTheInside) {
   auto state = example();
   Hud hud;
