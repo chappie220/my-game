@@ -6,8 +6,8 @@
 #include "common/draw.glsl"
 #ifdef OMG_TRANSITION
 #include "common/coverage.glsl"
-#include "common/walk_coverage.glsl"
 #endif
+#include "common/walk_coverage.glsl"
 #include "lighting/brdf.glsl"
 #include "shadow/filter.glsl"
 
@@ -276,7 +276,7 @@ void main() {
     vec3 sun=scene.sunColor.rgb*scene.lightDirection.w;
     vec3 f=scene.fog.rgb;
     vec3 hdr;
-    float alpha=1.;
+    float alpha=detailTag;
     if(type==14 || type==16) {
         float flute = sin(uv.x*2.*pi/.015)*resolve(67.,width);
         if (type==16) N=unitVector(N+.39*flute*T);
@@ -319,7 +319,7 @@ void main() {
     // Glazing shares this path for both full and partial coverage.
     if (drawData.factors.w<0.) {
         if (!covered(world)) terminateInvocation;
-        if (alpha==1.) alpha=detailTag+(1.-float(uint(-drawData.factors.w)&2047u)/2047.);
+        if (alpha==detailTag) alpha=detailTag+(1.-float(uint(-drawData.factors.w)&2047u)/2047.);
     }
 #endif
     outColor=vec4(clamp(hdr,0.,65504.),alpha);

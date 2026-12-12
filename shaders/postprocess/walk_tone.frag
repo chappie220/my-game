@@ -148,10 +148,13 @@ float endPoint(ivec2 px,ivec2 stepDir,ivec2 across,float mid,float threshold,
     }
     return 16.;
 }
+float airMix(Lens lens,float depth,float z) {
+    return lens.ortho || depth>=1. ? 0. : 1.-exp2(-.0018*max(0.,z-8.));
+}
 // Reconstruct the two sides of a coverage transition separately, in the
 // same perceptual space as the edge resolve. Solid foreground and clear
 // sky never enter this filter. A pane over sky belongs to the detailed side.
-vec4 transitionColor(ivec2 px,ivec2 limit,vec3 sky,float density,vec3 air,
+vec4 transitionColor(ivec2 px,ivec2 limit,vec3 sky,Lens lens,float ao,
                      float alpha,vec3 sharp) {
     vec4 detail=vec4(0.), shell=vec4(0.), background=vec4(0.);
     float fraction=0.;
@@ -159,13 +162,17 @@ vec4 transitionColor(ivec2 px,ivec2 limit,vec3 sky,float density,vec3 air,
         for (int i=-1;i<=1;++i) {
             ivec2 q=clamp(px+ivec2(i,j),ivec2(0),limit);
             vec4 tap=texelFetch(hdrImage,q,0);
-            vec3 color=film(composite(tap,sky)*density+air);
+            // A gap between shell samples can see a different block through
+            // the glass. Resolve its fog at its own depth, not the shell's.
+            float depth=texelFetch(depthImage,q,0).r;
+            float mist=airMix(lens,depth,linearZ(lens,depth));
+            vec3 color=film(mix(composite(tap,sky)*ao,scene.fog.rgb,mist));
             float weight=float((2-abs(i))*(2-abs(j)));
             vec4 sampleSum=vec4(sqrt(color),1.)*weight;
             if (shellSample(tap.a)) {
                 shell+=sampleSum;
                 fraction+=weight*(tap.a-shellTag);
-            } else if (tap.a>0. && tap.a!=1.) detail+=sampleSum;
+            } else if (tap.a>0. && tap.a!=detailTag) detail+=sampleSum;
             else background+=sampleSum;
         }
     bool reduced=shellSample(alpha);
@@ -174,19 +181,23 @@ vec4 transitionColor(ivec2 px,ivec2 limit,vec3 sky,float density,vec3 air,
     // Trim can fade onto a full-coverage surface without a shell. Prefer
     // the shell interval when present, as glazing attenuates the detail tag.
     if (other.a==0.) other=background;
-    if (other.a==0. || (alpha<1. && shell.a==0.)) return vec4(0.);
+    if (other.a==0. || (alpha<detailTag && shell.a==0.)) return vec4(0.);
     float nearWeight=shell.a>0. ? fraction/shell.a : 1.-(alpha-detailTag);
-    float t=clamp(reduced ? nearWeight : 1.-nearWeight,0.,1.);
+    // Ease in either direction as the minority layer becomes too sparse
+    // to reconstruct in every 3x3 footprint.
+    float t=smoothstep(0.,1.,reduced ? nearWeight : 1.-nearWeight);
     vec3 here=mix(sqrt(sharp),own.rgb/own.a,2.*t*(1.-t));
     vec3 blended=mix(here,other.rgb/other.a,t);
     return vec4(blended*blended,smoothstep(0.,.12,t));
 }
-vec3 resolve(ivec2 px,ivec2 limit,vec3 sky,float density,vec3 air) {
+vec3 resolve(ivec2 px,ivec2 limit,vec3 sky,Lens lens,float ao,float mist) {
+    float density=ao*(1.-mist);
+    vec3 air=scene.fog.rgb*mist;
     vec4 center = texelFetch(hdrImage,px,0);
     vec3 c = film(composite(center,sky)*density+air);
     vec4 transition = vec4(0.);
-    if (center.a>0. && center.a!=1.)
-        transition = transitionColor(px,limit,sky,density,air,center.a,c);
+    if (center.a>0. && center.a!=detailTag)
+        transition = transitionColor(px,limit,sky,lens,ao,center.a,c);
     if (transition.a>=1.) return transition.rgb;
     vec3 n = film(sampleColor(max(px-ivec2(0,1),ivec2(0)),sky)*density+air);
     vec3 s = film(sampleColor(min(px+ivec2(0,1),limit),sky)*density+air);
@@ -271,7 +282,7 @@ void main() {
     float visibilityFactor = depth<1. ? visibility(lens,px,size-1,ray,z) : 1.;
     if (halfAngle<=0.)
         visibilityFactor = filterVisibility(lane,visibilityFactor,z,lens.pitch.y*(lens.ortho ? 1. : z));
-    float mist = lens.ortho || depth>=1. ? 0. : 1.-exp2(-.0018*max(0.,z-8.));
+    float mist = airMix(lens,depth,z);
     vec3 sky = lens.ortho ? vec3(0.) : skyRadiance(ray);
     vec3 color;
     if (halfAngle>0.) {
@@ -279,7 +290,7 @@ void main() {
         float optical = .93*(1.-.39*radial*radial)*(1.-smoothstep(.954,1.,radial));
         color = film(radiance*max(optical,0.));
     } else {
-        color = resolve(px,size-1,sky,visibilityFactor*(1.-mist),scene.fog.rgb*mist);
+        color = resolve(px,size-1,sky,lens,visibilityFactor,mist);
     }
     outColor=vec4(color,1.);
 }

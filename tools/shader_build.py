@@ -135,7 +135,7 @@ def build(output, compiler, validator, disassembler, radius, *sources):
     out.mkdir(exist_ok=True)
     target = "--target-env=vulkan1.3"
     version = subprocess.check_output([compiler, "--version"], text=True).strip()
-    manifest = {"abi": 8, "compiler": version, "target": target, "modules": {}}
+    manifest = {"abi": 9, "compiler": version, "target": target, "modules": {}}
     with TemporaryDirectory(dir=out) as temp:
         transitions = {"transition.frag": "material/mesh.frag",
                        "home_transition.frag": "material/home.frag"}
