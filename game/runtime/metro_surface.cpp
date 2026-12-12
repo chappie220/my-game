@@ -40,6 +40,35 @@ V substrate(const Neighborhood &c, V natural) {
   return natural;
 }
 
+// The park occupies a real street block. Only replace its contribution at
+// the corners it reaches, leaving other frontages, plazas and fields alone.
+bool planted(const Plan &p, unsigned i, unsigned corner) {
+  const auto &cell = p.cells[i];
+  if (cell.built() && cell.waterfront)
+    for (const auto &b : p.blocksOf(i))
+      if ((b.space == Space::WaterfrontPark ||
+           b.space == Space::GreenCorridor) &&
+          glm::distance(cell.corners[corner], p.nodes[b.nodes[corner]].point) <
+              .001)
+        return true;
+  return false;
+}
+
+// Estimate ground cover once at survey resolution. Incision approximates
+// access to river water; raised bars drain faster than nearby depressions.
+// Measure relief (m) against the uncut, continuous survey grade so neither
+// bridge excavation nor sampling order can change a bank's moisture.
+float riparianCover(const Features &f, const planet::Surface &s, double grade) {
+  float valley = glm::smoothstep(.48f, .93f, s.incision);
+  // Terrain vegetation already discounts gravel, rock, snow and marine sand.
+  float plants = glm::smoothstep(.08f, .67f, s.vegetation);
+  float warmth = glm::smoothstep(270.f, 286.f, float(f.temperature));
+  float moisture = glm::smoothstep(.05f, .68f, float(f.moisture));
+  float drainage = glm::smoothstep(-1.f, 1.5f, float(s.height - grade));
+  return valley * plants * warmth * (.4f + .6f * moisture) *
+         (1.f - .72f * drainage);
+}
+
 template <class T>
 T interpolate(const std::array<T, 4> &q, double u, double v) {
   return glm::mix(glm::mix(q[0], q[1], u), glm::mix(q[3], q[2], u), v);
@@ -76,6 +105,7 @@ SurveySurface::SurveySurface(const Plan &p)
     };
     return interpolate(palette, fraction(x), fraction(y));
   };
+  std::vector<std::uint8_t> counts(corners_.size());
   for (unsigned i = 0; i < p.cells.size(); ++i) {
     const auto &c = p.cells[i];
     auto &patch = patches_[i];
@@ -114,14 +144,18 @@ SurveySurface::SurveySurface(const Plan &p)
         return D(c.corners[k] - c.corners[j], c.heights[k] - c.heights[j]);
       };
       corner.normal += V(glm::cross(side((j + 1) % 4), side((j + 3) % 4)));
-      corner.color += color;
-      corner.count += 1.f;
-      if (patch.watercourse && corner.water < 0.f)
-        corner.water = waterWeight(planet::sample(p.world, p.up(c.corners[j])));
+      corner.color += planted(p, i, j) ? V(.073, .206, .065) : color;
+      ++counts[at[j]];
+      if (patch.watercourse && corner.water < 0.f) {
+        auto site = planet::sample(p.world, p.up(c.corners[j]));
+        corner.water = waterWeight(site);
+        corner.canopy = riparianCover(p.region.features, site, c.heights[j]);
+      }
     }
   }
-  for (auto &c : corners_) {
-    c.color /= c.count;
+  for (unsigned i = 0; i < corners_.size(); ++i) {
+    auto &c = corners_[i];
+    c.color /= float(counts[i]);
     c.normal = glm::normalize(c.normal);
   }
   for (unsigned i = 0; i < p.links.size(); ++i) {
@@ -195,11 +229,16 @@ Vertex SurveySurface::vertex(const Plan &p, unsigned i, double u,
   auto xy = interpolate(c.corners, u, v);
   double z = std::lerp(std::lerp(h[0], h[1], u), std::lerp(h[3], h[2], u), v);
   auto at = indices(p, i);
-  std::array<V, 4> palette, normals;
+  std::array<glm::vec4, 4> palette;
+  std::array<V, 4> normals;
   for (int k = 0; k < 4; ++k) {
-    palette[k] = corners_[at[k]].color;
-    normals[k] = corners_[at[k]].normal;
+    const auto &corner = corners_[at[k]];
+    palette[k] = glm::vec4(corner.color, corner.canopy);
+    normals[k] = corner.normal;
   }
+  // Outside the detailed river samples, fade out through the same corners
+  // used for the neighboring park or undeveloped land.
+  auto cover = interpolate(palette, u, v);
   float water = c.terrain == GroundType::Ocean ? 1.f : 0.f;
   bool eastWest = u == 0. || u == 1., northSouth = v == 0. || v == 1.;
   if (eastWest && northSouth) {
@@ -216,12 +255,13 @@ Vertex SurveySurface::vertex(const Plan &p, unsigned i, double u,
     }
     if (sample) {
       auto s = planet::sample(p.world, p.up(xy));
+      cover.w = riparianCover(p.region.features, s, z);
       z = grade(p, i, xy, u, v, z, s.height);
       water = waterWeight(s);
     }
   }
-  return terrainVertex(xy, z, interpolate(normals, u, v),
-                       interpolate(palette, u, v), water);
+  V color = glm::mix(V(cover), V(.028, .117, .038), cover.w);
+  return terrainVertex(xy, z, interpolate(normals, u, v), color, water);
 }
 
 // The coarser of two adjoining patches explicitly includes the finer edge

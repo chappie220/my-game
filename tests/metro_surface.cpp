@@ -158,5 +158,90 @@ TEST(MetroSurface, HorizonRefinementKeepsOneAnnulus) {
   // A crack between coarse and fine radial strips opens an extra boundary.
   EXPECT_EQ(mesh.vertices.size() + mesh.indices.size() / 3, edges.size());
 }
+TEST(MetroSurface, RiparianGroundRespondsToMoistureAndParkFrontages) {
+  auto p = plan(study("guangzhou"));
+  // Sample the dry parts of real river patches next to a planned park,
+  // including both ordinary and bridge-refined edges.
+  std::vector<unsigned> banks;
+  for (unsigned i = 0; i < p.cells.size(); ++i) {
+    if (p.cells[i].terrain != GroundType::River)
+      continue;
+    for (unsigned edge = 0; edge < 4; ++edge) {
+      auto j = p.neighbor(i, edge);
+      if (j != none && std::ranges::any_of(p.blocksOf(j), [](const Block &b) {
+            return b.space == Space::WaterfrontPark;
+          })) {
+        banks.push_back(i);
+        break;
+      }
+    }
+  }
+  ASSERT_GT(banks.size(), 20u);
+  auto sample = [&] {
+    SurveySurface surface(p);
+    Mesh m;
+    for (auto i : banks)
+      surface.append(m, p, i);
+    return m;
+  };
+  auto reference = sample();
+  auto moisture = p.region.features.moisture;
+  p.region.features.moisture = 0.;
+  auto dry = sample();
+  p.region.features.moisture = moisture;
+  for (auto &b : p.blocks)
+    if (b.space == Space::WaterfrontPark)
+      b.space = Space::Plaza;
+  auto paved = sample();
+  ASSERT_EQ(dry.indices, reference.indices);
+  ASSERT_EQ(paved.indices, reference.indices);
+  ASSERT_EQ(dry.vertices.size(), reference.vertices.size());
+  ASSERT_EQ(paved.vertices.size(), reference.vertices.size());
+  unsigned land = 0, green = 0, shaded = 0, frontage = 0;
+  for (unsigned i = 0; i < reference.vertices.size(); ++i) {
+    auto &v = reference.vertices[i];
+    for (auto other : {&dry.vertices[i], &paved.vertices[i]}) {
+      ASSERT_EQ(v.position, other->position);
+      ASSERT_EQ(v.normal, other->normal);
+      ASSERT_EQ(v.metalRough, other->metalRough);
+    }
+    if (v.metalRough.x > 0.f)
+      continue;
+    ++land;
+    green += v.albedo.g - v.albedo.r > .055f;
+    shaded += dry.vertices[i].albedo.g > v.albedo.g + .005f;
+    frontage += paved.vertices[i].albedo.r > v.albedo.r + .005f;
+  }
+  EXPECT_GT(land, 1000u);
+  EXPECT_GT(green, land * .9);
+  EXPECT_GT(shaded, land * .6);
+  EXPECT_GT(frontage, land * .3);
+}
+TEST(MetroSurface, WetClimateLeavesUnvegetatedMarineSandExposed) {
+  auto p = plan(study("xiangzhou"));
+  auto coast = [&](double moisture) {
+    p.region.features.moisture = moisture;
+    SurveySurface surface(p);
+    Mesh m;
+    for (unsigned i = 0; i < p.cells.size(); ++i)
+      if (p.cells[i].terrain == GroundType::Wetland)
+        surface.append(m, p, i);
+    return m;
+  };
+  auto dry = coast(0.), wet = coast(1.);
+  ASSERT_EQ(dry.vertices.size(), wet.vertices.size());
+  unsigned sand = 0;
+  for (unsigned i = 0; i < wet.vertices.size(); ++i) {
+    auto &v = wet.vertices[i];
+    if (v.metalRough.x >= .5f)
+      continue;
+    auto s = planet::sample(p.world, p.up(Point(v.position)));
+    if (s.sand > .9f && s.vegetation == 0.f) {
+      ASSERT_EQ(v.albedo, dry.vertices[i].albedo);
+      ++sand;
+    }
+  }
+  EXPECT_GT(sand, 100u);
+}
 } // namespace
 } // namespace omg::city::metro
