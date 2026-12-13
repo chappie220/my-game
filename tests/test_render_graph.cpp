@@ -1,4 +1,4 @@
-#include "engine/renderer/render_graph.hpp"
+#include "engine/renderer/frame.hpp"
 #include <gtest/gtest.h>
 
 namespace {
@@ -51,6 +51,35 @@ TEST(RenderGraph, SceneTransitionsFollowProducerAndConsumer) {
     ASSERT_EQ(calibration.executionOrder().size(), 1u);
     EXPECT_EQ(calibration.executionOrder()[0], PassId::Triangle);
     EXPECT_THROW((void)calibration.lifetime(Hdr), std::out_of_range);
+}
+
+TEST(RenderGraph, WalkingPostExtendsDepthWithoutChangingPhysicalSlots) {
+    Frame frame;
+    auto ordinary = frame.graph();
+    EXPECT_FALSE(frame.depthPost());
+    EXPECT_EQ(ordinary.lifetime(Depth).last, 1u);
+    frame.setDepthPost(true);
+    const auto &graph = frame.graph();
+    ASSERT_TRUE(frame.depthPost());
+    ASSERT_EQ(graph.executionOrder().size(), 3u);
+    ASSERT_EQ(graph.executionOrder().back(), PassId::Tone);
+    EXPECT_EQ(graph.lifetime(Depth).first, 1u);
+    EXPECT_EQ(graph.lifetime(Depth).last, 2u);
+    for (auto image : sceneResources)
+        EXPECT_EQ(graph.lifetime(image.resource).slot, ordinary.lifetime(image.resource).slot);
+    const auto tone = graph.transitions(PassId::Tone);
+    ASSERT_EQ(tone.size(), 3u);
+    EXPECT_EQ(tone[1].resource, Depth);
+    EXPECT_EQ(tone[1].before, GraphAccess::DepthWrite);
+    EXPECT_EQ(tone[1].after, GraphAccess::Sampled);
+    EXPECT_EQ(tone[2].resource, Hdr);
+    EXPECT_NE(graph.dot().find("r2 -> p3"), std::string::npos);
+    frame.setDepthPost(false);
+    EXPECT_EQ(frame.graph().dot(), ordinary.dot());
+    frame.setDepthPost(true);
+    frame.setTriangle(true);
+    EXPECT_TRUE(frame.triangle());
+    EXPECT_FALSE(frame.depthPost());
 }
 
 TEST(RenderGraph, ForkJoinAndRepeatedSampling) {

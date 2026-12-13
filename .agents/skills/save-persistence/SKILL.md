@@ -11,6 +11,8 @@ description: 设计 OMG 存档和分区增量的稳定 ID、版本迁移、一�
 
 按实际载荷选择协议。地表访问记录用 [Expedition](../../../engine/persistence/planet_state.hpp)，环境历史用 [环境日志](../../../engine/environment/journal.cpp)，重建全球规划用 [OMG-CIV1 配方](../../../engine/settlement/replay.cpp)，玩家改色与拆除用 [CITY1 增量](../../../engine/settlement/edits.cpp)。核查 [重放约定](../../../docs/REPLAY.md) 以及生成输入是否完整编码。日志 base、递增 revision 和地块键分别校验。`readChanges` 成功后还要对照实际地块，查找消失或重复的目标。迁移先写新路径，冲突保留原件。用 [配方测试](../../../tests/replay.cpp) 与 [跨页修改](../../../tests/metro_stream.cpp) 复测，区分部分尾行和完整坏记录。
 
+局部步行用 [OMG-HOME-1](../../../engine/persistence/home_save.cpp) 和 `--home-state`。保留文件名、同名 `.prev`、测区请求键和初始时刻。先验修订号、来源校验值、布局指纹和可站位置，再看门的实际行程、停靠角、反锁状态、灯窗与空气。参照 [步行存档说明](../../../docs/REPLAY.md#局部步行存档) 与 [故障回归](../../../tests/home_state.cpp)，覆盖半途存盘、旧布局、截断回退、并发覆盖和失败后原件未变。
+
 ## 工作流程和实现
 
 1. 定义存档的槽、世界 ID、提交修订号、记录类型与大小、模式版本、生成器版本和基础配置摘要。保存稳定实体 ID、引用、必要时钟和状态及世界修改层。排除 GPU 资源、进程局部句柄、地址、原生结构体填充字节。根据格式确定整数宽度、字节序、数量和深度限制。玩家删除使用删除记录保证卸载重载后对象不会复生。

@@ -2,6 +2,20 @@
 
 OMG 是以 C++23、SDL3 和 Vulkan 1.3 实现的独立引擎。当前可在程序化行星上从全球交通和农业网络进入多中心城市，按需生成街坊、住宅、公共空间与农田。
 
+## 步行进屋
+
+[构建 Release](#cachyos-构建与运行) 后，先用无头模式看一扇半开的住宅门。
+
+```sh
+build/release/omg_runtime --headless --play --frames 1 --route ajar \
+  --building 16419026036488439445 --size 1440x900 --hour 18.35 \
+  --no-hud --capture build/entrance.ppm
+```
+
+![从街面推开住宅门，门廊灯透过门隙照亮门厅](docs/images/interiors/entry.png)
+
+手动游玩用 `build/release/omg_runtime --play --home-state build/neighborhood.home`。WASD 行走，左键拖动或方向键转头，E 操作门窗或按门铃，滚轮调开度。在屋内对准关好的大门按 F 反锁或解锁，住宅门可按住右键看猫眼。H 显示帮助。街区步行可用 `--settlement study-xiangzhou`，都市圈巡览仍使用独立镜头。详见[室内、回放和存档](docs/INTERIORS.md)。
+
 ## 大都市巡览
 
 自动图形测试和截图请用[无头模式](docs/METROPOLITAN.md#先用无头模式核对结果)。例如 `build/release/omg_runtime --headless --fps 30 --frames 6 --settlement metro-xiangzhou --city-view street --capture build/xiangzhou.ppm` 会直接保存 Vulkan 回读，不在桌面创建窗口。
@@ -65,7 +79,8 @@ ctest --preset asan
 | 依赖 | 用途 |
 |---|---|
 | Clang / compiler-rt、CMake、Ninja | C++23 编译、诊断、构建预设和 Sanitizer |
-| SDL3（Zlib） | 窗口、输入、系统事件、Surface 和资源路径 |
+| SDL3（Zlib） | 窗口、输入、系统事件、Surface、门声播放和资源路径 |
+| 可选 FreeType 和 Fontconfig | 解析本机字体和绘制步行提示。缺少依赖或中文字形时使用内置英文点阵 |
 | Vulkan Loader / Headers（Loader 为 Apache-2.0，Headers 为 Apache-2.0 或 MIT） | 系统图形 API 与设备分派 |
 | GLM（MIT） | 相机、坐标变换与材质向量 |
 | shaderc、SPIRV-Tools（Apache-2.0） | 构建期 GLSL 编译、SPIR-V 验证与反汇编，Python 3 标准库执行接口检查 |

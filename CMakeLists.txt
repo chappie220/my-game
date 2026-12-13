@@ -35,11 +35,14 @@ if(NOT OMG_PCF_RADIUS MATCHES "^[01]$")
   message(FATAL_ERROR "OMG_PCF_RADIUS must be 0 or 1")
 endif()
 set(shader_sources debug/triangle.vert debug/triangle.frag material/mesh.vert
-    material/mesh.frag shadow/shadow.vert shadow/coverage.frag postprocess/tone.vert postprocess/tone.frag)
+    material/mesh.frag material/home.frag postprocess/overlay.vert postprocess/overlay.frag
+    shadow/shadow.vert shadow/coverage.frag postprocess/tone.vert postprocess/tone.frag
+    postprocess/walk_tone.frag)
 set(shader_dependencies ${shader_sources} common/scene.glsl common/draw.glsl common/coverage.glsl
-    lighting/brdf.glsl shadow/filter.glsl)
+    common/walk_coverage.glsl lighting/brdf.glsl shadow/filter.glsl)
 list(TRANSFORM shader_dependencies PREPEND "shaders/")
-set(shader_outputs "${OMG_SHADER_DIR}/manifest.json" "${OMG_SHADER_DIR}/transition.frag.spv")
+set(shader_outputs "${OMG_SHADER_DIR}/manifest.json" "${OMG_SHADER_DIR}/transition.frag.spv"
+    "${OMG_SHADER_DIR}/home_transition.frag.spv")
 foreach(shader IN LISTS shader_sources)
   get_filename_component(name "${shader}" NAME)
   list(APPEND shader_outputs "${OMG_SHADER_DIR}/${name}.spv")
@@ -78,7 +81,7 @@ target_link_libraries(omg_environment_bench PRIVATE omg_environment_core)
 add_library(omg_settlement engine/settlement/site.cpp engine/settlement/roads.cpp
     engine/settlement/pavement.cpp engine/settlement/neighborhoods.cpp engine/settlement/lots.cpp engine/settlement/buildings.cpp
     engine/settlement/utilities.cpp engine/settlement/edits.cpp engine/settlement/stream.cpp
-    engine/settlement/contact.cpp engine/settlement/region.cpp engine/settlement/corridors.cpp
+    engine/settlement/contact.cpp engine/settlement/interior.cpp engine/settlement/home_state.cpp engine/settlement/region.cpp engine/settlement/corridors.cpp
     engine/settlement/fields.cpp engine/settlement/global.cpp engine/settlement/generation_queue.cpp engine/settlement/survey.cpp engine/settlement/policy.cpp engine/settlement/land.cpp engine/settlement/zoning.cpp engine/settlement/population.cpp
     engine/settlement/access.cpp engine/settlement/highway.cpp engine/settlement/traversal.cpp engine/settlement/scenarios.cpp
     engine/settlement/agronomy.cpp engine/settlement/irrigation.cpp engine/settlement/industry.cpp
@@ -92,6 +95,24 @@ add_library(omg_settlement engine/settlement/site.cpp engine/settlement/roads.cp
     engine/settlement/metro/woodland.cpp)
 target_link_libraries(omg_settlement PUBLIC omg_environment_core)
 target_compile_options(omg_settlement PRIVATE -ffp-contract=off)
+add_library(omg_home engine/settlement/furnishing.cpp engine/persistence/home_save.cpp
+    engine/physics/interior_motion.cpp game/gameplay/neighborhood.cpp
+    game/gameplay/home_tour.cpp game/gameplay/door_controls.cpp
+    game/gameplay/ground_map.cpp game/runtime/home_mesh.cpp game/runtime/home_street.cpp
+    game/runtime/home_door.cpp game/runtime/home_door_frame.cpp game/runtime/home_plank.cpp
+    game/runtime/home_door_glazing.cpp game/runtime/home_details.cpp game/runtime/home_fixtures.cpp
+    game/runtime/home_scene.cpp game/runtime/home_hud.cpp game/runtime/home_garden.cpp game/runtime/home_view.cpp
+    game/runtime/door_audio.cpp game/runtime/door_recording.cpp)
+target_link_libraries(omg_home PUBLIC omg_settlement PRIVATE omg_platform)
+set_property(SOURCE game/runtime/home_view.cpp APPEND PROPERTY
+    COMPILE_DEFINITIONS OMG_SHADOW_SIZE=${OMG_SHADOW_SIZE})
+find_package(Freetype QUIET)
+find_package(Fontconfig QUIET)
+if(Freetype_FOUND AND Fontconfig_FOUND)
+  target_link_libraries(omg_home PRIVATE Freetype::Freetype Fontconfig::Fontconfig)
+  target_compile_definitions(omg_home PRIVATE OMG_HUD_FONTS)
+endif()
+target_compile_options(omg_home PRIVATE -ffp-contract=off)
 add_executable(omg_civilization tools/civilization.cpp tools/world_atlas.cpp tools/civilization_map.cpp tools/civilization_audit.cpp tools/inspector.cpp tools/study.cpp tools/study_maps.cpp)
 target_link_libraries(omg_civilization PRIVATE omg_settlement)
 add_executable(omg_metropolitan tools/metropolitan.cpp tools/metropolitan_export.cpp tools/metropolitan_route.cpp)
@@ -104,7 +125,7 @@ add_executable(omg_runtime game/runtime/metro_geometry.cpp game/runtime/metro_su
     game/runtime/metro_display.cpp game/runtime/metro_streetscape.cpp game/runtime/metro_yards.cpp game/runtime/metro_world.cpp
     game/runtime/metro_groves.cpp
     game/runtime/civilization_overlay.cpp game/runtime/civilization_session.cpp game/runtime/crossing.cpp game/runtime/cultivation.cpp game/runtime/settlement_landscape.cpp game/runtime/settlement_pages.cpp game/runtime/settlement_view.cpp game/runtime/environment_view.cpp game/runtime/foliage.cpp game/runtime/planet_session.cpp game/runtime/main.cpp game/runtime/runtime.cpp game/runtime/window_check.cpp)
-target_link_libraries(omg_runtime PRIVATE omg_platform omg_rhi omg_settlement glm::glm)
+target_link_libraries(omg_runtime PRIVATE omg_platform omg_rhi omg_home glm::glm)
 option(OMG_TRACY "Enable CPU frame tracing with a system Tracy client" OFF)
 if(OMG_TRACY)
   find_package(Tracy CONFIG REQUIRED)
@@ -127,6 +148,11 @@ if(BUILD_TESTING)
       tests/region.cpp tests/multi_region.cpp tests/survey.cpp tests/fields.cpp tests/corridors.cpp tests/global.cpp tests/studies.cpp tests/policy.cpp tests/land.cpp tests/zoning.cpp tests/population.cpp tests/access.cpp tests/highway.cpp tests/irrigation.cpp tests/agronomy.cpp tests/industry.cpp tests/envelope.cpp tests/replay.cpp tests/regional_stream.cpp tools/inspector.cpp)
   target_link_libraries(omg_settlement_tests PRIVATE omg_settlement GTest::gtest_main)
   gtest_discover_tests(omg_settlement_tests DISCOVERY_MODE PRE_TEST)
+  add_executable(omg_home_tests tests/interior.cpp tests/interior_motion.cpp
+      tests/home_state.cpp tests/home_hud.cpp tests/furnishing.cpp tests/home_garden.cpp tests/home_details.cpp tests/home_street.cpp
+      tests/door_audio.cpp tests/home_doors.cpp tests/home_glazing.cpp tests/home_controls.cpp)
+  target_link_libraries(omg_home_tests PRIVATE omg_home GTest::gtest_main omg_platform)
+  gtest_discover_tests(omg_home_tests DISCOVERY_MODE PRE_TEST)
   add_executable(omg_environment_tests tests/weather.cpp tests/hydrology.cpp tests/indoor.cpp tests/environment.cpp)
   target_link_libraries(omg_environment_tests PRIVATE omg_environment_core GTest::gtest_main)
   gtest_discover_tests(omg_environment_tests DISCOVERY_MODE PRE_TEST)
@@ -136,10 +162,13 @@ if(BUILD_TESTING)
   add_executable(omg_planet_tests tests/planet_lod.cpp tests/planet_stream.cpp tests/planet_terrain.cpp tests/planet_state.cpp)
   target_link_libraries(omg_planet_tests PRIVATE omg_planet GTest::gtest_main)
   gtest_discover_tests(omg_planet_tests DISCOVERY_MODE PRE_TEST)
-  add_executable(omg_graph_tests tests/test_render_graph.cpp tests/visibility.cpp)
+  add_executable(omg_graph_tests tests/test_render_graph.cpp tests/visibility.cpp tests/mesh_ranges.cpp)
   target_link_libraries(omg_graph_tests PRIVATE omg_options glm::glm GTest::gtest_main)
   gtest_discover_tests(omg_graph_tests DISCOVERY_MODE PRE_TEST)
   if(OMG_GRAPHICS_TESTS)
+    add_test(NAME runtime.interiors COMMAND "${Python3_EXECUTABLE}" "${PROJECT_SOURCE_DIR}/tests/home_graphics.py"
+        $<TARGET_FILE:omg_runtime> "${CMAKE_BINARY_DIR}/interior-captures")
+    set_tests_properties(runtime.interiors PROPERTIES TIMEOUT 420 LABELS gpu RUN_SERIAL ON)
     add_test(NAME runtime.metropolitan COMMAND "${Python3_EXECUTABLE}" "${PROJECT_SOURCE_DIR}/tests/metro_graphics.py"
         $<TARGET_FILE:omg_runtime> $<TARGET_FILE:omg_metropolitan> "${CMAKE_BINARY_DIR}/metropolitan-captures")
     set_tests_properties(runtime.metropolitan PROPERTIES TIMEOUT 900 LABELS gpu RUN_SERIAL ON)
@@ -152,6 +181,10 @@ if(BUILD_TESTING)
     set_tests_properties(runtime.civilization PROPERTIES TIMEOUT 360 LABELS gpu RUN_SERIAL ON)
     add_test(NAME runtime.settlement COMMAND "${Python3_EXECUTABLE}" "${PROJECT_SOURCE_DIR}/tests/settlement_graphics.py" $<TARGET_FILE:omg_runtime> "${CMAKE_BINARY_DIR}/settlement-captures")
     set_tests_properties(runtime.settlement PROPERTIES TIMEOUT 310 LABELS gpu RUN_SERIAL ON)
+    add_executable(omg_mesh_tests tests/mesh_residency.cpp)
+    target_link_libraries(omg_mesh_tests PRIVATE omg_platform omg_rhi glm::glm GTest::gtest_main)
+    add_test(NAME runtime.mesh_residency COMMAND omg_mesh_tests)
+    set_tests_properties(runtime.mesh_residency PROPERTIES TIMEOUT 60 LABELS gpu RUN_SERIAL ON)
     add_executable(omg_platform_tests tests/platform.cpp)
     target_link_libraries(omg_platform_tests PRIVATE omg_platform GTest::gtest_main)
     add_test(NAME runtime.input COMMAND omg_platform_tests)
@@ -163,7 +196,7 @@ if(BUILD_TESTING)
     add_test(NAME runtime.planet COMMAND "${Python3_EXECUTABLE}" "${PROJECT_SOURCE_DIR}/tests/planet_graphics.py" $<TARGET_FILE:omg_runtime> "${CMAKE_BINARY_DIR}/planet-captures")
     set_tests_properties(runtime.planet PROPERTIES TIMEOUT 240 LABELS gpu RUN_SERIAL ON)
     # Keep the suite isolated even if a new CLI case forgets --headless.
-    set_tests_properties(runtime.metropolitan runtime.civilization runtime.settlement runtime.input
+    set_tests_properties(runtime.interiors runtime.metropolitan runtime.civilization runtime.settlement runtime.mesh_residency runtime.input
         runtime.graphics runtime.environment runtime.planet PROPERTIES ENVIRONMENT_MODIFICATION
         "DISPLAY=unset:;WAYLAND_DISPLAY=unset:;WAYLAND_SOCKET=unset:;XAUTHORITY=unset:;SDL_VIDEO_DRIVER=set:dummy")
   endif()

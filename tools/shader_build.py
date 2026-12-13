@@ -17,8 +17,13 @@ CONTRACT = {
     "transition.frag": (VARYINGS, [4], [0, 1, 2, 3], True),
     "mesh.vert": ([3, 3, 3, 2, 2, 4], VARYINGS, [0], True),
     "mesh.frag": (VARYINGS, [4], [0, 1, 2, 3], True),
+    "home.frag": (VARYINGS, [4], [0, 2], True),
+    "home_transition.frag": (VARYINGS, [4], [0, 2], True),
+    "overlay.vert": ([], [], [], True),
+    "overlay.frag": ([], [4], [5], True),
     "tone.vert": ([], [], [], False),
     "tone.frag": ([], [4], [0, 4], False),
+    "walk_tone.frag": ([], [4], [0, 4, 6], False),
 }
 
 
@@ -40,12 +45,23 @@ def reflect(name, assembly):
         if not condition:
             raise ValueError(f"{name} ABI mismatch: {message}")
 
+    if name in ("home.frag", "home_transition.frag"):
+        cutout = "OpTerminateInvocation" in assembly or "OpKill" in assembly
+        require(cutout == (name == "home_transition.frag"), "unexpected coverage path")
+
     def vector(t):
         op = ops[t]
         require(op[0] == "OpTypeVector" and ops[op[1]] == ["OpTypeFloat", "32"], f"float vector {t}")
         return int(op[2])
 
-    def block(t, offsets, matrices=0, array=False, packed=False):
+    def fixed_array(t, length, stride):
+        a = ops[t]
+        require(a[0] == "OpTypeArray" and ops[a[2]][-1] == str(length)
+                and decorations[t].get("ArrayStride") == [str(stride)],
+                f"{length} elements, stride {stride}")
+        return a[1]
+
+    def block(t, offsets, matrices=0, scene=False, packed=False, volume=False):
         op = ops[t]
         require(op[0] == "OpTypeStruct" and len(op) == len(offsets) + 1, f"block {t}")
         for i, (member, offset) in enumerate(zip(op[1:], offsets)):
@@ -59,11 +75,13 @@ def reflect(name, assembly):
                 v = ops[member]
                 require(v[0] == "OpTypeVector" and v[2] == "4" and
                         ops[v[1]] == ["OpTypeInt", "32", "0"], "packed environment samples")
-            elif array and i == len(offsets) - 1:
-                lights = ops[member]
-                require(lights[0] == "OpTypeArray" and ops[lights[2]][-1] == "16"
-                        and decorations[member].get("ArrayStride") == ["64"], "16 lights, stride 64")
-                block(lights[1], [0, 16, 32, 48])
+            elif scene and i == len(offsets) - 2:
+                block(fixed_array(member, 16, 64), [0, 16, 32, 48])
+            elif scene and i == len(offsets) - 1:
+                block(fixed_array(member, 16, 208), [0, 16, 112, 144, 160, 176, 192], volume=True)
+            elif volume and i in (1, 2):
+                item = fixed_array(member, 6 if i == 1 else 2, 16)
+                require(vector(item) == 4, "rectangle and height vectors")
             else:
                 require(vector(member) == 4, f"vec4 field {i}")
 
@@ -88,7 +106,17 @@ def reflect(name, assembly):
             bindings.append(binding)
             if binding == 0:
                 require(storage == "Uniform", "scene uniform")
-                block(t, [0, 64, 128, 144, 160, 176, 192, 208, 224, 240], matrices=2, array=True)
+                block(t, [0, 64, 128, 144, 160, 176, 192, 208, 224, 240, 1264],
+                      matrices=2, scene=True)
+            elif binding == 5:
+                block_type = ops[t]
+                require(storage == "StorageBuffer" and block_type[0] == "OpTypeStruct" and
+                        len(block_type) == 2 and members[t, 0].get("Offset") == ["0"] and
+                        "NonWritable" in members[t, 0], "read-only overlay block")
+                pixels = ops[block_type[1]]
+                require(pixels[0] == "OpTypeRuntimeArray" and
+                        decorations[block_type[1]].get("ArrayStride") == ["4"] and
+                        ops[pixels[1]] == ["OpTypeInt", "32", "0"], "RGBA8 overlay")
             else:
                 require(storage == "UniformConstant" and ops[t][0] == "OpTypeSampledImage", "sampler")
                 image = ops[ops[t][1]]
@@ -107,19 +135,21 @@ def build(output, compiler, validator, disassembler, radius, *sources):
     out.mkdir(exist_ok=True)
     target = "--target-env=vulkan1.3"
     version = subprocess.check_output([compiler, "--version"], text=True).strip()
-    manifest = {"abi": 3, "compiler": version, "target": target, "modules": {}}
+    manifest = {"abi": 9, "compiler": version, "target": target, "modules": {}}
     with TemporaryDirectory(dir=out) as temp:
-        for source in (*sources, "material/transition.frag"):
+        transitions = {"transition.frag": "material/mesh.frag",
+                       "home_transition.frag": "material/home.frag"}
+        for source in (*sources, *transitions):
             name = Path(source).name
             flags = [target, "-I."]
-            if name == "transition.frag":
+            if name in transitions:
                 # Keep discard out of the full-coverage pipeline for early Z.
-                source = "material/mesh.frag"
+                source = transitions[name]
                 flags.append("-DOMG_TRANSITION")
-            if name in ("mesh.frag", "transition.frag"):
+            if source in transitions.values():
                 flags.append(f"-DPCF_RADIUS={radius}")
             expanded = subprocess.check_output([compiler, *flags, "-E", source])
-            key = sha256(json.dumps([3, version, source, flags]).encode() + expanded).hexdigest()
+            key = sha256(json.dumps([manifest["abi"], version, source, flags]).encode() + expanded).hexdigest()
             cached = cache / (key + ".spv")
             staged = Path(temp) / (name + ".spv")
             if cached.exists():

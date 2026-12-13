@@ -10,6 +10,12 @@ namespace omg {
 struct RuntimeConfig {
     std::string settlement;
     std::string cityView;
+    std::optional<std::uint64_t> building;
+    std::filesystem::path homeState;
+    std::filesystem::path captureAudio;
+    unsigned cutaway{};
+    double hour{15.75};
+    bool hideHud{};
     city::metro::Options metroOptions;
     unsigned rings{1}, layers{};
     std::optional<std::uint64_t> center, population, district;
