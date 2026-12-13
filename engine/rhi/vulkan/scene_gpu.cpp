@@ -1,7 +1,8 @@
 #include "engine/rhi/vulkan/scene_gpu.hpp"
 #include "engine/rhi/vulkan/scene_pipeline.hpp"
-#include "mesh_upload.hpp"
+#include "mesh_buffers.hpp"
 #include "scene_bindings.hpp"
+#include "overlay_gpu.hpp"
 #include "transient_images.hpp"
 #include <algorithm>
 #include <chrono>
@@ -15,6 +16,14 @@
 namespace omg {
 namespace {
 using namespace scene_detail;
+
+// Fully opaque furniture and walls can reject hidden fragments before
+// evaluating the room lights. Only fades and glass need the coverage test.
+Variant interiorVariant(const Draw &draw) {
+    if (draw.material.model == Material::Model::Glass)
+        return Variant::Glass;
+    return draw.coverage.full() ? Variant::Interior : Variant::InteriorTransition;
+}
 
 constexpr VkExtent2D tileExtent{32, 32};
 constexpr VkPipelineStageFlags depthStages =
@@ -55,48 +64,6 @@ VkSampler sampler(VkDevice device, VkFilter filter, VkSamplerAddressMode address
     check(vkCreateSampler(device, &info, nullptr, &result), "create sampler");
     return result;
 }
-struct MeshBuffers {
-    bool used{};
-    Buffer geometry;
-    VkDeviceSize indexOffset{};
-    std::uint32_t count{};
-    std::shared_ptr<const Mesh> source;
-
-    static constexpr VkDeviceSize page = 26 * 1024;
-    bool pooled{};
-    void write(VkPhysicalDevice adapter, VkDevice device, VkCommandBuffer cmd,
-               std::shared_ptr<const Mesh> mesh, Buffer *upload, MeshUpload &transfers) {
-        source = std::move(mesh);
-        if (!source || source->vertices.empty() || source->indices.empty() ||
-            source->indices.size() > std::numeric_limits<std::uint32_t>::max() ||
-            std::ranges::any_of(source->indices,
-                                [this](auto index) { return index >= source->vertices.size(); }))
-            throw std::invalid_argument("invalid indexed mesh");
-        count = static_cast<std::uint32_t>(source->indices.size());
-        indexOffset = source->vertices.size() * sizeof(Vertex);
-        const auto bytes = indexOffset + count * sizeof(std::uint32_t);
-        if (upload && bytes > page)
-            throw std::length_error("stream page exceeded");
-        pooled = upload != nullptr;
-        const auto size = pooled ? page : bytes;
-        if (!geometry.handle)
-            geometry.create(adapter, device, size,
-                            VK_BUFFER_USAGE_TRANSFER_DST_BIT | VK_BUFFER_USAGE_VERTEX_BUFFER_BIT |
-                                VK_BUFFER_USAGE_INDEX_BUFFER_BIT,
-                            nullptr, true);
-        if (!pooled) {
-            transfers.write(adapter, device, cmd, geometry.handle, *source);
-            return;
-        }
-        if (!upload->handle)
-            upload->create(adapter, device, size, VK_BUFFER_USAGE_TRANSFER_SRC_BIT);
-        std::memcpy(upload->mapped, source->vertices.data(), indexOffset);
-        std::memcpy(static_cast<std::byte *>(upload->mapped) + indexOffset, source->indices.data(),
-                    bytes - indexOffset);
-        const VkBufferCopy copy{0, 0, bytes};
-        vkCmdCopyBuffer(cmd, upload->handle, geometry.handle, 1, &copy);
-    }
-};
 } // namespace
 
 struct SceneGpu::Impl {
@@ -106,8 +73,10 @@ struct SceneGpu::Impl {
     TransientImages images;
     Image albedo, normal;
     Buffer uniforms;
+    OverlayGpu overlay;
     std::unique_ptr<Buffer> staging;
     MeshUpload transfers;
+    WalkingGeometry walking;
     std::vector<std::unique_ptr<MeshBuffers>> freePages;
     std::vector<std::unique_ptr<Buffer>> uploadPages;
     std::unordered_map<const Mesh *, std::unique_ptr<MeshBuffers>> meshes;
@@ -189,7 +158,8 @@ struct SceneGpu::Impl {
         depthInfo.imageView = z.view;
         depthInfo.imageLayout = VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL;
         depthInfo.loadOp = VK_ATTACHMENT_LOAD_OP_CLEAR;
-        depthInfo.storeOp = shadowPass ? VK_ATTACHMENT_STORE_OP_STORE : VK_ATTACHMENT_STORE_OP_DONT_CARE;
+        depthInfo.storeOp = (shadowPass || frame.depthPost()) ? VK_ATTACHMENT_STORE_OP_STORE
+                                                               : VK_ATTACHMENT_STORE_OP_DONT_CARE;
         depthInfo.clearValue.depthStencil = {(!shadowPass && frame.reverseNear > 0) ? 0.f : 1.f, 0};
         VkRenderingAttachmentInfo colorInfo{};
         colorInfo.sType = VK_STRUCTURE_TYPE_RENDERING_ATTACHMENT_INFO;
@@ -198,6 +168,9 @@ struct SceneGpu::Impl {
         colorInfo.loadOp = VK_ATTACHMENT_LOAD_OP_CLEAR;
         colorInfo.storeOp = VK_ATTACHMENT_STORE_OP_STORE;
         colorInfo.clearValue.color = {{frame.clear.x, frame.clear.y, frame.clear.z, frame.fog.w>0.f ? 0.f : 1.f}};
+        // Clear to transparent black for atmospheric sky compositing behind glass.
+        if (frame.depthPost() && !frame.orthographic)
+            colorInfo.clearValue.color = {};
         VkRenderingInfo info{};
         info.sType = VK_STRUCTURE_TYPE_RENDERING_INFO;
         info.renderArea = {{0, 0}, size};
@@ -213,8 +186,8 @@ struct SceneGpu::Impl {
         vkCmdSetScissor(cmd, 0, 1, &scissor);
         auto selected = shadowPass ? pipelines.shadow
                         : useDepth ? (frame.reverseNear > 0 ? pipelines.reversed : pipelines.opaque)
-                        : pass == PassId::Tone ? pipelines.tone
-                                               : pipelines.triangle;
+                        : pass == PassId::Triangle ? pipelines.triangle
+                        : frame.depthPost() ? pipelines.walkTone : pipelines.tone;
         vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, selected);
         if (pass != PassId::Triangle)
             vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, bindings.layout, 0, 1,
@@ -223,17 +196,18 @@ struct SceneGpu::Impl {
             auto bound = selected;
             const auto transition = shadowPass ? pipelines.transitionShadow
                 : frame.reverseNear > 0 ? pipelines.transitionReverse : pipelines.transition;
-            constexpr VkDeviceSize offset = 0;
             for (const auto &draw : frame.draws) {
                 if (shadowPass ? (!draw.castsShadow || !frame.shadows) : !draw.visible)
                     continue;
                 auto pipeline = draw.coverage.full() ? selected : transition;
+                if (!shadowPass && draw.material.model != Material::Model::Standard)
+                    pipeline = pipelines.optionalPipeline(interiorVariant(draw));
                 if (bound != pipeline) {
                     vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, pipeline);
                     bound = pipeline;
                 }
                 auto packed = draw.debugLevel;
-                if (pipeline == transition) {
+                if (!draw.coverage.full()) {
                     // Two 11-bit cutoffs and a 2-bit region are exact in float.
                     // Stay within Vulkan's minimum 128 push constant bytes.
                     auto cutoff = [](float x) { return uint32_t(std::round(x * 2047.f)); };
@@ -247,14 +221,17 @@ struct SceneGpu::Impl {
                                 {m.emissive, m.roughness},
                                 {m.ao, m.normalScale, m.albedoWeight, packed}, draw.climate};
                 vkCmdPushConstants(cmd, bindings.layout, objectStages, 0, sizeof(data), &data);
-                vkCmdBindVertexBuffers(cmd, 0, 1, &mesh.geometry.handle, &offset);
-                vkCmdBindIndexBuffer(cmd, mesh.geometry.handle, mesh.indexOffset, VK_INDEX_TYPE_UINT32);
+                auto geometry = mesh.handle();
+                vkCmdBindVertexBuffers(cmd, 0, 1, &geometry, &mesh.offset);
+                vkCmdBindIndexBuffer(cmd, geometry, mesh.offset + mesh.indexOffset, VK_INDEX_TYPE_UINT32);
                 vkCmdDrawIndexed(cmd, draw.count, 1, draw.first, 0, 0);
                 ++stats.draws;
             }
         } else {
             vkCmdDraw(cmd, 3, 1, 0, 0);
             ++stats.draws;
+            if (pass == PassId::Tone && frame.overlay && !frame.overlay->patches.empty())
+                overlay.record(cmd, pipelines.overlay, bindings.layout, size, stats);
         }
         vkCmdEndRendering(cmd);
     }
@@ -279,8 +256,27 @@ struct SceneGpu::Impl {
         for (auto &[key, mesh] : meshes)
             mesh->used = false;
         if (!frame.triangle()) {
+            if (frame.depthPost()) {
+                if (frame.reverseNear > 0.f)
+                    throw std::invalid_argument("depth post requires a standard camera projection");
+                pipelines.ensure(bindings.layout, format, Variant::DepthPost);
+            }
+            auto blend = [&](VkFormat target) {
+                VkFormatProperties caps{};
+                vkGetPhysicalDeviceFormatProperties(adapter, target, &caps);
+                if (!(caps.optimalTilingFeatures & VK_FORMAT_FEATURE_COLOR_ATTACHMENT_BLEND_BIT))
+                    throw std::runtime_error("color blending unavailable for this attachment");
+            };
+            if (frame.overlay && !frame.overlay->patches.empty()) {
+                if (!pipelines.overlay)
+                    blend(format);
+                pipelines.ensure(bindings.layout, format, Variant::Overlay);
+                overlay.prepare(adapter, bindings, frame.overlay);
+            }
             if (frame.lights.size() > 16)
                 throw std::invalid_argument("local light capacity");
+            if (!frame.volumes.empty() && frame.volumes.size() != frame.lights.size())
+                throw std::invalid_argument("local light volume count");
             if (!textureReady) {
                 uploadTexture(cmd, albedo, 0);
                 uploadTexture(cmd, normal, tileBytes);
@@ -292,10 +288,12 @@ struct SceneGpu::Impl {
                 {frame.reverseNear > 0 ? frame.materialOrigin : frame.eyeWorld, frame.shadows ? frame.shadowStrength : 0.f},
                 {frame.light.direction, frame.light.intensity},
                 {frame.light.color, frame.altitude},
-                {frame.exposure, float(frame.lights.size()), frame.orthographic ? 1.f : 0.f,
+                {frame.exposure, float(frame.lights.size()),
+                 frame.orthographic ? 1.f : -frame.equidistantHalfAngle,
                  frame.reverseNear}, frame.fog, frame.sky, frame.blendSphere,
-                {}};
+                {}, {}};
             std::ranges::copy(frame.lights, u.lights);
+            std::ranges::copy(frame.volumes, u.volumes);
             std::memcpy(uniforms.mapped, &u, sizeof(u));
             if (timestamps)
                 vkCmdWriteTimestamp2(cmd, VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT, timestamps, 6);
@@ -315,7 +313,8 @@ struct SceneGpu::Impl {
                     if (pooled && pagesUsed == uploadPages.size())
                         uploadPages.push_back(std::make_unique<Buffer>());
                     auto *upload = pooled ? uploadPages[pagesUsed++].get() : nullptr;
-                    buffer->write(adapter, device, cmd, source, upload, transfers);
+                    buffer->write(adapter, device, cmd, source, upload, transfers,
+                                  frame.depthPost() ? &walking : nullptr);
                     ++stats.uploads;
                     stats.uploadMs +=
                         std::chrono::duration<double, std::milli>(Clock::now() - start).count();
@@ -335,6 +334,15 @@ struct SceneGpu::Impl {
                     !(frame.blendSphere.w > 0.f && std::isfinite(glm::length(frame.blendSphere))))
                     throw std::invalid_argument("invalid coverage sphere");
                 draw.material.validate();
+                if (draw.material.model != Material::Model::Standard) {
+                    const bool glass = draw.material.model == Material::Model::Glass;
+                    if (frame.reverseNear > 0 || (glass && draw.castsShadow))
+                        throw std::invalid_argument("unsupported interior draw");
+                    if (glass && !pipelines.glazing)
+                        blend(hdrFormat);
+                    if (draw.visible)
+                        pipelines.ensure(bindings.layout, format, interiorVariant(draw));
+                }
                 const auto *mesh = &pin(draw.mesh);
                 if (!draw.count || draw.count % 3 || draw.first > mesh->count ||
                     draw.count > mesh->count - draw.first)
@@ -362,13 +370,16 @@ struct SceneGpu::Impl {
                 ++it;
                 continue;
             }
+            mesh->releaseSlice();
             if (mesh->pooled && freePages.size() < 512) {
                 mesh->source.reset();
                 freePages.push_back(std::move(mesh));
             }
             it = meshes.erase(it);
         }
-        stats.allocatedBytes = images.bytes() + albedo.allocated + normal.allocated + uniforms.allocated +
+        // All leases, including shadow-only draws, are now accounted for.
+        stats.meshBytes += walking.collect();
+        stats.allocatedBytes = overlay.bytes() + images.bytes() + albedo.allocated + normal.allocated + uniforms.allocated +
                                (staging ? staging->allocated : 0);
         for (auto &[key, mesh] : meshes)
             stats.meshBytes += mesh->geometry.allocated;
@@ -397,7 +408,7 @@ void SceneGpu::resize(VkExtent2D extent) {
         return;
     gpu.images.resize(gpu.adapter, gpu.device, extent);
     gpu.bindings.update(gpu.uniforms, gpu.tileSampler, gpu.shadowSampler, gpu.albedo,
-                        gpu.images.get(ShadowMap), gpu.normal, gpu.images.get(Hdr));
+                        gpu.images.get(ShadowMap), gpu.normal, gpu.images.get(Hdr), gpu.images.get(Depth));
     gpu.extent = extent;
 }
 

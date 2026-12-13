@@ -11,6 +11,10 @@ description: 为 OMG 独立设计和执行单元、运行时、确定性及回�
 
 查看 [目标与标签](../../../CMakeLists.txt) 以及 [基础目标](../../../engine/foundation.cmake)。先构建再以 `ctest --preset release -N` 核对发现结果。过滤用例附加 `--no-tests=error`。使用无头测试，Vulkan 设备与验证层可用时显式配置 `cmake --preset release -DOMG_GRAPHICS_TESTS=ON`，执行 `cmake --build --preset release` 与 `ctest --preset release -L gpu --no-tests=error`。普通配置默认关闭图形测试，记录缓存开关。聚落验收分别测 [跨区域运行](../../../tests/planet_civilization.py)、[都市圈导出](../../../tests/metropolitan.py)、[球面与连续性](../../../tests/metro_planning.cpp) 和 [分页](../../../tests/metro_stream.cpp)。
 
+步行与门窗优先用 `cmake --build --preset release --target omg_runtime omg_home_tests`，随后执行 `SDL_VIDEO_DRIVER=dummy SDL_AUDIO_DRIVER=dummy build/release/omg_home_tests`。开启图形测试后执行 `ctest --preset release -R '^runtime[.]interiors$' --no-tests=error --output-on-failure`。用 [无头路线](../../../tests/home_graphics.py) 对照门锁和玻璃角度恢复、猫眼、遮挡、受阻与 WAV 的模拟步数。奇数尺寸要跨提示淡出连续回读。单帧终点图不覆盖完整动作。
+
+检查玻璃与门灯时，以 `--route frontage --building 6420633451704098691` 在同一时间比例抽样。白天与黄昏要分别检查，画面差异与终点姿态应分开记录。回归看局部亮度偏差、门灯可见性和实际画面。静止读档和刚结束步行时的瞬时眼高可能不同，像素对照必须用同一种方式到达机位。可用独立构建暂时关闭过渡重建，确认相同用例能检出覆盖噪点。
+
 ## 约束
 
 复用 C++23 和 GoogleTest，用 CMake + Ninja 的原生 CachyOS 预设，渲染集成走 SDL3 / Vulkan 1.3。固定随机种子、模拟时间步和输入事件。用受控调度和显式信号覆盖并发路径，避免以固定睡眠作为正确性的前提。

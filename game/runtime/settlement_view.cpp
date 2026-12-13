@@ -1,5 +1,6 @@
 #include "game/runtime/settlement_view.hpp"
 #include "engine/planet/coordinates.hpp"
+#include "engine/settlement/approach.hpp"
 #include "engine/settlement/global.hpp"
 #include "engine/settlement/replay.hpp"
 #include "engine/settlement/scenarios.hpp"
@@ -172,7 +173,7 @@ std::shared_ptr<Mesh> surveySurface(const Snapshot &s) {
 }
 SettlementView::SettlementView(const RuntimeConfig &c, ResourceManager &catalog,
                                Scene &scene)
-    : stream_(catalog), pages_(catalog),
+    : launch_(c), stream_(catalog), pages_(catalog),
       camera_(scene.createCamera({1, -1, 1}, {})), layers_(c.layers),
       view_(c.cityView) {
   if (c.settlement.starts_with("metro-")) {
@@ -210,7 +211,7 @@ SettlementView::SettlementView(const RuntimeConfig &c, ResourceManager &catalog,
               << " corridors=" << plan.transport.corridors.size()
               << " center=" << id << '\n';
     auto place=std::ranges::find(plan.places, id, &Place::id);
-    if(c.settlement=="metro" || (!c.layers && c.cityChanges.empty() &&
+    if(c.settlement=="metro" || (view_!="walk" && !c.layers && c.cityChanges.empty() &&
          !place->parent && place->type<=SettlementType::SmallCity)){
       metro_.emplace(c,catalog,camera_,std::make_shared<const GlobalPlan>(std::move(plan)),id);
       return;
@@ -227,7 +228,7 @@ SettlementView::SettlementView(const RuntimeConfig &c, ResourceManager &catalog,
   }
   if (!c.cityChanges.empty())
     r.edits = readChanges(c.cityChanges, r.config.key());
-  r.deferPavement = r.config.rings > 1;
+  r.deferPavement = r.config.rings > 1 && view_ != "walk";
   key_ = r.key();
   config_ = r.config;
   if (regional_)
@@ -324,7 +325,7 @@ void SettlementView::prepare() {
               << " structures=" << p.structures.size() << " grade=" << p.grade
               << "\n";
   }
-  if (config_.rings > 1)
+  if (config_.rings > 1 && view_ != "walk")
     pages_.init(s, key_);
   horizon_ = surroundings(g, config_, best.up);
   auto strips = std::ranges::count(s.blocks.blocks, true, &Block::openFrontage);
@@ -364,6 +365,8 @@ void SettlementView::prepare() {
         glm::scale(glm::rotate(m, 1.5707963f, V{1, 0, 0}), V(scale)));
   }
   debug();
+  if (view_ == "walk")
+    walk_.emplace(launch_,s,config_,*overlay_,key_);
 }
 void SettlementView::debug() {
   auto &s = *data_;
@@ -375,27 +378,20 @@ void SettlementView::debug() {
   if (!(layers_ & (Slope | Flood | Hierarchy)) ||
       (layers_ & (Parcels | Footprints)))
     surfaceLots(*terrain_, s, layers_ & Parcels, layers_ & Footprints);
+  if (view_ == "walk") {
+    // Keep the survey's soil, water and plant distribution, including
+    // subtle changes across a parcel or a climate transition.
+    for (unsigned i = 0; i < terrain_->vertices.size(); ++i) {
+      auto &v = terrain_->vertices[i];
+      auto &g = grid.at(i);
+      v.metalRough = home::finish(home::Finish::GroundCover, .9f);
+      v.uv = {g.vegetation, std::max(g.water, g.river)};
+    }
+  }
   overlay_ = std::make_shared<Mesh>();
   auto &m = *overlay_;
   auto stroke = [&](Point a, Point b, double width, V tint, double lift = .42) {
-    double len = glm::distance(a, b);
-    if (len < 1e-6)
-      return;
-    Point v = (b - a) / len;
-    Point n = Point(-v.y, v.x) * (.5 * width);
-    unsigned segments = unsigned(std::ceil(len / 2.));
-    for (unsigned k = 0; k <= segments; ++k) {
-      auto p = glm::mix(a, b, double(k) / segments);
-      unsigned i = m.vertices.size();
-      for (auto q : {p - n, p + n}) {
-        auto clamped =
-            glm::clamp(q, Point(-grid.extent()), Point(grid.extent()));
-        m.vertices.push_back({V(q, grid(clamped).height + lift), up, tint});
-      }
-      if (k)
-        m.indices.insert(m.indices.end(),
-                         {i - 2, i, i + 1, i - 2, i + 1, i - 1});
-    }
+    appendGroundStrip(m, grid, a, b, width, tint, lift);
   };
   auto outline = [&](const Polygon &p, double width, V tint,
                      double lift = .45) {
@@ -445,11 +441,11 @@ void SettlementView::debug() {
         stroke(a, c, glm::length(pad[3] - pad[0]), {.18, .18, .17}, .08);
         outline(pad, .13, {.88, .83, .63}, .10);
       }
-      auto u = glm::normalize(parcel->boundary[1] - parcel->boundary[0]);
-      auto apron = parcel->access + .8 * Point(u.y, -u.x);
-      stroke(apron, b.entrance, layers_ & Footprints ? 1.55 : 1.91,
-             layers_ & Footprints ? V{1, .94, .72} : V{.53, .46, .34},
-             layers_ & Footprints ? .68 : .078);
+      if (layers_ & Footprints)
+        stroke(home::approachStart(*parcel), b.entrance, 1.55,
+               {1, .94, .72}, .68);
+      else
+        home::appendApproach(m, grid, *parcel, b);
     }
   if (layers_ & Boundary)
     outline(site.layout.boundary, 1.7, {1, .85, .05});
@@ -512,57 +508,72 @@ void SettlementView::update(Frame &frame, Scene &scene, const Window &window,
     if (!(regional_ ? regional_->poll() : stream_.poll()))
       return;
     data_ = regional_ ? regional_->active().local : stream_.active();
+    if (!data_ || !data_->grid || !data_->site.chosen)
+      throw std::runtime_error("no surveyed site at the selected settlement");
     prepare();
   }
   auto &s = *data_;
-  auto &g = *s.grid;
-  auto input = window.controls();
-  auto &keys = window.input();
-  auto mask = layers_;
-  for (unsigned i = 0; i < 12; ++i)
-    if (keys.button(Key(i < 10 ? 30 + i : 45 + i - 10)).pressed)
-      layers_ ^= 1u << i;
-  if (keys.button(Key::tab).pressed)
-    layers_ = layers_ ? 0 : Boundary | Hierarchy | Junctions | Parcels;
-  if (mask != layers_)
-    debug();
-  distance_ =
-      std::clamp(distance_ * std::exp(-.13 * keys.mouseWheel().y), 14., 3200.);
-  yaw_ += input.drag * .005;
-  pitch_ = std::clamp(pitch_ + timing.variableDelta *
-                                   (int(keys.button(Key::up).down) -
-                                    int(keys.button(Key::down).down)),
-                      view_ == "street" ? -1.4 : .15, 1.569);
-  Point right{std::cos(yaw_), std::sin(yaw_)}, forward{-right.y, right.x};
-  center_ += timing.variableDelta * distance_ * .42 *
-             (double(input.sideways) * right + double(input.forward) * forward);
-  center_ = glm::clamp(center_, Point(-g.extent()), Point(g.extent()));
-  D target{center_, g(center_).height + 2.};
-  D eye = target + distance_ * D(-forward * std::cos(pitch_), std::sin(pitch_));
-  if (view_ == "street") {
-    eye = D(center_, g(center_).height + 1.85);
-    target = eye + distance_ * D(forward * std::cos(pitch_), -std::sin(pitch_));
+  D eye;
+  if (walk_) {
+    frame.draws.clear();
+    frame.visible = frame.culled = 0;
+    walk_->camera(frame,scene,camera_,window,timing,aspect,index);
+    eye = frame.eyeWorld;
+    ready_ = true;
+    if (walk_->cutaway()) {
+      walk_->draw(frame);
+      return;
+    }
+  } else {
+    auto &g = *s.grid;
+    auto input = window.controls();
+    auto &keys = window.input();
+    auto mask = layers_;
+    for (unsigned i = 0; i < 12; ++i)
+      if (keys.button(Key(i < 10 ? 30 + i : 45 + i - 10)).pressed)
+        layers_ ^= 1u << i;
+    if (keys.button(Key::tab).pressed)
+      layers_ = layers_ ? 0 : Boundary | Hierarchy | Junctions | Parcels;
+    if (mask != layers_)
+      debug();
+    distance_ =
+        std::clamp(distance_ * std::exp(-.13 * keys.mouseWheel().y), 14., 3200.);
+    yaw_ += input.drag * .005;
+    pitch_ = std::clamp(pitch_ + timing.variableDelta *
+                                     (int(keys.button(Key::up).down) -
+                                      int(keys.button(Key::down).down)),
+                        view_ == "street" ? -1.4 : .15, 1.569);
+    Point right{std::cos(yaw_), std::sin(yaw_)}, forward{-right.y, right.x};
+    center_ += timing.variableDelta * distance_ * .42 *
+               (double(input.sideways) * right + double(input.forward) * forward);
+    center_ = glm::clamp(center_, Point(-g.extent()), Point(g.extent()));
+    D target{center_, g(center_).height + 2.};
+    eye = target + distance_ * D(-forward * std::cos(pitch_), std::sin(pitch_));
+    if (view_ == "street") {
+      eye = D(center_, g(center_).height + 1.85);
+      target = eye + distance_ * D(forward * std::cos(pitch_), -std::sin(pitch_));
+    }
+    auto &pose = scene.transform(camera_);
+    pose.position = eye;
+    pose.rotation = glm::quatLookAtRH(V(glm::normalize(target - eye)), up);
+    auto &camera = *scene.entities().get<Camera>(camera_);
+    camera.orthographicHeight = float(distance_);
+    frame.orthographic = camera.mode == Projection::Orthographic;
+    frame.viewProjection = scene.cameraViewProjection(camera_, aspect);
+    frame.eyeWorld = V(eye);
+    frame.draws.clear();
+    frame.visible = frame.culled = 0;
+    frame.clear = {.36, .59, .82};
+    auto light = glm::normalize(V{-.52, -.77, .81});
+    float radius = std::min(float(distance_ * .8), float(g.extent() * 1.5));
+    auto shadow = glm::orthoRH_ZO(-radius, radius, -radius, radius, 1.f,
+                                  5 * radius + 120.f);
+    shadow[1][1] *= -1;
+    frame.light = {light,
+                   shadow * glm::lookAtRH(V(target) + light * (2 * radius + 60),
+                                          V(target), up)};
+    frame.light.intensity = 4.6f;
   }
-  auto &pose = scene.transform(camera_);
-  pose.position = eye;
-  pose.rotation = glm::quatLookAtRH(V(glm::normalize(target - eye)), up);
-  auto &camera = *scene.entities().get<Camera>(camera_);
-  camera.orthographicHeight = float(distance_);
-  frame.orthographic = camera.mode == Projection::Orthographic;
-  frame.viewProjection = scene.cameraViewProjection(camera_, aspect);
-  frame.eyeWorld = V(eye);
-  frame.draws.clear();
-  frame.visible = frame.culled = 0;
-  frame.clear = {.36, .59, .82};
-  auto light = glm::normalize(V{-.52, -.77, .81});
-  float radius = std::min(float(distance_ * .8), float(g.extent() * 1.5));
-  auto shadow = glm::orthoRH_ZO(-radius, radius, -radius, radius, 1.f,
-                                5 * radius + 120.f);
-  shadow[1][1] *= -1;
-  frame.light = {light,
-                 shadow * glm::lookAtRH(V(target) + light * (2 * radius + 60),
-                                        V(target), up)};
-  frame.light.intensity = 4.6f;
   std::array<Material, 8> materials{};
   auto draw = [&](const Mesh &mesh, bool casts = true) {
     if (!mesh.indices.empty())
@@ -581,6 +592,9 @@ void SettlementView::update(Frame &frame, Scene &scene, const Window &window,
   } else
     submitInstance(frame, Geometry{horizon_, {}}, glm::mat4(1), materials,
                    false);
+  if (walk_)
+    for (auto &material : materials)
+      material.model = Material::Model::Interior;
   submitInstance(frame, Geometry{terrain_, {}}, glm::mat4(1), materials, false);
   if (crossing_)
     submitInstance(frame, Geometry{crossing_, {}}, glm::mat4(1), materials);
@@ -590,10 +604,13 @@ void SettlementView::update(Frame &frame, Scene &scene, const Window &window,
   if (!overlay_->indices.empty())
     submitInstance(frame, Geometry{overlay_, {}}, glm::mat4(1), materials,
                    false);
+  if (walk_)
+    for (auto &material : materials)
+      material.model = Material::Model::Standard;
   bool buildings = !(
       layers_ & (Hierarchy | Parcels | Footprints | UtilitiesView | Capacity));
-  ready_ = config_.rings == 1 || pages_.draw(frame, data_, buildings);
-  if (buildings && config_.rings == 1) {
+  ready_ = walk_ || config_.rings == 1 || pages_.draw(frame, data_, buildings);
+  if (!walk_ && buildings && config_.rings == 1) {
     for (auto &b : s.buildings) {
       auto d = glm::distance(eye, D(b.entrance, b.base));
       if (d > std::max(460., distance_ * 1.6)) {
@@ -616,5 +633,6 @@ void SettlementView::update(Frame &frame, Scene &scene, const Window &window,
     for (auto &m : trees_)
       submitInstance(frame, plants_.tree(), m, materials);
   }
+  if (walk_) walk_->draw(frame);
 }
 } // namespace omg::city

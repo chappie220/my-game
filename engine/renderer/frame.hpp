@@ -2,7 +2,9 @@
 
 #include "engine/renderer/material.hpp"
 #include "engine/renderer/mesh.hpp"
+#include "engine/renderer/overlay.hpp"
 #include "engine/renderer/render_graph.hpp"
+#include <array>
 #include <glm/ext/matrix_clip_space.hpp>
 #include <glm/ext/matrix_transform.hpp>
 #include <glm/geometric.hpp>
@@ -30,6 +32,19 @@ struct DirectionalLight {
 struct LocalLight {
     glm::vec4 positionRange, colorIntensity, directionOuter, params;
 };
+// Optional oriented room bounds and horizontal occluders. XY is relative
+// to the emitter, Z is above the finished floor. No graphics API handles.
+struct LightVolume {
+    glm::vec4 offsetCountWeight{};
+    std::array<glm::vec4, 6> rectangles{}; // center, half size
+    std::array<glm::vec4, 2> heights{};
+    // One adjoining opening. The coordinates use the same emitter frame
+    // as the furniture. A zero normal disables all portal calculations.
+    glm::vec4 doorway{};  // centre XY, outward normal scaled by half-width
+    glm::vec4 leaf{};     // two horizontal end points of the moving panel
+    glm::vec4 reveal{};   // bottom/top Z, half wall depth, clear glass half-width
+    glm::vec4 adjacent{}; // receiving compartment centre and half size
+};
 // Complementary windows refer to the same ordered pixel mask in the color
 // and depth passes. The default interval keeps the ordinary opaque path.
 struct Coverage {
@@ -56,11 +71,14 @@ struct Frame {
 
   public:
     void setTriangle(bool enabled) { graph_ = makeSceneGraph(enabled); }
+    void setDepthPost(bool enabled) { graph_ = makeSceneGraph(false, enabled); }
+    bool depthPost() const { return graph_.reads(PassId::Tone, Depth); }
     const RenderGraph &graph() const { return graph_; }
     bool triangle() const { return graph_.executionOrder().front() == PassId::Triangle; }
     bool shadows = true;
     float shadowStrength{1.f};
     std::vector<Draw> draws;
+    std::shared_ptr<const Overlay> overlay;
     // Mesh leases pin both active and prefetched buffers through submission.
     std::vector<std::shared_ptr<const Mesh>> residentMeshes;
     float reverseNear{}, altitude{};
@@ -72,8 +90,12 @@ struct Frame {
     glm::vec3 clear{.033f,.054f,.075f};
     unsigned visible{}, culled{};
     std::vector<LocalLight> lights;
+    std::vector<LightVolume> volumes; // absent, or one per light
     float exposure{1};
     bool orthographic{};
+    // Circular equidistant projection in the depth post pass. Zero keeps
+    // the rectilinear lens. Angle in radians from the axis to the rim.
+    float equidistantHalfAngle{};
     DirectionalLight light = DirectionalLight::referenceLight();
     glm::mat4 viewProjection{1.0f};
     glm::vec3 eyeWorld{4.0f, 3.0f, 5.0f};

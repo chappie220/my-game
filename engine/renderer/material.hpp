@@ -11,6 +11,10 @@ struct Material {
     glm::vec3 baseColor{1}, emissive{};
     float metallic{}, roughness{.5f}, ao{1}, normalScale{}, albedoWeight{};
 
+    // Fitted glazing is submitted after opaque geometry and never writes depth.
+    enum class Model { Standard, Interior, Glass };
+    Model model{};
+
     void validate() const {
         for (float x : {baseColor.x, baseColor.y, baseColor.z, metallic, roughness, ao, albedoWeight})
             if (!(x >= 0 && x <= 1))

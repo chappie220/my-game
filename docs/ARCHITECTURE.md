@@ -8,6 +8,8 @@
 | omg_platform | 窗口、逻辑输入、事件、可执行文件资源路径 | SDL3、基础事件队列 |
 | engine/renderer | 网格、材质、光源、帧描述、裁剪与渲染图 | GLM、标准库，参考场景另使用 Scene 和 ResourceManager |
 | omg_rhi | 设备生命周期、呈现、回读、时间戳 | Vulkan 1.3、SDL Vulkan Surface、平台资源路径、帧描述 |
+| omg_settlement | 地表测量、街区与建筑、室内平面、房间空气 | omg_environment_core |
+| omg_home | 步行碰撞、操作、声音、存档和室内画面提取 | omg_settlement、omg_platform，可选 FreeType 与 Fontconfig |
 | omg_runtime | 将输入映射为相机操作、渲染场景和诊断配置 | 上述组件 |
 
 引擎上层只向 `Device::draw` 提交 `Frame`。命令缓冲、布局转换、交换链和 Vk 对象由后端持有。当前 RHI 的设备接口足以支持三角形、索引网格和三个场景通道。Buffer、Image、Shader 和管线构造位于后端；独立跨后端资源 API 要等第二种实际调用需求再扩展。
@@ -53,3 +55,14 @@ Runtime 在 `--settlement` 模式创建 SettlementView。其 Scene 相机、输�
 3. [局部生成](URBAN_MORPHOLOGY.md) 以 2 m 地表确定可建设性。用地先于地块确定，农田、道路、建筑和公共空间共享测区。业主增量最后叠加。[存档配方](REPLAY.md)和建筑修改日志用不同文件保存。
 
 工程入口为 [CLI 与查看器](CIVILIZATION.md)。跨区服务目前通过规划图计算路径，连续导航几何只覆盖已测局部路段。临近细节由请求目标和局部相机决定。
+
+## Phase 7 可进入建筑
+
+[局部步行](INTERIORS.md)由 `SettlementView` 在有效测区发布后创建。场景持有快照，`Neighborhood` 引用同一份建筑、地块和地形网格。街边步道的[三角网格](../engine/settlement/approach.hpp)同时用于画面和 `GroundMap` 的高度查询。玩家世界位置用双精度保存。进入房屋无需换场景，碰撞查询转入以首层临街角为原点的建筑局部坐标。
+
+- [Plan](../engine/settlement/interior.hpp) 从建筑外壳、地形和公用管网派生，以稳定 ID 标记楼板、房间、开口和楼梯连接。退台后的各层共用同一楼梯井。室内外共享入户门和门槛。
+- [Neighborhood](../game/gameplay/neighborhood.cpp) 保存当前会话。手动控制与预设路线都交给 `step`。同一固定步中依次处理操作、门的旋转、人物移动和视高平滑。关门受阻时反向开门。已访问建筑的状态独立于显示网格。玩家靠近时才装配家具碰撞体。
+- [State](../engine/settlement/home_state.cpp) 中的门窗、占用、开灯和空气按平面顺序排列。玩家所在房间承担人体负荷。每模拟秒及存档前结算积累的时长。门的等效交换量为 `0.10 × 净洞面积 × sin(|转角|)`，推拉窗按启闭计入一半玻璃面积，楼梯井保持相邻楼层连通。门外温湿度来自选址采样，太阳方位随存档时钟更新。
+- [HomeScene](../game/runtime/home_scene.cpp) 提取可见楼层、门扇姿态、家具、灯与玻璃。门和锁的运动由会话推进。窗框的短时滑移动画属于显示缓存，重建时直接采用已保存的窗户状态。剖面检查不改变玩家位置。
+- [StreetState](../game/runtime/home_mesh.hpp) 只保存远处能看见的入户门行程、房间灯和窗开关。任一值变化时，根据同一平面生成新的[临街网格](../game/runtime/home_street.cpp)。已提交帧可继续引用原网格。离开近景时清理室内网格和家具，保留已访问建筑的平面和会话状态。返回后再按需装配。
+- 几何、碰撞和空气接口均不持有 Vulkan 对象。交互音频和离线录音消费同一组位置事件。无头验证不打开主机播放设备。存盘格式和发布次序见[步行存档](REPLAY.md#局部步行存档)。

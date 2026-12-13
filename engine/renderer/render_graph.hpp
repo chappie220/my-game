@@ -182,6 +182,11 @@ class RenderGraph {
     std::span<const PassId> executionOrder() const { return order_; }
     std::span<const GraphTransition> transitions(PassId pass) const { return transitions_.at(pass); }
     ResourceLifetime lifetime(RenderResource r) const { return lifetimes_.at(r); }
+    bool reads(PassId pass, RenderResource resource) const {
+        return std::ranges::any_of(live_, [&](const auto &p) {
+            return p.id == pass && (p.reads & resource);
+        });
+    }
 
     std::string dot() const {
         std::string result = "digraph RenderGraph {\n";
@@ -219,10 +224,11 @@ class RenderGraph {
     }
 };
 
-inline RenderGraph makeSceneGraph(bool triangle) {
-    constexpr std::array scene{PassDescription{PassId::Tone, Hdr, Color},
-                               PassDescription{PassId::Opaque, ShadowMap, Hdr | Depth},
-                               PassDescription{PassId::Shadow, 0, ShadowMap}};
+inline RenderGraph makeSceneGraph(bool triangle, bool depthPost = false) {
+    const std::uint32_t inputs = Hdr | (depthPost ? std::uint32_t(Depth) : 0u);
+    const std::array scene{PassDescription{PassId::Tone, inputs, Color},
+                           PassDescription{PassId::Opaque, ShadowMap, Hdr | Depth},
+                           PassDescription{PassId::Shadow, 0, ShadowMap}};
     constexpr std::array calibration{PassDescription{PassId::Triangle, 0, Color}};
     return triangle ? RenderGraph{calibration, sceneResources, Color}
                     : RenderGraph{scene, sceneResources, Color};

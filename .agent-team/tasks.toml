@@ -434,15 +434,55 @@ evidence = "docs/PERFORMANCE.md，同机交替采样各 15 次生成和 237 稳�
 
 [[task]]
 id = "OMG-INTERIOR-001"
-title = "Phase 7 Building Interiors 住宅入口、房间与竖向交通"
+title = "Phase 7 Building Interiors 铰链门、可步行房间与街景交接"
 team = "World"
 owner = "procedural-city-engineer"
 input = "Phase 6 住宅基底、门中心、退台、地坪和 Phase 5 空气区"
-output = "可步行的门厅、房间、门洞与通向上层的楼梯，稳定室内标识及剖视调试"
+output = "六种入户门、门铃与猫眼、铰链交互、通风、房间与楼梯、存档与剖视、街景切换及小网格显存复用"
 depends = ["OMG-CITY-006"]
-paths = ["engine/settlement", "game/runtime", "tests", "docs/BUILDING_SYSTEM.md"]
-acceptance = ["从街道穿过门厅到二层再返回，几何和碰撞无缝", "单楼卸载重建保持边界、通路及房间 ID，空气区与实际隔间对应"]
-status = "Ready"
+paths = ["engine/settlement", "engine/physics", "engine/persistence", "game", "shaders", "engine/renderer", "engine/rhi", "engine/input", "tests", "docs", "tools", "README.md", "CMakeLists.txt", ".agents/skills", ".agent-team"]
+acceptance = ["从街道穿过门厅到二层再返回，几何和碰撞无缝", "单楼卸载重建保持边界、通路及房间 ID，空气区与实际隔间对应", "按铃、部分开启、受阻、回弹、反锁、猫眼、声音和存读档通过无头复测", "沿街离开再返回时门扇保持姿态，核对昼夜读回、分配次数和帧耗"]
+status = "Completed"
+candidate = "d619fedf38a5fe83bebc036b66592eebe518c9ecc9739072c0fe294f42a23ed6"
+branch = "codex/livable-interiors"
+implementer = "procedural-city-engineer"
+# At 2a6bc6e4, freeze interior.hpp before dispatch. Studio CTO owns interfaces, layout, runtime, shaders, integration and docs.
+# Asset: furnishing.* + tests/furnishing.cpp. Physics: interior_motion.* + tests/interior_motion.cpp.
+# Tools: game/runtime/home_hud.cpp and tests/home_hud.cpp. CTO owns the overlay interface and Vulkan backend.
+# Visual followup: rendering owns depth-aware postprocess and graph/RHI, environment owns home_garden.cpp. CTO owns lighting, gameplay and integration.
+# Asset followup: architecturalDetails in home_details.cpp and tests/home_details.cpp, separate near-field mesh, no changes to controls or walkable paths.
+# User door redesign: CTO owns Door contract, layout, hardware, gameplay, save, lighting and integration. Physics owns oriented door sweep and interior_motion tests.
+# Audio owns synthesized cues and optional playback in game/runtime/door_audio.cpp and tests/door_audio.cpp. Strictly offline or SDL dummy for verification.
+# Asset owns glazed moving entrance designs for commercial and public uses, home_door_glazing.cpp and tests/home_glazing.cpp. CTO owns the shared frame and glass draw.
+# Environment: home_state.* + home_save.* + tests/home_state.cpp. Independent QA and review on the integrated candidate.
+# Walking upload follow-up at 8ab88e9e. CTO owns the Vulkan mesh storage and tests.
+# Keep public frame, shader, door and save interfaces frozen. Recheck matching readbacks and resource lifetime with independent QA and review.
+
+[task.gate.build]
+result = "passed"
+evidence = ".agent-team/reports/interiors.md，Clang 23 Release、Debug、CPU ASan 加 UBSan、TSan，14 个 SPIR-V 模块按 Vulkan 1.3 验证"
+
+[task.gate.test]
+result = "passed"
+by = "test-engineer"
+evidence = ".agent-team/reports/interiors.md，d619fedf 独立 Release 室内 84/84、图与可见性 15/15、54 对原始读回、17 帧两种照明往返与显存回收。集成 350/350。另列图形 Sanitizer 的外部诊断和复现限制"
+
+[task.gate.static]
+result = "passed"
+evidence = ".agent-team/reports/interiors.md，编译器、Git 空白、clang-tidy、核心和同步验证、技能发现、Studio 校验与相对链接检查"
+
+[task.gate.interface]
+result = "passed"
+evidence = "docs/INTERIORS.md、docs/REPLAY.md、docs/GPU_RESOURCE_LIFECYCLE.md，真实步进、相容存档恢复与不相容拒绝、旧街景逐字节一致、着色器 ABI 9 和热重载回退"
+
+[task.gate.review]
+result = "passed"
+by = "independent-code-reviewer"
+evidence = ".agent-team/reports/interiors.md，造型与交互按轮复审，同一候选 d619fedf 复核 20 万次区间操作、复制偏移、资源寿命和 14 项故障注入"
+
+[task.gate.performance]
+result = "passed"
+evidence = "docs/PERFORMANCE.md，960×640 日间与黄昏四轮交替及 4094 帧折返，记录上传、CPU 与 GPU 分位数、显存开销和回退"
 
 [[task]]
 id = "OMG-CITY-007"
