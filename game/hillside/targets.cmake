@@ -52,3 +52,10 @@ if(BUILD_TESTING)
         ENVIRONMENT_MODIFICATION "DISPLAY=unset:;WAYLAND_DISPLAY=unset:;WAYLAND_SOCKET=unset:;XAUTHORITY=unset:;SDL_VIDEO_DRIVER=set:dummy")
   endif()
 endif()
+
+if(BUILD_TESTING)
+  add_executable(omg_walkable_resident_models_tests tests/walkable_resident_models.cpp)
+  target_link_libraries(omg_walkable_resident_models_tests PRIVATE omg_hillside_core)
+  add_test(NAME settlement.walkable_resident_models COMMAND omg_walkable_resident_models_tests
+    "${PROJECT_SOURCE_DIR}/assets")
+endif()

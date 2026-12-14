@@ -31,7 +31,7 @@ Material interior(glm::vec3 color) {
     m.baseColor = color;
     return m;
 }
-std::shared_ptr<const Mesh> terrainMesh(const SceneData &scene) {
+std::shared_ptr<const Mesh> terrainMesh(const SceneData &scene,bool assembled) {
     auto mesh = std::make_shared<Mesh>();
     mesh->vertices.reserve(scene.terrain.size() * 3);
     mesh->indices.reserve(scene.terrain.size() * 3);
@@ -43,7 +43,18 @@ std::shared_ptr<const Mesh> terrainMesh(const SceneData &scene) {
     std::map<Key, std::array<unsigned, 2>> sources;
     for (const auto &tri : scene.terrain)
         for (const auto &p : tri.p) ++sources[key(p)][tri.source != 0];
+    auto emit=[&](const Vertex &v) {
+        mesh->indices.push_back(static_cast<std::uint32_t>(mesh->vertices.size()));
+        mesh->vertices.push_back(v);
+    };
+    // The parcel owns only this rectangular patch, not the source 48 m R2
+    // chunk. Clip in original terrain space so the collider height sampler
+    // and visible entry grade remain unchanged throughout the patch.
+    std::vector<Vertex> polygon, next;
+    polygon.reserve(8);
+    next.reserve(8);
     for (const auto &tri : scene.terrain) {
+        polygon.clear();
         for (int i = 0; i < 3; ++i) {
             const auto n = glm::normalize(vector(tri.normal[i]));
             const auto axis = std::abs(n.z) > .85f ? glm::vec3{1, 0, 0} : up;
@@ -52,9 +63,40 @@ std::shared_ptr<const Mesh> terrainMesh(const SceneData &scene) {
             const auto mask = sources.at(key(tri.p[i]));
             const auto pad = float(mask[1]) / float(mask[0] + mask[1]);
             // Channel 3 is reserved for the R2 material, with 0=natural, 1=ground pad.
-            mesh->indices.push_back(static_cast<std::uint32_t>(mesh->vertices.size()));
-            mesh->vertices.push_back({p, n, glm::vec3{1}, {pad, 3.f},
-                                      {p.x, p.y}, {t, 1}});
+            Vertex v{p,n,glm::vec3{1},{pad,3.f},{p.x,p.y},{t,1}};
+            if (assembled) polygon.push_back(v);
+            else emit(v);
+        }
+        if (!assembled) continue;
+        struct Plane { int axis; float sign, bound; };
+        constexpr Plane parcel[]{{0,1,-9.25f},{0,-1,9.25f},{1,1,-6.85f},{1,-1,16.f}};
+        for(auto [axis,sign,bound] : parcel) {
+            if(polygon.empty()) break;
+            next.clear();
+            auto prev=polygon.back();
+            auto d=[&](const Vertex &v) { return sign*(v.position[axis]-bound); };
+            for(const auto &cur:polygon) {
+                const float u=d(prev), v=d(cur);
+                if((u<0)!=(v<0)) {
+                    const float t=u/(u-v);
+                    auto position=glm::mix(prev.position,cur.position,t);
+                    position[axis]=bound;
+                    const auto normal=glm::normalize(glm::mix(prev.normal,cur.normal,t));
+                    const auto tangent=glm::normalize(glm::cross(
+                        std::abs(normal.z)>.85f?glm::vec3{1,0,0}:up,normal));
+                    next.push_back({position,normal,glm::vec3{1},
+                        glm::mix(prev.metalRough,cur.metalRough,t),{position.x,position.y},{tangent,1}});
+                }
+                if(v>=0) next.push_back(cur);
+                prev=cur;
+            }
+            polygon.swap(next);
+        }
+        for(std::size_t i=1;i+1<polygon.size();++i) {
+            const auto area=glm::cross(polygon[i].position-polygon[0].position,
+                             polygon[i+1].position-polygon[0].position);
+            if(glm::dot(area,area)<=1e-14f) continue;
+            emit(polygon[0]); emit(polygon[i]); emit(polygon[i+1]);
         }
     }
     mesh->finalize();
@@ -88,11 +130,11 @@ std::shared_ptr<Overlay> crosshair(int w, int h) {
 }
 }
 
-View::View(const RuntimeConfig &config)
+View::View(const RuntimeConfig &config,bool assembled)
     : style_(parseStyle(config.houseStyle)), data_(dressed(config, style_)), motion_(data_),
       cube_(std::make_shared<Mesh>(boxMesh(surface(style_, "door").metalRough))),
       pane_(std::make_shared<Mesh>(boxMesh(surface(style_, "glazing").metalRough))) {
-    opaque_.push_back(draw(terrainMesh(data_), Material{}));
+    opaque_.push_back(draw(terrainMesh(data_,assembled), Material{}));
     auto facade = facadeMesh(style_, data_);
     if (!facade.indices.empty())
         opaque_.push_back(draw(std::make_shared<Mesh>(std::move(facade)), interior({1, 1, 1})));
@@ -115,7 +157,8 @@ View::View(const RuntimeConfig &config)
         item.instances = batch;
         opaque_.push_back(std::move(item));
     }
-    using Key = std::tuple<std::string, std::string, double, double, double>;
+    outside_ = opaque_;
+    using Key = std::tuple<std::string, std::string, double, double, double, bool>;
     struct Group {
         std::shared_ptr<const Mesh> mesh;
         std::shared_ptr<std::vector<glm::mat4>> transforms{std::make_shared<std::vector<glm::mat4>>()};
@@ -123,13 +166,14 @@ View::View(const RuntimeConfig &config)
     std::map<Key, Group> furnishings;
     for (auto &p : data_.props) {
         const auto &h = p.box.half;
-        auto &group = furnishings[{p.asset, p.box.material, h.x, h.y, h.z}];
+        auto &group = furnishings[{p.asset, p.box.material, h.x, h.y, h.z, p.box.center.z < 2.85}];
         if (!group.mesh) group.mesh = std::make_shared<Mesh>(propMesh(style_, p));
         group.transforms->push_back(pose(p.box));
     }
     for (const auto &[key, group] : furnishings) {
         auto item = draw(group.mesh, interior({1, 1, 1}));
         item.instances = group.transforms;
+        if (std::get<5>(key)) outside_.push_back(item);
         opaque_.push_back(std::move(item));
     }
     lighting();
@@ -266,6 +310,32 @@ void View::doors(Frame &frame) const {
         return glm::dot(p, p);
     });
     frame.draws.insert(frame.draws.end(), glazing.begin(), glazing.end());
+}
+
+void View::appendTo(Frame &frame,const glm::mat4 &placement,bool inside) {
+    auto &local=appended_;
+    local.eyeWorld=glm::vec3(glm::inverse(placement)*glm::vec4(frame.eyeWorld,1.f));
+    local.draws=inside?opaque_:outside_;
+    doors(local);
+    for(auto &d:local.draws) {
+        d.model=placement*d.model;
+        frame.draws.push_back(std::move(d));
+    }
+    if(inside) {
+        if(frame.volumes.empty()) frame.volumes.resize(frame.lights.size());
+        for(auto l:lights_) {
+            if(frame.lights.size()>=16) break;
+            auto at=placement*glm::vec4(glm::vec3(l.positionRange),1.f);
+            l.positionRange={glm::vec3(at),l.positionRange.w};
+            const glm::mat3 basis(placement);
+            l.directionOuter={basis*glm::vec3(l.directionOuter),l.directionOuter.w};
+            auto rotated=glm::abs(basis[0])*l.params.x+glm::abs(basis[1])*l.params.y;
+            l.params={rotated.x,rotated.y,l.params.z+placement[3].z,l.params.w+placement[3].z};
+            frame.lights.push_back(l);
+            frame.volumes.emplace_back();
+        }
+    }
+    frame.visible=static_cast<unsigned>(frame.draws.size());
 }
 
 void View::update(Frame &frame, const Window &window, const FrameTiming &timing, float aspect) {
