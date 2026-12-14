@@ -16,7 +16,7 @@ omg::RuntimeConfig parse(int argc, char **argv) {
     std::set<std::string_view> metroOverrides;
     std::set<std::string_view> sceneOptions;
     bool repeatedSceneOption = false, play = false;
-    std::set<std::string_view> houseOptions, highriseOptions, shopOptions;
+    std::set<std::string_view> houseOptions, highriseOptions, shopOptions, mixedOptions;
     for (int i = 1; i < argc; ++i) {
         std::string_view arg(argv[i]);
         if (arg == "--settlement" || arg == "--city-view" || arg == "--route" ||
@@ -24,7 +24,15 @@ omg::RuntimeConfig parse(int argc, char **argv) {
             arg == "--play" || arg == "--cutaway" || arg == "--hour" || arg == "--building" ||
             arg == "--no-hud" || arg == "--capture-audio")
             repeatedSceneOption |= !sceneOptions.insert(arg).second;
-        if (arg=="--shop" || arg=="--type" || arg=="--shop-view" || arg=="--frontage-side") {
+        if(arg=="--mixed-use" || arg=="--mixed-view" || arg=="--mixed-guest") {
+            if(!mixedOptions.insert(arg).second) throw std::invalid_argument("duplicate mixed-use option");
+            if(arg=="--mixed-use") config.mixedUse=true;
+            else if(arg=="--mixed-guest") config.mixedGuest=true;
+            else {
+                if(i+1>=argc) throw std::invalid_argument("missing mixed-use view");
+                config.mixedView=argv[++i];
+            }
+        } else if (arg=="--shop" || arg=="--type" || arg=="--shop-view" || arg=="--frontage-side") {
             if(!shopOptions.insert(arg).second) throw std::invalid_argument("duplicate shop option");
             if(arg=="--shop") config.shop=true;
             else {
@@ -288,7 +296,7 @@ omg::RuntimeConfig parse(int argc, char **argv) {
             throw std::invalid_argument("--highrise-view requires a compatible named headless view");
         config.highrisePlay = play;
         if (config.headless && !config.frames && !config.capture.empty()) config.frames = 1;
-    } else if (!highriseOptions.empty() &&
+    } else if (!config.mixedUse && !highriseOptions.empty() &&
                !(config.shop && highriseOptions.size()==1 && highriseOptions.contains("--commercial-weights"))) {
         // Keep the established diagnostic used by highrise compatibility tests.
         throw std::invalid_argument("mode, floors, highrise-view and commercial-weights require --highrise");
@@ -305,7 +313,23 @@ omg::RuntimeConfig parse(int argc, char **argv) {
         config.shopPlay=play;
         if(config.headless && !config.frames && !config.capture.empty()) config.frames=1;
     } else if(!shopOptions.empty()) throw std::invalid_argument("type, frontage-side and shop-view require --shop");
-    if (play && !config.hillsideHouse && !config.highrise && !config.shop) {
+    if(config.mixedUse) {
+        if(config.highrise || config.shop || config.hillsideHouse || !config.settlement.empty() ||
+           !config.cityView.empty() || config.planet || config.triangle || config.checkWindow ||
+           config.moveCamera || config.orthographic || config.route!="fixed" || repeatedSceneOption ||
+           config.materialTest || config.visibilityTest || config.farOrigin || config.stressResources ||
+           highriseOptions.contains("--mode") || highriseOptions.contains("--highrise-view") ||
+           highriseOptions.contains("--commercial-weights"))
+            throw std::invalid_argument("conflicting mixed-use scene options");
+        if(config.highriseFloors!=5) throw std::invalid_argument("mixed-use requires exactly 5 floors");
+        static const std::set<std::string> views{"exterior","street","apartment2","apartment3","cafe","store","elevator"};
+        if(mixedOptions.contains("--mixed-view") && (!config.headless || !views.contains(config.mixedView)))
+            throw std::invalid_argument("--mixed-view requires a named headless mixed-use view");
+        if(config.mixedGuest && !play) throw std::invalid_argument("--mixed-guest requires --play");
+        config.mixedPlay=play;
+        if(config.headless && !config.frames && !config.capture.empty()) config.frames=1;
+    } else if(!mixedOptions.empty()) throw std::invalid_argument("--mixed-view requires --mixed-use");
+    if (play && !config.hillsideHouse && !config.highrise && !config.shop && !config.mixedUse) {
         if (!config.cityView.empty() && config.cityView != "walk")
             throw std::invalid_argument("--play selects its own camera");
         config.cityView = "walk";

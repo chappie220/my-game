@@ -72,7 +72,7 @@ public:
     Scene &scene = *s.scenes.active();
     if (config_.hillsideHouse)
       house_.emplace(config_);
-    else if (config_.highrise || config_.shop)
+    else if (config_.highrise || config_.shop || config_.mixedUse)
       highrise_.emplace(config_);
     else if (!config_.settlement.empty())
       city_.emplace(config_,s.resources,scene);

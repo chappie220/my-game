@@ -126,11 +126,11 @@ inline void validate(const Scene &s) {
     const auto &base=s.cores.front();
     for(int level=0;level<s.floors;++level) {
         auto &c=s.cores.at(level);
-        check(c.stair.x==base.stair.x && c.stair.y==base.stair.y && c.stair.z==altitude(level)
+        check(c.stair.x==base.stair.x && c.stair.y==base.stair.y && c.stair.z==altitude(s,level)
             && c.half.x==base.half.x && c.half.y==base.half.y,"misaligned stair core");
         for(std::size_t j=0;j<2;++j)
             check(c.lifts[j].x==base.lifts[j].x && c.lifts[j].y==base.lifts[j].y &&
-                  c.lifts[j].z==altitude(level),"misaligned lift");
+                  c.lifts[j].z==altitude(s,level),"misaligned lift");
         if(level>0) {
             const auto count=std::ranges::count(s.units,level,&Unit::level);
             check(count>=2 && count<=4,"invalid tenant mix");
@@ -176,12 +176,12 @@ inline void validate(const Scene &s) {
             if(role==Pantry) check(count("pantry")==1 && count("coffee_machine")==1,"broken pantry");
         }
     }
-    check(std::ranges::count(s.props,"reception",&Prop::asset)==1,"missing lobby reception");
+    if(!s.mixedUse) check(std::ranges::count(s.props,"reception",&Prop::asset)==1,"missing lobby reception");
     if(s.mode==Mode::Apartment)
-        check(s.callsA==s.units.size() && s.callsB==interiors && s.callsCommercial==1,"wrong home sampling count");
+        check(s.callsA==s.units.size() && s.callsB==interiors && s.callsCommercial==(s.mixedUse?2u:1u),"wrong home sampling count");
     else
         check(!s.callsA && !s.callsB && s.callsCommercial==s.units.size()+1,"wrong commercial sampling count");
-    validation::curtainFurniture(s);
+    if(!s.mixedUse) validation::curtainFurniture(s);
     validation::geometry(s);
 }
 } // namespace omg::highrise

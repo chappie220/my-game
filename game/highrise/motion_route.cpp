@@ -1,4 +1,5 @@
 #include "game/highrise/motion.hpp"
+#include "engine/hillside/housing_plan.hpp"
 
 #include <algorithm>
 #include <cmath>
@@ -77,6 +78,25 @@ bool Motion::travel(std::string_view destination, Observer afterTick) {
     };
 
     auto entry = xy(s.entry);
+    if (s.mixedUse && (destination == "cafe" || destination == "store")) {
+        // Approach each shop from the public sidewalk, never through the
+        // residential lobby. Retail geometry inherits makeShop's local axes.
+        const bool cafe = destination == "cafe";
+        const auto retail = std::ranges::find_if(s.retail, [&](const auto &r) {
+            return r.convenience != cafe;
+        });
+        if (retail == s.retail.end()) return false;
+        const auto i = retail->portal;
+        const auto *shop = &s.portals.at(i);
+        const auto c = xy(shop->center), d = xy(shop->inward);
+        const P side{d.y,-d.x};
+        if (!move(c - 1.70 * d) || !use(i) || !move(c + 1.50*d)) return false;
+        if (cafe)
+            return move(c + 1.82*d) && move(c + 1.82*d - 3.43*side) &&
+                   pose(at(c + 3.56*d + 1.50*side, 1.29));
+        return move(c - 3.53*side + 1.50*d) && move(c - 3.53*side + .54*d) &&
+               pose(at(c + 4.70*d + 1.00*side, 1.09));
+    }
     if (!move(entry - 1.7 * xy(s.portals.front().inward))) return false;
     if (destination == "entry") return pose(at(entry, 1.39));
     if (s.shopFrontage>=0) {
@@ -122,14 +142,16 @@ bool Motion::travel(std::string_view destination, Observer afterTick) {
         Intent in;
         in.use = true;
         tick(in);
-        return floor() == 1 && pose({p.x + .82, p.y - .046, altitude(1) + 1.15});
+        return floor() == 1 && pose({p.x + .82, p.y - .046, altitude(s, 1) + 1.15});
     }
     const bool all = destination == "all";
-    const int photoFloor = 2;
+    const bool mixedApartment = s.mixedUse &&
+        (destination == "apartment2" || destination == "apartment3");
+    const int photoFloor = destination == "apartment2" && mixedApartment ? 1 : 2;
     unsigned visited = 0;
     for (int f = 1; f < s.floors; ++f) {
         if (!stairs(f - 1, true)) return false;
-        if (destination == "stairs") return pose({.65, 2.7, altitude(1) + 1.23});
+        if (destination == "stairs") return pose({.65, 2.7, altitude(s, 1) + 1.23});
         if (!all && f < photoFloor) continue;
         if (destination == "corridor") {
             auto first = std::ranges::find(s.units, f, &Unit::level);
@@ -137,14 +159,15 @@ bool Motion::travel(std::string_view destination, Observer afterTick) {
             auto &p = s.portals.at(first->portal);
             double x = p.center.x;
             return move({x, -.12}) && use(first->portal) && move({x + 2.55, -.65}) &&
-                   pose({x - 3.5, 1.24, altitude(f) + 1.43});
+                   pose({x - 3.5, 1.24, altitude(s, f) + 1.43});
         }
 
         for (const auto &unit : s.units) {
             if (unit.level != f) continue;
             const auto &p = s.portals.at(unit.portal);
             const auto &room = s.rooms.at(unit.rooms.front());
-            const bool viewing = (p.kind == Kind::Apartment && destination == "apartment") ||
+            const bool viewing = (p.kind == Kind::Apartment && (destination == "apartment" ||
+                 (mixedApartment && p.inward.y < 0.))) ||
                 (room.role == OfficeOpen && destination == "office") ||
                 (room.role == Meeting && destination == "meeting") ||
                 (room.role == Pantry && destination == "pantry");
@@ -167,8 +190,34 @@ bool Motion::travel(std::string_view destination, Observer afterTick) {
                     });
                     if (living != s.props.end())
                         target = .65 * xy(living->box.center) + .35 * target;
+                    if (mixedApartment && destination == "apartment3") {
+                        // Continue through the actual kitchen leaf for a view
+                        // of a furnished room with a punched facade window.
+                        for (const auto &door : s.portals) {
+                            if (door.unit != unit.id || door.level != f || door.from != p.to ||
+                                door.kind != Kind::Interior || door.inward.y >= 0 ||
+                                s.rooms.at(door.to).role != home::KITCHEN) continue;
+                            const auto d = xy(door.center), n = xy(door.inward);
+                            const auto &livingRoom = s.rooms.at(door.from);
+                            const double side = d.x >= livingRoom.center.x ? 1. : -1.;
+                            const double lane = d.x + side * .55;
+                            if (move(xy(feet()) + .55 * dir) && move({lane, feet().y}) &&
+                                move({lane, d.y+.625}) &&
+                                move(d - .625*n) && use(&door-s.portals.data()) &&
+                                move(d+.87*n))
+                                return pose({s.rooms.at(door.to).center.x,-10.80,
+                                             altitude(s,f)+1.61});
+                            // Other seeds can fill this photo lane with a chair.
+                            // Keep this a valid player pose rather than warp.
+                            break;
+                        }
+                    }
+                    if (mixedApartment) {
+                        target.y = s.rooms.at(p.to).center.y;
+                        return pose(at(target, altitude(s, f) + 1.27));
+                    }
                 }
-                return pose(at(target, altitude(f) + .93));
+                return pose(at(target, altitude(s, f) + .93));
             }
             if (!move({c.x, 0.}) || !move(approach)) return false;
         }
