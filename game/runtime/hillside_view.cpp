@@ -134,7 +134,7 @@ View::View(const RuntimeConfig &config,bool assembled)
     : style_(parseStyle(config.houseStyle)), data_(dressed(config, style_)), motion_(data_),
       cube_(std::make_shared<Mesh>(boxMesh(surface(style_, "door").metalRough))),
       pane_(std::make_shared<Mesh>(boxMesh(surface(style_, "glazing").metalRough))) {
-    opaque_.push_back(draw(terrainMesh(data_,assembled), Material{}));
+    if (!assembled) opaque_.push_back(draw(terrainMesh(data_,false), Material{}));
     auto facade = facadeMesh(style_, data_);
     if (!facade.indices.empty())
         opaque_.push_back(draw(std::make_shared<Mesh>(std::move(facade)), interior({1, 1, 1})));

@@ -28,7 +28,8 @@ bool contains(const Rect& r,Point p,double pad=0.) {
 B anchor(Controllers c) {return c.high?c.high->streetAnchor():c.house->streetAnchor();}
 bool exists(Controllers c) {return c.high||c.house;}
 }
-Walker::Walker(const Plan& p,Lookup lookup):plan_(p),lookup_(std::move(lookup)),outdoors_(p.spawn) {}
+Walker::Walker(const Plan& p,Lookup lookup,std::span<const StreetProp> street)
+    :plan_(p),lookup_(std::move(lookup)),street_(street),outdoors_(p.spawn) {}
 std::optional<std::uint64_t> Walker::owner() const {return parcel_?std::optional{parcel_->id}:std::nullopt;}
 Point Walker::feet() const {
     if(!parcel_) return outdoors_;
@@ -69,7 +70,25 @@ void Walker::lookAt(Point p) {
     yaw_=std::atan2(p.y-e.y,p.x-e.x);
     pitch_=std::clamp(std::atan2(p.z-e.z,length(p,e)),-1.4,1.4);
 }
+bool Walker::propBlocks(Point target) const {
+    constexpr double playerHeight=1.78;
+    for(const auto &prop:street_) {
+        if(target.z+playerHeight<=prop.center.z-prop.half.z ||
+           target.z>=prop.center.z+prop.half.z ||
+           std::abs(target.x-prop.center.x)>radius+prop.half.x ||
+           std::abs(target.y-prop.center.y)>radius+prop.half.y) continue;
+        for(const auto &part:prop.parts) {
+            if(target.z+playerHeight<=part.center.z-part.half.z ||
+               target.z>=part.center.z+part.half.z) continue;
+            const auto dx=std::max(0.,std::abs(target.x-part.center.x)-part.half.x);
+            const auto dy=std::max(0.,std::abs(target.y-part.center.y)-part.half.y);
+            if(dx*dx+dy*dy<radius*radius) return true;
+        }
+    }
+    return false;
+}
 bool Walker::outsideStep(Point target,double delta) {
+    if(propBlocks(target)) return false;
     // Do not permit an inactive building to be crossed while its interiors
     // are pending. Adoption is a capsule/support query at the current pose,
     // not a teleport to the controller's original spawn.
@@ -121,6 +140,10 @@ void Walker::step(city::home::Intent in,double delta) {
     }
     if(parcel_) {
         const auto c=lookup_(parcel_->id);
+        const auto current=feet(), movementFacing=facing();
+        const auto ahead=rotate({in.move.y,-in.move.x,0},std::atan2(movementFacing.y,movementFacing.x)+in.turn);
+        const auto speed=(in.run?3.85:1.82)*delta/std::max(1.,std::hypot(ahead.x,ahead.y));
+        if(propBlocks({current.x+speed*ahead.x,current.y+speed*ahead.y,current.z})) in.move={};
         if(c.high) c.high->step(in,delta); else c.house->step(in,delta);
         const auto p=feet();
         const auto q=local(*parcel_,p);
@@ -159,12 +182,20 @@ bool Walker::leave() {
 }
 bool Walker::go(const Parcel& lot) {
     const auto& road=plan_.roads.front();
-    const auto p=feet();
     if(parcel_ && !leave()) return false;
-    // Travel along the sidewalk then cross the road at the destination X.
-    const double sy=(p.y>=road.a.y?1.:-1.)*(road.halfWidth+road.sidewalkWidth*.5);
-    if(!moveTo({feet().x,road.a.y+sy,0}) ||
-       !moveTo({lot.approach.x,road.a.y+sy,0}) || !moveTo(lot.approach)) return false;
+    const auto p=feet();
+    const auto onNorth=p.y>=road.a.y, goalNorth=lot.approach.y>=road.a.y;
+    const double sy=(onNorth?1.:-1.)*(road.halfWidth+road.sidewalkWidth*.5);
+    if(!moveTo({p.x,road.a.y+sy,0})) return false;
+    // Cross at the actual protected zebra instead of cutting through the
+    // curb strip beside a bench or planter at the destination's X.
+    if(onNorth!=goalNorth) {
+        constexpr double crossing=-3.72;
+        if(!moveTo({crossing,road.a.y+sy,0}) ||
+           !moveTo({crossing,road.a.y-sy,0})) return false;
+    }
+    const double routeY=road.a.y+(onNorth==goalNorth?sy:-sy);
+    if(!moveTo({lot.approach.x,routeY,0}) || !moveTo(lot.approach)) return false;
     const auto c=lookup_(lot.id);
     if(!exists(c)) return false;
     return moveTo(world(lot,anchor(c))) && owner()==lot.id;

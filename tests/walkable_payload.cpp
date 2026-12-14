@@ -9,6 +9,15 @@
 #include <map>
 #include <memory>
 #include <stdexcept>
+#if defined(__has_feature)
+#  if __has_feature(address_sanitizer)
+#    define OMG_LIVE_HEAP 1
+#  endif
+#endif
+#if defined(OMG_LIVE_HEAP) || defined(__SANITIZE_ADDRESS__)
+#  include <sanitizer/allocator_interface.h>
+#  define OMG_TRACK_HEAP 1
+#endif
 
 using namespace omg;
 namespace w=settlement::walkable;
@@ -23,6 +32,16 @@ int main(int argc,char **argv) try {
     if(argc!=2) throw std::runtime_error("expected assets directory");
     const std::filesystem::path assets=argv[1];
     const auto p=w::plan(4);
+    const auto props=w::streetProps(p,4);
+    if(!w::streetPropValid(p,props)) throw std::runtime_error("invalid street furniture geometry");
+    // A synthetic street obstruction tests the same collision resolver as
+    // the authored props, independently of a building controller.
+    auto barrier=w::StreetProp{{p.spawn.x+1.,p.spawn.y,.5},{.24,.26,.5},
+        {{{p.spawn.x+1.,p.spawn.y,.5},{.24,.26,.5},w::PropMesh::Box,w::PropMaterial::Metal}}};
+    w::Walker blocked(p,[](auto){return w::Controllers{};},std::span(&barrier,1));
+    if(blocked.moveTo({p.spawn.x+2.,p.spawn.y,0}) ||
+       blocked.feet().x>=p.spawn.x+.51)
+        throw std::runtime_error("outdoor prop collision missed");
     dit::ResidentModels models;
     std::vector<w::Footprint> boxes;
     for(const auto &r:p.parcels)
@@ -63,6 +82,7 @@ int main(int argc,char **argv) try {
         if(!active.emplace(id,std::move(a)).second) throw std::runtime_error("payload was already active");
     };
     const auto drop=[&](std::uint64_t id){active.erase(id);};
+    std::size_t warmHeap{}, retainedHeap{};
     if(models.metrics().models!=0) throw std::logic_error("some inference eagerly initialized");
     for(std::size_t i=0;i<20+p.parcels.size();++i) {
         const auto &r=p.parcels[i%p.parcels.size()];
@@ -72,13 +92,27 @@ int main(int argc,char **argv) try {
         state.update(1000,1000,std::nullopt,make,drop);
         if(!active.empty()||!leased.expired()||state.metrics().resident!=0)
             throw std::runtime_error("streamed scene/controlling payload retained after eviction");
+#ifdef OMG_TRACK_HEAP
+        retainedHeap=__sanitizer_get_current_allocated_bytes();
+        if(i+1==p.parcels.size()) warmHeap=retainedHeap;
+        if(i>=p.parcels.size() && retainedHeap!=warmHeap)
+            throw std::runtime_error("ASan retained heap changed post-eviction: "+
+                std::to_string(warmHeap)+" -> "+std::to_string(retainedHeap));
+#endif
     }
+#ifdef OMG_TRACK_HEAP
+    std::cout<<"ASan live_heap_baseline="<<warmHeap<<" live_heap_after="<<retainedHeap
+             <<" retained_delta_bytes=0 cycles=20 (no output before allocator samples)\n";
+#else
+    (void)warmHeap;
+    (void)retainedHeap;
+#endif
     if(models.metrics().models!=3) throw std::runtime_error("failed to share all weight sources");
     w::Walker walker(p,[&](std::uint64_t id)->w::Controllers {
         if (auto v=active.find(id);v!=active.end())
             return {v->second->highMotion.get(),v->second->houseMotion.get()};
         return {};
-    });
+    },props);
     auto previous=walker.feet();
     double maxXY{},maxRise{};
     std::size_t ticks{};

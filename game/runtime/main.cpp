@@ -354,8 +354,8 @@ omg::RuntimeConfig parse(int argc, char **argv) {
             throw std::invalid_argument("conflicting walkable district options");
         if (!config.walkableView.empty() &&
             (!config.headless || (config.walkableView!="overview" && config.walkableView!="street" &&
-             config.walkableView!="tour")))
-            throw std::invalid_argument("--walkable-view requires --headless and overview, street or tour");
+             config.walkableView!="tour" && config.walkableView!="corner")))
+            throw std::invalid_argument("--walkable-view requires --headless and overview, street, tour or corner");
         if (config.walkableAudit && !config.headless)
             throw std::invalid_argument("--walkable-audit requires --headless");
         if (config.walkableView == "tour" && (!play || config.sequence.empty() || config.frames!=2))
