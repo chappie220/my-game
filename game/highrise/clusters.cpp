@@ -1,0 +1,175 @@
+#include "builder.hpp"
+#include "engine/highrise/commercial.hpp"
+#include <numbers>
+#include <utility>
+
+namespace omg::highrise::build {
+namespace {
+namespace c = commercial;
+using enum c::Category;
+
+// One neural slot, many real objects. All offsets are local XY in metres;
+// the same final transforms feed SAT, the walking controller and Vulkan.
+struct Kit {
+    Scene &s;
+    int level;
+    std::uint32_t room;
+    double x, y;
+    int facing;
+    void put(const char *asset, double u, double v, double w, double d, double h,
+             int turn=0, double base=0.) {
+        auto a=u,b=v;
+        if(facing==1) { a=-v; b=u; }
+        if(facing==2) { a=-u; b=-v; }
+        if(facing==3) { a=v; b=-u; }
+        s.props.push_back({{{x+a,y+b,altitude(level)+base+.5*h},{.5*w,.5*d,.5*h},
+                           ((turn+facing)%4)*(std::numbers::pi*.5),asset,true,false},
+                           asset,level,room});
+    }
+    void expand(c::Category category) {
+        switch(category) {
+        case WORKSTATION_4X:
+            for(double k:{-1.,1.}) for(double m:{-1.,1.}) {
+                put("office_desk",m*.70,k*.38,1.4,.72,.74,k<0?2:0);
+                put("office_chair",m*.70,k*1.08,.58,.58,1.,k<0?0:2);
+                put("monitor",m*.70,k*.235,.52,.19,.41,k<0?2:0,.74);
+            }
+            put("divider",0,0,2.8,.04,.47,0,.74);
+            break;
+        case MEETING_TABLE_6X:
+            put("meeting_table",0,0,3.,1.1,.76);
+            for(double k:{-1.,1.}) for(double u:{-1.,0.,1.})
+                put("office_chair",u,k*.92,.58,.58,1.,k<0?0:2);
+            break;
+        case RECEPTION_DESK:
+            put("reception",0,.39,3.4,1.,1.12);
+            for(double k:{-1.,1.}) put("office_chair",k*.79,-.52,.58,.58,1.);
+            break;
+        case PANTRY_COUNTER:
+            put("pantry",0,0,3.,.60,.92);
+            put("coffee_machine",.92,0,.38,.4,.4,0,.92);
+            break;
+        case CAFE_TABLE:
+            put("dining_table",0,0,1.35,.78,.76);
+            for(double k:{-1.,1.}) for(double m:{-1.,1.})
+                put("dining_chair",m*.355,k*.75,.45,.49,.87,k<0?0:2);
+            break;
+        case LOUNGE_SOFA: put("sofa",0,0,2.18,.90,.84); break;
+        case PLANTER: put("plant",0,0,.36,.36,1.08); break;
+        case STORAGE_CABINET: put("bookcase",0,0,1.15,.45,1.82); break;
+        }
+    }
+};
+
+// Project the unordered set into bounded placement regions. Each region has
+// disjoint clearance and a functional role. Match network tokens once, using
+// distance to the region and category/existence, never a fixed slot number.
+struct Fit {
+    Builder &owner;
+    std::uint32_t room;
+    double x,y,sign;
+    std::array<c::Proposal,c::slots> predictions;
+    std::array<bool,c::slots> taken{};
+    Fit(Builder &b, std::uint32_t id, c::Room role, std::uint64_t seed, double cx, double cy,
+        double inward) : owner(b),room(id),x(cx),y(cy),sign(inward) {
+        std::array<float,c::slots*c::features> output{};
+        b.commercial.sample(c::condition(role,11.,9.1,0.,-sign,0.,sign),seed,output);
+        predictions=c::decode(output);
+        ++b.s.callsCommercial;
+    }
+    void put(c::Category category,Rect region,int direction, bool optional=false) {
+        double best=1e30;
+        std::size_t slot=c::slots;
+        for(std::size_t i=0;i<c::slots;++i) {
+            const auto &p=predictions[i];
+            if(taken[i] || (optional && (p.category!=category || p.exists<=0))) continue;
+            const double u=5.5*p.x,v=sign*4.55*p.y;
+            const auto a=std::clamp(u,region.x0,region.x1)-u;
+            const auto b=std::clamp(v,region.y0,region.y1)-v;
+            const auto cost=(a*a+b*b)+(p.category==category?0.:180.)-(p.exists>0?120.:0.)-.1*p.exists;
+            if(cost<best) { best=cost; slot=i; }
+        }
+        if(slot==c::slots) return;
+        taken[slot]=true;
+        const auto &p=predictions[slot];
+        const double px=x+std::clamp(5.5*p.x,region.x0,region.x1);
+        const double py=y+sign*std::clamp(sign*4.55*p.y,region.y0,region.y1);
+        if(direction<0) direction=p.fy<0?2:0;
+        Kit{owner.s,owner.level,room,px,py,direction}.expand(category);
+    }
+    void dress(c::Room role) {
+        const int towardDoor=sign>0?2:0;
+        switch(role) {
+        case c::Room::Lobby: {
+            const auto first=std::ranges::find(predictions,RECEPTION_DESK,&c::Proposal::category);
+            const int k=first!=predictions.end() && first->x<0 ? -1:1;
+            put(RECEPTION_DESK,{k*3.48-.19,1.36,k*3.48+.19,2.67},towardDoor);
+            for(double v:{0.,2.57})
+                put(LOUNGE_SOFA,{-k*4.68-.21,v-.15,-k*4.68+.21,v+.15},k>0?3:1);
+            put(PLANTER,{-k*4.77-.26,-2.3,-k*4.77+.26,-1.65},0);
+            put(PLANTER,{k*4.7-.25,-4.2,k*4.7+.25,-3.4},0,true);
+            return;
+        }
+        case c::Room::OfficeOpen:
+            for(double u:{-2.94,2.94}) for(double v:{-2.10,2.10})
+                put(WORKSTATION_4X,{u-.32,v-.22,u+.32,v+.22},-1);
+            put(STORAGE_CABINET,{-.46,3.98,.46,4.25},towardDoor);
+            break;
+        case c::Room::MeetingRoom:
+            put(MEETING_TABLE_6X,{-.40,-.25,.40,.48},-1);
+            for(double u:{-1.45,0.,1.45})
+                put(STORAGE_CABINET,{u-.10,4.03,u+.10,4.23},towardDoor);
+            break;
+        case c::Room::Pantry:
+            put(PANTRY_COUNTER,{-.16,4.00,.16,4.18},towardDoor);
+            for(double u:{-2.75,2.75}) put(CAFE_TABLE,{u-.37,-.82,u+.37,.42},-1);
+            put(STORAGE_CABINET,{-2.7,4.,-2.3,4.23},towardDoor);
+            break;
+        }
+        for(double u:{-5.08,5.08}) for(double v:{-4.,4.})
+            put(PLANTER,{u-.13,v-.22,u+.13,v+.22},0,true);
+    }
+};
+} // namespace
+
+void Builder::office(Unit &u) {
+    // A full-floor tenant mix, with two open workrooms, shared meeting suite
+    // and pantry, all opening independently onto the same lit circulation spine.
+    const int number=u.id%4;
+    const auto role=number==1?Meeting:number==3?Pantry:OfficeOpen;
+    const auto type=role==Meeting?c::Room::MeetingRoom:role==Pantry?c::Room::Pantry:c::Room::OfficeOpen;
+    const double cx=u.center.x,cy=u.center.y,n=cy>0?1.:-1.;
+    auto id=room(role,cx,cy,11.,9.1);
+    u.rooms.push_back(static_cast<std::uint32_t>(id));
+    s.portals.push_back({{cx,1.5*n,z},{0,n,0},1.21,2.26,Kind::Office,level,u.id,hall,id});
+    partition(true,1.5*n,cx<0?-15.4:4.2,cx<0?-4.2:15.4,.20,
+              static_cast<int>(u.portal),role==Meeting || role==OfficeOpen);
+    partition(false,cx<0?-4.3:4.3,n<0?-10.7:1.6,n<0?-1.6:10.7,.2,-1,role==Meeting);
+    for(double i:{-3.,0.,3.}) for(double j:{-2.1,2.1})
+        lamp(cx+i,cy+j,1.80,.28);
+    Fit(*this,u.rooms.front(),type,u.seed,cx,cy,n).dress(type);
+}
+
+void Builder::lobby() {
+    Fit(*this,static_cast<std::uint32_t>(hall),c::Room::Lobby,derive(s.seed,0,0),0,-6.35,1.).dress(c::Room::Lobby);
+    for(double x:{-12.,-8.,-4.,0.,4.,8.,12.}) for(double y:{-8.55,-4.15,7.6})
+        lamp(x,y,1.64,.24);
+    for(double k:{-1.,1.}) {
+        // Transfer columns pick up the standard floor perimeter. The wing
+        // facing the street is a waiting area, not an empty plinth.
+        for(double v:{-8.1,-2.4,2.4,8.1}) {
+            const double x=k*7.5;
+            add("stone",{x-.29,v-.29,x+.29,v+.29},z,top);
+            add("feature",{x-.29,v-.313,x+.29,v-.29},z+.16,top-.16);
+        }
+        for(double v:{-5.1,5.1}) {
+            for(double d:{-1.,1.}) {
+                const auto yaw=d<0?0:2;
+                Kit{s,0,static_cast<std::uint32_t>(hall),k*11.2,v+d*1.66,yaw}.expand(c::LOUNGE_SOFA);
+            }
+            Kit{s,0,static_cast<std::uint32_t>(hall),k*11.2,v,0}.put("coffee_table",0,0,1.06,.56,.42);
+            Kit{s,0,static_cast<std::uint32_t>(hall),k*13.5,v+.25,0}.expand(c::PLANTER);
+        }
+    }
+}
+} // namespace omg::highrise::build

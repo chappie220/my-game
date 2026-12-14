@@ -1,0 +1,52 @@
+#pragma once
+#include "game/hillside/scene.hpp"
+
+namespace omg::highrise {
+using hillside::Point;
+using hillside::Box;
+using hillside::Prop;
+using hillside::Room;
+enum class Mode { Apartment, Office };
+enum class Kind { Entrance, Fire, Apartment, Interior, Office };
+struct Portal {
+    Point center, inward;  // centre on floor; normal from public to private
+    double width{}, height{};
+    Kind kind{};
+    int level{};
+    int unit{-1};
+    int from{-1}, to{-1}; // room indices; -1 = street
+};
+enum Role { Lobby=100, Corridor, Stairwell, OfficeOpen, Meeting, Pantry, Lounge };
+struct ElevatorStairCore {
+    Point stair; // 2.4 x 3.2 clear opening, stairs head +Y, return -Y
+    std::array<Point,2> lifts; // front face of closed lift doors, central button to right (+X)
+    Point half; // envelope
+};
+struct Unit {
+    int level{}, id{};
+    std::uint64_t seed{};
+    std::size_t portal{}; // index into portals
+    Point center, half;   // centre on floor
+    std::vector<std::uint32_t> rooms;
+};
+struct Scene {
+    Mode mode{};
+    int floors{};
+    std::uint64_t seed{};
+    std::vector<Box> shell; // walkable supports included; glazing == "glazing"
+    std::vector<int> shellLevel;
+    std::vector<bool> facade;
+    std::vector<Prop> props;
+    std::vector<Room> rooms; // id == index
+    std::vector<Portal> portals; // index 0: double glass entrance, total width
+    std::vector<Unit> units; // all units on standard levels, apartment or office
+    std::vector<ElevatorStairCore> cores; // indexed by level
+    std::vector<Point> lights;
+    Point entry;
+    std::size_t callsA{}, callsB{}, callsCommercial{};
+};
+constexpr double altitude(int level) { return level ? 3.78 + (level-1)*3.05 : 0.; }
+constexpr double height(int level) { return level ? 3.05 : 3.78; }
+// assets is the common parent directory of hillside/ and highrise/.
+Scene generate(Mode mode, int floors, std::uint64_t seed, const std::filesystem::path &assets, const std::filesystem::path &commercialWeights = {});
+} // namespace omg::highrise
