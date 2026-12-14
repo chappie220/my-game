@@ -118,6 +118,8 @@ bool Motion::travel(std::string_view destination, Observer afterTick) {
   auto trigger = [&](const Portal &p) {
     lookAt(at(xy(p.center), p.center.z + 1.25));
     auto index = std::size_t(&p - s.portals.data());
+    if (open(index) == 1.)
+      return true;
     if (target() != int(index))
       return false;
     Intent in;

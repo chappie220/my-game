@@ -13,6 +13,7 @@
 #include "game/runtime/hillside_view.hpp"
 #include "game/runtime/highrise_view.hpp"
 #include "game/runtime/settlement_view.hpp"
+#include "game/runtime/walkable_view.hpp"
 #include "game/runtime/profile.hpp"
 #include "game/runtime/window_check.hpp"
 
@@ -62,7 +63,7 @@ public:
             closing_ = true;
           if (event == WindowEvent::resize || event == WindowEvent::restore)
             services_->device.resize();
-          if (!planet_ && !city_ && !house_ && !highrise_ && event == WindowEvent::toggleScene)
+          if (!planet_ && !city_ && !house_ && !highrise_ && !walkable_ && event == WindowEvent::toggleScene)
             services_->frame.setTriangle(!services_->frame.triangle());
         }));
   }
@@ -74,6 +75,8 @@ public:
       house_.emplace(config_);
     else if (config_.highrise || config_.shop || config_.mixedUse)
       highrise_.emplace(config_);
+    else if (config_.settlement == "walkable")
+      walkable_.emplace(config_);
     else if (!config_.settlement.empty())
       city_.emplace(config_,s.resources,scene);
     else if (config_.planet)
@@ -92,7 +95,7 @@ public:
     }
     if (!config_.sequence.empty() && !std::filesystem::create_directories(config_.sequence))
       throw std::runtime_error("cannot create sequence directory");
-    if (house_ || highrise_ || config_.cityView == "walk")
+    if (house_ || highrise_ || walkable_ || config_.cityView == "walk")
       s.frame.setDepthPost(true);
     if (!config_.graph.empty()) {
       std::ofstream out(config_.graph);
@@ -153,6 +156,10 @@ public:
 #ifdef OMG_TRACY
     ZoneScopedN("Simulation and visibility");
 #endif
+    if (walkable_) {
+      walkable_->update(s.frame,s.window,timing,aspect_,frames_);
+      return;
+    }
     if (highrise_) {
       highrise_->update(s.frame,s.window,timing,aspect_);
       return;
@@ -233,6 +240,11 @@ public:
                         "upload_ms={:.3f} submissions={}",
                         Ms(now - start_).count(), peakLoadMs_, uploadMs_, startupFrames_));
       }
+      if (walkable_ && config_.headless) {
+        const auto stats=s.device.stats();
+        log(LogLevel::info,std::format("Walkable Vulkan frame={} draws={} submitted_items={} mesh_bytes={} gpu_ms={:.3f}",
+           frames_,stats.draws,s.frame.draws.size(),stats.meshBytes,stats.gpuMs));
+      }
       ++frames_;
 #ifdef OMG_TRACY
       FrameMark;
@@ -246,6 +258,7 @@ public:
   }
   void shutdown() noexcept override {
     subscription_.reset();
+    walkable_.reset();
     highrise_.reset();
     house_.reset();
     city_.reset();
@@ -261,6 +274,7 @@ private:
   std::optional<FrameProfile> profile_;
   std::optional<planet::Session> planet_;
   std::optional<city::SettlementView> city_;
+  std::optional<settlement::walkable::View> walkable_;
   std::optional<hillside::View> house_;
   std::optional<highrise::View> highrise_;
   ReferenceScene fixture_;

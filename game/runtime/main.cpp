@@ -24,9 +24,19 @@ omg::RuntimeConfig parse(int argc, char **argv) {
             arg == "--play" || arg == "--cutaway" || arg == "--hour" || arg == "--building" ||
             arg == "--no-hud" || arg == "--capture-audio")
             repeatedSceneOption |= !sceneOptions.insert(arg).second;
-        if(arg=="--mixed-use" || arg=="--mixed-view" || arg=="--mixed-guest") {
+        if(arg=="--walkable-view" || arg=="--walkable-audit") {
+            if(!sceneOptions.insert(arg).second) throw std::invalid_argument("duplicate walkable option");
+            if(arg=="--walkable-audit") config.walkableAudit=true;
+            else if(i+1<argc) config.walkableView=argv[++i];
+            else throw std::invalid_argument("missing --walkable-view");
+        } else if(arg=="--mixed-use" || arg=="--mixed-view" || arg=="--mixed-guest") {
             if(!mixedOptions.insert(arg).second) throw std::invalid_argument("duplicate mixed-use option");
-            if(arg=="--mixed-use") config.mixedUse=true;
+            if(arg=="--walkable-view" || arg=="--walkable-audit") {
+            if(!sceneOptions.insert(arg).second) throw std::invalid_argument("duplicate walkable option");
+            if(arg=="--walkable-audit") config.walkableAudit=true;
+            else if(i+1<argc) config.walkableView=argv[++i];
+            else throw std::invalid_argument("missing --walkable-view");
+        } else if(arg=="--mixed-use") config.mixedUse=true;
             else if(arg=="--mixed-guest") config.mixedGuest=true;
             else {
                 if(i+1>=argc) throw std::invalid_argument("missing mixed-use view");
@@ -334,6 +344,26 @@ omg::RuntimeConfig parse(int argc, char **argv) {
             throw std::invalid_argument("--play selects its own camera");
         config.cityView = "walk";
         if (config.settlement.empty()) config.settlement = "plain";
+    }
+    if (config.settlement == "walkable") {
+        if (config.planet || config.triangle || config.moveCamera || config.orthographic ||
+            config.checkWindow || config.building || config.cutaway || config.district || config.layers ||
+            explicitRings || repeatedSceneOption || !config.cityPlan.empty() || !config.cityChanges.empty() ||
+            !config.homeState.empty() || !config.captureAudio.empty() || config.route!="fixed" ||
+            (!config.cityView.empty() && config.cityView!="walk"))
+            throw std::invalid_argument("conflicting walkable district options");
+        if (!config.walkableView.empty() &&
+            (!config.headless || (config.walkableView!="overview" && config.walkableView!="street" &&
+             config.walkableView!="tour")))
+            throw std::invalid_argument("--walkable-view requires --headless and overview, street or tour");
+        if (config.walkableAudit && !config.headless)
+            throw std::invalid_argument("--walkable-audit requires --headless");
+        if (config.walkableView == "tour" && (!play || config.sequence.empty() || config.frames!=2))
+            throw std::invalid_argument("walkable tour requires --play --headless --frames 2 --capture-sequence <new-dir>");
+        if (config.headless && !config.frames && (!config.capture.empty() || config.walkableAudit))
+            config.frames=1;
+    } else if (!config.walkableView.empty() || config.walkableAudit) {
+        throw std::invalid_argument("walkable options require --settlement walkable");
     }
     const bool walk = config.cityView == "walk";
     const bool homeTour = omg::city::home::Tour::supports(config.route);

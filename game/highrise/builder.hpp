@@ -1,7 +1,7 @@
 #pragma once
 #include "scene.hpp"
 #include "engine/hillside/building.hpp"
-#include "engine/hillside/model/dit.hpp"
+#include "engine/hillside/model/resident_models.hpp"
 
 #include <algorithm>
 #include <cmath>
@@ -19,15 +19,7 @@ inline std::uint64_t derive(std::uint64_t seed, int floor, int unit) {
     z = (z ^ (z >> 27)) * 0x94d049bb133111ebULL;
     return z ^ (z >> 31);
 }
-struct Network {
-    dit::Model model;
-    dit::Arena arena;
-    explicit Network(const std::filesystem::path &p) : model(dit::Model::load(p)), arena(model) {}
-    template<std::size_t N>
-    void sample(dit::Condition condition, std::uint64_t seed, std::array<float, N> &out) {
-        model.sample(arena, condition, seed, out);
-    }
-};
+using Network = dit::NetworkLease;
 struct Builder {
     Scene s;
     Network commercial;

@@ -434,6 +434,19 @@ Motion::~Motion() = default;
 void Motion::step(city::home::Intent in, double dt) {
   state_->step(in, dt);
 }
+Point Motion::streetAnchor() const {
+  const auto q=xy(scene().entry)-3.25*xy(scene().entryDirection);
+  return {q.x,q.y,scene().terrainHeight(q.x,q.y)};
+}
+double Motion::streetSurface(Point p) const { return scene().terrainHeight(p.x,p.y); }
+bool Motion::adopt(Point feet, Point facing) {
+  if (!freeAt(feet)) return false;
+  state_->position=cv(feet);
+  state_->eyeZ=feet.z+eyeHeight;
+  stopPeering();
+  lookAt(cv(state_->eye()+cv(facing)));
+  return true;
+}
 void Motion::lookAt(Point p) {
   auto delta = cv(p) - state_->eye();
   state_->yaw = std::atan2(delta.y, delta.x);

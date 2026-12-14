@@ -3,7 +3,7 @@
 #include "engine/hillside/housing_plan.hpp"
 #include "engine/hillside/housing_walls.hpp"
 #include "engine/hillside/furnish/layout.hpp"
-#include "engine/hillside/model/dit.hpp"
+#include "engine/hillside/model/resident_models.hpp"
 
 #include <algorithm>
 #include <array>
@@ -161,24 +161,22 @@ l::Room room(const h::House &a, int f, unsigned i) {
 }
 // Place the validated seed-dependent programme in the local hillside frame.
 // The 2nd stage consumes only room geometry, semantic role and doorway vectors.
-h::House plan(std::uint64_t seed, const d::Model &model) {
+h::House plan(std::uint64_t seed, d::NetworkLease &network) {
     const h::Program program{11. + .05 * double(seed % 10), 9.25 + .05 * double((seed * 17) % 6),
                              7.15 + .025 * double((seed * 23) % 5),
                              (seed % 2 ? 1. : -1.) *
                                  ((seed % 7 == 0) ? 3.45 : .9 + .08 * double((seed * 7) % 10))};
     std::array<float, 112> tensor{};
-    d::Arena arena(model);
-    model.sample(arena, h::condition(program), seed, tensor);
+    network.sample(h::condition(program), seed, tensor);
     auto house = h::project_ground(program, tensor);
-    model.sample(arena, h::upper_condition(house), seed ^ 0x6a09e667f3bcc909ULL, tensor);
+    network.sample(h::upper_condition(house), seed ^ 0x6a09e667f3bcc909ULL, tensor);
     h::project_upper(house, tensor);
     require(h::valid(house), "invalid 2F house plan");
     g::verify_stair(core(house), rect(house.floor[1].outer));
     return house;
 }
 
-void furnish(SceneData &out, const h::House &house, const d::Model &model) {
-    d::Arena arena(model);
+void furnish(SceneData &out, const h::House &house, d::NetworkLease &network) {
     std::array<float, 648> tensor{};
     for (int level = 0; level < 2; ++level) {
         const auto &f = house.floor[level];
@@ -201,7 +199,7 @@ void furnish(SceneData &out, const h::House &house, const d::Model &model) {
             if (r.type == h::STAIRWELL || r.type == h::UPPER_HALL)
                 continue;
             const auto key = out.seed ^ (0x9e3779b97f4a7c15ULL * (1 + i + std::uint64_t(level) * 41));
-            model.sample(arena, l::condition(r), key, tensor);
+            network.sample(l::condition(r), key, tensor);
             auto result = l::decode(r, tensor);
             auto validation = l::validate(r, result.items);
             if (!validation.ok)
@@ -451,8 +449,12 @@ void makeGround(SceneData &out) {
 SceneData generateLayout(std::uint64_t seed, const std::filesystem::path &weights) {
     SceneData out;
     out.seed = seed;
-    const auto house = plan(seed, d::Model::load(weights / "a" / "dit_fp32.bin"));
-    furnish(out, house, d::Model::load(weights / "b" / "dit_fp32.bin"));
+    const auto house = [&] {
+        d::NetworkLease a(weights / "a" / "dit_fp32.bin");
+        return plan(seed, a);
+    }();
+    d::NetworkLease b(weights / "b" / "dit_fp32.bin");
+    furnish(out, house, b);
     Builder{out}.assemble(house);
     return out;
 }

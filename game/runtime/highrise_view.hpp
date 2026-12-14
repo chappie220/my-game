@@ -9,10 +9,13 @@
 namespace omg::highrise {
 class View {
 public:
-    explicit View(const RuntimeConfig &);
+    explicit View(const RuntimeConfig &, bool assembled = false);
     View(const View &) = delete;
     View &operator=(const View &) = delete;
     void update(Frame &, const Window &, const FrameTiming &, float aspect);
+    Motion &motion() { return motion_; }
+    const Scene &scene() const { return scene_; }
+    void appendTo(Frame &, const glm::mat4 &placement, bool inside);
 private:
     struct Batch {
         Draw draw;
@@ -30,9 +33,10 @@ private:
     city::home::Intent intent_{};
     glm::vec3 eye_{}, aim_{};
     bool exterior_{}, street_{}, firstFrame_{true};
+    Frame appended_;
     void controls(const Window &, const FrameTiming &);
     void camera(Frame &, float, int, int) const;
     void visibility();
-    void render(Frame &);
+    void render(Frame &, bool exterior);
 };
 }
