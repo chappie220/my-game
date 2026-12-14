@@ -94,11 +94,68 @@ void pantry(const Maker &m,double w,double d,double h) {
     }
     m.soft({0,0,h-.022},{w,d,.044},.017,porcelain);
 }
+
+// Original layered landscape: paper, aperture mat, broad ink washes, and
+// a small warm sun. Every visible component stays within the socket box.
+Mesh framedPrint(double w,double d,double h,bool study) {
+    city::home::Fitout fit;
+    const Maker m{fit};
+    constexpr Paint backing{{.23f,.153f,.103f},Finish::Parquet,.67f};
+    constexpr Paint mat{{.86f,.77f,.64f},Finish::Lacquer,.64f};
+    constexpr Paint sky{{.79f,.69f,.52f},Finish::Linen,.82f};
+    constexpr Paint creamSky{{.79f,.79f,.69f},Finish::Linen,.82f};
+    constexpr Paint ochre{{.64f,.29f,.115f},Finish::Linen,.84f};
+    constexpr Paint ridge1{{.29f,.34f,.28f},Finish::Linen,.85f};
+    constexpr Paint ridge2{{.125f,.24f,.238f},Finish::Linen,.85f};
+    constexpr Paint shore{{.29f,.41f,.36f},Finish::Linen,.83f};
+    constexpr Paint stripe{{.51f,.59f,.47f},Finish::Linen,.84f};
+    m.soft({}, {w,d,h}, .004, backing);
+    m.panel({0,d*.507,0}, -X*(w-.029), Z*(h-.029), mat);
+    const auto aw=w*.80, ah=h*.76;
+    const auto face=d*.519;
+    m.panel({0,face,0},-X*aw,Z*ah,study?sky:creamSky);
+    auto coord=[&](double x,double z,double y) { return Vec{x*aw,y,z*ah}; };
+    const auto circle=[&](double x,double z,double r) {
+        const auto p=coord(x,z,face+.00035);
+        const auto i=m.start();
+        m.vertex(p,Y,-X,{0,0},ochre);
+        for(int j=0;j<=28;++j) {
+            const double a=j*tau/28.;
+            m.vertex(p+Vec{r*std::cos(a),0,-r*std::sin(a)},Y,-X,{0,0},ochre);
+            if(j>0) m.triangle(i,i+j,i+j+1);
+        }
+    };
+    circle(study?-.17:.21,study?.219:.192,std::min(aw,ah)*(study?.16:.119));
+    const auto band=[&](std::array<double,8> profile,double y,Paint ink) {
+        for(std::size_t j=1;j<profile.size();++j) {
+            const auto x0=double(j-1)/(profile.size()-1)-.5,x1=double(j)/(profile.size()-1)-.5;
+            m.quad(coord(x1,-.5,y),coord(x0,-.5,y),coord(x0,profile[j-1],y),coord(x1,profile[j],y),ink);
+        }
+    };
+    if(study) {
+        band({.11,.24,.10,-.05,.08,.19,.06,.108},face+.0007,ridge1);
+        band({-.012,.025,-.135,-.232,-.143,-.037,-.183,-.10},face+.00105,ridge2);
+    } else {
+        band({.057,.14,.22,.079,-.088,.014,.052,.039},face+.0007,ridge1);
+        band({-.22,-.098,-.042,-.195,-.225,-.14,-.064,-.086},face+.00105,ridge2);
+    }
+    band({-.31,-.31,-.25,-.265,-.29,-.335,-.31,-.28},face+.0014,shore);
+    for(int i=0;i<3;++i)
+        m.panel(coord(-.05+i*.07,-.38-i*.028,face+.00172),
+                -X*(aw*(.18-.045*i)), Z*(.005*ah),stripe);
+    // Fit the front layers just inside the authored depth, without changing
+    // the matte cast or moving any part outside the guarded socket envelope.
+    for(auto &v:fit.mesh.vertices) v.position.y*=.81f;
+    fit.mesh.finalize();
+    return std::move(fit.mesh);
+}
 }
 
 Mesh fixtureMesh(const hillside::Prop &p) {
     const auto t=std::string_view(p.asset);
     auto substitute=p;
+    if(t=="wall_art_landscape" || t=="wall_art_study")
+        return framedPrint(2*p.box.half.x,2*p.box.half.y,2*p.box.half.z,t=="wall_art_study");
     if(t=="side_cabinet") substitute.asset="nightstand";
     if(t!="office_desk" && t!="office_chair" && t!="divider" && t!="monitor" &&
        t!="meeting_table" && t!="reception" && t!="coffee_machine" && t!="pantry")

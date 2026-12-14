@@ -1,6 +1,5 @@
 #include "game/runtime/walkable_view.hpp"
 #include "engine/hillside/model/resident_models.hpp"
-#include "engine/hillside/building.hpp"
 #include "engine/logging/log.hpp"
 #include "engine/renderer/reference_mesh.hpp"
 #include "engine/renderer/visibility.hpp"
@@ -9,6 +8,8 @@
 #include "game/runtime/hillside_view.hpp"
 #include "game/runtime/home_hud_font.hpp"
 #include "game/settlement/walkable_facade.hpp"
+#include "game/settlement/walkable_props.hpp"
+#include "game/settlement/walkable_terrain.hpp"
 #include "game/settlement/walkable_stream.hpp"
 #include "game/settlement/walkable_snapshot.hpp"
 #include "game/settlement/walkable_walk.hpp"
@@ -91,38 +92,65 @@ std::shared_ptr<const Mesh> sign(const FacadePart &p,std::u32string_view label) 
     m.finalize();
     return std::make_shared<Mesh>(std::move(m));
 }
-std::shared_ptr<const Mesh> distantSlope(const Parcel &p) {
-    const auto seed=p.seed;
-    const double w=(11.+.05*double(seed%10))*.5,d=(9.25+.05*double((seed*17)%6))*.5;
-    const double e=(seed%2?1.:-1.)*(seed%7==0?3.45:.9+.08*double((seed*7)%10));
-    const auto field=home::geo::site({-w,-d,w,d},{0,1},{e,-d});
-    constexpr unsigned nx=37,ny=47;
-    auto m=std::make_shared<Mesh>();
-    std::vector<glm::vec3> positions;
-    for(unsigned j=0;j<ny;++j) for(unsigned i=0;i<nx;++i) {
-        const double x=-9.25+18.5*i/(nx-1), y=-6.85+22.85*j/(ny-1);
-        double lower=-5.,upper=7.;
-        for(int k=0;k<14;++k) {
-            const double middle=(lower+upper)*.5;
-            if(field.sample({x,y,middle}).distance<0.) lower=middle;
-            else upper=middle;
-        }
-        const auto shoulder=std::clamp(std::min((9.25-std::abs(x))/.75,(16.-y)/2.1),0.,1.);
-        const auto taper=shoulder*shoulder*(3.-2.*shoulder);
-        positions.push_back({x,y,std::lerp(-.089-p.origin.z,(lower+upper)*.5,taper)});
+// Canonical, normalized prototypes. Each finish/mesh pair is one
+// instanced submission for all street furniture in the district.
+std::shared_ptr<const Mesh> streetMesh(PropMesh kind) {
+    constexpr unsigned sides=10;
+    constexpr float tau=6.28318530718f;
+    using Ring=std::pair<float,float>;
+    std::vector<Ring> profile;
+    switch(kind) {
+        case PropMesh::Post: profile={{-.5f,.5f},{-.46f,.5f},{.42f,.47f},{.5f,.44f}};break;
+        case PropMesh::Taper: profile={{-.5f,.34f},{-.46f,.35f},{.40f,.5f},{.5f,.48f}};break;
+        case PropMesh::Crown: profile={{-.5f,.12f},{-.40f,.34f},{-.21f,.47f},{.05f,.49f},
+                                         {.28f,.41f},{.42f,.26f},{.5f,.09f}};break;
+        case PropMesh::Box: return std::make_shared<Mesh>(cubeMesh());
     }
-    for(unsigned j=0;j<ny;++j) for(unsigned i=0;i<nx;++i) {
-        const auto q=positions[j*nx+i];
-        const auto v=positions[j*nx+std::min(i+1,nx-1)]-positions[j*nx+(i?i-1:0)];
-        const auto u=positions[std::min(j+1,ny-1)*nx+i]-positions[(j?j-1:0)*nx+i];
-        m->vertices.push_back({q,glm::normalize(glm::cross(v,u)),{1,1,1},{0,3},{q.x,q.y},{glm::normalize(v),1}});
-        if(i+1<nx && j+1<ny) {
-            auto a=j*nx+i;
-            m->indices.insert(m->indices.end(),{a,a+1,a+nx+1,a,a+nx+1,a+nx});
+    auto m=std::make_shared<Mesh>();
+    const auto vertex=[&](unsigned row,unsigned side) {
+        auto [z,r]=profile[row];
+        const float a=tau*float(side%sides)/sides;
+        if(kind==PropMesh::Crown) {
+            r*=.945f+.054f*std::sin(3*a+.72f*row);
+            z+=.035f*std::cos(3*a+.4f*row)*(1.f-2.f*std::abs(z));
         }
+        return glm::vec3(r*std::cos(a),r*std::sin(a),z);
+    };
+    const auto tri=[&](glm::vec3 a,glm::vec3 b,glm::vec3 c,float light) {
+        const auto n=glm::normalize(glm::cross(b-a,c-a));
+        const auto t=glm::normalize(b-a);
+        for(auto q:{a,b,c}) {
+            m->indices.push_back(static_cast<std::uint32_t>(m->vertices.size()));
+            m->vertices.push_back({q,n,glm::vec3(light),{},{q.x,q.z},{t,1.f}});
+        }
+    };
+    for(unsigned row=0;row+1<profile.size();++row) for(unsigned side=0;side<sides;++side) {
+        const auto a=vertex(row,side),b=vertex(row,side+1),c=vertex(row+1,side+1),d=vertex(row+1,side);
+        const auto light=kind==PropMesh::Crown?.82f+.17f*float((row*17+side*7)%11)/10.f:1.f;
+        tri(a,b,c,light);tri(a,c,d,light);
+    }
+    for(unsigned i=0;i<sides;++i) {
+        const auto last=static_cast<unsigned>(profile.size()-1);
+        tri({0,0,-.5f},vertex(0,i+1),vertex(0,i),.82f);
+        tri({0,0,.5f},vertex(last,i),vertex(last,i+1),1.f);
     }
     m->finalize();
     return m;
+}
+Material streetPaint(PropMaterial m) {
+    switch(m) {
+        case PropMaterial::Metal:return coat({.089f,.102f,.104f},.48f);
+        case PropMaterial::LampGlow: {
+            auto color=coat({.80f,.55f,.27f},.33f);
+            color.emissive={.24f,.119f,.039f};
+            return color;
+        }
+        case PropMaterial::Bark:return coat({.20f,.108f,.055f});
+        case PropMaterial::Leaves:return coat({.095f,.29f,.117f});
+        case PropMaterial::Planter:return coat({.35f,.335f,.302f});
+        case PropMaterial::Seat:return coat({.35f,.187f,.083f},.57f);
+    }
+    throw std::logic_error("unknown street finish");
 }
 bool inFrustum(const Parcel &p,const glm::mat4 &vp) {
     unsigned mask=63;
@@ -162,6 +190,7 @@ struct View::State {
     dit::ResidentModels models;
     std::shared_ptr<const Mesh> cube=std::make_shared<Mesh>(cubeMesh());
     Batches publicSpace;
+    std::vector<StreetProp> furniture;
     std::map<std::uint64_t,Batches> shells;
     std::map<std::uint64_t,Payload> live;
     Walker walker;
@@ -173,13 +202,16 @@ struct View::State {
     unsigned framesSeen{};
 
     explicit State(const RuntimeConfig &c)
-        : config(c),district(plan(c.seed)),stream(bounds(district)),
+        : config(c),district(plan(c.seed)),stream(bounds(district)),furniture(streetProps(district,c.seed)),
           walker(district,[this](std::uint64_t id){
               if(auto i=live.find(id);i!=live.end()) return i->second.controls();
               return Controllers{};
-          }) {
+          },furniture) {
         for(const auto &p:district.parcels) shell(p);
         streets();
+        auto ground=districtTerrain(district);
+        if(ground) publicSpace.push_back(draw(ground,coat({1,1,1})));
+        streetFurniture();
         log(LogLevel::info,std::format("Walkable startup parcels={} active=0 model_requests=0",district.parcels.size()));
         if(c.walkableAudit) audit();
     }
@@ -191,7 +223,6 @@ struct View::State {
     void shell(const Parcel &p) {
         auto transform=placement(p);
         auto &out=shells[p.id];
-        if(p.kind==Kind::HillsideHouse) out.push_back(draw(distantSlope(p),Material{},transform));
         std::map<Finish,std::shared_ptr<std::vector<glm::mat4>>> groups;
         for(const auto &part:exterior(p)) {
             auto &group=groups[part.finish];
@@ -211,6 +242,26 @@ struct View::State {
             out.push_back(std::move(d));
         }
     }
+    void streetFurniture() {
+        using BatchKey=std::pair<PropMesh,PropMaterial>;
+        std::map<BatchKey,std::shared_ptr<std::vector<glm::mat4>>> transforms;
+        std::map<PropMesh,std::shared_ptr<const Mesh>> meshes;
+        for(const auto &asset:furniture) for(const auto &part:asset.parts) {
+            auto &group=transforms[{part.mesh,part.material}];
+            if(!group) group=std::make_shared<std::vector<glm::mat4>>();
+            group->push_back(box(part.center,part.half));
+        }
+        for(const auto &[key,group]:transforms) {
+            const auto &[model,finish]=key;
+            auto &mesh=meshes[model];
+            if(!mesh) mesh=streetMesh(model);
+            auto d=draw(mesh,streetPaint(finish));
+            d.instances=group;
+            if(finish==PropMaterial::LampGlow) d.castsShadow=false;
+            publicSpace.push_back(std::move(d));
+        }
+        log(LogLevel::info,std::format("Walkable street_props={} batches={}",furniture.size(),transforms.size()));
+    }
     void streets() {
         auto make=[&](glm::vec3 color,std::initializer_list<std::pair<Point,Point>> pieces) {
             auto v=std::make_shared<std::vector<glm::mat4>>();
@@ -219,9 +270,17 @@ struct View::State {
         };
         // Do not lay a nearly coplanar grass plane under the entire
         // asphalt ribbon; high aerial shots can quantize both to one depth.
-        const auto land=[&](double lo,double hi,double a,double b){
+        const auto fill=[&](double lo,double hi,double a,double b){
             if(lo<hi && a<b) make({.30f,.40f,.24f},{{{(lo+hi)/2,(a+b)/2,-.51},
               {(hi-lo)/2,(b-a)/2,.42}}});
+        };
+        const auto cut=districtTerrainBounds(district);
+        const auto land=[&](double lo,double hi,double a,double b){
+            const auto x0=std::max(lo,cut.x0),x1=std::min(hi,cut.x1);
+            const auto y0=std::max(a,cut.y0),y1=std::min(b,cut.y1);
+            if(x0>=x1 || y0>=y1) {fill(lo,hi,a,b);return;}
+            fill(lo,x0,a,b); fill(x1,hi,a,b);
+            fill(x0,x1,a,y0); fill(x0,x1,y1,b);
         };
         land(-66,district.roads.front().a.x,-47,47);
         land(district.roads.back().b.x,85,-47,47);
@@ -302,8 +361,8 @@ struct View::State {
         result.buildMs=std::chrono::duration<double,std::milli>(Clock::now()-start).count();
         return result;
     }
-    void updateStream(bool synchronous) {
-        const auto p=walker.feet();
+    void updateStream(bool synchronous,std::optional<Point> focus={}) {
+        const auto p=focus.value_or(walker.feet());
         if(queued && generation.valid() && generation.wait_for(std::chrono::seconds(0))==std::future_status::ready) {
             const auto &q=parcel(*queued);
             const Footprint b{q.id,q.origin.x,q.origin.y,(q.footprint.x1-q.footprint.x0)/2,
@@ -416,25 +475,30 @@ struct View::State {
     void tick(Frame &frame,const Window &window,const FrameTiming &t,float aspect,unsigned index) {
         const bool overview=config.walkableView=="overview" ||
             (config.walkableView.empty() && config.cityView!="walk");
-        const bool street=config.walkableView=="street";
+        const bool street=config.walkableView=="street",corner=config.walkableView=="corner";
         if(window.headless()) prepare(index);
-        else if(!overview) controls(window,t);
-        if(!overview && config.walkableView!="tour") {
+        if(corner && window.headless() && !index && !stream.metrics().loads) {
+            const Point apron{16.5,-13.8,0};
+            updateStream(true,apron);
+            updateStream(true,apron);
+        }
+        else if(!overview&&!corner) controls(window,t);
+        if(!overview && !corner && config.walkableView!="tour") {
             updateStream(window.headless());
             if(street && !index) updateStream(true);
         }
         frame.draws.clear();frame.lights.clear();frame.volumes.clear();
         frame.visible=frame.culled=0; frame.overlay.reset();
-        const auto eye=overview?glm::vec3{15,-34,91}:street?glm::vec3{-33,-5.9f,1.60f}:vector(walker.eye());
-        const auto aim=overview?glm::vec3{14,-2,2.2}:street?glm::vec3{4,1,3.8}:eye+vector(walker.facing());
+        const auto eye=overview?glm::vec3{15,-34,91}:street?glm::vec3{-33,-5.9f,1.60f}:corner?glm::vec3{-5.5f,-1.95f,6.4f}:vector(walker.eye());
+        const auto aim=overview?glm::vec3{14,-2,2.2}:street?glm::vec3{4,1,3.8}:corner?glm::vec3{14.8f,-13.4f,1.45f}:eye+vector(walker.facing());
         frame.eyeWorld=eye;
-        auto projection=glm::perspectiveRH_ZO(overview?.93f:street?1.13f:1.14f,aspect,.052f,215.f);
+        auto projection=glm::perspectiveRH_ZO(overview?.93f:street?1.13f:corner?.96f:1.14f,aspect,.052f,215.f);
         projection[1][1]*=-1.f;
         frame.viewProjection=projection*glm::lookAtRH(eye,aim,up);
-        const bool peeking=!overview&&!street&&walker.peeking();
+        const bool peeking=!overview&&!street&&!corner&&walker.peeking();
         frame.equidistantHalfAngle=peeking?.97f:0.f;
         frame.sky={up,-1};frame.fog={.59f,.70f,.80f,0.f};frame.clear={.47f,.65f,.83f};
-        frame.exposure=overview||street?1.10f:1.19f;
+        frame.exposure=overview||street||corner?1.10f:1.19f;
         const auto sun=glm::normalize(glm::vec3{-4.2f,-5.2f,7.4f});
         auto shadow=glm::orthoRH_ZO(-55.f,55.f,-55.f,55.f,.3f,168.f);shadow[1][1]*=-1.f;
         const glm::vec3 center=overview?glm::vec3{0,3,7}:glm::vec3(eye.x,eye.y,4);
@@ -450,7 +514,7 @@ struct View::State {
                 frame.draws.insert(frame.draws.end(),drawList.begin(),drawList.end());
             }
         };
-        const auto owner=street||overview?std::nullopt:walker.owner();
+        const auto owner=street||overview||corner?std::nullopt:walker.owner();
         const bool indoors=owner && walker.inside();
         if(owner) emit(parcel(*owner),indoors,true);
         for(const auto &p:district.parcels) {
@@ -482,7 +546,7 @@ struct View::State {
             const auto d=[&](const Draw &v){auto delta=glm::vec3(v.model[3])-eye;return glm::dot(delta,delta);};
             return d(a)>d(b);
         });
-        if(config.cityView=="walk" && !peeking && !config.hideHud && !overview && !street) {
+        if(config.cityView=="walk" && !peeking && !config.hideHud && !overview && !street && !corner) {
             const auto [w,h]=window.pixels();
             if(w>=8 && h>=8) {
                 auto mark=std::make_shared<Overlay>();
