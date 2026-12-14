@@ -3,6 +3,10 @@
 #include "common/draw.glsl"
 
 layout(location = 0) in vec3 position;
+layout(location = 6) in vec4 instance0;
+layout(location = 7) in vec4 instance1;
+layout(location = 8) in vec4 instance2;
+layout(location = 9) in vec4 instance3;
 layout(location = 1) in vec3 normal;
 layout(location = 2) in vec3 albedo;
 layout(location = 3) in vec2 legacyMetalRough;
@@ -19,14 +23,20 @@ layout(location = 5) out vec4 lightSpace;
 layout(location = 6) out vec2 surfaceData;
 
 void main() {
-    vec4 relative = drawData.model * vec4(position, 1);
-    mat3 basis = mat3(drawData.model);
+    mat4 model = gl_InstanceIndex == 0 ? drawData.model : drawData.model * mat4(instance0, instance1, instance2, instance3);
+    vec4 relative = model * vec4(position, 1);
+    mat3 basis = mat3(model);
     world = relative.xyz;
     n = transpose(inverse(basis)) * normal;
     t = vec4(basis * tangent.xyz, tangent.w * sign(determinant(basis)));
     vertexColor = albedo;
     surfaceData = legacyMetalRough;
     texCoord = uv;
+    if (gl_InstanceIndex != 0 && uv.x >= 10000.) {
+        vec3 U = normalize(t.xyz);
+        vec3 V = cross(normalize(n), U) * t.w;
+        texCoord = vec2(dot(world, U), dot(world, V));
+    }
     lightSpace = scene.lightVP * relative;
     gl_Position = scene.viewProjection * relative;
     // Infinite far plane with reversed D32 for planetary camera ranges.

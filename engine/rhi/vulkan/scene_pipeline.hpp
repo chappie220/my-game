@@ -16,6 +16,7 @@ inline VkPipeline makePipeline(VkDevice device, VkPipelineLayout layout, VkForma
     const bool tone = pass == PassId::Tone;
     const bool triangle = pass == PassId::Triangle || tone;
     static_assert(sizeof(Vertex) == 68 && offsetof(Vertex, tangent) == 52);
+    static_assert(sizeof(glm::mat4) == 64);
     const bool shadow = pass == PassId::Shadow;
     Shader vertex(device, overlay    ? "overlay.vert.spv"
                           : tone       ? "tone.vert.spv"
@@ -45,21 +46,30 @@ inline VkPipeline makePipeline(VkDevice device, VkPipelineLayout layout, VkForma
         stages[1].stage = VK_SHADER_STAGE_FRAGMENT_BIT;
         stages[1].module = fragment->module;
     }
-    const VkVertexInputBindingDescription binding{0, sizeof(Vertex), VK_VERTEX_INPUT_RATE_VERTEX};
+    const std::array bindings{
+        VkVertexInputBindingDescription{0, sizeof(Vertex), VK_VERTEX_INPUT_RATE_VERTEX},
+        VkVertexInputBindingDescription{1, sizeof(glm::mat4), VK_VERTEX_INPUT_RATE_INSTANCE}};
+    constexpr auto instanceAttr = [](std::uint32_t column) {
+        return VkVertexInputAttributeDescription{6 + column, 1, VK_FORMAT_R32G32B32A32_SFLOAT,
+                                                 column * 16};
+    };
     const std::array attrs{
         VkVertexInputAttributeDescription{0, 0, VK_FORMAT_R32G32B32_SFLOAT, offsetof(Vertex, position)},
         VkVertexInputAttributeDescription{1, 0, VK_FORMAT_R32G32B32_SFLOAT, offsetof(Vertex, normal)},
         VkVertexInputAttributeDescription{2, 0, VK_FORMAT_R32G32B32_SFLOAT, offsetof(Vertex, albedo)},
         VkVertexInputAttributeDescription{3, 0, VK_FORMAT_R32G32_SFLOAT, offsetof(Vertex, metalRough)},
         VkVertexInputAttributeDescription{4, 0, VK_FORMAT_R32G32_SFLOAT, offsetof(Vertex, uv)},
-        VkVertexInputAttributeDescription{5, 0, VK_FORMAT_R32G32B32A32_SFLOAT, offsetof(Vertex, tangent)}};
+        VkVertexInputAttributeDescription{5, 0, VK_FORMAT_R32G32B32A32_SFLOAT, offsetof(Vertex, tangent)},
+        instanceAttr(0), instanceAttr(1), instanceAttr(2), instanceAttr(3)};
+    const std::array shadowAttrs{attrs.front(), instanceAttr(0), instanceAttr(1),
+                                instanceAttr(2), instanceAttr(3)};
     VkPipelineVertexInputStateCreateInfo input{};
     input.sType = VK_STRUCTURE_TYPE_PIPELINE_VERTEX_INPUT_STATE_CREATE_INFO;
     if (!triangle) {
-        input.vertexBindingDescriptionCount = 1;
-        input.pVertexBindingDescriptions = &binding;
-        input.vertexAttributeDescriptionCount = shadow ? 1u : static_cast<std::uint32_t>(attrs.size());
-        input.pVertexAttributeDescriptions = attrs.data();
+        input.vertexBindingDescriptionCount = static_cast<std::uint32_t>(bindings.size());
+        input.pVertexBindingDescriptions = bindings.data();
+        input.vertexAttributeDescriptionCount = static_cast<std::uint32_t>(shadow ? shadowAttrs.size() : attrs.size());
+        input.pVertexAttributeDescriptions = shadow ? shadowAttrs.data() : attrs.data();
     }
     VkPipelineInputAssemblyStateCreateInfo assembly{};
     assembly.sType = VK_STRUCTURE_TYPE_PIPELINE_INPUT_ASSEMBLY_STATE_CREATE_INFO;

@@ -753,3 +753,17 @@ evidence = ".agent-team/reports/worktree-recovery.md，复核旧文件、脚下�
 [task.gate.performance]
 result = "not-applicable"
 evidence = "仅新增测试和更新文档，无运行时开销变更。独立测量记录了千点测试耗时，无硬性计时断言"
+
+[[task]]
+id = "OMG-HILLSIDE-001"
+title = "坡地独栋住宅的 R2、实机渲染与步行集成"
+team = "Director"
+owner = "studio-cto"
+input = "基准 2b15887；已验收的 HillsideHouse 源码与 A/B 两级权重"
+output = "Vulkan 离屏回读、室内外实际步行、三套地区式样、回归日志"
+depends = []
+paths = ["engine/hillside", "game/hillside", "game/runtime", "engine/physics", "engine/rhi/vulkan", "shaders", "tests", "assets/hillside"]
+acceptance = ["原有场景/参数回归通过，Release/ASan CTest 全绿", "Vulkan 验证层实跑抓图，无错误", "上下 U 形楼梯和露台门经真实输入步进验证"]
+status = "In Progress"
+branch = "feat/hillside-house"
+implementer = "studio-cto"
