@@ -111,6 +111,13 @@ void Builder::apartment(Unit &u) {
     for(std::size_t i=0;i<f.rooms.size();++i) {
         const auto &r=f.rooms[i];
         l::Room cell{r.x,r.y,r.w,r.d,z,r.type,{}};
+        cell.tall_threshold=tallFurnitureHeight;
+        const auto rBounds=bounds(r);
+        // Apartment local +Y points out of the building on either mirrored wing.
+        const double side = f.outer.w*.5-.2, back = f.outer.d*.5-.2;
+        if (centre.x<0 && rBounds.x0 <= -side+eps) cell.tall_clearance[0]=curtainClearance;
+        if (centre.x>0 && rBounds.x1 >=  side-eps) cell.tall_clearance[1]=curtainClearance;
+        if (rBounds.y1 >= back-eps) cell.tall_clearance[3]=curtainClearance;
         for(const auto &d:f.doors) if(d.a==int(i) || d.b==int(i)) {
             const double direction=d.b==int(i)?1.:-1.;
             const auto nx=d.nx*direction,ny=d.ny*direction;

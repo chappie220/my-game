@@ -29,6 +29,16 @@ struct Unit {
     Point center, half;   // centre on floor
     std::vector<std::uint32_t> rooms;
 };
+enum class WallKind { SolidInterior, InteriorGlazing, GlassCurtain };
+struct WallSegment {
+    bool axisX; // true: tangent X, fixed Y
+    double plane, lo, hi, thickness;
+    int level;
+    WallKind kind;
+    bool no_tall_wall_furniture;
+};
+inline constexpr double tallFurnitureHeight = 1.50;
+inline constexpr double curtainClearance = .60;
 struct Scene {
     Mode mode{};
     int floors{};
@@ -36,6 +46,7 @@ struct Scene {
     std::vector<Box> shell; // walkable supports included; glazing == "glazing"
     std::vector<int> shellLevel;
     std::vector<bool> facade;
+    std::vector<WallSegment> walls; // placement policy, independent of the mullion mesh
     std::vector<Prop> props;
     std::vector<Room> rooms; // id == index
     std::vector<Portal> portals; // index 0: double glass entrance, total width

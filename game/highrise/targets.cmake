@@ -31,6 +31,12 @@ if(BUILD_TESTING)
     endif()
     set_tests_properties(highrise.${test} PROPERTIES TIMEOUT 240)
   endforeach()
+  # Shard the 64 seeds so CTest can exercise them in parallel in both modes.
+  foreach(first IN ITEMS 0 8 16 24 32 40 48 56)
+    add_test(NAME highrise.curtain_seed_${first}
+      COMMAND omg_highrise_scene_tests "${OMG_ASSETS}" 8 ${first})
+    set_tests_properties(highrise.curtain_seed_${first} PROPERTIES TIMEOUT 600)
+  endforeach()
   if(OMG_GRAPHICS_TESTS)
     add_test(NAME runtime.highrise COMMAND "${Python3_EXECUTABLE}"
       "${PROJECT_SOURCE_DIR}/tests/highrise_graphics.py" $<TARGET_FILE:omg_runtime>
