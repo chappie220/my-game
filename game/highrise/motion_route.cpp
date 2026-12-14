@@ -79,6 +79,31 @@ bool Motion::travel(std::string_view destination, Observer afterTick) {
     auto entry = xy(s.entry);
     if (!move(entry - 1.7 * xy(s.portals.front().inward))) return false;
     if (destination == "entry") return pose(at(entry, 1.39));
+    if (s.shopFrontage>=0) {
+        const auto in=xy(s.portals.front().inward);
+        if (!use(0) || !move(entry+1.50*in)) return false;
+        const auto lateral=P{in.y,-in.x};
+        if(destination=="stock") {
+            if(s.mode!=Mode::Office || s.portals.size()!=2) return false;
+            const auto c=xy(s.portals[1].center);
+            // Shop-local coordinates: front and rear cross aisles are both
+            // part of the public layout, even when the shelves are projected.
+            auto local=[&](double x,double y) {
+                return entry+(x+.60)*lateral+(y+3.90)*in;
+            };
+            return move(local(-4.04,-2.40)) && move(local(-4.04,1.41)) &&
+                   move(c-.65*in) && use(1) && move(c+.65*in) &&
+                   pose(at(c+in,1.4));
+        }
+        if(s.mode==Mode::Apartment) {
+            // From the end of the banquette aisle both the service line and
+            // the opposite window-side tables fall in the player's view.
+            return move(entry+1.82*in) && move(entry+1.82*in-3.43*lateral) &&
+                   pose(at(entry+3.56*in+1.50*lateral,1.29));
+        }
+        return move(entry-3.53*lateral+1.50*in) && move(entry-3.53*lateral+.54*in) &&
+               pose(at(entry+4.70*in+1.00*lateral,1.09));
+    }
     if (!use(0) || !move(entry + P{0., 1.65})) return false;
     if (destination == "lobby") {
         auto desk = std::ranges::find(s.props, "reception", &Prop::asset);
