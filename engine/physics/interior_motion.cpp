@@ -77,14 +77,22 @@ bool anyBlocker(const Collision &c, Vec feet, Test test) {
     if (overlaps(feet, box) && test(box))
       return true;
   for (auto &box : c.plan.surfaces)
-    if (overlaps(feet, box, stepHeight) && test(box))
+    if (overlaps(feet, box, c.shinClearance) && test(box))
       return true;
   return false;
 }
 
 // In the inverse pin frame, the upright player is still a disc. Keep
 // handles separate so the whole slab is not inflated to the lever depth.
-template <typename Test> bool anyDoor(const Collision &c, Vec feet, Test test) {
+template <typename Test> bool anyOriented(const Collision &c, Vec feet, Test test) {
+  for (const auto &body : c.oriented) {
+    if (!overlaps(feet, body.local))
+      continue;
+    Rotation rotation(body.yaw);
+    Point p = rotation.inverse(Point(feet) - body.origin);
+    if (test(body.local, p, rotation))
+      return true;
+  }
   for (size_t i = 0; i < c.doors.size(); ++i) {
     const auto &d = c.plan.doors[i];
     if (!overlaps(feet, d.closed))
@@ -102,7 +110,7 @@ bool blocked(const Collision &c, Vec feet) {
   return anyBlocker(
              c, feet,
              [feet](const Box &box) { return intersects(Point(feet), box); }) ||
-         anyDoor(c, feet, [](const Box &box, Point p, Rotation) {
+         anyOriented(c, feet, [](const Box &box, Point p, Rotation) {
            return intersects(p, box);
          });
 }
@@ -282,7 +290,7 @@ Vec walk(const Collision &c, Vec feet, Point displacement) {
       cast(hit, p, direction, box);
       return false;
     });
-    anyDoor(c, feet, [&](const Box &box, Point local, Rotation rotation) {
+    anyOriented(c, feet, [&](const Box &box, Point local, Rotation rotation) {
       cast(hit, local, rotation.inverse(direction), box, rotation);
       return false;
     });

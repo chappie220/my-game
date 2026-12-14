@@ -40,10 +40,26 @@ float grain(vec2 p, float freq, float width) {
 }
 void finish(int type, vec2 p, float width, vec2 footprint, inout vec3 color, inout float rough, out vec2 slope) {
     slope = vec2(0.);
-    if (type == 1 || type == 13) {
-        if (type == 13) {
+    if (type == 25) {
+        // Terrazzo aggregate is in metres, filtered at the glancing footprint.
+        // Cell-sized flecks never cross their boundaries, so the field is
+        // continuous on the matrix even when the chip colour changes.
+        const float frequency = 91.;
+        vec2 q = p * frequency;
+        ivec2 cell = ivec2(floor(q));
+        float random = hash(cell);
+        vec2 offset = vec2(hash(cell + ivec2(13,37)), hash(cell + ivec2(29,53)));
+        float d = length((fract(q)-(.5+.30*(offset-.5)))*vec2(1.,1.4));
+        float radius = .12+.18*hash(cell+ivec2(31,9));
+        float aa = clamp(.75*width*frequency, .025, .19);
+        float fleck = (1.-smoothstep(radius-aa,radius+aa,d))*resolve(frequency,width);
+        vec3 mineral = mix(vec3(.22,.19,.13), vec3(.57,.62,.64), step(.55,random));
+        color = mix(color*(1.+.12*grain(p,14.,width)), mineral, fleck*.65);
+        rough += .09*fleck;
+    } else if (type == 1 || type == 13 || type == 24) {
+        if (type != 1) {
             // Stagger plank joints and vary the stain and clear coat per board.
-            vec2 dim = vec2(1.28,.172);
+            vec2 dim = type==24 ? vec2(1.63,.255) : vec2(1.28,.172);
             float row = floor(p.y/dim.y);
             p.x += row*.42 + .071*hash(ivec2(row,2));
             float variant = hash(ivec2(floor(p/dim)))-.5;
