@@ -129,6 +129,7 @@ target_link_libraries(omg_runtime PRIVATE omg_platform omg_rhi omg_home glm::glm
 include(game/hillside/targets.cmake)
 include(game/highrise/targets.cmake)
 include(game/shop/targets.cmake)
+target_link_libraries(omg_highrise_core PUBLIC omg_shop_core)
 option(OMG_TRACY "Enable CPU frame tracing with a system Tracy client" OFF)
 if(OMG_TRACY)
   find_package(Tracy CONFIG REQUIRED)

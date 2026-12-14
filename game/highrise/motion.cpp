@@ -229,8 +229,9 @@ struct Motion::State {
     bool obstruction{};
     TravelStats stats;
     std::vector<bool> entered;
+    bool residentAccess;
 
-    explicit State(const Scene &s) : scene(s) {
+    explicit State(const Scene &s,bool resident) : scene(s),residentAccess(resident) {
         const bool tower=s.shopFrontage<0;
         if (s.portals.empty() || s.portals.front().kind != Kind::Entrance ||
             (tower ? s.floors < 4 || s.floors > 6 || int(s.cores.size()) != s.floors
@@ -258,7 +259,7 @@ struct Motion::State {
     V eye() const { return {P(feet), eyeZ}; }
     int level() const {
         int i = 0;
-        while (i + 1 < scene.floors && feet.z + 1e-7 >= altitude(i + 1)) ++i;
+        while (i + 1 < scene.floors && feet.z + 1e-7 >= altitude(scene,i + 1)) ++i;
         return i;
     }
 
@@ -351,7 +352,9 @@ struct Motion::State {
         int index = target();
         if (index < 0) return;
         auto &g = gates[index];
-        if (g.bolted) obstruction = true;
+        const bool restricted=scene.mixedUse && index==0 && !residentAccess &&
+            glm::dot(P(feet)-xy(g.portal.center),g.n)<0.;
+        if (g.bolted || restricted) obstruction = true;
         else if (in.use) g.goal = g.goal > 0 ? 0. : 1.;
         else {
             const auto deg = std::abs(g.doors[0].angle(g.goal)) * (180. / std::numbers::pi);
@@ -415,7 +418,7 @@ struct Motion::State {
     }
 };
 
-Motion::Motion(const Scene &s) : state_(std::make_unique<State>(s)) {}
+Motion::Motion(const Scene &s,bool residentAccess) : state_(std::make_unique<State>(s,residentAccess)) {}
 Motion::Motion(Motion &&) noexcept = default;
 Motion &Motion::operator=(Motion &&) noexcept = default;
 Motion::~Motion() = default;

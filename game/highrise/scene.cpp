@@ -85,7 +85,7 @@ void Builder::street() {
     add("path",{-55,-36,55,-26.48},-.25,0,true,true);
     for(int i=-10; i<=10; ++i)
         add("extwall",{i*5.-1.20,-21.30,i*5.+1.20,-21.18},-.13,-.126,true,false,false);
-    for(double k:{-1.,1.}) {
+    if(!s.mixedUse) for(double k:{-1.,1.}) {
         const double x=k*11.55;
         add("stone",{x-1.72,-14.87,x+1.72,-13.96},0,.44,true);
         add("timber",{x-1.76,-14.90,x+1.76,-13.93},.44,.51,true);
@@ -97,6 +97,15 @@ void Builder::street() {
     for(double k:{-1.,1.}) {
         auto x=k*15.6;
         add("path",{std::min(x,55*k),-11.1,std::max(x,55*k),11.1},-.25,0,true,true);
+    }
+    if(s.mixedUse) {
+        add("soffit",{-2.77,-11.99,2.77,-11.10},2.71,2.84,true,false,false);
+        add("mixed_entry_sign",{-2.71,-12.03,2.71,-11.99},2.89,3.29,true,false,false);
+        add("frame",{1.57,-11.145,1.69,-11.100},1.06,1.27,true,false,false);
+        add("luminous",{1.60,-11.151,1.66,-11.145},1.19,1.21,true,false,false);
+        for(double x:{-1.6,0.,1.6})
+            add("luminous",{x-.28,-11.81,x+.28,-11.66},2.69,2.71,true,false,false);
+        return;
     }
     add("soffit",{-5.4,-13.3,5.4,-11.1},2.86,3.03,true);
     add("feature",{-5.4,-13.36,5.4,-13.3},2.86,3.08,true);
@@ -147,7 +156,7 @@ void Builder::shell() {
 void Builder::core() {
     auto &c=s.cores.emplace_back();
     c.stair={fire.center.x,fire.center.y,z};
-    c.half={3.7,2.55,height(level)*.5};
+    c.half={3.7,2.55,height(s,level)*.5};
     const auto stairRoom=room(Stairwell,0,4.05,2.4,4.9);
     int door=static_cast<int>(s.portals.size());
     s.portals.push_back({{0,1.5,z},{0,1,0},1.20,2.20,Kind::Fire,level,-1,hall,stairRoom});
@@ -203,7 +212,7 @@ void Builder::core() {
 
     if(level+1<s.floors) {
         const auto steps=geo::treads(fire);
-        const double rise=height(level)/18;
+        const double rise=height(s,level)/18;
         for(int i=0;i<17;++i) {
             const double t=z+(i+1)*rise;
             add("stair",steps[i].tread,std::max(z,t-.225),t,false,true);
@@ -230,13 +239,15 @@ void Builder::core() {
     }
 }
 
-void Builder::storey() {
-    z=altitude(level);
-    top=z+height(level)-.20;
-    hall=level?room(Corridor,0,0,30.8,2.8):room(Lobby,0,-4.75,30.8,12.3);
+void Builder::storey(const std::filesystem::path &assets, const std::filesystem::path &weights) {
+    z=altitude(s,level);
+    top=z+height(s,level)-.20;
+    hall=level?room(Corridor,0,0,30.8,2.8):
+        s.mixedUse?room(Lobby,0,-4.74,10.0,12.28):room(Lobby,0,-4.75,30.8,12.3);
     if(!level) street();
-    shell();
+    if(!s.mixedUse) shell();
     core();
+    if(s.mixedUse && !level) { mixedGround(assets,weights); return; }
     for(double x:{-13.5,-9.9,-6.,-2.5,0.,2.5,6.,9.9,13.5})
         lamp(x,0,1.45,.18);
     if(!level) { lobby(); return; }
@@ -260,16 +271,20 @@ void Builder::storey() {
         put("coffee_table",k*1.53,-6.,1.06,.56,.42,k*std::acos(-1.)*.5);
         put("plant",k*3.55,-9.5,.36,.36,1.08,0);
     }
+    if(s.mixedUse) mixedUpperShell();
 }
 } // namespace omg::highrise::build
 
 namespace omg::highrise {
-Scene generate(Mode mode,int floors,std::uint64_t seed,const std::filesystem::path &assets,const std::filesystem::path &commercialWeights) {
+Scene generate(Mode mode,int floors,std::uint64_t seed,const std::filesystem::path &assets,const std::filesystem::path &commercialWeights,bool mixedUse) {
+    if(mixedUse && (floors!=5 || mode!=Mode::Apartment))
+        throw std::invalid_argument("mixed use requires five floors with apartments above");
     if(floors<4 || floors>6) throw std::invalid_argument("highrise needs 4 to 6 floors");
     build::Builder b(assets,mode,commercialWeights);
     b.s.seed=seed;
     b.s.floors=floors;
-    for(;b.level<floors;++b.level) b.storey();
+    b.s.mixedUse=mixedUse;
+    for(;b.level<floors;++b.level) b.storey(assets,commercialWeights);
     return std::move(b.s);
 }
 } // namespace omg::highrise
