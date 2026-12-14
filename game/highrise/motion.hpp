@@ -23,6 +23,9 @@ public:
     Motion &operator=(Motion &&) noexcept;
     void step(city::home::Intent, double dt);
     Point feet() const;
+  Point streetAnchor() const;
+  double streetSurface(Point point) const;
+  bool adopt(Point feet,Point facing);
     Point eye() const;
     Point facing() const;
     void lookAt(Point);

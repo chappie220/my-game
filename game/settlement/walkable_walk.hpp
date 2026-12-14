@@ -1,0 +1,41 @@
+#pragma once
+#include "game/settlement/walkable_plan.hpp"
+#include "game/highrise/motion.hpp"
+#include "game/hillside/motion.hpp"
+
+#include <functional>
+#include <optional>
+
+namespace omg::settlement::walkable {
+struct Controllers { highrise::Motion* high{}; hillside::Motion* house{}; };
+class Walker {
+public:
+    using Lookup=std::function<Controllers(std::uint64_t)>;
+    using StepObserver=std::function<void()>;
+    Walker(const Plan&,Lookup);
+    void step(city::home::Intent,double dt);
+    Point feet() const;
+    Point eye() const;
+    Point facing() const;
+    bool peeking() const;
+    bool inside() const;
+    std::optional<std::uint64_t> owner() const;
+    void lookAt(Point);
+    bool moveTo(Point);
+    bool tour(std::string_view,const StepObserver& afterStep={});
+    bool tourParcel(std::uint64_t id,std::string_view view={},const StepObserver& afterStep={});
+private:
+    const Plan& plan_;
+    Lookup lookup_;
+    Point outdoors_;
+    double yaw_{},pitch_{};
+    const Parcel* parcel_{};
+    StepObserver observer_;
+    std::vector<Point> returnPath_;
+    void observe();
+    bool outsideStep(Point,double);
+    bool go(const Parcel&);
+    bool visit(const Parcel&,std::string_view);
+    bool leave();
+};
+}

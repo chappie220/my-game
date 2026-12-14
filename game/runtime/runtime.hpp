@@ -21,6 +21,8 @@ struct RuntimeConfig {
     std::string houseStyle{"urban_modern"}, houseView;
     std::filesystem::path houseWeights;
     std::string settlement;
+    std::string walkableView;
+    bool walkableAudit{};
     std::string cityView;
     std::optional<std::uint64_t> building;
     std::filesystem::path homeState;

@@ -169,7 +169,7 @@ std::shared_ptr<Overlay> crosshair(int w,int h,int floor,std::u32string_view pro
     return overlay;
 }
 }
-View::View(const RuntimeConfig &config)
+View::View(const RuntimeConfig &config, bool assembled)
     : scene_(makeScene(config)),
       motion_(scene_,!config.mixedGuest), residentAccess_(!config.mixedGuest), cube_(shellMesh(finish(scene_.mode,"entry_chrome"))),
       visibleRooms_(scene_.rooms.size()) {
@@ -179,6 +179,13 @@ View::View(const RuntimeConfig &config)
     std::map<std::pair<std::string,bool>,std::shared_ptr<const Mesh>> prototypes;
     for(std::size_t i=0;i<scene_.shell.size();++i) {
         const auto &b=scene_.shell[i];
+        // A settlement owns the shared road plane and sidewalks. Omit the
+        // standalone site meshes (including striping) from its building view.
+        if (assembled && (b.material=="road" || b.material=="pavement" ||
+            b.material=="path" || b.material=="shop_marking" ||
+            (b.material=="stone" && b.center.z<0 && b.walkable) ||
+            (b.material=="extwall" && b.center.z<0 && !b.walkable)))
+            continue;
         const auto f=scene_.shellLevel.at(i);
         const bool facade=scene_.facade.at(i);
         const auto s=finish(scene_.mode,b.material);
@@ -343,7 +350,6 @@ void View::camera(Frame &frame,float aspect,int width,int height) const {
 }
 void View::visibility() {
     std::ranges::fill(visibleRooms_,0);
-    if(exterior_) return;
     const auto position=motion_.feet();
     const int f=motion_.floor();
     for(const auto &r:scene_.rooms) {
@@ -382,16 +388,16 @@ void View::visibility() {
     if(scene_.mode==Mode::Office || f==0)
         for(const auto &r:scene_.rooms) if(r.level==f) visibleRooms_[r.id]=1;
 }
-void View::render(Frame &frame) {
+void View::render(Frame &frame, bool exterior) {
     frame.draws.clear();
     const int f=motion_.floor();
     const auto band=[&](const Batch &b) {
         if(b.room>=0) {
-            if(!exterior_) return bool(visibleRooms_.at(b.room));
+            if(!exterior) return bool(visibleRooms_.at(b.room));
             const auto &r=scene_.rooms.at(b.room);
             return b.floor==0 || r.center.y<0 || r.center.x>0;
         }
-        return b.facade || b.floor<0 || (exterior_ ? b.floor==0 : std::abs(b.floor-f)<=1);
+        return b.facade || b.floor<0 || (exterior ? b.floor==0 : std::abs(b.floor-f)<=1);
     };
     std::size_t visibleProps=0;
     for(const auto &b:opaque_) if(band(b)) {
@@ -413,7 +419,7 @@ void View::render(Frame &frame) {
     const auto glazing=material(finish(scene_.mode,scene_.shopFrontage<0?"glazing":"shop_pane"),true);
     for(std::size_t i=0;i<scene_.portals.size();++i) {
         const auto &p=scene_.portals[i];
-        if(exterior_?p.level!=0:std::abs(p.level-f)>1) continue;
+        if(exterior?p.level!=0:std::abs(p.level-f)>1) continue;
         const bool glass=p.kind==Kind::Entrance || p.kind==Kind::Office;
         auto paint=material(finish(scene_.mode,glass?"entry_chrome":p.kind==Kind::Fire?"spandrel":"door"));
         for(unsigned l=0;l<(p.kind==Kind::Entrance?2u:1u);++l) {
@@ -459,7 +465,7 @@ void View::render(Frame &frame) {
     frame.lights.clear();
     frame.volumes.clear();
     std::vector<std::size_t> nearest;
-    for(std::size_t i=0;i<lights_.size();++i) if(lightFloors_[i]==(exterior_?0:f)) nearest.push_back(i);
+    for(std::size_t i=0;i<lights_.size();++i) if(lightFloors_[i]==(exterior?0:f)) nearest.push_back(i);
     std::ranges::sort(nearest,std::less<>{},[&](auto i) {
         const auto delta=glm::vec3(lights_[i].positionRange)-frame.eyeWorld;
         return glm::dot(delta,delta);
@@ -472,11 +478,39 @@ void View::render(Frame &frame) {
     frame.culled=unsigned(opaque_.size()+glass_.size()-
         std::ranges::count_if(opaque_,band)-std::ranges::count_if(glass_,paneVisible));
 }
+void View::appendTo(Frame &frame,const glm::mat4 &placement,bool inside) {
+    auto &local=appended_;
+    local.eyeWorld=glm::vec3(glm::inverse(placement)*glm::vec4(frame.eyeWorld,1.f));
+    local.viewProjection=frame.viewProjection*placement;
+    if(inside) visibility();
+    render(local,!inside);
+    for(auto &d:local.draws) {
+        // GPU instance matrices are relative to the batch model.
+        d.model=placement*d.model;
+        frame.draws.push_back(std::move(d));
+    }
+    frame.culled+=local.culled;
+    if(inside) {
+        if(frame.volumes.empty()) frame.volumes.resize(frame.lights.size());
+        for(auto l:local.lights) {
+            if(frame.lights.size()>=16) break;
+            auto at=placement*glm::vec4(glm::vec3(l.positionRange),1.f);
+            l.positionRange={glm::vec3(at),l.positionRange.w};
+            const glm::mat3 basis(placement);
+            l.directionOuter={basis*glm::vec3(l.directionOuter),l.directionOuter.w};
+            auto rotated=glm::abs(basis[0])*l.params.x+glm::abs(basis[1])*l.params.y;
+            l.params={rotated.x,rotated.y,l.params.z+placement[3].z,l.params.w+placement[3].z};
+            frame.lights.push_back(l);
+            frame.volumes.emplace_back();
+        }
+    }
+    frame.visible=static_cast<unsigned>(frame.draws.size());
+}
 void View::update(Frame &frame,const Window &window,const FrameTiming &timing,float aspect) {
     controls(window,timing);
     const auto [w,h]=window.pixels();
     camera(frame,aspect,w,h);
-    visibility();
-    render(frame);
+    if(!exterior_) visibility();
+    render(frame,exterior_);
 }
 }

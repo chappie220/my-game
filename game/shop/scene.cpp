@@ -1,5 +1,5 @@
 #include "scene.hpp"
-#include "engine/hillside/model/dit.hpp"
+#include "engine/hillside/model/resident_models.hpp"
 
 #include <cmath>
 #include <numbers>
@@ -167,10 +167,9 @@ Shop generate(Type type,std::uint64_t seed,const std::filesystem::path &assets,
     result.upper={{0,0,deckTop},2*halfWidth,2*halfDepth,frontageSide};
     shell(s,type,frontageSide);
     namespace c=highrise::commercial;
-    const auto model=dit::Model::load(weights.empty()?assets/"highrise"/"commercial"/"commercial.bin":weights);
-    dit::Arena arena(model);
+    dit::NetworkLease network(weights.empty()?assets/"highrise"/"commercial"/"commercial.bin":weights);
     std::array<float,c::slots*c::features> samples{};
-    model.sample(arena,c::condition(type==Type::Cafe?c::Room::Cafe:c::Room::ConvenienceStore,
+    network.sample(c::condition(type==Type::Cafe?c::Room::Cafe:c::Room::ConvenienceStore,
                   2*innerX,rearY-frontY,entryX/innerX,-1,0,1),seed,samples);
     ++s.callsCommercial;
     const auto tokens=c::decode(samples);
