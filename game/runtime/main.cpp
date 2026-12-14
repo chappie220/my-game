@@ -16,6 +16,7 @@ omg::RuntimeConfig parse(int argc, char **argv) {
     std::set<std::string_view> metroOverrides;
     std::set<std::string_view> sceneOptions;
     bool repeatedSceneOption = false, play = false;
+    std::set<std::string_view> houseOptions;
     for (int i = 1; i < argc; ++i) {
         std::string_view arg(argv[i]);
         if (arg == "--settlement" || arg == "--city-view" || arg == "--route" ||
@@ -23,7 +24,19 @@ omg::RuntimeConfig parse(int argc, char **argv) {
             arg == "--play" || arg == "--cutaway" || arg == "--hour" || arg == "--building" ||
             arg == "--no-hud" || arg == "--capture-audio")
             repeatedSceneOption |= !sceneOptions.insert(arg).second;
-        if (arg == "--settlement" && i+1<argc)
+        if (arg == "--hillside-house" || arg == "--style" ||
+            arg == "--house-view" || arg == "--house-weights") {
+            if (!houseOptions.insert(arg).second)
+                throw std::invalid_argument("duplicate hillside option");
+            if (arg == "--hillside-house") config.hillsideHouse = true;
+            else if (i + 1 >= argc) throw std::invalid_argument("missing hillside option value");
+            else if (arg == "--style") config.houseStyle = argv[++i];
+            else if (arg == "--house-view") config.houseView = argv[++i];
+            else {
+                config.houseWeights = argv[++i];
+                if (config.houseWeights.empty()) throw std::invalid_argument("empty hillside weights path");
+            }
+        } else if (arg == "--settlement" && i+1<argc)
             config.settlement=argv[++i];
         else if (arg == "--play")
             play = true;
@@ -201,7 +214,26 @@ omg::RuntimeConfig parse(int argc, char **argv) {
         } else
             throw std::invalid_argument("Unknown or incomplete option: " + std::string(arg));
     }
-    if (play) {
+    if (config.hillsideHouse) {
+        if (!config.settlement.empty() || !config.cityView.empty() || config.planet ||
+            config.triangle || config.checkWindow || config.moveCamera || config.orthographic ||
+            config.route != "fixed" || repeatedSceneOption)
+            throw std::invalid_argument("conflicting hillside scene options");
+        if (config.houseStyle != "urban_modern" && config.houseStyle != "rural_cabin" &&
+            config.houseStyle != "coastal_villa")
+            throw std::invalid_argument("unknown hillside style");
+        static const std::set<std::string> views{
+            "exterior","entry","living","flex","stairs","upstairs","terrace","return"};
+        if (houseOptions.contains("--house-view") &&
+            (!config.headless || !views.contains(config.houseView)))
+            throw std::invalid_argument("--house-view requires a named headless hillside view");
+        config.housePlay = play;
+        if (config.headless && !config.frames && !config.capture.empty())
+            config.frames = 1;
+    } else if (!houseOptions.empty()) {
+        throw std::invalid_argument("style, house-view and house-weights require --hillside-house");
+    }
+    if (play && !config.hillsideHouse) {
         if (!config.cityView.empty() && config.cityView != "walk")
             throw std::invalid_argument("--play selects its own camera");
         config.cityView = "walk";

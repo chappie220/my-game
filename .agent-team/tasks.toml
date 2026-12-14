@@ -753,3 +753,44 @@ evidence = ".agent-team/reports/worktree-recovery.md，复核旧文件、脚下�
 [task.gate.performance]
 result = "not-applicable"
 evidence = "仅新增测试和更新文档，无运行时开销变更。独立测量记录了千点测试耗时，无硬性计时断言"
+
+[[task]]
+id = "OMG-HILLSIDE-001"
+title = "坡地独栋住宅的 R2、实机渲染与步行集成"
+team = "Director"
+owner = "studio-cto"
+input = "基准 2b15887；已验收的 HillsideHouse 源码与 A/B 两级权重"
+output = "Vulkan 离屏回读、室内外实际步行、三套地区式样、回归日志"
+depends = []
+paths = ["engine/hillside", "game/hillside", "game/runtime", "engine/physics", "engine/rhi/vulkan", "shaders", "tests", "assets/hillside"]
+acceptance = ["原有场景/参数回归通过，Release/ASan CTest 全绿", "Vulkan 验证层实跑抓图，无错误", "上下 U 形楼梯和露台门经真实输入步进验证"]
+status = "Completed"
+candidate = "c7d805f4c5370faca7f482f18d73303c914fdaa971bb73e70633fdb43ab7b7e9"
+branch = "feat/hillside-house"
+implementer = "studio-cto"
+
+[task.gate.build]
+result = "passed"
+evidence = ".agent-team/reports/hillside-house.md，Release、ASan、Debug 完整 CMake 编译与 Vulkan 1.3 SPIR-V 验证"
+
+[task.gate.test]
+result = "passed"
+by = "test-engineer"
+evidence = ".agent-team/reports/hillside-house.md，347/347 Release、346/346 ASan/UBSan、10/10 GPU；独立回读、Golden 及旧房门回归"
+
+[task.gate.static]
+result = "passed"
+evidence = "Git 空白诊断，权重 SHA256SUMS，SDL 虚拟输入与 Vulkan core + sync validation"
+
+[task.gate.interface]
+result = "passed"
+evidence = ".agent-team/reports/hillside-house.md，行星、聚落、旧步行入口及新住宅入口回归"
+
+[task.gate.review]
+result = "passed"
+by = "independent-code-reviewer"
+evidence = ".agent-team/reports/hillside-house.md，独立检查网格绕序、法线、跨架构、可走高度、实例变换与 Vulkan 原始回读"
+
+[task.gate.performance]
+result = "passed"
+evidence = ".agent-team/reports/hillside-house.md，参考场景固定帧预算与绘制数烟测；软件驱动，不据此承诺显卡帧率"

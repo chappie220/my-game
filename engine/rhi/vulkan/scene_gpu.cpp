@@ -79,6 +79,10 @@ struct SceneGpu::Impl {
     WalkingGeometry walking;
     std::vector<std::unique_ptr<MeshBuffers>> freePages;
     std::vector<std::unique_ptr<Buffer>> uploadPages;
+    std::unique_ptr<Buffer> instanceBuffer;
+    std::vector<glm::mat4> instanceTransforms;
+    std::vector<std::uint32_t> instanceOffsets;
+    std::size_t instanceCapacity{};
     std::unordered_map<const Mesh *, std::unique_ptr<MeshBuffers>> meshes;
     VkSampler tileSampler{}, shadowSampler{};
     VkFormat format;
@@ -196,6 +200,8 @@ struct SceneGpu::Impl {
             auto bound = selected;
             const auto transition = shadowPass ? pipelines.transitionShadow
                 : frame.reverseNear > 0 ? pipelines.transitionReverse : pipelines.transition;
+            const VkDeviceSize identityOffset = 0;
+            vkCmdBindVertexBuffers(cmd, 1, 1, &instanceBuffer->handle, &identityOffset);
             for (const auto &draw : frame.draws) {
                 if (shadowPass ? (!draw.castsShadow || !frame.shadows) : !draw.visible)
                     continue;
@@ -224,7 +230,9 @@ struct SceneGpu::Impl {
                 auto geometry = mesh.handle();
                 vkCmdBindVertexBuffers(cmd, 0, 1, &geometry, &mesh.offset);
                 vkCmdBindIndexBuffer(cmd, geometry, mesh.offset + mesh.indexOffset, VK_INDEX_TYPE_UINT32);
-                vkCmdDrawIndexed(cmd, draw.count, 1, draw.first, 0, 0);
+                const auto instances = draw.instances ? static_cast<std::uint32_t>(draw.instances->size()) : 1u;
+                const auto firstInstance = draw.instances ? instanceOffsets[&draw - frame.draws.data()] : 0u;
+                vkCmdDrawIndexed(cmd, draw.count, instances, draw.first, 0, firstInstance);
                 ++stats.draws;
             }
         } else {
@@ -242,6 +250,33 @@ struct SceneGpu::Impl {
         if (textureReady)
             staging.reset();
         transfers.beginFrame();
+        if (!frame.triangle()) {
+            // This host-coherent buffer is updated only after the previous frame fence.
+            instanceTransforms.clear();
+            instanceTransforms.emplace_back(1.f);
+            instanceOffsets.resize(frame.draws.size());
+            for (std::size_t i = 0; i < frame.draws.size(); ++i) {
+                const auto &draw = frame.draws[i];
+                if (!draw.instances || (!draw.visible && !(draw.castsShadow && frame.shadows)))
+                    continue;
+                const auto &models = *draw.instances;
+                constexpr std::size_t limit = 1u << 20;
+                if (models.empty() || models.size() > limit - instanceTransforms.size()
+                    || draw.material.model == Material::Model::Glass)
+                    throw std::invalid_argument("invalid mesh instance batch");
+                instanceOffsets[i] = static_cast<std::uint32_t>(instanceTransforms.size());
+                instanceTransforms.insert(instanceTransforms.end(), models.begin(), models.end());
+            }
+            if (instanceTransforms.size() > instanceCapacity) {
+                auto buffer = std::make_unique<Buffer>();
+                const auto capacity = std::max(instanceTransforms.size(), instanceCapacity * 2);
+                buffer->create(adapter, device, capacity * sizeof(glm::mat4), VK_BUFFER_USAGE_VERTEX_BUFFER_BIT);
+                instanceBuffer = std::move(buffer);
+                instanceCapacity = capacity;
+            }
+            std::memcpy(instanceBuffer->mapped, instanceTransforms.data(),
+                        instanceTransforms.size() * sizeof(glm::mat4));
+        }
         unsigned pagesUsed = 0;
         // The same fence protects reusable transfer sources and device-local pages.
         // Bound the number of expensive vkFreeMemory calls after a full cover switch.
@@ -380,7 +415,8 @@ struct SceneGpu::Impl {
         // All leases, including shadow-only draws, are now accounted for.
         stats.meshBytes += walking.collect();
         stats.allocatedBytes = overlay.bytes() + images.bytes() + albedo.allocated + normal.allocated + uniforms.allocated +
-                               (staging ? staging->allocated : 0);
+                               (staging ? staging->allocated : 0) +
+                               (instanceBuffer ? instanceBuffer->allocated : 0);
         for (auto &[key, mesh] : meshes)
             stats.meshBytes += mesh->geometry.allocated;
         for (const auto &mesh : freePages)

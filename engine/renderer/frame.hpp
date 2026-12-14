@@ -63,6 +63,9 @@ struct Draw {
     float debugLevel{};
     glm::uvec4 climate{}; // Four packed RGBA8 corner samples
     Coverage coverage{};
+    // Local transforms shared by opaque and shadow passes. Null is one identity.
+    // Callers submit separate draws for transparent items that require sorting.
+    std::shared_ptr<const std::vector<glm::mat4>> instances{};
 };
 
 struct Frame {
