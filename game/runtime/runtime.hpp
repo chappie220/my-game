@@ -11,6 +11,8 @@ struct RuntimeConfig {
     bool hillsideHouse{}, housePlay{};
     bool highrise{}, highrisePlay{};
     bool shop{},shopPlay{};
+    bool mixedUse{},mixedPlay{},mixedGuest{};
+    std::string mixedView;
     unsigned shopFrontage{};
     std::string shopType{"cafe"},shopView;
     unsigned highriseFloors{5};

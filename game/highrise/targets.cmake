@@ -1,5 +1,6 @@
 add_library(omg_highrise_core STATIC
-  game/highrise/scene.cpp game/highrise/apartment.cpp game/highrise/clusters.cpp)
+  game/highrise/scene.cpp game/highrise/apartment.cpp game/highrise/clusters.cpp
+  game/highrise/mixed_ground.cpp game/highrise/mixed_upper.cpp)
 target_link_libraries(omg_highrise_core PUBLIC omg_hillside_core)
 target_compile_options(omg_highrise_core PRIVATE -ffp-contract=off -fno-fast-math $<$<CONFIG:Debug>:-O2>)
 
@@ -48,6 +49,33 @@ if(BUILD_TESTING)
       "${PROJECT_SOURCE_DIR}/tests/highrise_graphics.py" $<TARGET_FILE:omg_runtime>
       "${CMAKE_BINARY_DIR}/highrise-captures")
     set_tests_properties(runtime.highrise PROPERTIES TIMEOUT 300 LABELS gpu RUN_SERIAL ON
+      ENVIRONMENT_MODIFICATION "DISPLAY=unset:;WAYLAND_DISPLAY=unset:;WAYLAND_SOCKET=unset:;XAUTHORITY=unset:;SDL_VIDEO_DRIVER=set:dummy")
+  endif()
+endif()
+
+if(BUILD_TESTING)
+  add_executable(omg_mixed_motion_tests tests/mixed_motion.cpp)
+  target_link_libraries(omg_mixed_motion_tests PRIVATE omg_highrise_play)
+  # The 64-building scenario sweep is a Release acceptance job; the
+  # instrumented preset covers the identical geometry and full replay
+  # for 4 canaries without duplicating the very long highrise stress sweep.
+  if(OMG_SANITIZER)
+    add_test(NAME mixed.scene_instrumented COMMAND omg_mixed_motion_tests "${OMG_ASSETS}" 4 4 5)
+    set_tests_properties(mixed.scene_instrumented PROPERTIES TIMEOUT 1200)
+  elseif(CMAKE_BUILD_TYPE STREQUAL "Release")
+    foreach(first IN ITEMS 0 8 16 24 32 40 48 56)
+      add_test(NAME mixed.scene_${first} COMMAND omg_mixed_motion_tests "${OMG_ASSETS}" 8 ${first} 5)
+      set_tests_properties(mixed.scene_${first} PROPERTIES TIMEOUT 900)
+    endforeach()
+  else()
+    add_test(NAME mixed.scene_smoke COMMAND omg_mixed_motion_tests "${OMG_ASSETS}" 1 4 5)
+    set_tests_properties(mixed.scene_smoke PROPERTIES TIMEOUT 240)
+  endif()
+  if(OMG_GRAPHICS_TESTS)
+    add_test(NAME runtime.mixed COMMAND "${Python3_EXECUTABLE}"
+      "${PROJECT_SOURCE_DIR}/tests/mixed_graphics.py" $<TARGET_FILE:omg_runtime>
+      "${CMAKE_BINARY_DIR}/mixed-captures")
+    set_tests_properties(runtime.mixed PROPERTIES TIMEOUT 240 LABELS gpu RUN_SERIAL ON
       ENVIRONMENT_MODIFICATION "DISPLAY=unset:;WAYLAND_DISPLAY=unset:;WAYLAND_SOCKET=unset:;XAUTHORITY=unset:;SDL_VIDEO_DRIVER=set:dummy")
   endif()
 endif()

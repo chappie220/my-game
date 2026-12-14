@@ -16,7 +16,7 @@ struct TravelStats {
 class Motion {
 public:
     using Observer = std::function<void(const Motion &)>;
-    explicit Motion(const Scene &);
+    explicit Motion(const Scene &, bool residentAccess = true);
     Motion(Scene &&) = delete;
     ~Motion();
     Motion(Motion &&) noexcept;
