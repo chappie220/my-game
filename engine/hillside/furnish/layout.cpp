@@ -84,6 +84,23 @@ Box gate(const Door &d) {
 bool allowed(const Room &r, const Item &i) {
     if (!bounds(r).contains(body(i)))
         return false;
+    if (i.h >= r.tall_threshold) {
+        const auto b = body(i);
+        const auto q = b.p - pos(r);
+        const std::array<double, 4> gaps{
+            r.w * .5 + q.x - b.ext(X), r.w * .5 - q.x - b.ext(X),
+            r.d * .5 + q.y - b.ext(Y), r.d * .5 - q.y - b.ext(Y)};
+        for (std::size_t side = 0; side < gaps.size(); ++side)
+            if (gaps[side] + eps < r.tall_clearance[side])
+                return false;
+        // A tall wall-mounted placement must not 'float' in front of a
+        // prohibited edge after the model proposal was pushed away from it.
+        const auto f = front(i);
+        const std::array<V, 4> inward{X, -X, Y, -Y};
+        for (std::size_t side = 0; side < gaps.size(); ++side)
+            if (dot(f, inward[side]) > .999 && r.tall_clearance[side] > 0.)
+                return false;
+    }
     for (const auto &d : r.doors)
         if (body(i).hits(gate(d)))
             return false;

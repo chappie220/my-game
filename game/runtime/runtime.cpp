@@ -11,6 +11,7 @@
 #include "engine/scene/scene.hpp"
 #include "game/runtime/planet_session.hpp"
 #include "game/runtime/hillside_view.hpp"
+#include "game/runtime/highrise_view.hpp"
 #include "game/runtime/settlement_view.hpp"
 #include "game/runtime/profile.hpp"
 #include "game/runtime/window_check.hpp"
@@ -61,7 +62,7 @@ public:
             closing_ = true;
           if (event == WindowEvent::resize || event == WindowEvent::restore)
             services_->device.resize();
-          if (!planet_ && !city_ && !house_ && event == WindowEvent::toggleScene)
+          if (!planet_ && !city_ && !house_ && !highrise_ && event == WindowEvent::toggleScene)
             services_->frame.setTriangle(!services_->frame.triangle());
         }));
   }
@@ -71,6 +72,8 @@ public:
     Scene &scene = *s.scenes.active();
     if (config_.hillsideHouse)
       house_.emplace(config_);
+    else if (config_.highrise)
+      highrise_.emplace(config_);
     else if (!config_.settlement.empty())
       city_.emplace(config_,s.resources,scene);
     else if (config_.planet)
@@ -89,7 +92,7 @@ public:
     }
     if (!config_.sequence.empty() && !std::filesystem::create_directories(config_.sequence))
       throw std::runtime_error("cannot create sequence directory");
-    if (house_ || config_.cityView == "walk")
+    if (house_ || highrise_ || config_.cityView == "walk")
       s.frame.setDepthPost(true);
     if (!config_.graph.empty()) {
       std::ofstream out(config_.graph);
@@ -150,6 +153,10 @@ public:
 #ifdef OMG_TRACY
     ZoneScopedN("Simulation and visibility");
 #endif
+    if (highrise_) {
+      highrise_->update(s.frame,s.window,timing,aspect_);
+      return;
+    }
     if (house_) {
       house_->update(s.frame, s.window, timing, aspect_);
       return;
@@ -239,6 +246,7 @@ public:
   }
   void shutdown() noexcept override {
     subscription_.reset();
+    highrise_.reset();
     house_.reset();
     city_.reset();
     planet_.reset();
@@ -254,6 +262,7 @@ private:
   std::optional<planet::Session> planet_;
   std::optional<city::SettlementView> city_;
   std::optional<hillside::View> house_;
+  std::optional<highrise::View> highrise_;
   ReferenceScene fixture_;
   Entity camera_{};
   Clock::time_point start_, beginUpdate_;
