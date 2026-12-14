@@ -69,6 +69,12 @@ float grain(vec3 p, float frequency, float footprint) {
     return (mix(plane.x,plane.y,u.z) - .5)*weight;
 }
 
+// R2 site layers. All three projections use identical world-metre tiling;
+// the normal weights avoid stretching on the uphill rock faces.
+float siteProjection(vec2 p) {
+    return .56 * texture(albedoMap, p * 1.3).r + .44 * texture(albedoMap, p * 4.7).r;
+}
+
 // A frozen, wind-stretched height field. Differentiate the cubic inside
 // each cell so the normal is continuous even at the lattice boundary.
 vec2 slopeField(vec2 p, float footprint) {
@@ -122,11 +128,26 @@ void main() {
     vec3 albedo = clamp(drawData.baseMetal.rgb * vertexColor * tint, 0., 1.);
     // SurveySurface uses its own weight and metric coordinates, including in
     // orthographic views. Planet terrain reserves 1 for climate interpolation.
-    bool survey = surfaceData.y > 1.5;
+    bool site = surfaceData.y > 2.5;
+    bool survey = surfaceData.y > 1.5 && !site;
     float water = 0.;
     // Evaluate derivatives before diverging into wet and dry footprints.
     float footprint = max(length(dFdx(world)),length(dFdy(world)));
     float width = min(.24,.012 + .55*fwidth(surfaceData.x));
+    if (site) {
+        vec3 p = world;
+        vec3 weight = pow(abs(geom), vec3(5.));
+        weight /= dot(weight, vec3(1.));
+        float tile = dot(weight, vec3(siteProjection(p.yz), siteProjection(p.zx), siteProjection(p.xy)));
+        float variation = grain(p, .5, footprint) * .45 + grain(p, 4., footprint) * .32 +
+                          grain(p, 32., footprint) * .15;
+        float rock = 1. - smoothstep(.40, .83, geom.z + variation * .42);
+        vec3 grassColor = vec3(.073, .132, .035) + variation * vec3(.15, .22, .063);
+        vec3 rockColor = vec3(.247, .216, .171) + variation * vec3(.28, .23, .18);
+        float pad = smoothstep(.0, 1., surfaceData.x);
+        vec3 compacted = vec3(.28, .214, .141) + variation * vec3(.21, .17, .125);
+        albedo = mix(mix(grassColor, rockColor, rock), compacted, .91 * pad) * (.78 + .24 * tile);
+    }
     if (survey && surfaceData.x > 0.) {
         float shore = surfaceData.x;
         water = smoothstep(.5-width, .5+width, shore);

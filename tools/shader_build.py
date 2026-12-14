@@ -12,10 +12,10 @@ VARYINGS = [3, 3, 3, 4, 2, 4, 2]
 CONTRACT = {
     "triangle.vert": ([], [3], [], False),
     "triangle.frag": ([3], [4], [], False),
-    "shadow.vert": ([3], [3], [0], True),
+    "shadow.vert": ({0: 3, 6: 4, 7: 4, 8: 4, 9: 4}, [3], [0], True),
     "coverage.frag": ([3], [], [0], True),
     "transition.frag": (VARYINGS, [4], [0, 1, 2, 3], True),
-    "mesh.vert": ([3, 3, 3, 2, 2, 4], VARYINGS, [0], True),
+    "mesh.vert": ([3, 3, 3, 2, 2, 4, 4, 4, 4, 4], VARYINGS, [0], True),
     "mesh.frag": (VARYINGS, [4], [0, 1, 2, 3], True),
     "home.frag": (VARYINGS, [4], [0, 2], True),
     "home_transition.frag": (VARYINGS, [4], [0, 2], True),
@@ -123,7 +123,7 @@ def reflect(name, assembly):
                 require(image[2:] == ["2D", "0", "0", "0", "1", "Unknown"]
                         and ops[image[1]] == ["OpTypeFloat", "32"], "sampler2D")
     inputs, outputs, expected, has_push = CONTRACT[name]
-    require(io == {"Input": dict(enumerate(inputs)), "Output": dict(enumerate(outputs))}, f"I/O {io}")
+    require(io == {"Input": inputs if isinstance(inputs, dict) else dict(enumerate(inputs)), "Output": dict(enumerate(outputs))}, f"I/O {io}")
     require(sorted(bindings) == expected and push == has_push, f"bindings {bindings}, push={push}")
     return {**io, "bindings": sorted(bindings), "push": push}
 
@@ -135,7 +135,7 @@ def build(output, compiler, validator, disassembler, radius, *sources):
     out.mkdir(exist_ok=True)
     target = "--target-env=vulkan1.3"
     version = subprocess.check_output([compiler, "--version"], text=True).strip()
-    manifest = {"abi": 9, "compiler": version, "target": target, "modules": {}}
+    manifest = {"abi": 10, "compiler": version, "target": target, "modules": {}}
     with TemporaryDirectory(dir=out) as temp:
         transitions = {"transition.frag": "material/mesh.frag",
                        "home_transition.frag": "material/home.frag"}
