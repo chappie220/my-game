@@ -423,6 +423,19 @@ Motion::Motion(Motion &&) noexcept = default;
 Motion &Motion::operator=(Motion &&) noexcept = default;
 Motion::~Motion() = default;
 void Motion::step(city::home::Intent in, double dt) { state_->step(in, dt); }
+Point Motion::streetAnchor() const {
+    return point(vec(scene().entry)-2.*vec(scene().portals.front().inward));
+}
+double Motion::streetSurface(Point) const { return scene().entry.z; }
+bool Motion::adopt(Point feet, Point facing) {
+    const auto p=vec(feet);
+    if (!walk::canStand(state_->nearby.get(state_->solids,state_->gates,p),p)) return false;
+    state_->feet=p;
+    state_->eyeZ=p.z+eyeHeight;
+    stopPeering();
+    lookAt(point(state_->eye()+vec(facing)));
+    return true;
+}
 void Motion::lookAt(Point p) {
     const auto d = vec(p) - state_->eye();
     state_->yaw = std::atan2(d.y, d.x);

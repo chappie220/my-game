@@ -277,9 +277,9 @@ void Builder::storey(const std::filesystem::path &assets, const std::filesystem:
 
 namespace omg::highrise {
 Scene generate(Mode mode,int floors,std::uint64_t seed,const std::filesystem::path &assets,const std::filesystem::path &commercialWeights,bool mixedUse) {
-    if(mixedUse && (floors!=5 || mode!=Mode::Apartment))
-        throw std::invalid_argument("mixed use requires five floors with apartments above");
-    if(floors<4 || floors>6) throw std::invalid_argument("highrise needs 4 to 6 floors");
+    if(mixedUse && ((floors<3 || floors>5) || mode!=Mode::Apartment))
+        throw std::invalid_argument("mixed use requires three to five floors with apartments above");
+    if(!mixedUse && (floors<4 || floors>6)) throw std::invalid_argument("highrise needs 4 to 6 floors");
     build::Builder b(assets,mode,commercialWeights);
     b.s.seed=seed;
     b.s.floors=floors;

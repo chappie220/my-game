@@ -1,0 +1,25 @@
+target_sources(omg_runtime PRIVATE game/runtime/walkable_view.cpp
+  game/settlement/walkable_plan.cpp game/settlement/walkable_facade.cpp
+  game/settlement/walkable_walk.cpp)
+if(BUILD_TESTING)
+  add_executable(omg_walkable_plan_tests tests/walkable_plan.cpp game/settlement/walkable_plan.cpp)
+  target_link_libraries(omg_walkable_plan_tests PRIVATE omg_options)
+  add_test(NAME walkable.parcels COMMAND omg_walkable_plan_tests)
+  add_executable(omg_walkable_stream_tests tests/walkable_stream.cpp)
+  target_link_libraries(omg_walkable_stream_tests PRIVATE omg_options)
+  add_test(NAME walkable.stream_lifecycle COMMAND omg_walkable_stream_tests)
+endif()
+if(BUILD_TESTING)
+  add_executable(omg_walkable_payload_tests tests/walkable_payload.cpp
+    game/settlement/walkable_plan.cpp game/settlement/walkable_walk.cpp)
+  target_link_libraries(omg_walkable_payload_tests PRIVATE omg_highrise_play)
+  add_test(NAME walkable.payload COMMAND omg_walkable_payload_tests "${PROJECT_SOURCE_DIR}/assets")
+  set_tests_properties(walkable.payload PROPERTIES TIMEOUT 1200)
+endif()
+if(BUILD_TESTING AND OMG_GRAPHICS_TESTS)
+  add_test(NAME runtime.walkable COMMAND "${Python3_EXECUTABLE}"
+    "${PROJECT_SOURCE_DIR}/tests/walkable_graphics.py" $<TARGET_FILE:omg_runtime>
+    "${CMAKE_BINARY_DIR}/walkable-captures")
+  set_tests_properties(runtime.walkable PROPERTIES TIMEOUT 600 LABELS gpu RUN_SERIAL ON
+    ENVIRONMENT_MODIFICATION "DISPLAY=unset:;WAYLAND_DISPLAY=unset:;WAYLAND_SOCKET=unset:;XAUTHORITY=unset:;SDL_VIDEO_DRIVER=set:dummy")
+endif()
