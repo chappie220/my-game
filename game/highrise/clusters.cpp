@@ -7,6 +7,7 @@ namespace omg::highrise::build {
 namespace {
 namespace c = commercial;
 using enum c::Category;
+constexpr double cabinetWidth=1.15, cabinetDepth=.45;
 
 // One neural slot, many real objects. All offsets are local XY in metres;
 // the same final transforms feed SAT, the walking controller and Vulkan.
@@ -56,7 +57,7 @@ struct Kit {
             break;
         case LOUNGE_SOFA: put("sofa",0,0,2.18,.90,.84); break;
         case PLANTER: put("plant",0,0,.36,.36,1.08); break;
-        case STORAGE_CABINET: put("bookcase",0,0,1.15,.45,1.82); break;
+        case STORAGE_CABINET: put("bookcase",0,0,cabinetWidth,cabinetDepth,1.82); break;
         }
     }
 };
@@ -97,6 +98,22 @@ struct Fit {
         if(direction<0) direction=p.fy<0?2:0;
         Kit{owner.s,owner.level,room,px,py,direction}.expand(category);
     }
+    // Fit along the core-side wall. A legal interval must cover the entire
+    // back of the cabinet, excluding door openings and every glazed segment.
+    void wallCabinet(double at) {
+        const double intoRoom=x<0?-1.:1.;
+        const double edge=x-intoRoom*5.5;
+        const double cy=y+sign*at;
+        constexpr double slide=.12, margin=.025;
+        const auto solid=std::ranges::find_if(owner.s.walls,[&](const WallSegment &w) {
+            return w.level==owner.level && !w.axisX && !w.no_tall_wall_furniture &&
+                w.kind==WallKind::SolidInterior && std::abs(edge-(w.plane+intoRoom*w.thickness*.5))<eps &&
+                w.lo<=cy-cabinetWidth*.5-slide && w.hi>=cy+cabinetWidth*.5+slide;
+        });
+        if(solid==owner.s.walls.end()) return;
+        const double px=edge+intoRoom*(cabinetDepth*.5+margin)-x;
+        put(STORAGE_CABINET,{px,at-slide,px,at+slide},x<0?1:3);
+    }
     void dress(c::Room role) {
         const int towardDoor=sign>0?2:0;
         switch(role) {
@@ -113,17 +130,16 @@ struct Fit {
         case c::Room::OfficeOpen:
             for(double u:{-2.94,2.94}) for(double v:{-2.10,2.10})
                 put(WORKSTATION_4X,{u-.32,v-.22,u+.32,v+.22},-1);
-            put(STORAGE_CABINET,{-.46,3.98,.46,4.25},towardDoor);
+            wallCabinet(0.);
             break;
         case c::Room::MeetingRoom:
             put(MEETING_TABLE_6X,{-.40,-.25,.40,.48},-1);
-            for(double u:{-1.45,0.,1.45})
-                put(STORAGE_CABINET,{u-.10,4.03,u+.10,4.23},towardDoor);
+            for(double v:{-.82,.82}) wallCabinet(v);
             break;
         case c::Room::Pantry:
             put(PANTRY_COUNTER,{-.16,4.00,.16,4.18},towardDoor);
             for(double u:{-2.75,2.75}) put(CAFE_TABLE,{u-.37,-.82,u+.37,.42},-1);
-            put(STORAGE_CABINET,{-2.7,4.,-2.3,4.23},towardDoor);
+            wallCabinet(2.1);
             break;
         }
         for(double u:{-5.08,5.08}) for(double v:{-4.,4.})
@@ -144,7 +160,13 @@ void Builder::office(Unit &u) {
     s.portals.push_back({{cx,1.5*n,z},{0,n,0},1.21,2.26,Kind::Office,level,u.id,hall,id});
     partition(true,1.5*n,cx<0?-15.4:4.2,cx<0?-4.2:15.4,.20,
               static_cast<int>(u.portal),role==Meeting || role==OfficeOpen);
-    partition(false,cx<0?-4.3:4.3,n<0?-10.7:1.6,n<0?-1.6:10.7,.2,-1,role==Meeting);
+    const double side=cx<0?-4.3:4.3, lo=n<0?-10.7:1.6, hi=n<0?-1.6:10.7;
+    if(role==Meeting) {
+        // Mostly glass; only a short solid backing at the core for storage.
+        partition(false,side,lo,cy-1.6,.2,-1,true);
+        partition(false,side,cy-1.6,cy+1.6,.2,-1);
+        partition(false,side,cy+1.6,hi,.2,-1,true);
+    } else partition(false,side,lo,hi,.2,-1);
     for(double i:{-3.,0.,3.}) for(double j:{-2.1,2.1})
         lamp(cx+i,cy+j,1.80,.28);
     Fit(*this,u.rooms.front(),type,u.seed,cx,cy,n).dress(type);

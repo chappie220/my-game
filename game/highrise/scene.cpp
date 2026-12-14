@@ -25,11 +25,16 @@ void Builder::lamp(double x, double y, double w, double d) {
 // glazing uses the same boxed panes for the renderer and the collision world.
 void Builder::partition(bool axisX, double plane, double lo, double hi, double thickness,
                         int portal, bool glass, bool outside) {
+    if (outside && glass)
+        s.walls.push_back({axisX,plane,lo,hi,thickness,level,WallKind::GlassCurtain,true});
     auto bar = [&](const char *tag, double a0, double a1, double t, double low, double high) {
         add(tag,geo::bar(axisX,plane,a0,a1,t),z+low,z+high,outside);
     };
     auto run = [&](double ll, double hh) {
         if (hh-ll<=eps) return;
+        if (!outside)
+            s.walls.push_back({axisX,plane,ll,hh,thickness,level,
+                glass ? WallKind::InteriorGlazing : WallKind::SolidInterior,false});
         if (!glass) {
             bar("innerwall",ll,hh,thickness,0,top-z);
             return;

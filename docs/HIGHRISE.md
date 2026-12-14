@@ -61,3 +61,13 @@ python3 tools/commercial/dataset.py build/commercial/data.npz
 python3 tools/commercial/train.py build/commercial/data.npz build/commercial/trained.npz
 python3 tools/commercial/export.py build/commercial/trained.npz build/commercial/export
 ```
+
+### 幕墙与吊顶
+
+每层四侧玻璃幕墙登记为独立的墙段，带 `no_tall_wall_furniture` 标记。
+高度 1.50 m 以上的家具须保留幕墙室内侧 0.60 m 净带。商业书柜只沿公共核心筒侧的
+实墙段贴放，完整柜背不得跨门洞或压住玻璃；会议室仍以玻璃隔断为主，仅在核心筒侧给
+书柜保留一小段实墙。公寓把幕墙净带传进既有内饰后处理，不改变模型输入或权重。
+标准层的楼板、主屋面只在朝下的面使用哑光白饰面，保留脚下原材质和首层大堂暖木吊顶，
+不新增碰撞体，也不改变楼梯井。 `highrise.curtain_seed_*` 分片对两种模式逐一检查
+64 个种子，含幕墙标记、遮挡、书柜实墙支撑、家具碰撞和门洞。

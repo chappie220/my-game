@@ -50,11 +50,18 @@ Material material(hillside::Surface s,bool transparent=false) {
     m.baseColor=s.color;
     return m;
 }
-std::shared_ptr<const Mesh> shellMesh(hillside::Surface surface) {
+std::shared_ptr<const Mesh> shellMesh(hillside::Surface surface,bool whiteUnderside=false) {
+    const auto matte=city::home::finish(city::home::Finish::Plaster,.92f);
     auto mesh=std::make_shared<Mesh>(cubeMesh());
     for(auto &v:mesh->vertices) {
         v.uv.x+=10000.f; // request shared interior shader's metric world UVs
         v.metalRough=surface.metalRough;
+        if(whiteUnderside) {
+            if(v.normal.z<-.99f) {
+                v.albedo={.86f,.87f,.88f};
+                v.metalRough=matte;
+            } else v.albedo=surface.color;
+        }
     }
     return mesh;
 }
@@ -143,10 +150,10 @@ View::View(const RuntimeConfig &config)
                       config.commercialWeights)),
       motion_(scene_), cube_(shellMesh(finish(scene_.mode,"entry_chrome"))),
       visibleRooms_(scene_.rooms.size()) {
-    using Key=std::tuple<std::string,int,bool>;
+    using Key=std::tuple<std::string,int,bool,bool>;
     using Transforms=std::vector<glm::mat4>;
     std::map<Key,std::shared_ptr<Transforms>> groups;
-    std::map<std::string,std::shared_ptr<const Mesh>> prototypes;
+    std::map<std::pair<std::string,bool>,std::shared_ptr<const Mesh>> prototypes;
     for(std::size_t i=0;i<scene_.shell.size();++i) {
         const auto &b=scene_.shell[i];
         const auto f=scene_.shellLevel.at(i);
@@ -159,19 +166,25 @@ View::View(const RuntimeConfig &config)
                 scene_.mode==Mode::Office?U"OM PLAZA":U"OM RESIDENCE";
             opaque_.push_back({draw(lettering(label,b),plate,pose(b)),f,-1,facade});
         }
-        auto &mesh=prototypes[b.material];
-        if(!mesh) mesh=shellMesh(s);
+        // Level 1's slab covers the ground-level lobby: keep its warm
+        // finish. Only the undersides of standard-floor ceilings change.
+        const bool white=(b.material=="floor" && f>=2) ||
+            (b.material=="roof" && std::abs(b.center.z-b.half.z-(altitude(scene_.floors)-.20))<1e-6);
+        auto &mesh=prototypes[{b.material,white}];
+        if(!mesh) mesh=shellMesh(s,white);
         if(b.material=="glazing" || b.material=="curtain" || b.material=="glass") {
             glass_.push_back({draw(mesh,material(s,true),transform(b)),f,-1,facade});
         } else {
-            auto &group=groups[{b.material,f,facade}];
+            auto &group=groups[{b.material,f,facade,white}];
             if(!group) group=std::make_shared<Transforms>();
             group->push_back(transform(b));
         }
     }
     for(const auto &[key,group]:groups) {
-        const auto &[tag,f,facade]=key;
-        auto item=draw(prototypes.at(tag),material(finish(scene_.mode,tag)));
+        const auto &[tag,f,facade,white]=key;
+        auto paint=material(finish(scene_.mode,tag));
+        if(white) paint.baseColor=glm::vec3{1.f};
+        auto item=draw(prototypes.at({tag,white}),paint);
         item.instances=group;
         opaque_.push_back({std::move(item),f,-1,facade});
     }

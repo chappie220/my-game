@@ -44,6 +44,40 @@ inline bool structuralIntersection(const Box &a,const Box &b) {
            std::abs(dy*cb+dz*sb)<b.half.y+c*a.half.y+s*a.half.z-eps &&
            std::abs(dz*cb-dy*sb)<b.half.z+s*a.half.y+c*a.half.z-eps;
 }
+inline void curtainFurniture(const Scene &s) {
+    for(int level=0;level<s.floors;++level)
+        check(std::ranges::count_if(s.walls,[&](const WallSegment &wall) {
+            return wall.level==level && wall.kind==WallKind::GlassCurtain && wall.no_tall_wall_furniture;
+        })==4,"missing facade no-tall-furniture mark");
+
+    for(const auto &p:s.props) {
+        if(p.box.half.z*2<tallFurnitureHeight) continue;
+        const auto &b=p.box;
+        bool backed=false;
+        for(const auto &w:s.walls) {
+            if(w.level!=p.level) continue;
+            const double tier=altitude(w.level);
+            if(w.no_tall_wall_furniture) {
+                const double inward=w.plane>0?-1.:1.;
+                const double normal=w.plane+inward*(w.thickness+curtainClearance)*.5;
+                const double tangent=(w.lo+w.hi)*.5, span=(w.hi-w.lo)*.5;
+                const Box reserve{{w.axisX?tangent:normal,w.axisX?normal:tangent,tier+height(w.level)*.5},
+                    {w.axisX?span:curtainClearance*.5,w.axisX?curtainClearance*.5:span,
+                     height(w.level)*.5},0,"curtain reserve",false,false};
+                if(intersects(b,reserve)) throw std::runtime_error("blocked curtain: "+p.asset);
+            }
+            if(w.kind!=WallKind::SolidInterior || w.no_tall_wall_furniture) continue;
+            const double fx=-std::sin(b.yaw),fy=std::cos(b.yaw);
+            const double n=w.axisX?fy:fx;
+            if(std::abs(n)<.999) continue;
+            const double coord=w.axisX?b.center.y:b.center.x;
+            const double t=w.axisX?b.center.x:b.center.y;
+            const double gap=(coord-w.plane)*n-b.half.y-w.thickness*.5;
+            backed |= gap>=-eps && gap<=.04+eps && t-b.half.x>=w.lo-eps && t+b.half.x<=w.hi+eps;
+        }
+        if(p.asset=="bookcase") check(backed,"bookcase not backed by solid interior wall");
+    }
+}
 inline void geometry(const Scene &s) {
     for(std::size_t i=0;i<s.shell.size();++i) {
         auto &a=s.shell[i];
@@ -136,9 +170,9 @@ inline void validate(const Scene &s) {
             const auto role=s.rooms.at(p.to).role;
             if(role==OfficeOpen)
                 check(count("office_desk")==16 && count("monitor")==16 &&
-                      count("office_chair")==16 && count("divider")==4,"broken desk cluster");
+                      count("office_chair")==16 && count("divider")==4 && count("bookcase")==1,"broken desk cluster");
             if(role==Meeting)
-                check(count("meeting_table")==1 && count("office_chair")==6,"broken meeting cluster");
+                check(count("meeting_table")==1 && count("office_chair")==6 && count("bookcase")==2,"broken meeting cluster");
             if(role==Pantry) check(count("pantry")==1 && count("coffee_machine")==1,"broken pantry");
         }
     }
@@ -147,6 +181,7 @@ inline void validate(const Scene &s) {
         check(s.callsA==s.units.size() && s.callsB==interiors && s.callsCommercial==1,"wrong home sampling count");
     else
         check(!s.callsA && !s.callsB && s.callsCommercial==s.units.size()+1,"wrong commercial sampling count");
+    validation::curtainFurniture(s);
     validation::geometry(s);
 }
 } // namespace omg::highrise
