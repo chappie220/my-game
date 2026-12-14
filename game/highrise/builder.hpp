@@ -55,8 +55,10 @@ struct Builder {
                    int portal, bool glass=false, bool outside=false);
     void street();
     void shell();
+    void mixedGround(const std::filesystem::path &assets, const std::filesystem::path &weights);
+    void mixedUpperShell();
     void core();
-    void storey();
+    void storey(const std::filesystem::path &assets, const std::filesystem::path &weights);
     void apartment(Unit &);
     void office(Unit &);
     void lobby();
