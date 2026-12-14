@@ -16,7 +16,7 @@ omg::RuntimeConfig parse(int argc, char **argv) {
     std::set<std::string_view> metroOverrides;
     std::set<std::string_view> sceneOptions;
     bool repeatedSceneOption = false, play = false;
-    std::set<std::string_view> houseOptions;
+    std::set<std::string_view> houseOptions, highriseOptions;
     for (int i = 1; i < argc; ++i) {
         std::string_view arg(argv[i]);
         if (arg == "--settlement" || arg == "--city-view" || arg == "--route" ||
@@ -24,7 +24,30 @@ omg::RuntimeConfig parse(int argc, char **argv) {
             arg == "--play" || arg == "--cutaway" || arg == "--hour" || arg == "--building" ||
             arg == "--no-hud" || arg == "--capture-audio")
             repeatedSceneOption |= !sceneOptions.insert(arg).second;
-        if (arg == "--hillside-house" || arg == "--style" ||
+        if (arg == "--highrise" || arg == "--mode" || arg == "--floors" ||
+            arg == "--highrise-view" || arg == "--commercial-weights") {
+            if (!highriseOptions.insert(arg).second)
+                throw std::invalid_argument("duplicate highrise option");
+            if (arg == "--highrise") config.highrise = true;
+            else if (i + 1 >= argc) throw std::invalid_argument("missing highrise option value");
+            else {
+                const std::string_view value(argv[++i]);
+                if (arg == "--floors") {
+                    auto [end, ec] = std::from_chars(value.begin(), value.end(), config.highriseFloors);
+                    if (ec != std::errc{} || end != value.end() ||
+                        config.highriseFloors < 4 || config.highriseFloors > 6)
+                        throw std::invalid_argument("--floors requires 4..6");
+                } else if (arg == "--mode") {
+                    if (value != "apartment" && value != "office")
+                        throw std::invalid_argument("--mode requires apartment or office");
+                    config.highriseMode = value;
+                } else if (arg == "--highrise-view") config.highriseView = value;
+                else {
+                    if (value.empty()) throw std::invalid_argument("empty commercial weights path");
+                    config.commercialWeights = value;
+                }
+            }
+        } else if (arg == "--hillside-house" || arg == "--style" ||
             arg == "--house-view" || arg == "--house-weights") {
             if (!houseOptions.insert(arg).second)
                 throw std::invalid_argument("duplicate hillside option");
@@ -233,7 +256,26 @@ omg::RuntimeConfig parse(int argc, char **argv) {
     } else if (!houseOptions.empty()) {
         throw std::invalid_argument("style, house-view and house-weights require --hillside-house");
     }
-    if (play && !config.hillsideHouse) {
+    if (config.highrise) {
+        if (config.hillsideHouse || !config.settlement.empty() || !config.cityView.empty() ||
+            config.planet || config.triangle || config.checkWindow || config.moveCamera ||
+            config.orthographic || config.route != "fixed" || repeatedSceneOption ||
+            config.materialTest || config.visibilityTest || config.farOrigin || config.stressResources)
+            throw std::invalid_argument("conflicting highrise scene options");
+        static const std::set<std::string> views{
+            "exterior","entry","lobby","frontage","stairs","corridor","apartment","office","meeting","pantry","elevator"};
+        if (highriseOptions.contains("--highrise-view") &&
+            (!config.headless || !views.contains(config.highriseView) ||
+             (config.highriseView == "apartment" && config.highriseMode != "apartment") ||
+             ((config.highriseView == "office" || config.highriseView == "meeting" || config.highriseView == "pantry") &&
+              config.highriseMode != "office")))
+            throw std::invalid_argument("--highrise-view requires a compatible named headless view");
+        config.highrisePlay = play;
+        if (config.headless && !config.frames && !config.capture.empty()) config.frames = 1;
+    } else if (!highriseOptions.empty()) {
+        throw std::invalid_argument("mode, floors, highrise-view and commercial-weights require --highrise");
+    }
+    if (play && !config.hillsideHouse && !config.highrise) {
         if (!config.cityView.empty() && config.cityView != "walk")
             throw std::invalid_argument("--play selects its own camera");
         config.cityView = "walk";
