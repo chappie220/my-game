@@ -4,6 +4,8 @@
 #include "engine/renderer/reference_mesh.hpp"
 #include "engine/settlement/furnishing.hpp"
 #include "game/runtime/highrise_models.hpp"
+#include "game/shop/scene.hpp"
+#include "game/runtime/shop_models.hpp"
 #include "game/runtime/home_hud_font.hpp"
 #include "game/hillside/style.hpp"
 #include <algorithm>
@@ -17,6 +19,16 @@ namespace omg::highrise {
 namespace {
 constexpr glm::vec3 up{0,0,1};
 glm::vec3 vector(Point p) { return {p.x,p.y,p.z}; }
+glm::vec3 rotateShop(glm::vec3 p,int q) {
+    for(int i=0;i<q;++i) p={-p.y,p.x,p.z};
+    return p;
+}
+Scene makeScene(const RuntimeConfig &config) {
+    if(config.shop) return shop::generate(config.shopType=="store"?shop::Type::Store:shop::Type::Cafe,
+        config.seed,assetPath("assets"),config.commercialWeights,int(config.shopFrontage)).scene;
+    return generate(config.highriseMode=="office"?Mode::Office:Mode::Apartment,
+                    int(config.highriseFloors),config.seed,assetPath("assets"),config.commercialWeights);
+}
 glm::mat4 pose(const Box &b) {
     return glm::rotate(glm::rotate(glm::translate(glm::mat4(1),vector(b.center)),
                                   float(b.yaw),up),float(b.pitch),glm::vec3{1,0,0});
@@ -29,6 +41,17 @@ hillside::Surface finish(Mode mode,std::string_view tag) {
     const auto f=[](glm::vec3 rgb, Finish id,float rough){return Surface{rgb,city::home::finish(id,rough)};};
     if (tag=="spandrel") return f(mode==Mode::Office?glm::vec3{.091,.173,.22}:glm::vec3{.161,.146,.136},Finish::Brushed,.28f);
     if (tag=="curtain" || tag=="glazing") return f({.36,.64,.73},Finish::Glass,.16f);
+    if (tag=="shop_pane") return f({.79,.88,.89},Finish::Glass,.09f);
+    if (tag=="shop_ink" || tag=="shop_cafe_sign") return f({.057,.184,.146},Finish::Lacquer,.43f);
+    if (tag=="shop_sage" || tag=="shop_store_sign") return f({.062,.18,.232},Finish::Lacquer,.39f);
+    if (tag=="shop_trim") return f({.225,.228,.208},Finish::Brushed,.35f);
+    if (tag=="shop_masonry") return f({.79,.73,.61},Finish::Stone,.86f);
+    if (tag=="shop_sill" || tag=="shop_canopy") return f({.337,.31,.259},Finish::Stone,.76f);
+    if (tag=="shop_warm_ceiling") return f({.94,.87,.76},Finish::Plaster,.89f);
+    if (tag=="shop_white_ceiling") return f({.89,.91,.92},Finish::Plaster,.92f);
+    if (tag=="shop_terrazzo") return f({.73,.74,.69},Finish::Stone,.70f);
+    if (tag=="shop_cafe_shade") return f({.22,.48,.37},Finish::Lacquer,.61f);
+    if (tag=="shop_marking") return f({.94,.91,.83},Finish::Plaster,.89f);
     if (tag=="soffit") return f({.79,.77,.70},Finish::Plaster,.71f);
     if (tag=="stone") return f({.62,.51,.376},Finish::Stone,.40f);
     if (tag=="luminous") return f({.83,.90,.84},Finish::Luminous,.38f);
@@ -145,9 +168,7 @@ std::shared_ptr<Overlay> crosshair(int w,int h,int floor,std::u32string_view pro
 }
 }
 View::View(const RuntimeConfig &config)
-    : scene_(generate(config.highriseMode=="office"?Mode::Office:Mode::Apartment,
-                      int(config.highriseFloors),config.seed,assetPath("assets"),
-                      config.commercialWeights)),
+    : scene_(makeScene(config)),
       motion_(scene_), cube_(shellMesh(finish(scene_.mode,"entry_chrome"))),
       visibleRooms_(scene_.rooms.size()) {
     using Key=std::tuple<std::string,int,bool,bool>;
@@ -159,11 +180,13 @@ View::View(const RuntimeConfig &config)
         const auto f=scene_.shellLevel.at(i);
         const bool facade=scene_.facade.at(i);
         const auto s=finish(scene_.mode,b.material);
-        if((b.material=="sign" && b.half.x>.65 && b.half.z>.05) || b.material=="exit") {
+        const bool shopSign=b.material=="shop_cafe_sign" || b.material=="shop_store_sign";
+        if(shopSign || (b.material=="sign" && b.half.x>.65 && b.half.z>.05) || b.material=="exit") {
             auto plate=material(finish(scene_.mode,"entry_chrome"));
             if(b.material=="exit") plate.baseColor={.8f,1.f,.87f};
-            const auto label=b.material=="exit"?U"EXIT":
-                scene_.mode==Mode::Office?U"OM PLAZA":U"OM RESIDENCE";
+            if(shopSign) plate.baseColor=b.material=="shop_cafe_sign"?glm::vec3{.98,.88,.61}:glm::vec3{.98,.99,.94};
+            const auto label=b.material=="exit"?U"EXIT":b.material=="shop_cafe_sign"?U"OM CORNER CAFE":
+                b.material=="shop_store_sign"?U"OM CORNER MARKET":scene_.mode==Mode::Office?U"OM PLAZA":U"OM RESIDENCE";
             opaque_.push_back({draw(lettering(label,b),plate,pose(b)),f,-1,facade});
         }
         // Level 1's slab covers the ground-level lobby: keep its warm
@@ -172,7 +195,7 @@ View::View(const RuntimeConfig &config)
             (b.material=="roof" && std::abs(b.center.z-b.half.z-(altitude(scene_.floors)-.20))<1e-6);
         auto &mesh=prototypes[{b.material,white}];
         if(!mesh) mesh=shellMesh(s,white);
-        if(b.material=="glazing" || b.material=="curtain" || b.material=="glass") {
+        if(b.material=="glazing" || b.material=="curtain" || b.material=="glass" || b.material=="shop_pane") {
             glass_.push_back({draw(mesh,material(s,true),transform(b)),f,-1,facade});
         } else {
             auto &group=groups[{b.material,f,facade,white}];
@@ -196,7 +219,8 @@ View::View(const RuntimeConfig &config)
         const auto &h=p.box.half;
         AssetKey key{p.asset,h.x,h.y,h.z};
         auto &mesh=meshes[key];
-        if(!mesh) mesh=std::make_shared<Mesh>(fixtureMesh(p));
+        if(!mesh) mesh=std::make_shared<Mesh>(p.asset.starts_with("cafe_")?shop::cafeMesh(p):
+            p.asset.starts_with("store_")?shop::storeMesh(p):fixtureMesh(p));
         auto &group=propGroups[{key,p.level,int(p.room)}];
         if(!group) group=std::make_shared<Transforms>();
         group->push_back(pose(p.box));
@@ -225,20 +249,26 @@ View::View(const RuntimeConfig &config)
                            {size.x,size.y,float(altitude(f)),float(p.z)+.13f}});
         lightFloors_.push_back(f);
     }
-    exterior_=config.highriseView=="exterior" || (config.highriseView.empty() && !config.highrisePlay);
+    const auto &view=config.shop?config.shopView:config.highriseView;
+    exterior_=view=="exterior" || (view.empty() && !(config.shop?config.shopPlay:config.highrisePlay));
     if(exterior_) {
         // Put the entrance and a side curtain wall in the same shot.
-        eye_={35.f,-45.f,21.f};
-        aim_={0.f,-2.f,float(altitude(scene_.floors)*.46)};
-    } else if(!config.highriseView.empty()) {
-        if(!motion_.travel(config.highriseView))
-            throw std::runtime_error("highrise traversal failed: "+config.highriseView);
+        if(config.shop) {
+            eye_=rotateShop({7.20f,-16.6f,4.25f},scene_.shopFrontage);
+            aim_=rotateShop({0.f,-3.05f,1.68f},scene_.shopFrontage);
+        } else {
+            eye_={35.f,-45.f,21.f};
+            aim_={0.f,-2.f,float(altitude(scene_.floors)*.46)};
+        }
+    } else if(!view.empty()) {
+        if(!motion_.travel(view))
+            throw std::runtime_error("building traversal failed: "+view);
         const auto &s=motion_.stats();
         log(LogLevel::info,std::format("Highrise tour={} ticks={} walked_m={:.3f} climbed={} doors={} floor={}",
-             config.highriseView,s.ticks,s.pathLength,s.climbed,s.opened,motion_.floor()+1));
+             view,s.ticks,s.pathLength,s.climbed,s.opened,motion_.floor()+1));
     }
     log(LogLevel::info,std::format("Highrise mode={} floors={} seed={} rooms={} units={} props={} residential_a={} residential_b={} commercial={} instance_batches={}",
-        config.highriseMode,scene_.floors,scene_.seed,scene_.rooms.size(),scene_.units.size(),scene_.props.size(),
+        config.shop?config.shopType:config.highriseMode,scene_.floors,scene_.seed,scene_.rooms.size(),scene_.units.size(),scene_.props.size(),
         scene_.callsA,scene_.callsB,scene_.callsCommercial,propGroups.size()));
 }
 void View::controls(const Window &window,const FrameTiming &timing) {
@@ -272,7 +302,8 @@ void View::camera(Frame &frame,float aspect,int width,int height) const {
     const auto target=exterior_?aim_:eye+vector(motion_.facing());
     const bool peer=!exterior_ && motion_.peeking();
     frame.eyeWorld=eye;
-    auto projection=glm::perspectiveRH_ZO(peer?1.95f:(exterior_?.69f:1.07f),aspect,peer?.015f:.052f,155.f);
+    const float field=scene_.shopFrontage>=0 && scene_.mode==Mode::Apartment?1.19f:1.07f;
+    auto projection=glm::perspectiveRH_ZO(peer?1.95f:(exterior_?.69f:field),aspect,peer?.015f:.052f,155.f);
     projection[1][1]*=-1.f;
     frame.viewProjection=projection*glm::lookAtRH(eye,target,up);
     frame.equidistantHalfAngle=peer?.97f:0.f;
@@ -283,7 +314,7 @@ void View::camera(Frame &frame,float aspect,int width,int height) const {
     const auto sun=glm::normalize(glm::vec3{-4.2f,-5.2f,7.4f});
     auto shadow=glm::orthoRH_ZO(-31.f,31.f,-31.f,31.f,.3f,100.f);
     shadow[1][1]*=-1.f;
-    const auto center=float(altitude(scene_.floors)*.44)*up;
+    const auto center=float(scene_.shopFrontage<0?altitude(scene_.floors)*.44:1.58)*up;
     frame.light={sun,shadow*glm::lookAtRH(center+sun*49.f,center,up),{1.f,.93f,.84f},3.6f};
     std::u32string_view prompt;
     if(motion_.lift()>=0) prompt=U"E NEXT FLOOR / SHIFT-E PREVIOUS";
@@ -365,7 +396,7 @@ void View::render(Frame &frame) {
     for(const auto &b:glass_) if(paneVisible(b)) ordered.push_back(&b.draw);
     std::vector<Draw> leafGlass;
     leafGlass.reserve(scene_.portals.size()+1);
-    const auto glazing=material(finish(scene_.mode,"glazing"),true);
+    const auto glazing=material(finish(scene_.mode,scene_.shopFrontage<0?"glazing":"shop_pane"),true);
     for(std::size_t i=0;i<scene_.portals.size();++i) {
         const auto &p=scene_.portals[i];
         if(exterior_?p.level!=0:std::abs(p.level-f)>1) continue;

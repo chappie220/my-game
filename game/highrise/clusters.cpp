@@ -141,6 +141,9 @@ struct Fit {
             for(double u:{-2.75,2.75}) put(CAFE_TABLE,{u-.37,-.82,u+.37,.42},-1);
             wallCabinet(2.1);
             break;
+        case c::Room::Cafe:
+        case c::Room::ConvenienceStore:
+            throw std::invalid_argument("retail conditions require a shop layout");
         }
         for(double u:{-5.08,5.08}) for(double v:{-4.,4.})
             put(PLANTER,{u-.13,v-.22,u+.13,v+.22},0,true);
