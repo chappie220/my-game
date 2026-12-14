@@ -37,6 +37,10 @@ struct Room {
     double x, y, w, d, z; // horizontal centre, clear spans, finished floor level
     int type;
     std::vector<Door> doors;
+    // Optional clear strip on the -X, +X, -Y, +Y edges for tall furniture.
+    // Not model conditioning; detached houses keep their current behavior.
+    std::array<double, 4> tall_clearance{};
+    double tall_threshold = std::numeric_limits<double>::infinity();
 };
 struct Item {
     int cat, slot;                   // registry category; -1 => semantic completion

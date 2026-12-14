@@ -127,6 +127,7 @@ add_executable(omg_runtime game/runtime/metro_geometry.cpp game/runtime/metro_su
     game/runtime/civilization_overlay.cpp game/runtime/civilization_session.cpp game/runtime/crossing.cpp game/runtime/cultivation.cpp game/runtime/settlement_landscape.cpp game/runtime/settlement_pages.cpp game/runtime/settlement_view.cpp game/runtime/environment_view.cpp game/runtime/foliage.cpp game/runtime/planet_session.cpp game/runtime/main.cpp game/runtime/runtime.cpp game/runtime/window_check.cpp)
 target_link_libraries(omg_runtime PRIVATE omg_platform omg_rhi omg_home glm::glm)
 include(game/hillside/targets.cmake)
+include(game/highrise/targets.cmake)
 option(OMG_TRACY "Enable CPU frame tracing with a system Tracy client" OFF)
 if(OMG_TRACY)
   find_package(Tracy CONFIG REQUIRED)

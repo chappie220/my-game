@@ -1,0 +1,157 @@
+#include "game/highrise/motion.hpp"
+
+#include <algorithm>
+#include <cmath>
+#include <stdexcept>
+
+namespace omg::highrise {
+namespace {
+using P = city::Point;
+using Intent = city::home::Intent;
+P xy(Point p) { return {p.x, p.y}; }
+Point at(P p, double z) { return {p.x, p.y, z}; }
+constexpr double dt = 1. / 60.;
+} // namespace
+
+bool Motion::travel(std::string_view destination, Observer afterTick) {
+    auto &s = scene();
+    auto tick = [&](Intent in = {}) {
+        step(in, dt);
+        if (afterTick) afterTick(*this);
+    };
+    auto settle = [&](int n = 60) { while (n-- > 0) tick(); };
+    auto pose = [&](Point p) {
+        settle();
+        lookAt(p);
+        tick();
+        return standing();
+    };
+    auto move = [&](P to) {
+        for (int i = 0; i < 1300; ++i) {
+            const auto here = xy(feet()), offset = to - here;
+            const auto distance = glm::length(offset);
+            if (distance < 1e-5) return true;
+            Intent in;
+            auto forward = facing();
+            in.turn = std::atan2(offset.y, offset.x) - std::atan2(forward.y, forward.x);
+            in.tilt = -std::asin(std::clamp(forward.z, -1., 1.));
+            in.move.y = std::min(distance / (1.82 * dt), 1.);
+            tick(in);
+            if (glm::distance(here, xy(feet())) < 1e-8) return false;
+        }
+        return false;
+    };
+    auto use = [&](std::size_t i) {
+        if (open(i) == 1.) return true;
+        const auto &p = s.portals.at(i);
+        lookAt(at(xy(p.center), p.center.z + 1.33));
+        if (target() != int(i)) return false;
+        Intent in;
+        in.use = true;
+        tick(in);
+        settle(51);
+        return open(i) == 1.;
+    };
+    auto fire = [&](int i) {
+        auto d = std::ranges::find_if(s.portals, [&](const auto &p) {
+            return p.level == i && p.kind == Kind::Fire;
+        });
+        if (d == s.portals.end()) throw std::logic_error("missing fire door");
+        return std::size_t(d - s.portals.begin());
+    };
+    auto stairs = [&](int lower, bool up) {
+        auto origin = xy(s.cores.at(lower).stair);
+        std::array<P, 6> waypoints{
+            origin + P{0., -2.40}, origin + P{-.65, -2.40},
+            origin + P{-.65, 1.}, origin + P{.65, 1.},
+            origin + P{.65, -2.40}, origin + P{0., -2.40}
+        };
+        if (!up) std::ranges::reverse(waypoints);
+        if (!use(fire(floor()))) return false;
+        for (std::size_t i = 0; i < waypoints.size(); ++i) {
+            if (!move(waypoints[i])) return false;
+            if (destination == "stairs" && i == 3) return true;
+        }
+        const int level = up ? lower + 1 : lower;
+        return floor() == level && use(fire(level)) && move({origin.x, -.12});
+    };
+
+    auto entry = xy(s.entry);
+    if (!move(entry - 1.7 * xy(s.portals.front().inward))) return false;
+    if (destination == "entry") return pose(at(entry, 1.39));
+    if (!use(0) || !move(entry + P{0., 1.65})) return false;
+    if (destination == "lobby") {
+        auto desk = std::ranges::find(s.props, "reception", &Prop::asset);
+        const double side = desk != s.props.end() && desk->box.center.x < 0. ? -1. : 1.;
+        return move({6.1 * side, -9.35}) && move({6.1 * side, -6.25}) &&
+               move({9.35 * side, -6.25}) && pose({side, -4.29, 1.36});
+    }
+    if (destination == "frontage")
+        return move({0., -4.}) && pose({0., -11., 1.48});
+    if (!move({0., -.12})) return false;
+    if (destination == "elevator") {
+        const auto p = s.cores[0].lifts[1];
+        if (!move({p.x + .82, p.y - 1.1})) return false;
+        lookAt({p.x + .82, p.y - .046, p.z + 1.15});
+        if (lift() != 1) return false;
+        Intent in;
+        in.use = true;
+        tick(in);
+        return floor() == 1 && pose({p.x + .82, p.y - .046, altitude(1) + 1.15});
+    }
+    const bool all = destination == "all";
+    const int photoFloor = 2;
+    unsigned visited = 0;
+    for (int f = 1; f < s.floors; ++f) {
+        if (!stairs(f - 1, true)) return false;
+        if (destination == "stairs") return pose({.65, 2.7, altitude(1) + 1.23});
+        if (!all && f < photoFloor) continue;
+        if (destination == "corridor") {
+            auto first = std::ranges::find(s.units, f, &Unit::level);
+            if (first == s.units.end()) return false;
+            auto &p = s.portals.at(first->portal);
+            double x = p.center.x;
+            return move({x, -.12}) && use(first->portal) && move({x + 2.55, -.65}) &&
+                   pose({x - 3.5, 1.24, altitude(f) + 1.43});
+        }
+
+        for (const auto &unit : s.units) {
+            if (unit.level != f) continue;
+            const auto &p = s.portals.at(unit.portal);
+            const auto &room = s.rooms.at(unit.rooms.front());
+            const bool viewing = (p.kind == Kind::Apartment && destination == "apartment") ||
+                (room.role == OfficeOpen && destination == "office") ||
+                (room.role == Meeting && destination == "meeting") ||
+                (room.role == Pantry && destination == "pantry");
+            if (!all && !viewing) continue;
+
+            const auto c = xy(p.center), dir = xy(p.inward);
+            const auto approach = P{c.x, -.12};
+            if (!move(approach) || !move({c.x, 0.}) || !use(unit.portal) ||
+                !move(c + dir * .93)) return false;
+            if (floor() != f || !standing() ||
+                std::abs(feet().x - unit.center.x) >= unit.half.x ||
+                std::abs(feet().y - unit.center.y) >= unit.half.y) return false;
+            ++visited;
+            if (viewing) {
+                auto target = xy(unit.center);
+                if (p.kind == Kind::Apartment) {
+                    auto living = std::ranges::find_if(s.props, [&](const Prop &a) {
+                        return a.level == f && a.asset == "sofa" &&
+                               std::ranges::find(unit.rooms, a.room) != unit.rooms.end();
+                    });
+                    if (living != s.props.end())
+                        target = .65 * xy(living->box.center) + .35 * target;
+                }
+                return pose(at(target, altitude(f) + .93));
+            }
+            if (!move({c.x, 0.}) || !move(approach)) return false;
+        }
+        if (!move({0., -.12})) return false;
+    }
+    if (!all || visited != s.units.size()) return false;
+    for (int f = s.floors - 2; f >= 0; --f)
+        if (!stairs(f, false)) return false;
+    return move(entry - P{0., 1.}) && pose(at(entry, 1.38));
+}
+} // namespace omg::highrise
