@@ -6,7 +6,7 @@ import struct
 
 import numpy as np
 
-from dataset import SIZES
+from dataset import ROOM_SIZES, TRAIN, HOLDOUT, CAFE, CONVENIENCE_STORE
 
 
 def require(ok, reason):
@@ -17,7 +17,14 @@ def require(ok, reason):
 def check_set(c, x, n):
     require(c.shape == (n, 28) and x.shape == (n, 24, 17), "unexpected data shape")
     require(np.isfinite(c).all() and np.isfinite(x).all(), "non-finite features")
-    roles = c[:, 8:12].argmax(-1)
+    gates = c[:, 8:12]
+    require(np.all(np.count_nonzero(gates, axis=1) == 1) and np.all(np.abs(gates).sum(-1) == 2),
+            "invalid signed room code")
+    hot = np.abs(gates).argmax(-1)
+    roles = hot + 4*(gates.sum(-1) < 0)
+    require(np.array_equal(np.bincount(roles), np.full(6, n//6)), "unbalanced room distribution")
+    require(np.array_equal(c[:, 12:].reshape(n, 4, 4),
+                           np.eye(4)[hot, :, None]*c[:, None, 2:6]), "invalid room-specific door")
     has = x[:, :, -1] > 0
     require(np.all(np.isin(x[:, :, -1], [-1., 1.])), "existence not binary")
     tags = x[:, :, :8].argmax(-1)
@@ -29,7 +36,9 @@ def check_set(c, x, n):
     require(np.all((front**2).sum(-1) == has), "non-cardinal front")
     require(np.all((normal**2).sum(-1) == 1), "non-cardinal normal")
     require(np.allclose((normal*c[:, 2:4]).sum(-1), -1), "door not on wall")
-    size = np.asarray(SIZES)[tags, :2]
+    dims = np.asarray(ROOM_SIZES)[roles[:, None], tags]
+    require(np.allclose(dims[has], x[:, :, 12:15][has]*[4, 4, 3]), "wrong cluster dimensions")
+    size = dims[:, :, :2]
     size = np.where(front[:, :, :1] == 0., size, size[:, :, ::-1])
     require(np.all(np.abs(ctr[has]) + size[has]*.5 <= np.broadcast_to(dimensions, ctr.shape)[has]*.5),
             "furniture outside room")
@@ -44,7 +53,15 @@ def check_set(c, x, n):
             continue
         contact = ((hi[:, i:i+1] > lo[:, :i]) & (lo[:, i:i+1] < hi[:, :i])).all(-1)
         require(not (contact & has[:, i:i+1] & has[:, :i]).any(), "OBB intersection")
-    wanted = np.array([2, 0, 1, 3])[roles]
+    # Check the canonical staff room; the D4 checks below verify every transformed copy.
+    store = (roles == CONVENIENCE_STORE) & (np.arange(n) % 8 == 0)
+    require(not (((hi[store] > [2.3, 2.06]).all(-1)) & has[store]).any(), "back room occupied")
+    for role in (CAFE, CONVENIENCE_STORE):
+        counts = ((tags[:, :, None] == np.arange(8)) & has[:, :, None]).sum(1)[roles == role]
+        require((counts[:, (0, 2, 3)] == 1).all() and not counts[:, (4, 6, 7)].any(),
+                "retail role counts invalid")
+        require(np.isin(counts[:, 1], (3,) if role == CAFE else (2, 3)).all(), "retail groups missing")
+    wanted = np.array([2, 0, 1, 3, 0, 0])[roles]
     count = ((tags == wanted[:, None]) & has).sum(-1)
     require(np.all(count == np.where(roles == 1, 4, 1)), "wrong primary cluster count")
 
@@ -85,8 +102,8 @@ if __name__ == "__main__":
     p.add_argument("out", type=Path)
     args = p.parse_args()
     with np.load(args.data, allow_pickle=False) as src:
-        train = check_set(src['c'], src['x'], 50000)
-        hold = check_set(src['vc'], src['vx'], 2048)
+        train = check_set(src['c'], src['x'], TRAIN)
+        hold = check_set(src['vc'], src['vx'], HOLDOUT)
     require(train.isdisjoint(hold), "shared train/validation conditions")
     print("PASS train/validation conditions disjoint:", len(train), len(hold))
     f = verify(args.out/'commercial.bin', 4)

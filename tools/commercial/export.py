@@ -115,9 +115,9 @@ def forward(p, x, c, t):
 def oracle(ref):
     # Door slightly off-centre. Test hidden traces independently of the initial Gaussian.
     cond = np.zeros(K, dtype='<f4')
-    cond[:8] = 11/12, 9.1/12, .05, -1, 0, 1, 11/9.1, 9.1/11
-    cond[9] = 2.
-    cond[16:20] = cond[2:6]
+    cond[:8] = 9.6/12, 7.8/12, -.125, -1, 0, 1, 9.6/7.8, 7.8/9.6
+    cond[8] = -2.  # cafe: exercise the signed class path
+    cond[12:16] = cond[2:6]
     t = .375
     fixed = gaussian(771)
     layers, velocity = forward(ref, fixed, cond, t)

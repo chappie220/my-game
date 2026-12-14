@@ -41,6 +41,7 @@ inline constexpr double tallFurnitureHeight = 1.50;
 inline constexpr double curtainClearance = .60;
 struct Scene {
     Mode mode{};
+    int shopFrontage{-1}; // -1 = tower; otherwise a one-floor storefront, quarter turns from south
     int floors{};
     std::uint64_t seed{};
     std::vector<Box> shell; // walkable supports included; glazing == "glazing"
