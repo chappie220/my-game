@@ -1,6 +1,9 @@
 """Offline CPU trainer: conditional micro-DiT, straight noise -> layout flow."""
 import argparse
 import math
+import hashlib
+import shutil
+from export import schema, pack
 from pathlib import Path
 import time
 
@@ -70,6 +73,24 @@ def evaluate(net, c, x, noise, t, batch):
     return torch.stack(errors).mean(0)
 
 
+def restore(net, model):
+    # A pinned hash and exact round-trip check keep accidental retraining on v2
+    # weights (or a silently changed tensor ABI) out of the replay benchmark.
+    blob = model.read_bytes()
+    if hashlib.sha256(blob).hexdigest() != "0ef9eda5583a7da1f68f0ca30571edb24462c76b72e31f594f4e18593f319982":
+        raise ValueError("need previous four-class commercial.bin from 4e8e49f0")
+    shapes = list(schema())
+    cursor = 48+24*len(shapes)
+    params = {}
+    for name, shape in shapes:
+        arr = np.frombuffer(blob, '<f4', math.prod(shape), cursor).reshape(shape).copy()
+        cursor += arr.nbytes
+        params[name] = arr
+    if pack(params, '<f4')[0] != blob:
+        raise ValueError("incompatible commercial profile")
+    net.load_state_dict({k: torch.from_numpy(v) for k, v in params.items()})
+
+
 def train(a):
     torch.set_num_threads(a.threads)
     torch.set_num_interop_threads(1)
@@ -78,9 +99,11 @@ def train(a):
         c, x, vc, vx = [torch.from_numpy(src[k]) for k in ('c', 'x', 'vc', 'vx')]
     print(f"torch={torch.__version__} threads={a.threads} seed={a.seed} "
           f"train={len(c)} holdout={len(vc)} epochs={a.epochs} batch={a.batch} lr={a.lr}")
-    print("class counts:", c[:, 8:12].argmax(1).bincount().tolist())
+    role = c[:, 8:12].abs().argmax(1) + 4*(c[:, 8:12].sum(1) < 0)
+    print("class counts:", role.bincount().tolist())
     print("active slot counts:", (x[:, :, -1] > 0).sum(1).bincount().tolist())
     net = Micro()
+    restore(net, a.previous)
     opt = torch.optim.AdamW(net.parameters(), lr=a.lr, weight_decay=.01, fused=True)
     n = len(x)
     schedule = torch.optim.lr_scheduler.OneCycleLR(
@@ -113,15 +136,17 @@ def train(a):
             target = a.out.with_suffix(".pending.npz")
             np.savez(target, **{k: v.numpy() for k, v in net.state_dict().items()})
             target.replace(a.out)
+            shutil.copyfile(a.out, a.out.with_suffix(f".epoch{epoch}.npz"))
 
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("data", type=Path)
     parser.add_argument("out", type=Path)
+    parser.add_argument("previous", type=Path)
     parser.add_argument("--threads", type=int, default=4)
-    parser.add_argument("--epochs", type=int, default=6)
+    parser.add_argument("--epochs", type=int, default=5)
     parser.add_argument("--batch", type=int, default=128)
-    parser.add_argument("--lr", type=float, default=.0015)
+    parser.add_argument("--lr", type=float, default=.00065)
     parser.add_argument("--seed", type=int, default=20261214)
     train(parser.parse_args())

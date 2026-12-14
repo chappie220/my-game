@@ -15,6 +15,6 @@ for name in commercial commercial_fp16; do
   "$out/host" "$model" "$out/$name.host"
   qemu-aarch64 -cpu cortex-a72 "$out/arm" "$model" "$out/$name.arm"
   cmp "$out/$name.host" "$out/$name.arm"
-  echo "PASS $name: native vs AArch64 Cortex-A72 QEMU; 4 classes x 4 seeds x 13 states"
+  echo "PASS $name: native vs AArch64 Cortex-A72 QEMU; 6 classes x 4 seeds x 13 states"
   sha256sum "$out/$name.host" "$out/$name.arm"
 done

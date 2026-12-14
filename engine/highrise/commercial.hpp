@@ -8,10 +8,17 @@
 #include <stdexcept>
 
 namespace omg::highrise::commercial {
-enum class Room { Lobby, OfficeOpen, MeetingRoom, Pantry };
+enum class Room { Lobby, OfficeOpen, MeetingRoom, Pantry, Cafe, ConvenienceStore };
 enum Category {
     WORKSTATION_4X, MEETING_TABLE_6X, RECEPTION_DESK, PANTRY_COUNTER,
     LOUNGE_SOFA, PLANTER, STORAGE_CABINET, CAFE_TABLE
+};
+
+// Channel indices are contextual: the retail roles use the same output tensor
+// as highrise rooms. PLANTER stays at 5 in all six profiles.
+enum RetailCategory {
+    COFFEE_BAR_COUNTER = 0, CAFE_TABLE_2X = 1, CAFE_BOOTH_4X = 2, PASTRY_DISPLAY = 3,
+    CHECKOUT_COUNTER = 0, GONDOLA_SHELF = 1, DRINK_COOLER_WALL = 2, HOT_FOOD_COUNTER = 3
 };
 
 inline constexpr std::size_t slots = 24, categories = 8, features = 17, conditions = 28;
@@ -21,21 +28,24 @@ struct Proposal {
 };
 
 // Oriented door threshold relative to room centre in half-extents, inward unit vector.
-// This profile uses four copies of the threshold gated by the corresponding room class.
+// Use a signed class code: existing highrise roles retain +2 in channels 8..11;
+// cafe and convenience store use -2 in 8 and 9 respectively. The active channel
+// selects one of the four 4D gates, preserving the original 28-float ABI.
 // The condition is the room alone: no fixture locations, initial guesses or site IDs.
 [[nodiscard]] inline std::array<float, conditions>
 condition(Room type, double width, double depth, double doorX = 0, double doorY = -1,
           double inwardX = 0, double inwardY = 1) {
     const auto id = static_cast<std::size_t>(type);
-    if (id >= 4 || !(width > 0 && depth > 0) || !std::isfinite(width + depth) ||
+    if (id >= 6 || !(width > 0 && depth > 0) || !std::isfinite(width + depth) ||
         !(std::abs(doorX) <= 1.001 && std::abs(doorY) <= 1.001) ||
         !(std::abs(inwardX * inwardX + inwardY * inwardY - 1.) < .001))
         throw std::invalid_argument("invalid commercial room or door");
     std::array<float, conditions> c{
         float(width / 12), float(depth / 12), float(doorX), float(doorY), float(inwardX), float(inwardY),
         float(width / depth), float(depth / width)};
-    c[8 + id] = 2;
-    std::copy_n(c.begin() + 2, 4, c.begin() + 12 + 4 * id);
+    const auto gate = id % 4;
+    c[8 + gate] = id < 4 ? 2.f : -2.f;
+    std::copy_n(c.begin() + 2, 4, c.begin() + 12 + 4 * gate);
     return c;
 }
 

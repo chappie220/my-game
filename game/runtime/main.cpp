@@ -16,7 +16,7 @@ omg::RuntimeConfig parse(int argc, char **argv) {
     std::set<std::string_view> metroOverrides;
     std::set<std::string_view> sceneOptions;
     bool repeatedSceneOption = false, play = false;
-    std::set<std::string_view> houseOptions, highriseOptions;
+    std::set<std::string_view> houseOptions, highriseOptions, shopOptions;
     for (int i = 1; i < argc; ++i) {
         std::string_view arg(argv[i]);
         if (arg == "--settlement" || arg == "--city-view" || arg == "--route" ||
@@ -24,7 +24,23 @@ omg::RuntimeConfig parse(int argc, char **argv) {
             arg == "--play" || arg == "--cutaway" || arg == "--hour" || arg == "--building" ||
             arg == "--no-hud" || arg == "--capture-audio")
             repeatedSceneOption |= !sceneOptions.insert(arg).second;
-        if (arg == "--highrise" || arg == "--mode" || arg == "--floors" ||
+        if (arg=="--shop" || arg=="--type" || arg=="--shop-view" || arg=="--frontage-side") {
+            if(!shopOptions.insert(arg).second) throw std::invalid_argument("duplicate shop option");
+            if(arg=="--shop") config.shop=true;
+            else {
+                if(i+1>=argc) throw std::invalid_argument("missing shop option value");
+                const std::string_view v(argv[++i]);
+                if(arg=="--type") {
+                    if(v!="cafe" && v!="store") throw std::invalid_argument("--type requires cafe or store");
+                    config.shopType=v;
+                } else if(arg=="--shop-view") config.shopView=v;
+                else if(v=="south") config.shopFrontage=0;
+                else if(v=="east") config.shopFrontage=1;
+                else if(v=="north") config.shopFrontage=2;
+                else if(v=="west") config.shopFrontage=3;
+                else throw std::invalid_argument("--frontage-side requires south/east/north/west");
+            }
+        } else if (arg == "--highrise" || arg == "--mode" || arg == "--floors" ||
             arg == "--highrise-view" || arg == "--commercial-weights") {
             if (!highriseOptions.insert(arg).second)
                 throw std::invalid_argument("duplicate highrise option");
@@ -272,10 +288,24 @@ omg::RuntimeConfig parse(int argc, char **argv) {
             throw std::invalid_argument("--highrise-view requires a compatible named headless view");
         config.highrisePlay = play;
         if (config.headless && !config.frames && !config.capture.empty()) config.frames = 1;
-    } else if (!highriseOptions.empty()) {
+    } else if (!highriseOptions.empty() &&
+               !(config.shop && highriseOptions.size()==1 && highriseOptions.contains("--commercial-weights"))) {
+        // Keep the established diagnostic used by highrise compatibility tests.
         throw std::invalid_argument("mode, floors, highrise-view and commercial-weights require --highrise");
     }
-    if (play && !config.hillsideHouse && !config.highrise) {
+    if(config.shop) {
+        if (config.highrise || config.hillsideHouse || !config.settlement.empty() || !config.cityView.empty() ||
+            config.planet || config.triangle || config.checkWindow || config.moveCamera ||
+            config.orthographic || config.route!="fixed" || repeatedSceneOption || config.materialTest ||
+            config.visibilityTest || config.farOrigin || config.stressResources)
+            throw std::invalid_argument("conflicting shop scene options");
+        if(shopOptions.contains("--shop-view") && (!config.headless ||
+           (config.shopView!="exterior" && config.shopView!="interior")))
+            throw std::invalid_argument("--shop-view requires named headless exterior or interior");
+        config.shopPlay=play;
+        if(config.headless && !config.frames && !config.capture.empty()) config.frames=1;
+    } else if(!shopOptions.empty()) throw std::invalid_argument("type, frontage-side and shop-view require --shop");
+    if (play && !config.hillsideHouse && !config.highrise && !config.shop) {
         if (!config.cityView.empty() && config.cityView != "walk")
             throw std::invalid_argument("--play selects its own camera");
         config.cityView = "walk";

@@ -231,8 +231,10 @@ struct Motion::State {
     std::vector<bool> entered;
 
     explicit State(const Scene &s) : scene(s) {
+        const bool tower=s.shopFrontage<0;
         if (s.portals.empty() || s.portals.front().kind != Kind::Entrance ||
-            s.floors < 4 || s.floors > 6 || int(s.cores.size()) != s.floors)
+            (tower ? s.floors < 4 || s.floors > 6 || int(s.cores.size()) != s.floors
+                   : s.floors != 1 || !s.cores.empty()))
             throw std::invalid_argument("incomplete highrise");
         entered.resize(s.units.size());
         for (auto &b : s.shell) {
@@ -298,6 +300,7 @@ struct Motion::State {
         return selected;
     }
     int button() const {
+        if(scene.cores.empty()) return -1;
         const int f = level();
         for (int i : {0, 1}) {
             const auto p = vec(scene.cores[f].lifts[i]) + V{.82, -.046, 1.15};

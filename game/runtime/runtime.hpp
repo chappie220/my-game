@@ -10,6 +10,9 @@ namespace omg {
 struct RuntimeConfig {
     bool hillsideHouse{}, housePlay{};
     bool highrise{}, highrisePlay{};
+    bool shop{},shopPlay{};
+    unsigned shopFrontage{};
+    std::string shopType{"cafe"},shopView;
     unsigned highriseFloors{5};
     std::string highriseMode{"apartment"}, highriseView;
     std::filesystem::path commercialWeights;
