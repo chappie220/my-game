@@ -58,6 +58,25 @@ std::shared_ptr<const Mesh> shellMesh(hillside::Surface surface) {
     }
     return mesh;
 }
+// Only non-shadow-casting panes use this filter. Reject a transformed unit
+// box only when all eight corners fall outside the same homogeneous clip
+// plane. Keeping boxes that straddle the eye/near plane avoids a glass pop.
+bool overlapsView(const glm::mat4 &viewProjection,const glm::mat4 &model) {
+    const auto transform=viewProjection*model;
+    unsigned reject=0x3f;
+    for(float x : {-.5f,.5f}) for(float y : {-.5f,.5f}) for(float z : {-.5f,.5f}) {
+        const auto c=transform*glm::vec4{x,y,z,1};
+        const unsigned mask=unsigned(c.x < -c.w)       |
+                           (unsigned(c.x >  c.w)<<1) |
+                           (unsigned(c.y < -c.w)<<2) |
+                           (unsigned(c.y >  c.w)<<3) |
+                           (unsigned(c.z < 0.f)<<4)   |
+                           (unsigned(c.z > c.w)<<5);
+        reject &= mask;
+        if(!reject) return true;
+    }
+    return false;
+}
 std::shared_ptr<const Mesh> lettering(std::u32string_view label,const Box &b) {
     auto mesh=std::make_shared<Mesh>();
     const auto cell=std::min(1.75*b.half.x/(6.*label.size()),1.41*b.half.z/7.);
@@ -326,8 +345,11 @@ void View::render(Frame &frame) {
             f+1,visibleProps,scene_.props.size()));
         firstFrame_=false;
     }
+    const auto paneVisible=[&](const Batch &b) {
+        return band(b) && overlapsView(frame.viewProjection,b.draw.model);
+    };
     std::vector<const Draw *> ordered;
-    for(const auto &b:glass_) if(band(b)) ordered.push_back(&b.draw);
+    for(const auto &b:glass_) if(paneVisible(b)) ordered.push_back(&b.draw);
     std::vector<Draw> leafGlass;
     leafGlass.reserve(scene_.portals.size()+1);
     const auto glazing=material(finish(scene_.mode,"glazing"),true);
@@ -370,7 +392,7 @@ void View::render(Frame &frame) {
                      material(finish(scene_.mode,glass?"sign":"feature")));
         }
     }
-    for(const auto &p:leafGlass) ordered.push_back(&p);
+    for(const auto &p:leafGlass) if(overlapsView(frame.viewProjection,p.model)) ordered.push_back(&p);
     std::ranges::stable_sort(ordered,std::greater<>{},[&](const Draw *d){
         const auto delta=glm::vec3(d->model[3])-frame.eyeWorld;
         return glm::dot(delta,delta);
@@ -390,7 +412,7 @@ void View::render(Frame &frame) {
     }
     frame.visible=unsigned(frame.draws.size());
     frame.culled=unsigned(opaque_.size()+glass_.size()-
-        std::ranges::count_if(opaque_,band)-std::ranges::count_if(glass_,band));
+        std::ranges::count_if(opaque_,band)-std::ranges::count_if(glass_,paneVisible));
 }
 void View::update(Frame &frame,const Window &window,const FrameTiming &timing,float aspect) {
     controls(window,timing);
