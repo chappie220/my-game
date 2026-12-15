@@ -1,7 +1,15 @@
 target_sources(omg_runtime PRIVATE game/runtime/walkable_view.cpp
-  game/settlement/walkable_plan.cpp game/settlement/walkable_facade.cpp
-  game/settlement/walkable_walk.cpp)
+  game/settlement/walkable_plan.cpp game/settlement/walkable_facade.cpp game/settlement/walkable_terrain.cpp
+  game/settlement/walkable_walk.cpp game/settlement/walkable_props.cpp)
 if(BUILD_TESTING)
+  add_executable(omg_walkable_terrain_tests tests/walkable_terrain.cpp
+    game/settlement/walkable_plan.cpp game/settlement/walkable_terrain.cpp)
+  target_link_libraries(omg_walkable_terrain_tests PRIVATE omg_hillside_core glm::glm)
+  add_test(NAME walkable.terrain COMMAND omg_walkable_terrain_tests)
+  add_executable(omg_walkable_props_tests tests/walkable_props.cpp
+    game/settlement/walkable_plan.cpp game/settlement/walkable_props.cpp)
+  target_link_libraries(omg_walkable_props_tests PRIVATE omg_options)
+  add_test(NAME walkable.street_geometry COMMAND omg_walkable_props_tests)
   add_executable(omg_walkable_plan_tests tests/walkable_plan.cpp game/settlement/walkable_plan.cpp)
   target_link_libraries(omg_walkable_plan_tests PRIVATE omg_options)
   add_test(NAME walkable.parcels COMMAND omg_walkable_plan_tests)
@@ -11,7 +19,7 @@ if(BUILD_TESTING)
 endif()
 if(BUILD_TESTING)
   add_executable(omg_walkable_payload_tests tests/walkable_payload.cpp
-    game/settlement/walkable_plan.cpp game/settlement/walkable_walk.cpp)
+    game/settlement/walkable_plan.cpp game/settlement/walkable_walk.cpp game/settlement/walkable_props.cpp)
   target_link_libraries(omg_walkable_payload_tests PRIVATE omg_highrise_play)
   add_test(NAME walkable.payload COMMAND omg_walkable_payload_tests "${PROJECT_SOURCE_DIR}/assets")
   set_tests_properties(walkable.payload PROPERTIES TIMEOUT 1200)

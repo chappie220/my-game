@@ -1,4 +1,7 @@
 #include "builder.hpp"
+#include "wall_socket.hpp"
+
+#include <numbers>
 #include "engine/hillside/furnish/layout.hpp"
 #include "engine/hillside/housing_walls.hpp"
 
@@ -55,6 +58,79 @@ std::vector<geo::Wall> partitions(const h::Floor &f,int level) {
     }
     h::close_junctions(f,walls,level);
     return walls;
+}
+// Locate usable sockets on the *already built* wall runs. The wall registry
+// excludes the apertures and identifies glazing explicitly; room geometry
+// identifies which of the two solid faces belongs to this apartment.
+void dressWalls(Scene &s,const Unit &u,double z) {
+    struct Candidate { Box box; double score; int side; };
+    const auto runs=wall_socket::solidRuns(s.walls,u.level);
+    for(const auto roomId:u.rooms) {
+        const auto &r=s.rooms.at(roomId);
+        const bool living=r.role==h::LIVING_DINING;
+        if(!living && r.role!=h::MASTER_BEDROOM) continue;
+        std::vector<Candidate> candidates;
+        for(const auto &w:runs) {
+            const auto n=w.axisX?r.center.y:r.center.x,t=w.axisX?r.center.x:r.center.y;
+            const auto hn=w.axisX?r.half.y:r.half.x,ht=w.axisX?r.half.x:r.half.y;
+            const auto inward=n>w.plane?1.:-1.;
+            const auto wallFace=w.plane+inward*w.thickness*.5;
+            if(std::abs(n-inward*hn-wallFace)>1e-5) continue;
+            const auto lo=std::max(w.lo,t-ht)+.10, hi=std::min(w.hi,t+ht)-.10;
+            if(hi-lo<.44) continue;
+            // Uniform sizing keeps mesh batches shared between apartments.
+            const auto width=hi-lo>=1.05?.84:.42;
+            const auto artHeight=width>.5?.55:.58;
+            const int side=(w.axisX?0:2)+(inward>0?0:1);
+            const auto normal=wallFace+inward*.018;
+            const auto yaw=w.axisX?(inward>0?0.:std::numbers::pi):
+                -inward*std::numbers::pi*.5;
+            // Between two openings is a focal panel as seen across the
+            // room. Prefer that wall to an incidental frame beside furniture.
+            bool openingLeft=false,openingRight=false;
+            for(const auto &p:s.portals) {
+                if(p.level!=u.level || (p.from!=static_cast<int>(roomId) && p.to!=static_cast<int>(roomId)))
+                    continue;
+                const auto pPlane=w.axisX?p.center.y:p.center.x;
+                const auto pAlong=w.axisX?p.center.x:p.center.y;
+                if(std::abs(pPlane-w.plane)>1e-6) continue;
+                openingLeft|=std::abs(pAlong+p.width*.5-w.lo)<.16;
+                openingRight|=std::abs(pAlong-p.width*.5-w.hi)<.16;
+            }
+            const auto focal=openingLeft&&openingRight?.75:0.;
+            for(const double k:{.5,.26,.74,.12,.88}) {
+                const auto x=std::lerp(lo+width*.5,hi-width*.5,k);
+                const auto rust=(derive(u.seed,u.level,int(roomId)+side)&1)!=0;
+                const char *tag=rust?"wall_art_study":"wall_art_landscape";
+                // Midline is approximately eye height (the kitchen/door
+                // view should see actual art, not tablets placed near the ceiling).
+                Box art{{w.axisX?x:normal,w.axisX?normal:x,z+1.63},
+                        {width*.5,.015,artHeight*.5},yaw,{},false,false};
+                if(!wall_socket::backed(art,w,u.level) ||
+                   std::ranges::any_of(s.portals,[&](const auto &p){
+                       return wall_socket::nearDoorSweep(art,p,u.level); }) ||
+                   std::ranges::any_of(s.props,[&](const auto &p){
+                       return p.level==u.level && wall_socket::overlaps(art,p.box); }) ||
+                   std::ranges::any_of(s.shell,[&](const auto &b){
+                       return b.solid && wall_socket::overlaps(art,b); })) continue;
+                art.material=tag;
+                candidates.push_back({std::move(art),width*1.5+focal-.055*std::abs(x-t)-.09*std::abs(.5-k),side});
+            }
+        }
+        std::ranges::stable_sort(candidates,std::greater{},&Candidate::score);
+        std::array<bool,4> used{};
+        int remaining=living?3:1;
+        for(auto &candidate:candidates) {
+            if(used[candidate.side] || std::ranges::any_of(s.props,[&](const auto &p) {
+                return p.level==u.level && wall_socket::framedArt(p.asset) &&
+                       wall_socket::overlaps(candidate.box,p.box);
+            })) continue;
+            auto name=candidate.box.material;
+            s.props.push_back({std::move(candidate.box),std::move(name),u.level,roomId});
+            used[candidate.side]=true;
+            if(--remaining==0) break;
+        }
+    }
 }
 } // namespace
 
@@ -139,5 +215,6 @@ void Builder::apartment(Unit &u) {
                 std::atan2(-p.fx,sign*p.fy),name,!p.non_blocking,false},name,level,u.rooms[i]});
         }
     }
+    dressWalls(s,u,z);
 }
 } // namespace omg::highrise::build

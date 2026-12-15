@@ -1,5 +1,6 @@
 #pragma once
 #include "game/highrise/scene.hpp"
+#include "game/highrise/wall_socket.hpp"
 #include <algorithm>
 #include <cmath>
 #include <stdexcept>
@@ -93,7 +94,23 @@ inline void geometry(const Scene &s) {
         const auto &p=s.props[i];
         check(s.rooms.at(p.room).level==p.level,"prop assigned to wrong level");
         check(p.box.half.x>0 && p.box.half.y>0 && p.box.half.z>0,"invalid prop dimensions");
-        if(!p.box.solid) { check(p.asset=="rug","incorrectly nonblocking prop"); continue; }
+        const bool art=wall_socket::framedArt(p.asset);
+        if(art) {
+            check(s.mode==Mode::Apartment && p.level>0 && !p.box.solid,
+                  "wall decor escaped apartment visual scope");
+            check(std::ranges::any_of(wall_socket::solidRuns(s.walls,p.level),[&](const WallSegment &w) {
+                return wall_socket::backed(p.box,w,p.level);
+            }),"art is not backed by an intact solid interior wall");
+            for(const auto &portal:s.portals)
+                check(!wall_socket::nearDoorSweep(p.box,portal,p.level),"wall art in leaf sweep");
+            // Check all others, including props assembled after this room.
+            for(std::size_t j=0;j<s.props.size();++j)
+                if(j!=i)
+                    check(!intersects(p.box,s.props[j].box),"wall art intersects another prop");
+        } else if(!p.box.solid) {
+            check(p.asset=="rug","incorrectly nonblocking prop");
+            continue;
+        }
         for(std::size_t j=0;j<i;++j)
             if(s.props[j].box.solid && intersects(p.box,s.props[j].box))
                 throw std::runtime_error("overlap: "+p.asset+" vs "+s.props[j].asset);

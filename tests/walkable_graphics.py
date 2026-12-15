@@ -26,7 +26,7 @@ def main():
     captures = []
     with tempfile.TemporaryDirectory(dir=folder) as temporary:
         out = Path(temporary)
-        for mode in ("overview", "street", "tour"):
+        for mode in ("overview", "street", "tour", "corner"):
             target = out / mode
             if mode == "tour":
                 args = ["--play", "--frames", "2", "--capture-sequence", str(target)]
@@ -42,6 +42,10 @@ def main():
             assert "Validation Error" not in log and "Validation reported errors" not in log
             assert "Walkable startup parcels=7 active=0 model_requests=0" in log
             assert re.search(r"Walkable Vulkan frame=0 draws=[1-9]\d*", log)
+            assert re.search(r"street_props=[1-9]\d* batches=[1-9]\d*", log)
+            draws = list(map(int,re.findall(r"Walkable Vulkan frame=\d+ draws=(\d+)", log)))
+            if mode in {"overview","street"}:
+                assert draws[0] <= (220 if mode == "overview" else 320), draws
             if mode == "overview":
                 assert "loads=0 unloads=0 active=0 peak=0 models=0" in log
             if mode == "tour":
@@ -53,7 +57,7 @@ def main():
             else:
                 assert "Rendered=1 " in log
                 captures.append(check_pixels(target.with_suffix(".ppm")))
-    assert len(set(captures)) == 4
+    assert len(set(captures)) == 5
     print("PASS actual Vulkan readbacks:", *captures)
 
 
