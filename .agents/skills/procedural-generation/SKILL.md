@@ -1,32 +1,42 @@
 ---
 name: procedural-generation
-description: 设计和验证由种子驱动的 OMG 内容生成，处理随机序列、分块共享边、稳定实体标识和受约束的拓扑生成。
+description: 设计和验证 OMG 种子驱动的确定性内容生成，覆盖任务顺序无关随机键、分块共享边归属、稳定实体 ID、版本重放与受约束拓扑生成。
 ---
 
 # 确定性程序生成
 
-## 使用场景和约束
+## 适用与边界
 
-适用于复现失败、换序接缝、重复实体及版本管理。先确定地址域。行星使用 [Definition 和 Tile](../../../engine/planet/types.hpp)，区域聚落使用 [GlobalConfig 和 Place](../../../engine/settlement/global.hpp)，都市圈以 [Plan](../../../engine/settlement/metro/plan.hpp) 的 id 定位规划，以 revision 和 [pageKey](../../../engine/settlement/metro/stream.hpp) 隔离细化缓存。调度加载交给 [world-streaming](../world-streaming/SKILL.md)，三角网接缝交给 [terrain-surface](../terrain-surface/SKILL.md)。
+- **触发条件**：复现失败、分块加载换序产生接缝或重复实体、稳定 ID 碰撞、配方/版本升级兼容性及约束拓扑验证。
+- **不适用**：异步流送调度交 `world-streaming`，三角网格缝合交 `terrain-surface`，立方球面坐标交 `planetary-generation`。
+- **真实入口**：行星地址 [Definition 与 Tile](../../../engine/planet/types.hpp)、区域聚落 [GlobalConfig 与 Place](../../../engine/settlement/global.hpp)、都市圈规划 [Plan](../../../engine/settlement/metro/plan.hpp) 与 [pageKey](../../../engine/settlement/metro/stream.hpp)、配方重放 [replay](../../../engine/settlement/replay.cpp)、修改日志 [edits](../../../engine/settlement/edits.cpp) 及异步收集 [TaskSystem](../../../engine/threading/task_system.hpp)。
 
-版本变化沿 [配方重放](../../../engine/settlement/replay.cpp) 和 [修改日志](../../../engine/settlement/edits.cpp) 检查新输入是否参与身份、序列化与拒绝旧数据。复现失败时保留精确输入、规范排序后的稳定 ID 和首个差异字段。排除计时、RSS、线程池尺寸等运行态指标，再比较 [多区域](../../../tests/multi_region.cpp) 与 [分页重建](../../../tests/metro_stream.cpp) 的输出。
+## 执行流程
 
-## 工作流程和实现
+1. **冻结生成输入与版本契约**：显式记录世界种子、阶段名称与版本、规范化配置、坐标系、范围与硬约束；先生成水系/连通性等上游拓扑再生成下游细节。版本变更时沿 `replay.cpp` / `edits.cpp` 确认新输入参与身份、序列化与旧数据拒绝。
+2. **构建顺序无关的随机键**：按语义域与规范整数地址派生 `(key, localIndex)` 直接求值或私有 PRNG；键中严禁包含指针、线程号、时间戳、容器遍历顺序或标准库可变的 `std::hash`。明确整数位宽、编码与黄金向量，浮点确定性写清编译选项与误差容限。
+3. **统一共享边与对象唯一归属**：边界映射到同一整数格点，用半开区间与确定破平规则为跨块对象分配唯一所有者，邻块仅引用其稳定 ID。严格分层存放可重建基础层、人工覆盖层与玩家增删层并固定合成顺序；若独立散列生成 ID，必须检测并处理碰撞。
+4. **纯数据产出与可诊断约束检查**：生成器返回纯数据与可重放诊断。无权连通校验使用 BFS（`O(V+E)` 时间与空间），跨块并行采样后按确定顺序归并发布（`O(N)`）；修复与重试设显式上限，失败时保留原始种子和未满足约束，禁止静默返回残缺成功态。
+5. **在拥有者边界提交并留存基准**：通过 `TaskSystem` 收集后台结果后由拥有者安装；记录样本数、通过率、耗时分位数、峰值内存与最慢输入。
 
-1. 冻结生成输入。记录世界种子、阶段及其版本、规范化配置、坐标体系、生成范围和硬约束。先生成水系、连通性等上游拓扑，再生成依赖于它们的细节。每阶段显式声明读取的数据版本。
-2. 按语义域与规范地址确定随机键。对每个样本直接以 `(key, localIndex)` 求值，或从任务顺序无关的键派生私有 PRNG。定义整数位宽、编码、浮点取样范围和索引规则。键不包含指针、线程号、时间戳、临时容器顺序或库实现可变的 `std::hash`。确定性浮点计算要约定目标构建、舍入及允许误差，整数黄金向量单独固定。
-3. 把边界映射到同一整数格点。以半开区间和确定的等距择优规则分配跨块对象唯一所有者。其他块只引用其稳定标识。分开存放可重建基础数据、人工覆盖与玩家增删层，约定合成顺序。标识来自稳定来源键，若单独散列须发现、报告和处理碰撞。
-4. 生成器返回纯数据和可重放诊断。局部约束先验，必要路径使用实际运动范围或带前置条件的搜索验证。稀疏图上的无权连通检查用 BFS，时间和空间均为 O(V+E)（辅助队列和访问集合 O(V)）。按空间块并行计算独立采样，跨块归并按确定顺序发布。取样通常 O(N) 时间，缓冲与输出 O(N) 空间。限定合法修复和重试上限，失败时保留原种子和不满足的约束。
-5. 通过 [TaskSystem](../../../engine/threading/task_system.hpp) 的调用方收集后台结果，再在拥有者边界安装。基准报告样本数、通过率、耗时分位数、峰值内存及最慢输入。
+## 质量检查与验收
 
-## 质量检查和验收
-
-用同一版本生成两个相邻块，覆盖负坐标、四角、反序、并发、取消后重试及卸载重建。比较规范化数据、共享样本和实体 ID，确认玩家删除层仍在。固定种子组包含近期失败、无效参数和不可能约束。报告通过数及实际分母。资源不足时返回可诊断状态并验证重试一致性。当前基础测试可用 `ctest --preset debug -R '^foundation$'` 核验坐标和任务语义，生成器需有自己的测试入口。
+- 运行基础与跨区重建回归，并排除计时/RSS/线程数等运行态指标比较规范排序后的稳定 ID 与输出：
+  ```bash
+  ctest --preset debug --no-tests=error -R '^(foundation|MultiRegion|MetroStream)'
+  ```
+- 同版本生成相邻两块，完整覆盖负坐标、四角、正序/逆序、并发、取消重试及卸载重建（确认玩家删除墓碑仍在），参照 [多区域](../../../tests/multi_region.cpp) 与 [分页重建](../../../tests/metro_stream.cpp)。
+- 固定种子集须含近期失败、非法参数与无解约束，明确报告通过数及实际分母。
 
 ## 常见错误
 
-用全局有序 RNG、按追加数组下标计算 ID，或在区域内独立插值同一条边。局部规则满足后仍需检查跨区约束。调整生成器版本时验证旧存档基础层的可重建性。
+- 使用全局有状态 RNG 或按追加数组下标分配持久实体 ID。
+- 在相邻两个分块内部独立插值同一条共享边，产生换序接缝。
+- 仅校验局部规则而忽略跨区连通/全局约束，或升级生成器版本后破坏旧存档基础层重放。
+- 依赖 `std::hash` 或无序容器迭代顺序决定生成序列。
 
-## 参考
+## 参考资料
 
-[Open Game Skills 的生成契约和场景样例](https://github.com/jammyfu/open-game-skills/tree/cdd133e8fd71b45fb519c49cd3532b1bed3ec83c/skills/disciplines/procedural-generation)。[Awesome Gamedev 的程序生成取样测试](https://github.com/gamedev-skills/awesome-gamedev-agent-skills/blob/38c4a0267b7fc7e454a53186992ba30d209f04ac/skills/disciplines/procedural-gen/SKILL.md)。[Random123 的计数器随机函数黄金向量](https://github.com/DEShawResearch/random123/blob/9545ff6413f258be2f04c1d319d99aaef7521150/tests/kat_vectors)。
+- [Open Game Skills 的生成契约和场景样例](https://github.com/jammyfu/open-game-skills/tree/cdd133e8fd71b45fb519c49cd3532b1bed3ec83c/skills/disciplines/procedural-generation)
+- [Awesome Gamedev 的程序生成取样测试](https://github.com/gamedev-skills/awesome-gamedev-agent-skills/blob/38c4a0267b7fc7e454a53186992ba30d209f04ac/skills/disciplines/procedural-gen/SKILL.md)
+- [Random123 的计数器随机函数黄金向量](https://github.com/DEShawResearch/random123/blob/9545ff6413f258be2f04c1d319d99aaef7521150/tests/kat_vectors)
