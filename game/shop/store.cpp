@@ -20,6 +20,7 @@ constexpr double counterDepth = .76;
 struct Match {
     std::span<const Proposal> predictions;
     std::array<bool,c::slots> used{};
+    Proposal last{};
 
     Point take(int role, double x, double y) {
         auto index = predictions.size();
@@ -36,6 +37,7 @@ struct Match {
         if (index==predictions.size()) return {x,y,0.};
         used[index]=true;
         const auto &p=predictions[index];
+        last=p;
         return {halfWidth*p.x,halfDepth*p.y,0.};
     }
 };
@@ -80,11 +82,14 @@ void furnishStore(Layout &out,std::span<const Proposal> proposals) {
     // Share a service spine. Leave a real staff lane behind the till that
     // exits into the rear cross aisle before the stockroom door.
     const auto pos=fit.take(c::CHECKOUT_COUNTER,3.06,-2.16);
+    const auto check=fit.last;
     const auto food=fit.take(c::HOT_FOOD_COUNTER,3.06,-.26);
     const double line=std::clamp(.5*(pos.x+food.x),3.00,innerX-aisle-counterDepth*.5);
     const double tillY=std::clamp(pos.y,-2.18,-2.04);
     const double hotY=std::clamp(food.y,-.33,-.17);
     const double front=line-counterDepth*.5, staff=line+counterDepth*.5;
+    out.match(pos,{line,tillY,0},check.category==c::CHECKOUT_COUNTER && check.exists>0,-check.fx);
+    out.match(food,{line,hotY,0},fit.last.category==c::HOT_FOOD_COUNTER && fit.last.exists>0,-fit.last.fx);
     out.put("store_checkout",line,tillY,1.70,counterDepth,1.43,quarterTurn);
     out.put("store_hot",line,hotY,1.48,counterDepth,1.61,quarterTurn);
     out.clear.push_back({.32,tillY-.56,front-.01,tillY+.56});
@@ -99,6 +104,7 @@ void furnishStore(Layout &out,std::span<const Proposal> proposals) {
     const auto drink=fit.take(c::DRINK_COOLER_WALL,-1.2,3.30);
     const double coolerX=std::clamp(drink.x,-1.48,-.54);
     const double coolerY=rearY-.38-.035;
+    out.match(drink,{coolerX,coolerY,0},fit.last.category==c::DRINK_COOLER_WALL && fit.last.exists>0,-fit.last.fy);
     out.put("store_cooler",coolerX,coolerY,4.65,.76,2.23,std::numbers::pi);
     out.reach.push_back({coolerX,coolerY-.92,0});
     if (active(c::PLANTER)) {
@@ -111,14 +117,22 @@ void furnishStore(Layout &out,std::span<const Proposal> proposals) {
     // Four full-depth gondolas would pinch the cashier-side access lane.
     const int count=active(c::GONDOLA_SHELF)>=3 ? 3 : 2;
     std::array<double,3> centres{};
+    struct Rack { Point raw; Proposal prediction; };
+    std::array<Rack,3> original{};
     double meanY=0.;
     for (int i=0; i<count; ++i) {
         const auto rack=fit.take(c::GONDOLA_SHELF,count==3?-3.+i*2.05:-2.72+i*3.11,-.12);
         centres[i]=rack.x;
+        original[i]={rack,fit.last};
         meanY+=rack.y;
     }
     auto shelves=std::span(centres).first(count);
     alignShelves(shelves,-innerX,front);
+    if (out.scorer) {
+        std::sort(original.begin(),original.begin()+count,[](const auto &a,const auto &b) {
+            return a.raw.x < b.raw.x;
+        });
+    }
     const double y=std::clamp(meanY/count,-.17,-.11);
     // Both cross aisles traverse the full retail floor; the second links
     // the staff lane, stockroom and the public aisles without a dead end.
@@ -131,7 +145,13 @@ void furnishStore(Layout &out,std::span<const Proposal> proposals) {
         out.clear.push_back({previous,-1.70,next,1.39});
         for (double v : {-1.70,y,1.39}) out.reach.push_back({x,v,0});
     };
+    std::size_t rackIndex=0;
     for (double x:shelves) {
+        const auto &a=original[rackIndex++];
+        out.match(a.raw,{x,y,0},a.prediction.category==c::GONDOLA_SHELF && a.prediction.exists>0,
+                  std::abs(a.prediction.fx));
+        if (out.scorer)
+            out.scorer->circulation += x-shelfWidth*.5-previous-aisle;
         lane(x-shelfWidth*.5);
         out.put("store_gondola",x,y,shelfLength,shelfWidth,1.44,quarterTurn);
         previous=x+shelfWidth*.5;

@@ -5,6 +5,7 @@
 #include <cstdint>
 #include <filesystem>
 #include <span>
+#include <string_view>
 #include <vector>
 
 namespace omg::dit {
@@ -14,18 +15,44 @@ inline constexpr std::size_t tensors = 56;
 using Condition =
     std::span<const float>; // 16 fields (hillside A), 35 fields (hillside B); old profiles remain readable
 
+enum class Effort { Low, Medium, High, VeryHigh, Ultra };
+struct EffortProfile {
+    std::size_t steps, candidates;
+    bool heun;
+};
+[[nodiscard]] constexpr EffortProfile profile(Effort effort) noexcept {
+    switch (effort) {
+    case Effort::Low: return {4, 1, false};
+    case Effort::Medium: return {8, 1, false};
+    case Effort::VeryHigh: return {16, 2, true};
+    case Effort::Ultra: return {24, 4, true};
+    default: return {12, 1, false};
+    }
+}
+inline constexpr std::array<std::string_view, 5> effort_names{
+    "low", "medium", "high", "very_high", "ultra"};
+// Synchronous callback: tensor is a temporary view into this inference's Arena.
+// Return higher scores for better projected layouts; equal scores keep the first sample.
+struct CandidateScorer {
+    void *context{};
+    double (*score)(void *, std::span<const float>){};
+};
+
 class Model;
 
-// A single allocation. Use one arena per inference worker. Not shared concurrently.
+// Preallocated at construction. Upper tiers reserve additional integration and projection storage.
+// Use one arena per inference worker. Not shared concurrently.
 class Arena {
   public:
-    explicit Arena(const Model &);
+    explicit Arena(const Model &, Effort = Effort::High);
     [[nodiscard]] std::size_t bytes() const noexcept { return pool_.size() * sizeof(float); }
+    [[nodiscard]] std::span<std::byte> projection_scratch() noexcept { return projection_; }
     [[nodiscard]] std::size_t peak_bytes() const noexcept { return peak_ * sizeof(float); }
 
   private:
     friend class Model;
     std::vector<float> pool_;
+    std::vector<std::byte> projection_;
     std::size_t peak_ = 0;
 };
 
@@ -52,7 +79,12 @@ class Model {
     void sample(Arena &, Condition, std::uint64_t seed, std::span<float> state,
                 std::span<float> trajectory = {}) const;
 
+    void sample_effort(Arena &, Condition, std::uint64_t seed, std::span<float> state,
+                       Effort, CandidateScorer scorer = {}) const;
+
   private:
+    void integrate_effort(Arena &, Condition, std::span<float> state, std::span<float> trajectory,
+                          EffortProfile) const;
     Model() = default;
     std::size_t n_ = 0, c_ = 0, k_ = 0, f_ = 0;
     friend class Arena;

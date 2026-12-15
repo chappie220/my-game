@@ -321,14 +321,16 @@ Model Model::from_bytes(Bytes b) {
     return m;
 }
 
-Arena::Arena(const Model &m) : pool_(m.scratch() + m.elements()) {}
+Arena::Arena(const Model &m, Effort effort)
+    : pool_(m.scratch() + m.elements() * (profile(effort).heun ? 4 : 1)),
+      projection_(profile(effort).heun && m.conditions() == 35 ? 16 * 1024 * 1024 : 0) {}
 
 void Model::forward(Arena &a, Condition cond, double t, std::span<const float> input,
                     std::span<float> velocity, std::span<float> trace) const {
     check_fp();
     const Index N = slots(), M = N * D, K = conditions();
     require(cond.size() == K, "wrong condition size");
-    require(!weights_.empty() && a.pool_.size() == scratch() + elements(), "incompatible model/arena");
+    require(!weights_.empty() && a.pool_.size() >= scratch() + elements(), "incompatible model/arena");
     require(input.size() == elements() && velocity.size() == elements(), "invalid input/velocity size");
     require(trace.empty() || trace.size() == (L + 1) * M, "invalid hidden trace size");
     require(t >= 0 && t <= 1, "time out of range");
@@ -391,9 +393,14 @@ void Model::noise(U64 seed, std::span<float> state) const {
     }
 }
 void Model::integrate(Arena &a, Condition cond, std::span<float> state, std::span<float> trace) const {
-    require(a.pool_.size() == scratch() + elements() && state.size() == elements(),
-            "invalid integration buffers");
-    require(trace.empty() || trace.size() == (steps + 1) * elements(), "invalid trajectory shape");
+    integrate_effort(a, cond, state, trace, profile(Effort::High));
+}
+void Model::integrate_effort(Arena &a, Condition cond, std::span<float> state, std::span<float> trace,
+                             EffortProfile tier) const {
+    const auto n = elements();
+    const auto used = scratch() + n * (tier.heun ? 3 : 1);
+    require(a.pool_.size() >= used && state.size() == n, "invalid integration buffers");
+    require(trace.empty() || trace.size() == (tier.steps + 1) * n, "invalid trajectory shape");
     require(cond.size() == conditions(), "wrong condition size");
     const bool paired = categories() == 9 && conditions() == 16;
     if (paired)
@@ -405,28 +412,73 @@ void Model::integrate(Arena &a, Condition cond, std::span<float> state, std::spa
         require(cond[10] > 0 && cond[11] > 0 && std::abs(cond[8]) + cond[10] <= 1.00001f &&
                     std::abs(cond[9]) + cond[11] <= 1.00001f,
                 "invalid upper core");
-    a.peak_ = a.pool_.size();
-    std::span<float> velocity(a.pool_.data() + scratch(), elements());
-    constexpr float dt = 1.0f / steps;
+    a.peak_ = std::max(a.peak_, used);
+    std::span<float> velocity(a.pool_.data() + scratch(), n);
+    const float dt = 1.0f / static_cast<float>(tier.steps);
+    auto lock_core = [&](std::span<float> x) {
+        if (!upper)
+            return;
+        x[0] = 3.0f;
+        std::fill_n(x.data() + 1, 8, 0.0f);
+        std::copy_n(cond.data() + 8, 4, x.data() + 9);
+        x[13] = 1.0f;
+    };
     if (!trace.empty())
-        std::copy_n(state.data(), elements(), trace.data());
-    for (Index i = 0; i < steps; ++i) {
-        forward(a, cond, static_cast<double>(i) / steps, state, velocity);
-        for (Index j = 0; j < elements(); ++j)
-            state[j] += velocity[j] * dt;
-        if (upper) {
-            state[0] = 3.0f;
-            std::fill_n(state.data() + 1, 8, 0.0f);
-            std::copy_n(cond.data() + 8, 4, state.data() + 9);
-            state[13] = 1.0f;
+        std::copy_n(state.data(), n, trace.data());
+    for (Index i = 0; i < tier.steps; ++i) {
+        forward(a, cond, static_cast<double>(i) / tier.steps, state, velocity);
+        if (!tier.heun) {
+            for (Index j = 0; j < n; ++j)
+                state[j] += velocity[j] * dt;
+        } else {
+            std::span<float> predicted(velocity.data() + n, n), second(predicted.data() + n, n);
+            for (Index j = 0; j < n; ++j)
+                predicted[j] = state[j] + velocity[j] * dt;
+            lock_core(predicted);
+            forward(a, cond, static_cast<double>(i + 1) / tier.steps, predicted, second);
+            for (Index j = 0; j < n; ++j)
+                state[j] += (velocity[j] + second[j]) * (0.5f * dt);
         }
+        lock_core(state);
         if (!trace.empty())
-            std::copy_n(state.data(), elements(), trace.data() + (i + 1) * elements());
+            std::copy_n(state.data(), n, trace.data() + (i + 1) * n);
     }
     finite(state);
 }
 void Model::sample(Arena &a, Condition cond, U64 seed, std::span<float> state, std::span<float> trace) const {
     noise(seed, state);
     integrate(a, cond, state, trace);
+}
+void Model::sample_effort(Arena &a, Condition cond, U64 seed, std::span<float> state,
+                          Effort effort, CandidateScorer scorer) const {
+    if (effort == Effort::High) {
+        sample(a, cond, seed, state);
+        return;
+    }
+    const auto tier = profile(effort);
+    if (tier.candidates == 1) {
+        noise(seed, state);
+        integrate_effort(a, cond, state, {}, tier);
+        return;
+    }
+    const auto n = elements();
+    const auto used = scratch() + n * 4;
+    require(state.size() == n && a.pool_.size() >= used && scorer.score, "missing candidate arena or scorer");
+    std::span<float> candidate(a.pool_.data() + scratch() + 3 * n, n);
+    a.peak_ = std::max(a.peak_, used);
+    double best = -std::numeric_limits<double>::infinity();
+    for (Index i = 0; i < tier.candidates; ++i) {
+        // Preserve the baseline noise for candidate zero; additional streams use SplitMix64.
+        U64 key = seed + 0x9e3779b97f4a7c15ULL * i;
+        key = (key ^ (key >> 30)) * 0xbf58476d1ce4e5b9ULL;
+        key = (key ^ (key >> 27)) * 0x94d049bb133111ebULL;
+        noise(i == 0 ? seed : key ^ (key >> 31), candidate);
+        integrate_effort(a, cond, candidate, {}, tier);
+        const double value = scorer.score(scorer.context, candidate);
+        if (i == 0 || value > best) {
+            best = std::isnan(value) ? -std::numeric_limits<double>::infinity() : value;
+            std::copy(candidate.begin(), candidate.end(), state.begin());
+        }
+    }
 }
 } // namespace omg::dit

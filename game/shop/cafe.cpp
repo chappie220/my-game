@@ -15,6 +15,9 @@ namespace net = highrise::commercial;
 struct CafeFit {
     std::span<const Proposal> slots;
     std::array<bool, net::slots> used{};
+    Layout &layout;
+    Proposal last{};
+    Point raw{};
 
     Point take(int category, Rect bay) {
         std::size_t best = slots.size();
@@ -36,6 +39,11 @@ struct CafeFit {
         }
         if (best==slots.size()) throw std::invalid_argument("incomplete cafe proposals");
         used[best]=true;
+        last=slots[best];
+        raw={innerX*last.x,(frontY+rearY)*.5+(rearY-frontY)*.5*last.y,0.};
+        if(category!=net::COFFEE_BAR_COUNTER && category!=net::PASTRY_DISPLAY)
+            layout.match(raw,result,last.category==category && last.exists>0,
+                         category==net::CAFE_BOOTH_4X?last.fx:0.);
         return result;
     }
 };
@@ -56,15 +64,19 @@ void table(Layout &layout, Point p, bool window) {
 
 void furnishCafe(Layout &layout,std::span<const Proposal> proposals) {
     if (proposals.size()!=net::slots) throw std::invalid_argument("cafe requires 24 slots");
-    CafeFit fit{proposals};
+    CafeFit fit{proposals,{},layout};
     constexpr double barWidth=4.50, displayWidth=1.67, counterDepth=.80;
     constexpr double join=(barWidth+displayWidth)*.5+.012;
     constexpr double line=rearY-counterDepth*.5-.025;
     const auto bar=fit.take(net::COFFEE_BAR_COUNTER,{-.95,line,-.15,line});
+    const auto rawBar=fit.raw;
+    const auto predictedBar=fit.last;
     const auto pastry=fit.take(net::PASTRY_DISPLAY,{join-.95,line,join-.15,line});
     // Closest equal-weight projection onto one continuous counter run. Its
     // back is fixed to the solid service wall, never to the front glazing.
     const double x=(bar.x+pastry.x-join)*.5;
+    layout.match(rawBar,{x,line,0.},predictedBar.category==net::COFFEE_BAR_COUNTER && predictedBar.exists>0,-predictedBar.fy);
+    layout.match(fit.raw,{x+join,line,0.},fit.last.category==net::PASTRY_DISPLAY && fit.last.exists>0,-fit.last.fy);
     layout.put("cafe_bar",x,line,barWidth,counterDepth,2.48,2*quarter);
     layout.put("cafe_pastry",x+join,line,displayWidth,counterDepth,1.51,2*quarter);
     constexpr double face=line-counterDepth*.5;

@@ -331,6 +331,7 @@ struct View::State {
     }
     Payload build(const Parcel &p) {
         const auto start=Clock::now();
+        dit::EffortScope effort(config.aiEffort);
         dit::ModelScope scope(models);
         RuntimeConfig c;
         c.seed=p.seed;

@@ -1,3 +1,4 @@
+#include "engine/hillside/model/resident_models.hpp"
 #include "game/runtime/runtime.hpp"
 #include "engine/core/application.hpp"
 #include "engine/core/event_dispatcher.hpp"
@@ -288,6 +289,13 @@ private:
 } // namespace
 
 void runRuntime(const RuntimeConfig &config) {
+  dit::EffortScope effort(config.aiEffort);
+  if (config.hillsideHouse || config.highrise || config.shop || config.mixedUse || config.settlement=="walkable") {
+    const auto tier=dit::profile(config.aiEffort);
+    log(LogLevel::info, std::format("Layout effort={} steps={} integrator={} candidates={}",
+        dit::effort_names[static_cast<std::size_t>(config.aiEffort)],tier.steps,
+        tier.heun ? "Heun" : "Euler",tier.candidates));
+  }
   Runtime runtime(config);
   Application application(runtime);
   application.time().setTimeScale(config.timeScale);

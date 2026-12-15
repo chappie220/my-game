@@ -185,6 +185,12 @@ View::View(const RuntimeConfig &config,bool assembled)
         const auto across = glm::cross(front, up);
         aim_ = {0.f, 0.f, 2.65f};
         eye_ = aim_ - 18.1f * front - 11.8f * across + 6.9f * up;
+    } else if (config.houseView=="layout-compare") {
+        // Unchanged headless world-space camera across the five seed-4 layouts.
+        // Adopt first checks the capsule; do not capture from inside furniture.
+        if (!motion_.adopt({-.75,-.15,0.}, {-2.50,-2.37,-.4}))
+            throw std::runtime_error("fixed layout comparison camera is obstructed");
+        log(LogLevel::info, "Hillside layout-compare eye=(-0.75,-0.15,1.60) look=(-2.50,-2.37,-0.40)");
     } else if (!config.houseView.empty()) {
         if (!motion_.travel(config.houseView))
             throw std::runtime_error("hillside traversal failed: " + config.houseView);
