@@ -199,13 +199,14 @@ struct View::State {
     std::map<std::uint64_t,Payload> live;
     Walker walker;
     Intent input{};
+    Walker::Support rampSupport;
     std::optional<xiangzhou::ProfileSlot> profileSlot;
     character::Profile avatarProfile{}, draft{};
     quests::QuestManager quests;
     std::array<vehicles::Vehicle,2> cars{{
         {vehicles::Model::electric,-31.0f,-2.95f,-.056f,0.f},
         {vehicles::Model::trail,12.f,3.02f,-.056f,0.f}}};
-    std::array<std::shared_ptr<const Mesh>,2> carMeshes{};
+    std::array<xiangzhou::CarMeshes,2> carMeshes{};
     std::shared_ptr<const Mesh> avatarMesh;
     std::optional<unsigned> driving;
     bool creator{}, thirdPerson{}, carThird{true}, help{};
@@ -239,6 +240,7 @@ struct View::State {
             log(LogLevel::info,std::format("Xiangzhou survey road={} layout={} datum={:.3f}",site->surveyRoad,
                                            site->surveyLayout,site->surveyOrigin.z));
             publicSpace.push_back(draw(xiangzhou::coast(*site),coat({1,1,1})));
+            rampSupport=makeDistrictSupport(district);
             profileSlot.emplace(c.homeState,c.seed);
             const auto profile=profileSlot->load({character::randomize(c.seed).values});
             avatarProfile.values=profile.appearance;
@@ -358,6 +360,14 @@ struct View::State {
             auto marks=std::make_shared<std::vector<glm::mat4>>();
             for(double x=r.a.x+3.;x<r.b.x-2.;x+=6.) marks->push_back(box({x,0,-.055},{1,.06,.001}));
             if(r.a.x<0) for(double x=-4.8;x<=-2.6;x+=.52) marks->push_back(box({x,0,-.053},{.145,3.75,.001}));
+            if(site&&r.a.x<0.) {
+                for(const Point parking:std::array<Point,3>{{{-31.,-2.95,0},{12.,3.02,0},{26.,-2.85,0}}}) {
+                    for(double x:{parking.x-2.45,parking.x+2.45})
+                        marks->push_back(box({x,parking.y,-.054},{.025,1.10,.001}));
+                    const double lane=parking.y+(parking.y<0?1.10:-1.10);
+                    marks->push_back(box({parking.x,lane,-.054},{2.45,.025,.001}));
+                }
+            }
             auto d=draw(cube,coat({.80f,.76f,.64f}));
             d.instances=marks; publicSpace.push_back(std::move(d));
             for(const auto &p:district.parcels) {
@@ -486,7 +496,7 @@ struct View::State {
             return site->outsideHeight(x,y);
         }
         const auto b=districtTerrainBounds(district);
-        if(x>=b.x0&&x<=b.x1&&y>=b.y0&&y<=b.y1) return districtTerrainHeight(district,x,y);
+        if(x>=b.x0&&x<=b.x1&&y>=b.y0&&y<=b.y1) return rampSupport(x,y);
         return -.09;
     }
     std::optional<float> driveSurface(float x,float y) const {
@@ -642,17 +652,8 @@ struct View::State {
         if(pressed(Key::j)){quests.cycle();save();}
         if(pressed(Key::h)) help=!help;
         feedback=std::max(0.,feedback-timing.variableDelta);
-        if(pressed(Key::e)&&!input.use) {
-            if(interactQuest(true)||useCar()) swallowUse=true;
-        }
-        if(driving) {
-            const auto q=window.controls();
-            for(unsigned i=0;i<timing.fixedSteps;++i) driveStep(q.forward,-q.sideways,keys.button(Key::space).down,timing.fixedDelta);
-            return true;
-        }
         return false;
     }
-    bool swallowUse{};
     void driveStep(float throttle,float turn,bool brake,double dt) {
         if(!driving) return;
         const auto i=*driving;
@@ -662,7 +663,6 @@ struct View::State {
         interactQuest(false);
     }
     void controls(const Window &window,const FrameTiming &timing) {
-        swallowUse=false;
         if(earlyControls(window,timing)) {input={};return;}
         const auto &keys=window.input();
         if(!keys.focused()) {input={};return;}
@@ -672,14 +672,16 @@ struct View::State {
         input.turn+=(int(down(Key::left))-int(down(Key::right)))*timing.variableDelta*1.93-drag.x*.0031;
         input.tilt+=(int(down(Key::up))-int(down(Key::down)))*timing.variableDelta*1.6-drag.y*.0031;
         input.move={q.sideways,q.forward};
-        input.use|=keys.button(Key::e).pressed&&!swallowUse;
+        input.use|=keys.button(Key::e).pressed;
         input.bolt|=keys.button(Key::f).pressed;
         input.lookThrough=down(MouseButton::right);
         input.run=down(Key::leftShift)||down(Key::rightShift);
         for(unsigned i=0;i<timing.fixedSteps;++i) {
             auto step=input;
             step.turn/=timing.fixedSteps-i;step.tilt/=timing.fixedSteps-i;
-            walker.step(step,timing.fixedDelta);
+            if(site&&step.use&&(interactQuest(true)||useCar())) step.use=false;
+            if(driving) driveStep(q.forward,-q.sideways,down(Key::space),timing.fixedDelta);
+            else walker.step(step,timing.fixedDelta);
             input.turn-=step.turn;input.tilt-=step.tilt;
             input.use=input.bolt=false;
             if(site) interactQuest(false);
@@ -689,8 +691,11 @@ struct View::State {
         auditRunning=true;
         const auto step=[&]{updateStream(true);interactQuest(false);};
         const auto walk=[&](Kind k,std::string_view view) {
-            if(!walker.tourParcel(first(k).id,view,step))
-                throw std::runtime_error(std::format("Xiangzhou route blocked: {}",view));
+            if(!walker.tourParcel(first(k).id,view,step)){
+                const auto pos=walker.feet();
+                throw std::runtime_error(std::format("Xiangzhou route blocked: {} at {:.3f}/{:.3f}/{:.3f}, owner={}",
+                    view,pos.x,pos.y,pos.z,walker.owner().value_or(0)));
+            }
         };
         (void)quests.restore({});
         walk(Kind::Cafe,"coffee-pickup");
@@ -715,6 +720,8 @@ struct View::State {
         if(!quests.complete(quests::Quest::Drive)) throw std::runtime_error("coastal checkpoint or parking not accepted");
         if(!useCar()||driving) throw std::runtime_error("could not safely exit vehicle");
         (void)quests.select(quests::Quest::Office);
+        if(!walker.moveTo({-3.72,walker.feet().y,0})||!walker.moveTo({-3.72,-5.62,0}))
+            throw std::runtime_error("coastal parking to zebra return blocked");
         walk(Kind::HighRise,"inspection");
         if(!quests.complete(quests::Quest::Office))
             throw std::runtime_error("elevator and meeting-room inspection did not complete");
@@ -797,7 +804,10 @@ struct View::State {
             pose=glm::rotate(pose,c.yaw,up);
             pose=glm::rotate(pose,-c.pitch,{0,1,0});
             pose=glm::rotate(pose,c.roll,{1,0,0});
-            frame.draws.push_back(draw(carMeshes[i],coat({1,1,1},.54f),pose));
+            frame.draws.push_back(draw(carMeshes[i].body,coat({1,1,1},.54f),pose));
+            auto glazing=coat({.78f,.87f,.91f},.17f);
+            glazing.model=Material::Model::Glass;
+            frame.draws.push_back(draw(carMeshes[i].glass,glazing,pose));
         }
         if(!showAvatar&&!creator) return;
         if(creator){
@@ -833,7 +843,7 @@ struct View::State {
             lines={"CHARACTER CREATOR","APPEARANCE AND BODY"};
             for(unsigned i=0;i<draft.values.size();++i){
                 const auto field=static_cast<character::Field>(i);
-                lines.push_back(std::format("{}{}  {}",i==slider?"> ":"  ",character::label(field),draft.values[i]));
+                lines.push_back(std::format("{}{}  {}",i==slider?"[] ":"   ",character::label(field),draft.values[i]));
             }
             hints={"W/S SELECT   A/D ADJUST", "ARROWS / DRAG ROTATE", "R RANDOM   BACKSPACE RESET", "ENTER SAVE   C RETURN"};
         } else {

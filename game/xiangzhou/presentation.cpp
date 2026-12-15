@@ -26,13 +26,14 @@ std::shared_ptr<const Mesh> avatar(const character::Profile& p,character::Pose p
     mesh->finalize();
     return mesh;
 }
-std::shared_ptr<const Mesh> car(vehicles::Model model){
-    auto mesh=std::make_shared<Mesh>();
+CarMeshes car(vehicles::Model model){
+    auto body=std::make_shared<Mesh>(),glass=std::make_shared<Mesh>();
     vehicles::mesh(model,[&](auto a,auto b,auto c,auto rgb){
-        tri(*mesh,{a.x,a.y,a.z},{b.x,b.y,b.z},{c.x,c.y,c.z},{rgb.r,rgb.g,rgb.b});
+        tri(rgb.glazing?*glass:*body,{a.x,a.y,a.z},{b.x,b.y,b.z},{c.x,c.y,c.z},{rgb.r,rgb.g,rgb.b});
     });
-    mesh->finalize();
-    return mesh;
+    body->finalize();
+    glass->finalize();
+    return {body,glass};
 }
 std::shared_ptr<const Mesh> coast(const settlement::walkable::XiangzhouSite& s){
     auto mesh=std::make_shared<Mesh>();
@@ -51,7 +52,8 @@ std::shared_ptr<const Mesh> coast(const settlement::walkable::XiangzhouSite& s){
         const auto x=(xs[i]+xs[i-1])*.5,y=(ys[j]+ys[j-1])*.5;
         if(x> -66.&&x<85.&&y> -47.&&y<47.) continue;
         const auto a=point(xs[i-1],ys[j-1]),b=point(xs[i],ys[j-1]),c=point(xs[i],ys[j]),d=point(xs[i-1],ys[j]);
-        const float w=s.surveyedWater(x,y);
+        const auto water=s.surveyedWater(x,y);
+        const float w=std::clamp((water-.045f)*4.2f,0.f,1.f);
         const auto color=glm::mix(glm::vec3(.30f,.40f,.24f),glm::vec3(.085f,.29f,.37f),w);
         tri(*mesh,a,b,c,color);tri(*mesh,a,c,d,color);
     }

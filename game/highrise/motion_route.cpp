@@ -122,8 +122,8 @@ bool Motion::travel(std::string_view destination, Observer afterTick) {
                 const auto bar=std::ranges::find(s.props,"cafe_bar",&Prop::asset);
                 if(bar==s.props.end()) return false;
                 const auto c=xy(bar->box.center);
-                return move(entry+1.82*in) && move(entry+1.82*in-3.43*lateral) &&
-                       move(entry+5.07*in-3.43*lateral) &&
+                return move(entry+1.82*in) &&
+                       move(entry + in*glm::dot(c-entry-(bar->box.half.y+.69)*in,in)) &&
                        move(c-(bar->box.half.y+.69)*in) && pose(at(c,1.32));
             }
             return move(entry+1.82*in) && move(entry+1.82*in-3.43*lateral) &&

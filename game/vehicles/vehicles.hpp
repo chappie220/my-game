@@ -89,13 +89,13 @@ bool tick(Vehicle& v,Input in,float dt,Ground&& ground,Occupied&& occupied) {
     }
     return true;
 }
-struct Rgb { float r,g,b; };
+struct Rgb { float r,g,b; bool glazing{}; };
 template<class Emit>
 void mesh(Model m,Emit&& emit) {
     const Spec p=spec(m);
     const bool e=m==Model::electric;
     const Rgb paint=e ? Rgb{.23f,.57f,.64f}:Rgb{.46f,.49f,.30f};
-    constexpr Rgb glass{.11f,.20f,.24f},trim{.055f,.063f,.066f},rubber{.026f,.027f,.028f},
+    constexpr Rgb glass{.31f,.49f,.57f,true},trim{.055f,.063f,.066f},rubber{.026f,.027f,.028f},
         rim{.48f,.52f,.55f},head{.88f,.91f,.83f},tail{.72f,.095f,.060f};
     auto quad=[&](Vec3 a,Vec3 b,Vec3 c,Vec3 d,Rgb col){emit(a,b,c,col);emit(a,c,d,col);};
     // Sculpted cross-sections: rounded lower sills, shoulder, tapered glazing and roof.
@@ -118,16 +118,26 @@ void mesh(Model m,Emit&& emit) {
         const auto a=ring(secs[j-1]),b=ring(secs[j]);
         for(std::size_t i=0;i<8;++i) {
             const auto k=(i+1)%8;
-            const bool glazed=(i==3||i==5)&&(j>=3&&j<=5);
-            quad(a[i],a[k],b[k],b[i],glazed?glass:i==0?trim:paint);
-            if(i==4&&(j==3||j==5)) {
-                // Windscreens are inset between the painted side pillars.
-                auto lerp=[](Vec3 u,Vec3 v,float t){return Vec3{
-                    std::lerp(u.x,v.x,t),std::lerp(u.y,v.y,t),std::lerp(u.z,v.z,t)+.003f};};
-                const auto q0=lerp(a[4],a[5],.065f),q1=lerp(b[4],b[5],.065f);
-                const auto q2=lerp(b[4],b[5],.935f),q3=lerp(a[4],a[5],.935f);
-                quad(q0,q3,q2,q1,glass);
+            const bool sideGlass=(i==3||i==5)&&(j>=3&&j<=5);
+            const bool windscreen=i==4&&(j==3||j==5);
+            if(!sideGlass&&!windscreen) {
+                quad(a[i],a[k],b[k],b[i],i==0?trim:paint);
+                continue;
             }
+            // Replace the painted center of the panel, rather than adding
+            // a tinted coplanar overlay over an opaque roof.
+            auto mix=[](Vec3 u,Vec3 v,float t){return Vec3{
+                std::lerp(u.x,v.x,t),std::lerp(u.y,v.y,t),std::lerp(u.z,v.z,t)};};
+            const auto mid=[&](float u,float v){
+                return mix(mix(a[i],a[k],u),mix(b[i],b[k],u),v);
+            };
+            const std::array<Vec3,4> rimPts{mid(.07f,.055f),mid(.93f,.055f),mid(.93f,.945f),mid(.07f,.945f)};
+            const std::array<Vec3,4> panelPts{a[i],a[k],b[k],b[i]};
+            for(std::size_t e0=0;e0<4;++e0){
+                const auto next=(e0+1)%4;
+                quad(panelPts[e0],panelPts[next],rimPts[next],rimPts[e0],paint);
+            }
+            quad(rimPts[0],rimPts[1],rimPts[2],rimPts[3],glass);
         }
     }
     for(int end:{-1,1}) {
