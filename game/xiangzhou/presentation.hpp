@@ -8,7 +8,8 @@
 
 namespace omg::xiangzhou {
 std::shared_ptr<const Mesh> avatar(const character::Profile&, character::Pose={});
-std::shared_ptr<const Mesh> car(vehicles::Model);
+struct CarMeshes { std::shared_ptr<const Mesh> body, glass; };
+CarMeshes car(vehicles::Model);
 std::shared_ptr<const Mesh> coast(const settlement::walkable::XiangzhouSite&);
 std::shared_ptr<Overlay> panel(unsigned width,unsigned height,std::span<const std::string> lines,
                                std::span<const std::string> secondary={},bool menu=false);

@@ -61,3 +61,10 @@ if(BUILD_TESTING)
   target_link_libraries(omg_xiangzhou_profile_tests PRIVATE omg_options)
   add_test(NAME xiangzhou.profile COMMAND omg_xiangzhou_profile_tests)
 endif()
+if(BUILD_TESTING AND OMG_GRAPHICS_TESTS)
+  add_test(NAME runtime.xiangzhou COMMAND "${Python3_EXECUTABLE}"
+    "${PROJECT_SOURCE_DIR}/tests/xiangzhou_graphics.py" $<TARGET_FILE:omg_runtime>
+    "${CMAKE_BINARY_DIR}/xiangzhou-captures")
+  set_tests_properties(runtime.xiangzhou PROPERTIES TIMEOUT 900 LABELS gpu RUN_SERIAL ON
+    ENVIRONMENT_MODIFICATION "DISPLAY=unset:;WAYLAND_DISPLAY=unset:;WAYLAND_SOCKET=unset:;XAUTHORITY=unset:;SDL_VIDEO_DRIVER=set:dummy")
+endif()

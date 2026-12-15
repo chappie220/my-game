@@ -74,6 +74,9 @@ Rect districtTerrainBounds(const Plan &p) {
 double districtTerrainHeight(const Plan &p,double x,double y) {
     return District(p).z(x,y);
 }
+std::function<double(double,double)> makeDistrictSupport(const Plan& p) {
+    return [field=District(p)](double x,double y){return field.z(x,y);};
+}
 std::shared_ptr<const Mesh> districtTerrain(const Plan &p) {
     const District field(p);
     const auto [x0,y0,x1,y1]=field.limits;
