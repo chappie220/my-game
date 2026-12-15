@@ -1,6 +1,7 @@
 #include "engine/settlement/global.hpp"
 #include "engine/environment/world.hpp"
 #include "engine/planet/coordinates.hpp"
+#include "engine/planet/macro_field.hpp"
 #include <algorithm>
 #include <bit>
 #include <chrono>
@@ -297,6 +298,13 @@ Id planId(const GlobalConfig &config) {
            world.generator, world.topology, std::bit_cast<Id>(world.radius),
            regionalVersion, Policy{}.version, config.level, config.population})
     key = derive(key, 600, value);
+  if (world.macro.tier != 0) {
+    // Domain separate the immutable macro config from existing override maps.
+    constexpr Id macroDomain = Id{2} << 32;
+    key = derive(key, macroDomain, world.macro.revision);
+    key = derive(key, macroDomain | 1, world.macro.tier);
+    key = derive(key, macroDomain | 2, world.macro.model);
+  }
   for (auto [i, identity] : config.identities) {
     if (i >= (6u << (config.level * 2)) || identity > Identity::North)
       throw std::invalid_argument("invalid regional override");
@@ -437,6 +445,8 @@ static GlobalPlan planOnce(const GlobalConfig &config,
 
 GlobalPlan planSettlements(const GlobalConfig &config,
                            const Scheduling &options) {
+  auto resolved=config;
+  planet::prepareMacro(resolved.world);
   Scheduling retry = options;
   std::map<unsigned, RegionProgress> excluded;
   std::stop_source skipped;
@@ -444,7 +454,7 @@ GlobalPlan planSettlements(const GlobalConfig &config,
   // A late failure invalidates provisional demand and shared road ports.
   // Release each pool and plan before recomputing with a larger exclusion set.
   for (;;) {
-    auto plan = planOnce(config, retry);
+    auto plan = planOnce(resolved, retry);
     bool reconcile = false;
     for (unsigned i = 0; i < plan.progress.size(); ++i) {
       auto &r = plan.progress[i];

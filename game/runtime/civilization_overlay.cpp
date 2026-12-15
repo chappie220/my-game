@@ -264,6 +264,14 @@ struct Batch {
         }
         continue;
       }
+      if(mode==7) {
+        const auto prior=r.features.macroSuitability;
+        if(near(r.up)&&prior>=0.&&r.excluded.empty()&&plan.survey[i].usable) {
+          const auto color=prior>.64?Mint:prior>.49?Aqua:prior>.34?Blue:Slate;
+          point(r.up,1.2+3.3*prior,color,6,1.5,false);
+        }
+        continue;
+      }
       const auto &l = plan.land[i];
       if (!zoning(mode) && near(r.up) && l.farmland > 0.) {
         double share = l.farmland / r.features.area;
@@ -409,9 +417,9 @@ void CivilizationOverlay::draw(Frame &frame, D eye, double altitude,
     // only the transient request for the region under this camera.
     if (local)
       batch.streamStatus(up, detail[std::get<0>(tasks.front())]);
-    else if (mode == 0 || mode == 2 || mode == 4 || mode == 6)
+    else if (mode == 0 || mode == 2 || mode == 4 || mode == 6 || mode == 7)
       batch.land(mode, detail);
-    if (mode == 0 || mode == 5) {
+    if (mode == 0 || mode == 5 || mode == 7) {
       for (auto &link : network_.links)
         batch.road(network_.nodes[link.a].up, network_.nodes[link.b].up,
                    link.road, mode == 5);

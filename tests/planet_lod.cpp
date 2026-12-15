@@ -150,7 +150,7 @@ TEST(PlanetLod, ClosedBalancedCoverAndFoot) {
   }
 }
 TEST(PlanetLod, SpiralGroundCoverage) {
-  constexpr Definition def{};
+  const Definition def{};
   constexpr unsigned samples = 1000;
   // Keep the angular step of the original ground-coverage survey.
   constexpr double longitudeStep = 2.39996;

@@ -1,5 +1,6 @@
 #include "tools/civilization.hpp"
 #include "engine/settlement/access.hpp"
+#include "engine/planet/macro_cli.hpp"
 #include "engine/settlement/global.hpp"
 #include "engine/settlement/replay.hpp"
 #include "engine/settlement/scenarios.hpp"
@@ -170,6 +171,7 @@ int main(int argc, char **argv) {
       return 0;
     }
     GlobalConfig config;
+    omg::planet::MacroRequest macro;
     Scheduling scheduling;
     std::stop_source deferred;
     deferred.request_stop();
@@ -204,6 +206,15 @@ int main(int argc, char **argv) {
           customized = true;
         } else
           (arg == "--save" ? save : recipe) = argv[i];
+      } else if (arg == "--planet-ai" || arg == "--ai-effort") {
+        if (++i==argc) throw std::invalid_argument("missing planetary inference option value");
+        if (arg=="--planet-ai") {
+          if (macro.enabled) throw std::invalid_argument("duplicate --planet-ai");
+          macro.enabled=omg::planet::parsePlanetAi(argv[i]);
+        } else {
+          if (macro.effort) throw std::invalid_argument("duplicate --ai-effort");
+          macro.effort=omg::planet::parsePlanetTier(argv[i]);
+        }
       } else if (arg == "--seed")
         parse(config.world.seed);
       else if (arg == "--region-level")
@@ -226,7 +237,8 @@ int main(int argc, char **argv) {
             "[--seed "
             "N] "
             "[--region-level 1..6] [--population N] [--study KEY|--replay "
-            "FILE] [--save FILE] [--defer-region INDEX]");
+            "FILE] [--save FILE] [--defer-region INDEX] [--planet-ai on|off] "
+            "[--ai-effort low|medium|high|very_high|ultra]");
     }
     using Clock = std::chrono::steady_clock;
     auto start = Clock::now();
@@ -234,8 +246,13 @@ int main(int argc, char **argv) {
       throw std::invalid_argument("a saved plan cannot be overridden");
     if (!scheduling.cancellation.empty() && !save.empty())
       throw std::invalid_argument("cannot save an incomplete plan");
+    if (fixed && macro) throw std::invalid_argument("study selects the whole plan");
+    if (recipe.empty()) config.world.macro=macro.options();
     auto plan =
-        recipe.empty() ? planSettlements(config, scheduling) : replay(recipe);
+        recipe.empty() ? planSettlements(config, scheduling) : replay(recipe,macro.expected());
+    if (!recipe.empty()) macro.requireCompatible(plan.config.world.macro);
+    if (plan.config.world.macro.tier || macro)
+      omg::planet::reportMacro(std::cerr,plan.config.world);
     if (!save.empty())
       saveRecipe(save, plan);
     auto ms =

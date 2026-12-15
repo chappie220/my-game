@@ -5,7 +5,7 @@
 
 namespace {
 using namespace omg::planet;
-constexpr Definition world{};
+const Definition world{};
 constexpr Tile fixture{4, 18, 131071, 131072};
 
 TEST(PlanetTerrain, IndependentRequestsAndVersions) {

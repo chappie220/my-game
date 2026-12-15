@@ -1,6 +1,7 @@
 #pragma once
 
 #include "engine/settlement/metro/options.hpp"
+#include "engine/planet/macro_cli.hpp"
 #include "engine/hillside/model/dit.hpp"
 #include <cstdint>
 #include <filesystem>
@@ -38,6 +39,7 @@ struct RuntimeConfig {
     std::optional<std::uint64_t> center, population, district;
     std::optional<unsigned> regionLevel;
     std::filesystem::path cityChanges, cityPlan;
+    planet::MacroRequest planetMacro;
     bool planet{}, tileDebug{}, environment{}, terrainOnly{};
     unsigned worldLayer{};
     unsigned weatherHours{30},weatherSpeed{1};
