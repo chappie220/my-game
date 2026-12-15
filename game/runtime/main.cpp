@@ -357,7 +357,13 @@ omg::RuntimeConfig parse(int argc, char **argv) {
         if(config.headless && !config.frames && !config.capture.empty()) config.frames=1;
     } else if(!mixedOptions.empty()) throw std::invalid_argument("--mixed-view requires --mixed-use");
     if(config.characterCreator && config.settlement.empty()) config.settlement="study-xiangzhou";
-    config.xiangzhouPlay=config.settlement=="study-xiangzhou" && (play||config.characterCreator);
+    // Existing survey-house tours or address-specific runs still use
+    // Neighborhood. Plain --play selects the new district when no older
+    // walking program was requested.
+    const bool surveyHouse=omg::city::home::Tour::supports(config.route) || config.building ||
+                           config.cutaway || !config.captureAudio.empty() || sceneOptions.contains("--hour");
+    config.xiangzhouPlay=config.settlement=="study-xiangzhou" &&
+        (config.characterCreator || (play && !surveyHouse));
     if(config.characterCreator && !config.xiangzhouPlay)
         throw std::invalid_argument("--character-creator requires --settlement study-xiangzhou or no settlement");
     if(config.xiangzhouPlay) {
