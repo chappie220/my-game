@@ -23,6 +23,10 @@ if(BUILD_TESTING)
   target_link_libraries(omg_walkable_payload_tests PRIVATE omg_highrise_play)
   add_test(NAME walkable.payload COMMAND omg_walkable_payload_tests "${PROJECT_SOURCE_DIR}/assets")
   set_tests_properties(walkable.payload PROPERTIES TIMEOUT 1200)
+  if(OMG_SANITIZER STREQUAL "address")
+    # The 20 full reloads exceeded 1200s on software-rendered CI under sanitizer load.
+    set_tests_properties(walkable.payload PROPERTIES TIMEOUT 3600)
+  endif()
 endif()
 if(BUILD_TESTING AND OMG_GRAPHICS_TESTS)
   add_test(NAME runtime.walkable COMMAND "${Python3_EXECUTABLE}"
