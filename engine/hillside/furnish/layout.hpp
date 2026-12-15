@@ -2,6 +2,7 @@
 #include <array>
 #include <vector>
 #include <limits>
+#include <memory_resource>
 #include <span>
 #include <string>
 
@@ -48,7 +49,7 @@ struct Item {
     bool non_blocking;
 };
 struct Result {
-    std::vector<Item> items;
+    std::pmr::vector<Item> items;
     int raw{}, kept{}, inserted{}, dropped{};
     bool core{};
     int micro_moved{};
@@ -57,13 +58,18 @@ struct Result {
     bool raw_labels{};
     int near_12cm{}, raw_exact{}; // matched XY centres <=12 cm; centre and front unchanged to 1e-6
 };
+struct LayoutScore {
+    double score, displacement, cohesion, clearances, circulation;
+};
+LayoutScore score_projected(const Room &, const Result &, std::pmr::memory_resource *);
 struct Validation {
     bool ok{};
     int reached{}, walkable{};
-    std::string reason;
+    const char *reason = "";
 };
 std::array<float, 35> condition(const Room &);
-Result decode(const Room &, std::span<const float>); // 24*(18+9) row-major
+Result decode(const Room &, std::span<const float>,
+              std::pmr::memory_resource * = std::pmr::get_default_resource()); // 24*(18+9) row-major
 // Check circulation for additional asset footprints outside the training registry.
 Validation clearance(const Room &, std::span<const Item>);
 Validation validate(const Room &, std::span<const Item>);

@@ -1,3 +1,5 @@
+#include "engine/hillside/furnish/layout_effort.hpp"
+#include "engine/hillside/floor_effort.hpp"
 #include "game/hillside/scene.hpp"
 #include "engine/hillside/building.hpp"
 #include "engine/hillside/housing_plan.hpp"
@@ -167,9 +169,9 @@ h::House plan(std::uint64_t seed, d::NetworkLease &network) {
                              (seed % 2 ? 1. : -1.) *
                                  ((seed % 7 == 0) ? 3.45 : .9 + .08 * double((seed * 7) % 10))};
     std::array<float, 112> tensor{};
-    network.sample(h::condition(program), seed, tensor);
+    h::sample_plan(network, h::condition(program), seed, tensor, program);
     auto house = h::project_ground(program, tensor);
-    network.sample(h::upper_condition(house), seed ^ 0x6a09e667f3bcc909ULL, tensor);
+    h::sample_plan(network, h::upper_condition(house), seed ^ 0x6a09e667f3bcc909ULL, tensor, program, &house);
     h::project_upper(house, tensor);
     require(h::valid(house), "invalid 2F house plan");
     g::verify_stair(core(house), rect(house.floor[1].outer));
@@ -199,11 +201,11 @@ void furnish(SceneData &out, const h::House &house, d::NetworkLease &network) {
             if (r.type == h::STAIRWELL || r.type == h::UPPER_HALL)
                 continue;
             const auto key = out.seed ^ (0x9e3779b97f4a7c15ULL * (1 + i + std::uint64_t(level) * 41));
-            network.sample(l::condition(r), key, tensor);
+            l::sample_furniture(network, r, key, tensor);
             auto result = l::decode(r, tensor);
             auto validation = l::validate(r, result.items);
             if (!validation.ok)
-                throw std::runtime_error("Stage B: " + validation.reason);
+                throw std::runtime_error(std::string("Stage B: ") + validation.reason);
             for (const auto &item : result.items) {
                 // Local width is X; local forward is +Y. Input pivot is at feet.
                 const auto tag = l::registry[item.cat].name;
