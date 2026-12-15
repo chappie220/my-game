@@ -1,0 +1,10 @@
+{
+  "mcpServers": {
+    "codex": {
+      "command": "python3",
+      "args": [
+        "${PLUGIN_ROOT}/server/codex_mcp_server.py"
+      ]
+    }
+  }
+}
