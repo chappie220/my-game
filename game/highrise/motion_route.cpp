@@ -118,6 +118,14 @@ bool Motion::travel(std::string_view destination, Observer afterTick) {
         if(s.mode==Mode::Apartment) {
             // From the end of the banquette aisle both the service line and
             // the opposite window-side tables fall in the player's view.
+            if(destination=="coffee-pickup") {
+                const auto bar=std::ranges::find(s.props,"cafe_bar",&Prop::asset);
+                if(bar==s.props.end()) return false;
+                const auto c=xy(bar->box.center);
+                return move(entry+1.82*in) &&
+                       move(entry + in*glm::dot(c-entry-(bar->box.half.y+.69)*in,in)) &&
+                       move(c-(bar->box.half.y+.69)*in) && pose(at(c,1.32));
+            }
             return move(entry+1.82*in) && move(entry+1.82*in-3.43*lateral) &&
                    pose(at(entry+3.56*in+1.50*lateral,1.29));
         }
@@ -134,7 +142,7 @@ bool Motion::travel(std::string_view destination, Observer afterTick) {
     if (destination == "frontage")
         return move({0., -4.}) && pose({0., -11., 1.48});
     if (!move({0., -.12})) return false;
-    if (destination == "elevator") {
+    if (destination == "elevator" || destination == "inspection") {
         const auto p = s.cores[0].lifts[1];
         if (!move({p.x + .82, p.y - 1.1})) return false;
         lookAt({p.x + .82, p.y - .046, p.z + 1.15});
@@ -142,7 +150,16 @@ bool Motion::travel(std::string_view destination, Observer afterTick) {
         Intent in;
         in.use = true;
         tick(in);
-        return floor() == 1 && pose({p.x + .82, p.y - .046, altitude(s, 1) + 1.15});
+        if(floor()!=1) return false;
+        if(destination=="elevator") return pose({p.x + .82, p.y - .046, altitude(s, 1) + 1.15});
+        for(const auto& u:s.units) {
+            if(u.level!=1||s.rooms.at(u.rooms.front()).role!=Meeting) continue;
+            const auto& portal=s.portals.at(u.portal);
+            const auto c=xy(portal.center),dir=xy(portal.inward);
+            return move({c.x,-.12})&&move({c.x,0.})&&use(u.portal)&&
+                   move(c+dir*.78)&&pose(at(xy(u.center),altitude(s,1)+1.4));
+        }
+        return false;
     }
     const bool all = destination == "all";
     const bool mixedApartment = s.mixedUse &&
@@ -165,6 +182,9 @@ bool Motion::travel(std::string_view destination, Observer afterTick) {
         for (const auto &unit : s.units) {
             if (unit.level != f) continue;
             const auto &p = s.portals.at(unit.portal);
+            if(destination=="coffee-delivery"&&s.mixedUse)
+                return move({p.center.x,-.12})&&move(xy(p.center)-xy(p.inward)*.56)&&
+                       pose({p.center.x,p.center.y,p.center.z+1.32});
             const auto &room = s.rooms.at(unit.rooms.front());
             const bool viewing = (p.kind == Kind::Apartment && (destination == "apartment" ||
                  (mixedApartment && p.inward.y < 0.))) ||

@@ -25,7 +25,12 @@ omg::RuntimeConfig parse(int argc, char **argv) {
             arg == "--play" || arg == "--cutaway" || arg == "--hour" || arg == "--building" ||
             arg == "--no-hud" || arg == "--capture-audio")
             repeatedSceneOption |= !sceneOptions.insert(arg).second;
-        if(arg=="--ai-effort") {
+        if(arg=="--character-creator" || arg=="--xiangzhou-view") {
+            if(!sceneOptions.insert(arg).second) throw std::invalid_argument("duplicate Xiangzhou option");
+            if(arg=="--character-creator") config.characterCreator=true;
+            else if(i+1<argc) config.xiangzhouView=argv[++i];
+            else throw std::invalid_argument("missing --xiangzhou-view");
+        } else if(arg=="--ai-effort") {
             if (!sceneOptions.insert(arg).second || i+1>=argc)
                 throw std::invalid_argument("duplicate or missing --ai-effort");
             const std::string_view value(argv[++i]);
@@ -351,6 +356,29 @@ omg::RuntimeConfig parse(int argc, char **argv) {
         config.mixedPlay=play;
         if(config.headless && !config.frames && !config.capture.empty()) config.frames=1;
     } else if(!mixedOptions.empty()) throw std::invalid_argument("--mixed-view requires --mixed-use");
+    if(config.characterCreator && config.settlement.empty()) config.settlement="study-xiangzhou";
+    // Existing survey-house tours or address-specific runs still use
+    // Neighborhood. Plain --play selects the new district when no older
+    // walking program was requested.
+    const bool surveyHouse=omg::city::home::Tour::supports(config.route) || config.building ||
+                           config.cutaway || !config.captureAudio.empty() || sceneOptions.contains("--hour");
+    config.xiangzhouPlay=config.settlement=="study-xiangzhou" &&
+        (config.characterCreator || (play && !surveyHouse));
+    if(config.characterCreator && !config.xiangzhouPlay)
+        throw std::invalid_argument("--character-creator requires --settlement study-xiangzhou or no settlement");
+    if(config.xiangzhouPlay) {
+        const std::set<std::string> views{"creator","street","drive","quest","aerial","audit"};
+        if((sceneOptions.contains("--xiangzhou-view") &&
+           (!config.headless || !views.contains(config.xiangzhouView))) || config.building || config.cutaway ||
+           config.route!="fixed" || !config.cityPlan.empty() || !config.cityChanges.empty() ||
+           config.planet || config.triangle || config.moveCamera || config.orthographic || config.checkWindow ||
+           !config.captureAudio.empty() || config.district || config.layers || !config.worldState.empty() ||
+           !config.cityView.empty())
+            throw std::invalid_argument("conflicting Xiangzhou play options; named views require --headless");
+        play=true;
+        if(config.headless && !config.frames && !config.capture.empty()) config.frames=1;
+    } else if(sceneOptions.contains("--xiangzhou-view"))
+        throw std::invalid_argument("--xiangzhou-view requires --settlement study-xiangzhou --play");
     if (play && !config.hillsideHouse && !config.highrise && !config.shop && !config.mixedUse) {
         if (!config.cityView.empty() && config.cityView != "walk")
             throw std::invalid_argument("--play selects its own camera");

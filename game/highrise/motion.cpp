@@ -233,8 +233,9 @@ struct Motion::State {
 
     explicit State(const Scene &s,bool resident) : scene(s),residentAccess(resident) {
         const bool tower=s.shopFrontage<0;
+        const int minFloors=s.mixedUse?3:4, maxFloors=s.mixedUse?5:6;
         if (s.portals.empty() || s.portals.front().kind != Kind::Entrance ||
-            (tower ? s.floors < 4 || s.floors > 6 || int(s.cores.size()) != s.floors
+            (tower ? s.floors < minFloors || s.floors > maxFloors || int(s.cores.size()) != s.floors
                    : s.floors != 1 || !s.cores.empty()))
             throw std::invalid_argument("incomplete highrise");
         entered.resize(s.units.size());

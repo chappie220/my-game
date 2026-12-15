@@ -24,6 +24,11 @@ public:
     std::optional<std::uint64_t> owner() const;
     void lookAt(Point);
     bool moveTo(Point);
+    using Support=std::function<double(double,double)>;
+    using Obstacle=std::function<bool(Point)>;
+    void outdoorGeometry(Support height,Obstacle obstacle);
+    bool adoptOutside(Point, double yaw);
+    bool leaveBuilding(const StepObserver& afterStep={});
     bool tour(std::string_view,const StepObserver& afterStep={});
     bool tourParcel(std::uint64_t id,std::string_view view={},const StepObserver& afterStep={});
 private:
@@ -31,6 +36,8 @@ private:
     Lookup lookup_;
     std::span<const StreetProp> street_;
     Point outdoors_;
+    Support height_;
+    Obstacle obstacle_;
     double yaw_{},pitch_{};
     const Parcel* parcel_{};
     StepObserver observer_;
