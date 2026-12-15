@@ -13,6 +13,8 @@
 #include "game/settlement/walkable_stream.hpp"
 #include "game/settlement/walkable_snapshot.hpp"
 #include "game/settlement/walkable_walk.hpp"
+#include "game/xiangzhou/presentation.hpp"
+#include "game/xiangzhou/profile.hpp"
 
 #include <algorithm>
 #include <chrono>
@@ -21,6 +23,7 @@
 #include <format>
 #include <future>
 #include <map>
+#include <limits>
 #include <span>
 #include <stdexcept>
 #include <string_view>
@@ -185,6 +188,7 @@ struct Payload {
 
 struct View::State {
     const RuntimeConfig config;
+    std::optional<XiangzhouSite> site;
     Plan district;
     Stream stream;
     dit::ResidentModels models;
@@ -195,6 +199,23 @@ struct View::State {
     std::map<std::uint64_t,Payload> live;
     Walker walker;
     Intent input{};
+    std::optional<xiangzhou::ProfileSlot> profileSlot;
+    character::Profile avatarProfile{}, draft{};
+    quests::QuestManager quests;
+    std::array<vehicles::Vehicle,2> cars{{
+        {vehicles::Model::electric,-31.0f,-2.95f,-.056f,0.f},
+        {vehicles::Model::trail,12.f,3.02f,-.056f,0.f}}};
+    std::array<std::shared_ptr<const Mesh>,2> carMeshes{};
+    std::shared_ptr<const Mesh> avatarMesh;
+    std::optional<unsigned> driving;
+    bool creator{}, thirdPerson{}, carThird{true}, help{};
+    unsigned slider{}, rolls{};
+    double angle{}, gait{}, walkWeight{}, feedback{}, cameraMix{};
+    std::string notice;
+    Point frameFeet{};
+    int poseKey=-1;
+    bool auditRunning{};
+
     std::optional<std::uint64_t> queued;
     std::future<Payload> generation;
     double peakBuildMs{};
@@ -202,7 +223,8 @@ struct View::State {
     unsigned framesSeen{};
 
     explicit State(const RuntimeConfig &c)
-        : config(c),district(plan(c.seed)),stream(bounds(district)),furniture(streetProps(district,c.seed)),
+        : config(c),site(c.xiangzhouPlay?std::optional{xiangzhouSite(c.seed)}:std::nullopt),
+          district(site?site->district:plan(c.seed)),stream(bounds(district)),furniture(streetProps(district,c.seed)),
           walker(district,[this](std::uint64_t id){
               if(auto i=live.find(id);i!=live.end()) return i->second.controls();
               return Controllers{};
@@ -213,6 +235,30 @@ struct View::State {
         if(ground) publicSpace.push_back(draw(ground,coat({1,1,1})));
         streetFurniture();
         log(LogLevel::info,std::format("Walkable startup parcels={} active=0 model_requests=0",district.parcels.size()));
+        if(site) {
+            log(LogLevel::info,std::format("Xiangzhou survey road={} layout={} datum={:.3f}",site->surveyRoad,
+                                           site->surveyLayout,site->surveyOrigin.z));
+            publicSpace.push_back(draw(xiangzhou::coast(*site),coat({1,1,1})));
+            profileSlot.emplace(c.homeState,c.seed);
+            const auto profile=profileSlot->load({character::randomize(c.seed).values});
+            avatarProfile.values=profile.appearance;
+            (void)quests.restore(profile.quests);
+            thirdPerson=profile.thirdPerson;
+            creator=c.characterCreator||c.xiangzhouView=="creator";
+            draft=avatarProfile;
+            for(unsigned i=0;i<cars.size();++i) {
+                carMeshes[i]=xiangzhou::car(cars[i].model);
+                if(!vehicles::support(cars[i],[&](float x,float y){return driveSurface(x,y);}))
+                    throw std::runtime_error("invalid Xiangzhou parking bay");
+            }
+            walker.outdoorGeometry([this](double x,double y){return outdoorSupport(x,y);},[this](Point p){
+                return std::ranges::any_of(cars,[&](const auto& v){
+                    return vehicles::overlaps({float(p.x),float(p.y),float(p.z+.83),0,.25f,.25f,.83f},vehicles::bounds(v));
+                });
+            });
+            walker.lookAt({-16.,-8.,1.40});
+            frameFeet=walker.feet();
+        }
         if(c.walkableAudit) audit();
     }
     const Parcel &parcel(std::uint64_t id) const {
@@ -363,7 +409,7 @@ struct View::State {
         return result;
     }
     void updateStream(bool synchronous,std::optional<Point> focus={}) {
-        const auto p=focus.value_or(walker.feet());
+        const auto p=focus.value_or(site?here():walker.feet());
         if(queued && generation.valid() && generation.wait_for(std::chrono::seconds(0))==std::future_status::ready) {
             const auto &q=parcel(*queued);
             const Footprint b{q.id,q.origin.x,q.origin.y,(q.footprint.x1-q.footprint.x0)/2,
@@ -427,7 +473,197 @@ struct View::State {
         log(LogLevel::info,std::format("Walkable audit reload_pairs=20 loads={} unloads={} retained={} networks={} scratch_bytes={} byte_identical=1",
             a.metrics().loads,a.metrics().unloads,active.size(),m.models,m.scratchBytes));
     }
+    double outdoorSupport(double x,double y) const {
+        for(const auto &r:district.roads) if(x>=r.a.x&&x<=r.b.x) {
+            const auto dy=std::abs(y-r.a.y);
+            if(dy<r.halfWidth) return -.057;
+            if(dy<r.halfWidth+r.sidewalkWidth) return -.011;
+        }
+        if(x< -66.||x>85.||y< -47.||y>47.) {
+            if(x<site->minX||y<site->minY||x>site->minX+site->step*(site->nx-1)||
+               y>site->minY+site->step*(site->ny-1)||site->surveyedWater(x,y)>.55f)
+                return std::numeric_limits<double>::quiet_NaN();
+            return site->outsideHeight(x,y);
+        }
+        const auto b=districtTerrainBounds(district);
+        if(x>=b.x0&&x<=b.x1&&y>=b.y0&&y<=b.y1) return districtTerrainHeight(district,x,y);
+        return -.09;
+    }
+    std::optional<float> driveSurface(float x,float y) const {
+        for(const auto &r:district.roads)
+            if(x>=r.a.x&&x<=r.b.x && std::abs(y-r.a.y)<r.halfWidth-.06) return -.057f;
+        return {};
+    }
+    bool trafficBlocked(const vehicles::Obb& obb,unsigned self) const {
+        bool fits=false;
+        for(const auto &r:district.roads) {
+            const float half=std::abs(std::sin(obb.yaw))*obb.hx+std::abs(std::cos(obb.yaw))*obb.hy;
+            if(obb.x>=r.a.x&&obb.x<=r.b.x&&std::abs(obb.y-r.a.y)+half<r.halfWidth-.07) fits=true;
+        }
+        if(!fits) return true;
+        for(const auto &p:district.parcels)
+            if(vehicles::overlaps(obb,{float(p.origin.x),float(p.origin.y),float(p.origin.z+3),0,
+                  float((p.footprint.x1-p.footprint.x0)*.5),float((p.footprint.y1-p.footprint.y0)*.5),3})) return true;
+        for(const auto &p:furniture)
+            if(vehicles::overlaps(obb,{float(p.center.x),float(p.center.y),float(p.center.z),0,
+                float(p.half.x),float(p.half.y),float(p.half.z)})) return true;
+        for(unsigned i=0;i<cars.size();++i)
+            if(i!=self&&vehicles::overlaps(obb,vehicles::bounds(cars[i]))) return true;
+        return false;
+    }
+    void save() {
+        if(profileSlot&&!auditRunning) profileSlot->save({avatarProfile.values,quests.snapshot(),thirdPerson});
+    }
+    bool sendQuest(quests::Action a,quests::Target target) {
+        const auto result=quests.advance({a,target});
+        if(result==quests::Result::Ignored) return false;
+        feedback=3.;
+        notice=result==quests::Result::Completed?"MISSION COMPLETE":"OBJECTIVE COMPLETE";
+        save();
+        return true;
+    }
+    const Parcel& first(Kind kind) const {
+        const auto i=std::ranges::find(district.parcels,kind,&Parcel::kind);
+        if(i==district.parcels.end()) throw std::logic_error("missing Xiangzhou quest parcel");
+        return *i;
+    }
+    Point here() const {
+        return driving?Point{cars[*driving].x,cars[*driving].y,cars[*driving].z}:walker.feet();
+    }
+    static Point toWorld(const Parcel& p,highrise::Point q) {
+        const auto co=std::cos(p.yaw),si=std::sin(p.yaw);
+        return {p.origin.x+co*q.x-si*q.y,p.origin.y+si*q.x+co*q.y,p.origin.z+q.z};
+    }
+    static bool near(Point a,Point b,double r) {
+        return std::hypot(a.x-b.x,a.y-b.y)<r&&std::abs(a.z-b.z)<.50;
+    }
+    struct Goal { Point point; std::uint64_t owner{}; bool exact{}; };
+    Goal goal(quests::Target target) const {
+        using T=quests::Target;
+        if(target==T::CoastMarker1) return {{-12.,0.,-.057},0,true};
+        if(target==T::CoastMarker2) return {{4.,0.,-.057},0,true};
+        if(target==T::CoastMarker3) return {{20.,0.,-.057},0,true};
+        if(target==T::ResidenceParking) return {{26.,-2.85,-.057},0,true};
+        const auto &p=first(target==T::CafeCounter?Kind::Cafe:target==T::ApartmentDoor?Kind::MixedUse:Kind::HighRise);
+        const auto overlay=live.find(p.id);
+        if(overlay==live.end()||!overlay->second.high) return {p.approach,p.id,false};
+        const auto &s=overlay->second.high->scene();
+        if(target==T::CafeCounter) {
+            const auto i=std::ranges::find_if(s.props,[](const auto &v){return v.asset=="cafe_bar";});
+            if(i!=s.props.end()) return {toWorld(p,{i->box.center.x,i->box.center.y-i->box.half.y-.69,0.}),p.id,true};
+        } else if(target==T::ApartmentDoor) {
+            const auto i=std::ranges::find(s.units,2,&highrise::Unit::level);
+            if(i!=s.units.end()) {
+                const auto &door=s.portals.at(i->portal);
+                return {toWorld(p,{door.center.x-.56*door.inward.x,door.center.y-.56*door.inward.y,door.center.z}),p.id,true};
+            }
+        } else if(target==T::OfficeElevator&&s.cores.size()>1) {
+            const auto q=s.cores[1].lifts[0];
+            return {toWorld(p,{q.x,q.y-1.08,q.z}),p.id,true};
+        } else if(target==T::OfficeMeeting) {
+            const auto i=std::ranges::find_if(s.rooms,[](const auto& room){return room.level==1&&room.role==highrise::Meeting;});
+            if(i!=s.rooms.end()) return {toWorld(p,i->center),p.id,true};
+        }
+        return {p.approach,p.id,false};
+    }
+    bool interactQuest(bool use) {
+        const auto q=quests.objective();
+        if(!q) return false;
+        const auto g=goal(q->target);
+        if(!g.exact) return false;
+        if(driving) {
+            if(q->action==quests::Action::DriveThrough && near(here(),g.point,4.35))
+                sendQuest(q->action,q->target);
+            if(q->action==quests::Action::Park && near(here(),g.point,1.55) &&
+               std::abs(cars[*driving].speed)<.20f) sendQuest(q->action,q->target);
+            return false;
+        }
+        if(walker.owner()!=g.owner || !walker.inside()) return false;
+        if(use && q->action==quests::Action::Interact && near(here(),g.point,1.22))
+            return sendQuest(q->action,q->target);
+        auto &h=*live.at(g.owner).high;
+        const auto &m=h.motion();
+        if(q->action==quests::Action::ElevatorArrived && m.floor()==1 && m.stats().rides>0)
+            sendQuest(q->action,q->target);
+        if(q->action==quests::Action::EnterRoom && m.floor()==1) {
+            const auto f=m.feet();
+            for(const auto &room:h.scene().rooms) {
+                if(room.level!=1||room.role!=highrise::Meeting||!near(toWorld(parcel(g.owner),room.center),g.point,.025)) continue;
+                if(std::abs(f.x-room.center.x)<room.half.x-.14&&std::abs(f.y-room.center.y)<room.half.y-.14)
+                    sendQuest(q->action,q->target);
+                break;
+            }
+        }
+        return false;
+    }
+    bool useCar() {
+        if(driving) {
+            auto& v=cars[*driving];
+            if(std::abs(v.speed)>.22f) return true;
+            for(double side:{1.,-1.}) {
+                const auto d=side*(vehicles::spec(v.model).width*.5+.44);
+                if(walker.adoptOutside({v.x-std::sin(v.yaw)*d,v.y+std::cos(v.yaw)*d,v.z},v.yaw)){
+                    driving.reset();return true;
+                }
+            }
+            notice="NO ROOM TO EXIT";feedback=2.;
+            return true;
+        }
+        if(walker.owner()) return false;
+        const auto p=walker.feet();
+        for(unsigned i=0;i<cars.size();++i)
+            if(near(p,{cars[i].x,cars[i].y,cars[i].z},2.24)) {driving=i;carThird=true;return true;}
+        return false;
+    }
+    bool earlyControls(const Window& window,const FrameTiming& timing) {
+        if(!site) return false;
+        const auto& keys=window.input();
+        const auto pressed=[&](auto key){return keys.button(key).pressed;};
+        if(!keys.focused()) return creator||driving.has_value();
+        if(pressed(Key::c)&&!driving) {creator=!creator;draft=avatarProfile;avatarMesh.reset();}
+        if(creator){
+            const auto n=static_cast<unsigned>(character::Field::count);
+            if(pressed(Key::w)) slider=(slider+n-1)%n;
+            if(pressed(Key::s)) slider=(slider+1)%n;
+            if(pressed(Key::a)||pressed(Key::d)){
+                character::adjust(draft,static_cast<character::Field>(slider),pressed(Key::d)?1:-1);
+                avatarMesh.reset();
+            }
+            if(pressed(Key::r)) {draft=character::randomize(config.seed+ ++rolls);avatarMesh.reset();}
+            if(pressed(Key::backspace)) {draft={};avatarMesh.reset();}
+            if(pressed(Key::enter)) {
+                avatarProfile=draft;save();creator=config.characterCreator;avatarMesh.reset();
+            }
+            if(keys.button(MouseButton::left).down) angle+=keys.mouseMotion().x*.01;
+            angle+=(keys.button(Key::right).down-keys.button(Key::left).down)*timing.variableDelta*1.8;
+            return true;
+        }
+        if(pressed(Key::v)){if(driving) carThird=!carThird;else {thirdPerson=!thirdPerson;save();}}
+        if(pressed(Key::j)){quests.cycle();save();}
+        if(pressed(Key::h)) help=!help;
+        feedback=std::max(0.,feedback-timing.variableDelta);
+        if(pressed(Key::e)&&!input.use) {
+            if(interactQuest(true)||useCar()) swallowUse=true;
+        }
+        if(driving) {
+            const auto q=window.controls();
+            for(unsigned i=0;i<timing.fixedSteps;++i) driveStep(q.forward,-q.sideways,keys.button(Key::space).down,timing.fixedDelta);
+            return true;
+        }
+        return false;
+    }
+    bool swallowUse{};
+    void driveStep(float throttle,float turn,bool brake,double dt) {
+        if(!driving) return;
+        const auto i=*driving;
+        vehicles::tick(cars[i],{throttle,turn,brake},static_cast<float>(dt),
+            [this](float x,float y){return driveSurface(x,y);},
+            [this,i](const vehicles::Obb& o){return trafficBlocked(o,i);});
+        interactQuest(false);
+    }
     void controls(const Window &window,const FrameTiming &timing) {
+        swallowUse=false;
+        if(earlyControls(window,timing)) {input={};return;}
         const auto &keys=window.input();
         if(!keys.focused()) {input={};return;}
         const auto q=window.controls();
@@ -436,7 +672,7 @@ struct View::State {
         input.turn+=(int(down(Key::left))-int(down(Key::right)))*timing.variableDelta*1.93-drag.x*.0031;
         input.tilt+=(int(down(Key::up))-int(down(Key::down)))*timing.variableDelta*1.6-drag.y*.0031;
         input.move={q.sideways,q.forward};
-        input.use|=keys.button(Key::e).pressed;
+        input.use|=keys.button(Key::e).pressed&&!swallowUse;
         input.bolt|=keys.button(Key::f).pressed;
         input.lookThrough=down(MouseButton::right);
         input.run=down(Key::leftShift)||down(Key::rightShift);
@@ -446,7 +682,176 @@ struct View::State {
             walker.step(step,timing.fixedDelta);
             input.turn-=step.turn;input.tilt-=step.tilt;
             input.use=input.bolt=false;
+            if(site) interactQuest(false);
         }
+    }
+    void questReplay() {
+        auditRunning=true;
+        const auto step=[&]{updateStream(true);interactQuest(false);};
+        const auto walk=[&](Kind k,std::string_view view) {
+            if(!walker.tourParcel(first(k).id,view,step))
+                throw std::runtime_error(std::format("Xiangzhou route blocked: {}",view));
+        };
+        (void)quests.restore({});
+        walk(Kind::Cafe,"coffee-pickup");
+        if(!interactQuest(true)) throw std::runtime_error("coffee pickup could not be confirmed at the bar");
+        walk(Kind::MixedUse,"coffee-delivery");
+        if(!interactQuest(true)||!quests.complete(quests::Quest::Coffee))
+            throw std::runtime_error("coffee delivery could not be confirmed at the apartment");
+        walk(Kind::HillsideHouse,"living");
+        (void)quests.select(quests::Quest::Drive);
+        // Exit along the exact recorded route before moving to the parked car.
+        if(!walker.leaveBuilding(step)) throw std::runtime_error("could not exit hillside house");
+        const auto& vehicle=cars[0];
+        if(!walker.moveTo({walker.feet().x,-5.62,0})||!walker.moveTo({vehicle.x,-5.62,0})||
+           !walker.moveTo({vehicle.x,-4.54,0})||!useCar()||!driving)
+            throw std::runtime_error("could not approach road vehicle");
+        for(int i=0;i<1500 && !quests.complete(quests::Quest::Drive);++i){
+            const double x=here().x, speed=cars[*driving].speed;
+            const bool brake=x+speed*speed/24.>25.78;
+            driveStep(brake?0.f:.76f,0,brake,1./60.);
+            updateStream(true);
+        }
+        if(!quests.complete(quests::Quest::Drive)) throw std::runtime_error("coastal checkpoint or parking not accepted");
+        if(!useCar()||driving) throw std::runtime_error("could not safely exit vehicle");
+        (void)quests.select(quests::Quest::Office);
+        walk(Kind::HighRise,"inspection");
+        if(!quests.complete(quests::Quest::Office))
+            throw std::runtime_error("elevator and meeting-room inspection did not complete");
+        log(LogLevel::info,"Xiangzhou quest replay coffee=complete office=complete drive=complete archetypes=4");
+        auditRunning=false;
+    }
+    void earlyReplay() {
+        if(!site||prepared||config.xiangzhouView.empty()) return;
+        ++prepared;
+        if(config.xiangzhouView=="audit") questReplay();
+        if(config.xiangzhouView=="street") thirdPerson=true;
+        if(config.xiangzhouView=="quest") {
+            const auto& cafe=first(Kind::Cafe);
+            if(!walker.tourParcel(cafe.id,"interior",[&]{updateStream(true);}))
+                throw std::runtime_error("Xiangzhou cafe route did not pass its entry");
+            const auto g=goal(quests::Target::CafeCounter);
+            if(g.exact) walker.lookAt({g.point.x,g.point.y,1.22});
+            log(LogLevel::info,"Xiangzhou replay reached cafe interior through its door");
+        }
+        if(config.xiangzhouView=="drive"){
+            const auto& car=cars[0];
+            if(!walker.moveTo({car.x,car.y-1.5,car.z})||!useCar()||!driving)
+                throw std::runtime_error("Xiangzhou vehicle entry replay blocked");
+            (void)quests.select(quests::Quest::Drive);
+            for(int i=0;i<192;++i) {driveStep(.78f,0,false,1./60.);updateStream(true);}
+            if(here().x<carSpawn+8.) throw std::runtime_error("Xiangzhou vehicle did not traverse the road");
+            log(LogLevel::info,std::format("Xiangzhou driving replay x={:.2f} speed={:.2f}",here().x,cars[0].speed));
+        }
+    }
+    static constexpr double carSpawn=-31.;
+    float clearance(glm::vec3 from,glm::vec3 to) const {
+        float cap=1.f;
+        auto hit=[&](glm::vec3 center,glm::vec3 half,double yaw,double pitch=0.){
+            const auto inv=glm::rotate(glm::rotate(glm::mat4(1),float(-pitch),{1,0,0}),float(-yaw),up);
+            const glm::vec3 o=inv*glm::vec4(from-center,0),d=inv*glm::vec4(to-from,0);
+            const auto ext=half+glm::vec3(.105f);
+            float enter=0.f,exit=cap;
+            for(int i=0;i<3;++i){
+                if(std::abs(d[i])<1.e-6f){if(std::abs(o[i])>ext[i]) return;continue;}
+                float a=(-ext[i]-o[i])/d[i],b=(ext[i]-o[i])/d[i];
+                if(a>b) std::swap(a,b);
+                enter=std::max(enter,a);exit=std::min(exit,b);
+                if(enter>exit) return;
+            }
+            cap=std::min(cap,std::max(0.f,enter-.052f));
+        };
+        for(const auto& p:district.parcels){
+            const auto v=live.find(p.id);
+            if(v==live.end()){
+                hit(vector(p.origin)+glm::vec3(0,0,3),{float((p.footprint.x1-p.footprint.x0)*.5),
+                    float((p.footprint.y1-p.footprint.y0)*.5),3.f},p.yaw);
+                continue;
+            }
+            auto solve=[&](const auto& b){
+                if(b.solid) hit(vector(toWorld(p,b.center)),{b.half.x,b.half.y,b.half.z},p.yaw+b.yaw,b.pitch);
+            };
+            if(v->second.high) {
+                const auto &sc=v->second.high->scene();
+                for(const auto& b:sc.shell) solve(b);
+                for(std::size_t i=0;i<sc.portals.size();++i) {
+                    const auto &m=v->second.high->motion();
+                    solve(m.leaf(i));
+                    if(sc.portals[i].kind==highrise::Kind::Entrance) solve(m.leaf(i,true));
+                }
+                for(const auto& prop:sc.props) solve(prop.box);
+            } else {
+                const auto &sc=v->second.house->scene();
+                for(const auto& b:sc.shell) solve(b);
+                for(const auto& prop:sc.props) solve(prop.box);
+            }
+        }
+        for(const auto& p:furniture) hit(vector(p.center),vector(p.half),0.);
+        return cap;
+    }
+    void emitEarly(Frame& frame,bool showAvatar) {
+        if(!site) return;
+        if(!creator) for(unsigned i=0;i<cars.size();++i){
+            const auto& c=cars[i];
+            auto pose=glm::translate(glm::mat4(1),{c.x,c.y,c.z});
+            pose=glm::rotate(pose,c.yaw,up);
+            pose=glm::rotate(pose,-c.pitch,{0,1,0});
+            pose=glm::rotate(pose,c.roll,{1,0,0});
+            frame.draws.push_back(draw(carMeshes[i],coat({1,1,1},.54f),pose));
+        }
+        if(!showAvatar&&!creator) return;
+        if(creator){
+            if(!avatarMesh) avatarMesh=xiangzhou::avatar(draft);
+            auto platform=coat({.20f,.25f,.24f});
+            frame.draws.push_back(draw(cube,platform,box({.28,0,-.08},{1.65,1.45,.08})));
+        } else {
+            const auto phase=static_cast<int>(32.*gait/6.2831853072);
+            const auto weight=static_cast<int>(6.*walkWeight+.5);
+            const auto key=driving?4096:weight*64+(weight?phase:0);
+            if(!avatarMesh||key!=poseKey){
+                avatarMesh=xiangzhou::avatar(avatarProfile,{static_cast<float>(phase*6.2831853072/32.),
+                    static_cast<float>(weight/6.),driving.has_value()});
+                poseKey=key;
+            }
+        }
+        auto feet=creator?glm::vec3{.37f,0,0}:vector(here());
+        const auto forward=walker.facing();
+        double yaw=creator?angle:driving?cars[*driving].yaw-1.570796326795:std::atan2(forward.y,forward.x)-1.570796326795;
+        if(driving) {
+            const auto& v=cars[*driving];
+            feet+=glm::vec3(-.33f*std::sin(v.yaw),.33f*std::cos(v.yaw),-.48f);
+        }
+        auto pose=glm::rotate(glm::translate(glm::mat4(1),feet),float(yaw),up);
+        // At minimum arm's length the first-person fallback must not clip the mesh.
+        frame.draws.push_back(draw(avatarMesh,coat({1,1,1}),pose));
+    }
+    void earlyHud(Frame& frame,const Window& window) {
+        const auto [w,h]=window.pixels();
+        if(w<=0||h<=0) return;
+        std::vector<std::string> lines, hints;
+        if(creator) {
+            lines={"CHARACTER CREATOR","APPEARANCE AND BODY"};
+            for(unsigned i=0;i<draft.values.size();++i){
+                const auto field=static_cast<character::Field>(i);
+                lines.push_back(std::format("{}{}  {}",i==slider?"> ":"  ",character::label(field),draft.values[i]));
+            }
+            hints={"W/S SELECT   A/D ADJUST", "ARROWS / DRAG ROTATE", "R RANDOM   BACKSPACE RESET", "ENTER SAVE   C RETURN"};
+        } else {
+            lines={"XIANGZHOU COAST",std::string(quests.name())};
+            if(const auto objective=quests.objective()){
+                const auto g=goal(objective->target);
+                const auto p=here();
+                lines.emplace_back(objective->label);
+                lines.push_back(std::format("{:.0f} M  {}",std::hypot(std::hypot(p.x-g.point.x,p.y-g.point.y),p.z-g.point.z),
+                    g.exact?"":"TO BUILDING"));
+            }else lines.emplace_back("MISSION COMPLETE");
+            if(feedback>0.) lines.push_back(notice);
+            if(driving) lines.push_back(std::format("{:.0f} KM/H",std::abs(cars[*driving].speed)*3.6));
+            hints=help?std::vector<std::string>{"WASD MOVE / DRIVE   SHIFT RUN   SPACE BRAKE",
+                "ARROWS / MOUSE DRAG LOOK   V VIEW   C CREATOR","E USE / ENTER / EXIT   F LOCK   RMB PEEPHOLE","J MISSION   H HELP"}:
+                std::vector<std::string>{"J MISSION   H HELP   V VIEW"};
+        }
+        frame.overlay=xiangzhou::panel(unsigned(w),unsigned(h),lines,hints,creator);
     }
     void prepare(unsigned index) {
         if(config.walkableView!="tour" || prepared>index) return;
@@ -474,24 +879,43 @@ struct View::State {
         ++prepared;
     }
     void tick(Frame &frame,const Window &window,const FrameTiming &t,float aspect,unsigned index) {
-        const bool overview=config.walkableView=="overview" ||
+        const bool overview=config.walkableView=="overview" || config.xiangzhouView=="aerial" ||
             (config.walkableView.empty() && config.cityView!="walk");
         const bool street=config.walkableView=="street",corner=config.walkableView=="corner";
-        if(window.headless()) prepare(index);
+        if(window.headless()) {prepare(index);earlyReplay();}
         if(corner && window.headless() && !index && !stream.metrics().loads) {
             const Point apron{16.5,-13.8,0};
             updateStream(true,apron);
             updateStream(true,apron);
         }
         else if(!overview&&!corner) controls(window,t);
-        if(!overview && !corner && config.walkableView!="tour") {
+        if(!overview && !corner && config.walkableView!="tour" && !creator) {
             updateStream(window.headless());
             if(street && !index) updateStream(true);
         }
         frame.draws.clear();frame.lights.clear();frame.volumes.clear();
         frame.visible=frame.culled=0; frame.overlay.reset();
-        const auto eye=overview?glm::vec3{15,-34,91}:street?glm::vec3{-33,-5.9f,1.60f}:corner?glm::vec3{-5.5f,-1.95f,6.4f}:vector(walker.eye());
-        const auto aim=overview?glm::vec3{14,-2,2.2}:street?glm::vec3{4,1,3.8}:corner?glm::vec3{14.8f,-13.4f,1.45f}:eye+vector(walker.facing());
+        auto eye=overview?glm::vec3{15,-34,91}:street?glm::vec3{-33,-5.9f,1.60f}:corner?glm::vec3{-5.5f,-1.95f,6.4f}:vector(walker.eye());
+        auto aim=overview?glm::vec3{14,-2,2.2}:street?glm::vec3{4,1,3.8}:corner?glm::vec3{14.8f,-13.4f,1.45f}:eye+vector(walker.facing());
+        bool showAvatar=false;
+        if(creator){eye={.77f,1.45f,1.57f};aim={.12f,0,1.46f};}
+        if(site&&!creator&&!overview&&!street&&!corner&&!walker.peeking()){
+            const auto pp=here();
+            const auto step=std::hypot(pp.x-frameFeet.x,pp.y-frameFeet.y);
+            gait=std::fmod(gait+step*6.5,6.2831853072);
+            walkWeight=std::lerp(walkWeight,std::clamp(step/std::max(.001,t.variableDelta*1.64),0.,1.),.26);
+            frameFeet=pp;
+            const auto forward=driving?glm::vec3(std::cos(cars[*driving].yaw),std::sin(cars[*driving].yaw),0):vector(walker.facing());
+            const auto heading=glm::normalize(glm::vec3(forward.x,forward.y,0));
+            if(driving){eye=vector(pp)+glm::vec3(0,0,1.39f)+heading*.37f;aim=eye+heading;}
+            const bool behind=driving?carThird:thirdPerson;
+            cameraMix=window.headless()?double(behind):std::lerp(cameraMix,double(behind),std::clamp(t.variableDelta*11.,0.,1.));
+            const auto look=eye+heading*.72f-glm::vec3(0,0,driving?.18f:.39f);
+            const auto desired=eye-heading*(driving?5.55f:2.95f)+glm::vec3(0,0,driving?1.56f:.62f);
+            const auto amount=std::min(float(cameraMix),clearance(eye,desired));
+            if(amount>.09f){eye=glm::mix(eye,desired,amount);aim=glm::mix(aim,look,amount);}
+            showAvatar=amount>.26f;
+        }
         frame.eyeWorld=eye;
         auto projection=glm::perspectiveRH_ZO(overview?.93f:street?1.13f:corner?.96f:1.14f,aspect,.052f,215.f);
         projection[1][1]*=-1.f;
@@ -504,7 +928,26 @@ struct View::State {
         auto shadow=glm::orthoRH_ZO(-55.f,55.f,-55.f,55.f,.3f,168.f);shadow[1][1]*=-1.f;
         const glm::vec3 center=overview?glm::vec3{0,3,7}:glm::vec3(eye.x,eye.y,4);
         frame.light={sun,shadow*glm::lookAtRH(center+sun*85.f,center,up),{1.f,.93f,.84f},3.6f};
-        frame.draws.insert(frame.draws.end(),publicSpace.begin(),publicSpace.end());
+        if(!creator) frame.draws.insert(frame.draws.end(),publicSpace.begin(),publicSpace.end());
+        else frame.clear={.078f,.135f,.15f};
+        emitEarly(frame,showAvatar);
+        if(site&&!creator&&quests.active()==quests::Quest::Drive) {
+            if(const auto q=quests.objective()) {
+                const auto marker=goal(q->target).point;
+                if(q->target==quests::Target::ResidenceParking) {
+                    const auto make=[&](Point p,Point h){
+                        auto m=coat({.12f,.64f,.68f});m.emissive={.025f,.08f,.09f};
+                        frame.draws.push_back(draw(cube,m,box(p,h)));
+                    };
+                    for(double x:{marker.x-2.4,marker.x+2.4}) make({x,marker.y,-.054},{.026,1.08,.001});
+                    for(double y:{marker.y-1.08,marker.y+1.08}) make({marker.x,y,-.054},{2.4,.026,.001});
+                } else {
+                    auto m=coat({.09f,.36f,.44f});m.emissive={.06f,.23f,.27f};
+                    for(double direction:{-1.,1.})
+                        frame.draws.push_back(draw(cube,m,box({marker.x,marker.y+direction*3.54,1.36},{.075,.075,.29})));
+                }
+            }
+        }
         auto emit=[&](const Parcel &p,bool inside,bool useInterior) {
             if(auto i=live.find(p.id);useInterior && i!=live.end()) {
                 auto &b=i->second;
@@ -515,11 +958,11 @@ struct View::State {
                 frame.draws.insert(frame.draws.end(),drawList.begin(),drawList.end());
             }
         };
-        const auto owner=street||overview||corner?std::nullopt:walker.owner();
+        const auto owner=street||overview||corner||driving?std::nullopt:walker.owner();
         const bool indoors=owner && walker.inside();
-        if(owner) emit(parcel(*owner),indoors,true);
+        if(!creator && owner) emit(parcel(*owner),indoors,true);
         for(const auto &p:district.parcels) {
-            if(owner==p.id) continue;
+            if(creator||owner==p.id) continue;
             if(overview || (inFrustum(p,frame.viewProjection) && Stream::distanceSquared({p.id,p.origin.x,p.origin.y,
                 (p.footprint.x1-p.footprint.x0)*.5,(p.footprint.y1-p.footprint.y0)*.5,p.yaw},
                 eye.x,eye.y)<145.*145.)) emit(p,false,!indoors);
@@ -556,6 +999,7 @@ struct View::State {
                 frame.overlay=std::move(mark);
             }
         }
+        if(site&&!config.hideHud&&!overview&&!peeking) earlyHud(frame,window);
         if(window.headless() && framesSeen<=index) {
             const auto &m=stream.metrics();
             const auto n=models.metrics();

@@ -76,7 +76,7 @@ public:
       house_.emplace(config_);
     else if (config_.highrise || config_.shop || config_.mixedUse)
       highrise_.emplace(config_);
-    else if (config_.settlement == "walkable")
+    else if (config_.settlement == "walkable" || config_.xiangzhouPlay)
       walkable_.emplace(config_);
     else if (!config_.settlement.empty())
       city_.emplace(config_,s.resources,scene);
@@ -290,7 +290,7 @@ private:
 
 void runRuntime(const RuntimeConfig &config) {
   dit::EffortScope effort(config.aiEffort);
-  if (config.hillsideHouse || config.highrise || config.shop || config.mixedUse || config.settlement=="walkable") {
+  if (config.hillsideHouse || config.highrise || config.shop || config.mixedUse || config.settlement=="walkable" || config.xiangzhouPlay) {
     const auto tier=dit::profile(config.aiEffort);
     log(LogLevel::info, std::format("Layout effort={} steps={} integrator={} candidates={}",
         dit::effort_names[static_cast<std::size_t>(config.aiEffort)],tier.steps,
