@@ -126,11 +126,11 @@ struct Walk {
     const Room &r;
     int nx, ny;
     V lo;
-    std::vector<unsigned char> mask;
-    std::vector<int> queue;
-    explicit Walk(const Room &a)
+    std::pmr::vector<unsigned char> mask;
+    std::pmr::vector<int> queue;
+    explicit Walk(const Room &a, std::pmr::memory_resource *memory = std::pmr::get_default_resource())
         : r(a), nx(int(std::ceil(r.w / g))), ny(int(std::ceil(r.d / g))),
-          lo{r.x - .5 * nx * g, r.y - .5 * ny * g}, mask(nx * ny), queue(nx * ny) {}
+          lo{r.x - .5 * nx * g, r.y - .5 * ny * g}, mask(nx * ny, memory), queue(nx * ny, memory) {}
     int ix(double x) const { return std::clamp(int((x - lo.x) / g), 0, nx - 1); }
     int iy(double y) const { return std::clamp(int((y - lo.y) / g), 0, ny - 1); }
     V point(int i) const { return lo + V{(i % nx + .5) * g, (i / nx + .5) * g}; }
@@ -199,6 +199,7 @@ struct Pack {
     std::array<Item, 16> a{};
     int n{}, moved{};
     double cost{};
+    std::size_t ordinal{};
     std::span<const Item> span() const { return {a.data(), std::size_t(n)}; }
     void add(Item i) { a[n++] = i; }
     void append(const Pack &b) {
@@ -316,15 +317,38 @@ bool move_axis(const Room &r, Pack &p, V axis, const Pack &fixed = {}, double li
     return admissible(r, p) && !intersects(p, fixed);
 }
 
+// Stable ordering by original insertion index; std::stable_sort can allocate.
+void pack_sort(std::pmr::vector<Pack> &v) {
+    for (std::size_t i = 0; i < v.size(); ++i)
+        v[i].ordinal = i;
+    std::sort(v.begin(), v.end(), [](const Pack &a, const Pack &b) {
+        return std::tie(a.cost, a.ordinal) < std::tie(b.cost, b.ordinal);
+    });
+}
+struct Bucket {
+    std::array<Item, slots> items{};
+    std::size_t n{};
+    Item *begin() { return items.data(); }
+    Item *end() { return begin() + n; }
+    const Item *begin() const { return items.data(); }
+    const Item *end() const { return begin() + n; }
+    auto size() const { return n; }
+    bool empty() const { return n == 0; }
+    const Item &operator[](std::size_t i) const { return items[i]; }
+    void push_back(Item i) { items[n++] = i; }
+};
 struct Solver {
     const Room &r;
     Box room;
     Walk flood;
-    std::vector<Item> proposals;
-    std::array<std::vector<Item>, count> bycat;
+    std::pmr::memory_resource *memory;
+    std::pmr::vector<Item> proposals;
+    std::array<Bucket, count> bycat;
     Pack best;
     double bestCost = 1e15;
-    explicit Solver(const Room &input, std::span<const float> x) : r(input), room(bounds(r)), flood(r) {
+    explicit Solver(const Room &input, std::span<const float> x, std::pmr::memory_resource *scratch)
+        : r(input), room(bounds(r)), flood(r,scratch), memory(scratch), proposals(scratch) {
+        proposals.reserve(slots);
         if (x.size() != slots * stride || !std::ranges::all_of(x, [](float v) { return std::isfinite(v); }))
             throw std::invalid_argument("expected finite [24,27] home slots");
         for (int k = 0; k < slots; k++) {
@@ -341,8 +365,8 @@ struct Solver {
         }
         // Make geometric decisions independent of incoming slot order.
         for (auto &v : bycat)
-            std::stable_sort(v.begin(), v.end(), [](auto &a, auto &b) {
-                return std::tie(a.x, a.y, a.fx, a.fy) < std::tie(b.x, b.y, b.fx, b.fy);
+            std::sort(v.begin(), v.end(), [](auto &a, auto &b) {
+                return std::tie(a.x, a.y, a.fx, a.fy, a.slot) < std::tie(b.x, b.y, b.fx, b.fy, b.slot);
             });
     }
     static double distance(const Item &a, const Item &b) {
@@ -398,8 +422,8 @@ struct Solver {
         for (int k = 0; k <= samples; k++)
             apply(min + (max - min) * k / samples);
     }
-    std::vector<Pack> wall(int c, int steps = 12) const {
-        std::vector<Pack> out;
+    std::pmr::vector<Pack> wall(int c, int steps = 12) const {
+        std::pmr::vector<Pack> out(memory);
         auto a = registry[c];
         for (V f : axes) {
             double range = room.ext(right(f)) - a.w / 2 - .015;
@@ -413,7 +437,7 @@ struct Solver {
                 }
             });
         }
-        std::stable_sort(out.begin(), out.end(), [](auto &lhs, auto &rhs) { return lhs.cost < rhs.cost; });
+        pack_sort(out);
         return out;
     }
     void living();
@@ -424,7 +448,9 @@ struct Solver {
 };
 
 void Solver::living() {
-    std::vector<Pack> seats, meals;
+    std::pmr::vector<Pack> seats(memory), meals(memory);
+    seats.reserve(8 * 6 * (14 + bycat[sofa].size()));
+    meals.reserve(6 * (14 + bycat[dining_table].size()) * (12 + bycat[dining_table].size()));
     // A straight sight line across the same seating bay. Keep the three
     // essential centres collinear even when the table or TV needs repair.
     for (V f : axes) {
@@ -496,11 +522,8 @@ void Solver::living() {
             });
         }
     }
-    auto sort = [](std::vector<Pack> &v) {
-        std::stable_sort(v.begin(), v.end(), [](auto &lhs, auto &rhs) { return lhs.cost < rhs.cost; });
-    };
-    sort(seats);
-    sort(meals);
+    pack_sort(seats);
+    pack_sort(meals);
     for (auto &a : seats) {
         if (a.cost >= bestCost)
             break;
@@ -552,7 +575,7 @@ void Solver::bedroom() {
     const int bed = r.type == 5 ? double_bed : single_bed;
     const double w = registry[bed].w, d = registry[bed].d;
     auto closets = wall(wardrobe);
-    std::vector<Pack> beds;
+    std::pmr::vector<Pack> beds(memory);
     for (V f : axes) {
         V t = right(f);
         double half = room.ext(t), side = std::min(.12, (half - w * .5 - .44));
@@ -596,7 +619,7 @@ void Solver::fitted() {
     bool food = r.type == 2, bath = r.type == 7;
     auto first = wall(food ? kitchen_counter : vanity_sink);
     auto second = wall(food ? fridge : toilet);
-    auto third = bath ? wall(shower) : std::vector<Pack>{Pack{}};
+    auto third = bath ? wall(shower) : std::pmr::vector<Pack>({Pack{}},memory);
     for (auto &a : first)
         for (auto &b : second) {
             if (a.cost + b.cost >= bestCost)
@@ -787,7 +810,7 @@ Result Solver::solve() {
         if (v.ok && v.reached == v.walkable)
             best = trial;
     }
-    Result result;
+    Result result{std::pmr::vector<Item>(memory)};
     result.raw = int(proposals.size());
     result.raw_core = core_group(r, proposals);
     auto has = [&](int c, int minimum = 1) { return int(bycat[c].size()) >= minimum; };
@@ -838,21 +861,28 @@ std::array<float, 35> condition(const Room &r) {
     out[0] = float(r.w * .1);
     out[1] = float(r.d * .1);
     out[2] = .285f;
-    auto doors = r.doors;
-    for (auto &d : doors)
+    std::array<Door,4> nearest{};
+    std::size_t size=0;
+    const auto key=[](const Door &d) { return std::tie(d.x,d.y,d.nx,d.ny); };
+    for (auto d : r.doors) {
         if (d.stairs && finite({d.reserve_x, d.reserve_y})) {
             if (d.nx == 0)
                 d.x = d.reserve_x;
             else
                 d.y = d.reserve_y;
         }
-    std::stable_sort(doors.begin(), doors.end(), [](auto &a, auto &b) {
-        return std::tie(a.x, a.y, a.nx, a.ny) < std::tie(b.x, b.y, b.nx, b.ny);
-    });
+        auto end=nearest.begin()+size;
+        auto at=std::upper_bound(nearest.begin(),end,d,[&](const Door &a,const Door &b) {
+            return key(a)<key(b);
+        });
+        if (at==nearest.end()) continue;
+        if (size==nearest.size()) --end;
+        else ++size;
+        std::move_backward(at,end,end+1);
+        *at=d;
+    }
     int n = 3;
-    for (auto &d : doors) {
-        if (n >= 23)
-            break;
+    for (const auto &d : std::span(nearest).first(size)) {
         out[n++] = float((d.x - r.x) / (r.w * .5));
         out[n++] = float((d.y - r.y) / (r.d * .5));
         out[n++] = float(d.nx);
@@ -862,10 +892,51 @@ std::array<float, 35> condition(const Room &r) {
     out[23 + r.type] = 1;
     return out;
 }
-Result decode(const Room &r, std::span<const float> x) {
+Result decode(const Room &r, std::span<const float> x, std::pmr::memory_resource *memory) {
     if (!good_room(r))
         throw std::invalid_argument("bad room geometry");
-    return Solver(r, x).solve();
+    return Solver(r, x, memory).solve();
+}
+LayoutScore score_projected(const Room &r, const Result &projected, std::pmr::memory_resource *memory) {
+    const auto path = Walk(r, memory).check(projected.items);
+    double walls = 0., light = 0., access = 0.;
+    int solid = 0;
+    for (const auto &item : projected.items) {
+        if (item.non_blocking) continue;
+        ++solid;
+        const auto b = body(item);
+        const auto c = b.p - pos(r);
+        const std::array<double, 4> gaps{r.w*.5+c.x-b.ext(X), r.w*.5-c.x-b.ext(X),
+                                        r.d*.5+c.y-b.ext(Y), r.d*.5-c.y-b.ext(Y)};
+        const std::array<V,4> inward{X,-X,Y,-Y};
+        if (item.cat == wardrobe || item.cat == sofa || item.cat == kitchen_counter ||
+            item.cat == fridge || item.cat == double_bed || item.cat == single_bed ||
+            item.cat == vanity_sink || item.cat == tv_console) {
+            double fit = 0.;
+            for (std::size_t k=0; k<gaps.size(); ++k)
+                if (r.tall_clearance[k] == 0.)
+                    fit = std::max(fit, std::abs(dot(inward[k],b.f)) *
+                                             std::max(0., 1. - gaps[k]/.55));
+            walls += fit;
+        }
+        for (std::size_t k=0; k<gaps.size(); ++k)
+            if (r.tall_clearance[k] > 0.)
+                light += std::clamp((r.tall_clearance[k]+.25-gaps[k])/.85,0.,1.) *
+                         std::min(1.,item.h / 1.8);
+        for (const auto &door : r.doors) {
+            auto hold = gate(door);
+            hold.d += .2;
+            hold.w += .15;
+            access += b.hits(hold) ? 1. : 0.;
+        }
+    }
+    const auto connectivity = path.walkable ? double(path.reached)/path.walkable : 0.;
+    const auto circulation = connectivity + (path.ok ? 0. : -2.);
+    const auto cohesion = walls + (projected.core ? 3. : 0.);
+    const auto clearances = (light + access) / std::max(1,solid);
+    const double loss = projected.displacement + .65 * projected.inserted + .22 * projected.dropped;
+    return {100. + 8.*cohesion + 22.*circulation - 16.*clearances - 5.*loss, projected.displacement,
+            cohesion, clearances, circulation};
 }
 Validation clearance(const Room &r, std::span<const Item> items) {
     if (!good_room(r))

@@ -165,7 +165,8 @@ int preference(const Room &a, const Room &b, bool upper) {
 // Two disjoint wings must never use a bathroom or a stair side as a shortcut.
 void mst(Floor &f, bool upper, double entryX) {
     const int n = static_cast<int>(f.rooms.size());
-    std::vector<bool> reached(n, false);
+    std::array<bool, 9> reached{};
+    require(n <= int(reached.size()), "too many MST rooms");
     int start = upper ? 0 : 1;
     reached[start] = true;
     f.tree_cost = 0;
@@ -358,9 +359,15 @@ Cond condition(Program p) {
         0,           -1};
 }
 House project_ground(Program p, std::span<const float> raw) {
-    require(legal(p), "invalid two-level residential envelope or entry");
     House h{};
+    project_ground(p, raw, h);
+    return h;
+}
+void project_ground(Program p, std::span<const float> raw, House &h) {
+    require(legal(p), "invalid two-level residential envelope or entry");
     auto &f = h.floor[0];
+    f.rooms.clear();
+    f.doors.clear();
     f.outer = {0, 0, p.w, p.d};
     h.floor[1].outer = {0, (p.d - p.upper_d) / 2, p.w, p.upper_d};
     h.terrace = {0, -p.upper_d / 2, p.w, p.d - p.upper_d};
@@ -387,7 +394,6 @@ House project_ground(Program p, std::span<const float> raw) {
     f.landing = {h.core.x, h.core.y - 1.6 - I - .6, 2.4, 1.2};
     mst(f, false, p.entry_x);
     diagnostics(f, q);
-    return h;
 }
 
 Cond upper_condition(const House &h) {

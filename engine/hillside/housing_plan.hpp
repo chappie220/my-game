@@ -59,6 +59,7 @@ using Cond = std::array<float, 16>;
 using Token = std::array<float, 14>;
 Cond condition(Program);
 House project_ground(Program, std::span<const float>);
+void project_ground(Program, std::span<const float>, House &storage);
 Cond upper_condition(const House &);
 Token locked_slot(const House &); // full upstairs token, logits amplitude 3
 void project_upper(House &, std::span<const float>);

@@ -3,6 +3,7 @@
 #include "game/runtime/runtime.hpp"
 #include "game/gameplay/home_tour.hpp"
 #include "engine/environment/paths.hpp"
+#include <algorithm>
 #include <charconv>
 #include <cmath>
 #include <set>
@@ -24,7 +25,16 @@ omg::RuntimeConfig parse(int argc, char **argv) {
             arg == "--play" || arg == "--cutaway" || arg == "--hour" || arg == "--building" ||
             arg == "--no-hud" || arg == "--capture-audio")
             repeatedSceneOption |= !sceneOptions.insert(arg).second;
-        if(arg=="--walkable-view" || arg=="--walkable-audit") {
+        if(arg=="--ai-effort") {
+            if (!sceneOptions.insert(arg).second || i+1>=argc)
+                throw std::invalid_argument("duplicate or missing --ai-effort");
+            const std::string_view value(argv[++i]);
+            const auto &names=omg::dit::effort_names;
+            const auto selected=std::find(names.begin(),names.end(),value);
+            if (selected==names.end())
+                throw std::invalid_argument("--ai-effort requires low, medium, high, very_high or ultra");
+            config.aiEffort=static_cast<omg::dit::Effort>(selected-names.begin());
+        } else if(arg=="--walkable-view" || arg=="--walkable-audit") {
             if(!sceneOptions.insert(arg).second) throw std::invalid_argument("duplicate walkable option");
             if(arg=="--walkable-audit") config.walkableAudit=true;
             else if(i+1<argc) config.walkableView=argv[++i];
@@ -280,10 +290,12 @@ omg::RuntimeConfig parse(int argc, char **argv) {
             config.houseStyle != "coastal_villa")
             throw std::invalid_argument("unknown hillside style");
         static const std::set<std::string> views{
-            "exterior","entry","living","flex","stairs","upstairs","terrace","return"};
+            "exterior","entry","living","flex","stairs","upstairs","terrace","return","layout-compare"};
         if (houseOptions.contains("--house-view") &&
             (!config.headless || !views.contains(config.houseView)))
             throw std::invalid_argument("--house-view requires a named headless hillside view");
+        if (config.houseView=="layout-compare" && config.seed!=4)
+            throw std::invalid_argument("layout-compare uses the fixed seed 4 fixture");
         config.housePlay = play;
         if (config.headless && !config.frames && !config.capture.empty())
             config.frames = 1;
