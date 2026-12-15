@@ -194,6 +194,22 @@ Avoid:
 
 Use C++ modules only when compiler and build-system support has been verified to be sufficiently mature for the project.
 
+## 5.2 Boundary Validation vs. Internal Invariants (Avoid Over-Defensive Coding)
+
+Validate once at trust boundaries; enforce invariants directly inside the engine and game. Do not hide bugs behind silent fallbacks, speculative guards, or redundant checks.
+
+**Validate and fail explicitly ONLY at real boundaries:**
+- External inputs: CLI arguments, save/config/asset files, network/IPC data, user text, OS/driver/Vulkan/SDL3 return codes.
+- Numerical domain boundaries: floating-point rounding near domain edges (e.g., clamping unit-vector dot products to `[-1, 1]` before `asin`/`acos`, guarding division by zero in geometric normalization).
+- Explicit rollback/cleanup: `catch (...)` is allowed only to roll back partial state or release unmanaged resources and must rethrow (`throw;`), except at top-level interactive UI/session boundaries that log and report the failure.
+
+**Never do the following inside internal code:**
+- **No silent fallbacks for broken invariants**: Do not silently substitute default objects, dummy coordinates, `0`, or no-ops when an internal precondition fails (e.g., invalid internal profile/config, NaN `dt`/pose/state, missing required generated landmarks). Fail fast via `assert` (for programmer invariants) or explicit exception/error return.
+- **Do not conflate caller bugs with normal domain outcomes**: Never return the same `bool`/`false` or `quiet_NaN()` sentinel for both a normal gameplay/simulation result (e.g., "blocked", "out of bounds", "not yet streamed in") and a programmer bug (e.g., NaN input, invalid ID/enum, missing required interior part). Use `std::optional` / typed status enums for expected absence, and fail fast on invalid inputs or broken producer invariants.
+- **No multi-layer re-validation**: Validate an external input once at the boundary into a trusted type/state. Downstream consumers and hot paths must not re-check the same range, nullability, or validity invariant on every call.
+- **No speculative or dead guards**: Do not check `nullptr` on factories guaranteed non-null, do not range-check closed `enum class` values in internal helpers, do not add `(void)` casts to discard validation `bool`s, and do not add unrequested compatibility branches or fallback paths for impossible states.
+- **Do not mask upstream defects downstream**: If a generator, layout, or route can produce invalid geometry or blocked paths, fix or assert the producer contract rather than silently clamping, skipping, or returning success from a stalled state.
+
 # 6. Engine Architecture
 
 The engine must be independently designed and implemented.
