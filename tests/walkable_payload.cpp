@@ -5,6 +5,7 @@
 #include "game/settlement/walkable_snapshot.hpp"
 #include "game/settlement/walkable_stream.hpp"
 #include "game/settlement/walkable_walk.hpp"
+#include "game/vehicles/vehicles.hpp"
 #include <iostream>
 #include <map>
 #include <memory>
@@ -29,10 +30,14 @@ struct Payload {
 };
 
 int main(int argc,char **argv) try {
-    if(argc!=2) throw std::runtime_error("expected assets directory");
+    if(argc!=2 && !(argc==3&&std::string_view(argv[2])=="drive"))
+        throw std::runtime_error("expected assets directory and optional drive scenario");
+    const bool drive=argc==3;
+    const dit::EffortScope effort(drive?dit::Effort::Low:dit::Effort::High);
     const std::filesystem::path assets=argv[1];
-    const auto p=w::plan(4);
-    const auto props=w::streetProps(p,4);
+    const auto seed=drive?74821u:4u;
+    const auto p=w::plan(seed);
+    const auto props=w::streetProps(p,seed);
     if(!w::streetPropValid(p,props)) throw std::runtime_error("invalid street furniture geometry");
     // A synthetic street obstruction tests the same collision resolver as
     // the authored props, independently of a building controller.
@@ -82,6 +87,55 @@ int main(int argc,char **argv) try {
         if(!active.emplace(id,std::move(a)).second) throw std::runtime_error("payload was already active");
     };
     const auto drop=[&](std::uint64_t id){active.erase(id);};
+    if(drive) {
+        const auto support=[&](float x,float y)->std::optional<float>{
+            for(const auto& road:p.roads)
+                if(x>=road.a.x&&x<=road.b.x&&std::abs(y)<road.halfWidth-.15) return -.057f;
+            return {};
+        };
+        const auto obstacle=[&](const vehicles::Obb& car){
+            for(const auto& prop:props)
+                if(vehicles::overlaps(car,{float(prop.center.x),float(prop.center.y),float(prop.center.z),0,
+                    float(prop.half.x),float(prop.half.y),float(prop.half.z)})) return true;
+            return false;
+        };
+        std::array<std::size_t,3> heap{};
+        for(unsigned lap=0;lap<heap.size();++lap){
+            vehicles::Vehicle car{vehicles::Model::electric,-37.f,-1.85f};
+            if(!vehicles::support(car,support)) throw std::runtime_error("car spawned off the roadway");
+            bool turned=false;
+            for(int tick=0;tick<4200;++tick){
+                if(car.x>=66.f) turned=true;
+                const auto throttle=turned?-.92f:.92f;
+                if(!vehicles::tick(car,{throttle,0.f,false},1.f/60.f,support,obstacle))
+                    throw std::runtime_error("car left the verified drive lane");
+                state.update(car.x,car.y,std::nullopt,make,drop);
+                if(turned&&car.x<=-37.) break;
+            }
+            if(!turned||car.x> -37.) throw std::runtime_error("vehicle did not return from far road");
+            state.update(1000.,1000.,std::nullopt,make,drop);
+            if(!active.empty()||!leased.expired()||state.metrics().resident!=0)
+                throw std::runtime_error("vehicle route retained unloaded interiors");
+#ifdef OMG_TRACK_HEAP
+            heap[lap]=__sanitizer_get_current_allocated_bytes();
+#endif
+        }
+        if(snapshots.size()!=p.parcels.size()||state.metrics().peak>5||
+           state.metrics().loads!=state.metrics().unloads)
+            throw std::runtime_error("vehicle stream missed a parcel, resident limit, or eviction");
+#ifdef OMG_TRACK_HEAP
+        if(heap[0]!=heap[1]||heap[0]!=heap[2])
+            throw std::runtime_error("ASan live heap grew after repeat drive and drain");
+#endif
+        std::cout<<"PASS xiangzhou driving laps=3 actual_loads="<<state.metrics().loads
+                 <<" actual_evictions="<<state.metrics().unloads<<" peaks="<<state.metrics().peak
+                 <<" deterministic_payloads=1";
+#ifdef OMG_TRACK_HEAP
+        std::cout<<" live_heap="<<heap[0]<<" after="<<heap[2]<<" delta=0";
+#endif
+        std::cout<<'\n';
+        return 0;
+    }
     std::size_t warmHeap{}, retainedHeap{};
     if(models.metrics().models!=0) throw std::logic_error("some inference eagerly initialized");
     for(std::size_t i=0;i<20+p.parcels.size();++i) {

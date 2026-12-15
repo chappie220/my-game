@@ -59,6 +59,22 @@ bool Walker::peeking() const {
     const auto c=lookup_(parcel_->id);
     return c.high?c.high->peeking():c.house->peeking();
 }
+void Walker::outdoorGeometry(Support height,Obstacle obstacle) {
+    height_=std::move(height);
+    obstacle_=std::move(obstacle);
+    if(height_&&!parcel_) outdoors_.z=height_(outdoors_.x,outdoors_.y);
+}
+bool Walker::adoptOutside(Point p,double yaw) {
+    if(parcel_||!std::isfinite(p.x)||!std::isfinite(p.y)||!std::isfinite(yaw)) return false;
+    if(height_) p.z=height_(p.x,p.y);
+    if(!std::isfinite(p.z)||propBlocks(p)||std::ranges::any_of(plan_.parcels,[&](const auto& lot){
+        return contains(lot.footprint,p,radius);
+    })) return false;
+    outdoors_=p;
+    yaw_=std::remainder(yaw,2*std::numbers::pi);
+    pitch_=0.;
+    return true;
+}
 void Walker::observe() {if(observer_) observer_();}
 void Walker::lookAt(Point p) {
     if(parcel_) {
@@ -72,6 +88,7 @@ void Walker::lookAt(Point p) {
 }
 bool Walker::propBlocks(Point target) const {
     constexpr double playerHeight=1.78;
+    if(obstacle_&&obstacle_(target)) return true;
     for(const auto &prop:street_) {
         if(target.z+playerHeight<=prop.center.z-prop.half.z ||
            target.z>=prop.center.z+prop.half.z ||
@@ -135,8 +152,11 @@ void Walker::step(city::home::Intent in,double delta) {
         const double speed=(in.run?3.85:1.82)*delta/std::max(1.,std::hypot(shift.x,shift.y));
         auto p=outdoors_;
         p.x+=shift.x*speed;p.y+=shift.y*speed;
-        p.z+=std::clamp(-p.z,-delta*1.8,delta*1.8);
-        outsideStep(p,delta);
+        const auto support=height_?height_(p.x,p.y):0.;
+        if(std::isfinite(support) && (!height_ || std::abs(support-p.z)<.27)) {
+            p.z+=std::clamp(support-p.z,-delta*1.8,delta*1.8);
+            outsideStep(p,delta);
+        }
     }
     if(parcel_) {
         const auto c=lookup_(parcel_->id);
@@ -220,6 +240,12 @@ bool Walker::visit(const Parcel& lot,std::string_view view) {
         }
     }
     return c.high?c.high->travel(view,record):c.house->travel(view,record);
+}
+
+bool Walker::leaveBuilding(const StepObserver& step) {
+    observer_=step;
+    struct Reset {StepObserver& f;~Reset(){f={};}} guard{observer_};
+    return leave();
 }
 
 bool Walker::tourParcel(std::uint64_t id,std::string_view view,const StepObserver& afterStep) {

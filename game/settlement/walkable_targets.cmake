@@ -23,6 +23,8 @@ if(BUILD_TESTING)
   target_link_libraries(omg_walkable_payload_tests PRIVATE omg_highrise_play)
   add_test(NAME walkable.payload COMMAND omg_walkable_payload_tests "${PROJECT_SOURCE_DIR}/assets")
   set_tests_properties(walkable.payload PROPERTIES TIMEOUT 1200)
+  add_test(NAME xiangzhou.vehicle_stream COMMAND omg_walkable_payload_tests "${PROJECT_SOURCE_DIR}/assets" drive)
+  set_tests_properties(xiangzhou.vehicle_stream PROPERTIES TIMEOUT 1200)
   if(OMG_SANITIZER STREQUAL "address")
     # The 20 full reloads exceeded 1200s on software-rendered CI under sanitizer load.
     set_tests_properties(walkable.payload PROPERTIES TIMEOUT 3600)
@@ -33,5 +35,38 @@ if(BUILD_TESTING AND OMG_GRAPHICS_TESTS)
     "${PROJECT_SOURCE_DIR}/tests/walkable_graphics.py" $<TARGET_FILE:omg_runtime>
     "${CMAKE_BINARY_DIR}/walkable-captures")
   set_tests_properties(runtime.walkable PROPERTIES TIMEOUT 600 LABELS gpu RUN_SERIAL ON
+    ENVIRONMENT_MODIFICATION "DISPLAY=unset:;WAYLAND_DISPLAY=unset:;WAYLAND_SOCKET=unset:;XAUTHORITY=unset:;SDL_VIDEO_DRIVER=set:dummy")
+endif()
+
+target_sources(omg_runtime PRIVATE game/settlement/xiangzhou_site.cpp
+  game/character/creator.cpp game/xiangzhou/profile.cpp game/xiangzhou/presentation.cpp)
+if(BUILD_TESTING)
+  add_executable(omg_xiangzhou_tests tests/xiangzhou_quests.cpp)
+  target_link_libraries(omg_xiangzhou_tests PRIVATE omg_options)
+  add_test(NAME xiangzhou.quests COMMAND omg_xiangzhou_tests)
+  add_executable(omg_xiangzhou_character_tests tests/xiangzhou_character.cpp game/character/creator.cpp)
+  target_link_libraries(omg_xiangzhou_character_tests PRIVATE omg_options)
+  add_test(NAME xiangzhou.character COMMAND omg_xiangzhou_character_tests)
+  add_executable(omg_xiangzhou_vehicles_tests tests/xiangzhou_vehicles.cpp)
+  target_link_libraries(omg_xiangzhou_vehicles_tests PRIVATE omg_options)
+  add_test(NAME xiangzhou.vehicles COMMAND omg_xiangzhou_vehicles_tests)
+endif()
+if(BUILD_TESTING)
+  add_executable(omg_xiangzhou_site_tests tests/xiangzhou_site.cpp
+    game/settlement/xiangzhou_site.cpp game/settlement/walkable_plan.cpp)
+  target_link_libraries(omg_xiangzhou_site_tests PRIVATE omg_settlement)
+  add_test(NAME xiangzhou.survey_anchor COMMAND omg_xiangzhou_site_tests)
+endif()
+if(BUILD_TESTING)
+  add_executable(omg_xiangzhou_profile_tests tests/xiangzhou_profile.cpp
+    game/xiangzhou/profile.cpp game/character/creator.cpp)
+  target_link_libraries(omg_xiangzhou_profile_tests PRIVATE omg_options)
+  add_test(NAME xiangzhou.profile COMMAND omg_xiangzhou_profile_tests)
+endif()
+if(BUILD_TESTING AND OMG_GRAPHICS_TESTS)
+  add_test(NAME runtime.xiangzhou COMMAND "${Python3_EXECUTABLE}"
+    "${PROJECT_SOURCE_DIR}/tests/xiangzhou_graphics.py" $<TARGET_FILE:omg_runtime>
+    "${CMAKE_BINARY_DIR}/xiangzhou-captures")
+  set_tests_properties(runtime.xiangzhou PROPERTIES TIMEOUT 900 LABELS gpu RUN_SERIAL ON
     ENVIRONMENT_MODIFICATION "DISPLAY=unset:;WAYLAND_DISPLAY=unset:;WAYLAND_SOCKET=unset:;XAUTHORITY=unset:;SDL_VIDEO_DRIVER=set:dummy")
 endif()
