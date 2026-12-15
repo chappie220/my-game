@@ -31,7 +31,7 @@ const std::map<std::string, Site> sites{
     {"edge", {{1, 0, 1}, 2300}},
     {"corner", {{1, 1, 1}, 120000}}};
 Site startingSite(const RuntimeConfig &c) {
-  if (c.route == "settlements")
+  if (c.route == "settlements" || c.route == "land-coast")
     return sites.at("globe");
   if (c.route == "walk")
     return sites.at("walk");
@@ -52,6 +52,13 @@ Site startingSite(const RuntimeConfig &c) {
   if (!sites.contains(c.site))
     throw std::invalid_argument("unknown planet site");
   return sites.at(c.site);
+}
+Definition standaloneWorld(const RuntimeConfig &c) {
+  Definition definition;
+  definition.seed=c.seed;
+  definition.macro=c.planetMacro.options();
+  prepareMacro(definition);
+  return definition;
 }
 Lease support(const std::vector<Lease> &cover, D up) {
   auto p = locate(up, 24);
@@ -76,10 +83,12 @@ Session::Session(const RuntimeConfig &c, ResourceManager &catalog, Scene &scene,
      : config_(c),
       civilization_(c.terrainOnly ? std::nullopt :
         std::optional<city::CivilizationSession>(std::in_place,c,catalog)),
-      def_(civilization_ ? civilization_->world() : Definition{1,c.seed}),
+      def_(civilization_ ? civilization_->world() : standaloneWorld(c)),
       stream_(catalog, def_, 16, 48, 960),
       debug_(c.tileDebug) {
   const auto site = startingSite(c);
+  if (def_.macro.tier || c.planetMacro)
+    reportMacro(std::cout,def_);
   if(c.environment) environment_.emplace(workers,def_,c);
   state_.up = unitDirection(site.axis);
   state_.altitude = site.height;
@@ -198,8 +207,9 @@ void Session::update(Frame &frame, Scene &scene, const Window &window,
   if (ready_)
     navigate(window, time, index);
   FlightPose camera{state_.up, east_, state_.altitude, state_.heading, pitch_};
+  const bool coastalReplay=config_.route=="land-coast";
   bool published = !civilization_ ||
-                   civilization_->update(camera, window, index, time.elapsed);
+                   civilization_->update(camera, window, index, time.elapsed, globePresented_);
   state_.up = camera.up;
   state_.altitude = camera.altitude;
   state_.heading = camera.heading;
@@ -237,14 +247,23 @@ void Session::update(Frame &frame, Scene &scene, const Window &window,
   stream_.update(target_,
                  jump || (!wasGrounded && altitude <= 2.) ||
                      (config_.route == "churn" && index && index % 30 == 0));
-  if (published && stream_.settled() && !stream_.active().empty() && view.budget > 6)
-    ready_ = true;
+  const bool settled=published && stream_.settled() && !stream_.active().empty() && view.budget > 6;
+  if (!coastalReplay && settled) ready_=true;
   footing_ = support(stream_.active(), up);
   if (footing_) {
     auto hit = ground(def_, *footing_, up);
     if (!hit)
       throw std::runtime_error("hole in active collision cover");
     scene.transform(player_).position = hit->position;
+    if (coastalReplay && !ready_ && settled && civilization_->coastalArrived() &&
+        altitude<=2. && footing_->patch.tile.level>=18) {
+      if (surface.water>=.5f || glm::dot(hit->normal,up)<=.60)
+        throw std::runtime_error("coastal replay reached unsafe physical footing");
+      std::cout << "Coastal touchdown altitude=" << altitude
+                << " terrain_tile=" << footing_->patch.tile.key()
+                << " collision_support=1 water=" << surface.water << '\n';
+      ready_=true;
+    }
     if (altitude <= 2.)
       eye = hit->position + up * altitude;
     else if (glm::length(eye) < glm::length(hit->position) + 1.75)
@@ -327,6 +346,9 @@ void Session::draw(Frame &frame, D eye, D forward) {
 void Session::submitted(const RenderStats &gpu, const Frame &,
                         unsigned index, double ms) {
   const auto &s = stream_.stats();
+  if (config_.route=="land-coast" && !globePresented_ && !stream_.active().empty()
+      && state_.altitude>=1.e6)
+    globePresented_=true;
   if (ready_) presented_=true;
   if (stats_.is_open()) {
     stats_ << (ready_ ? "run" : "loading") << ',' << index << ',' << s.epoch

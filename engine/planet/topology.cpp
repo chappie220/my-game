@@ -1,4 +1,5 @@
 #include "engine/planet/types.hpp"
+#include "engine/planet/macro_field.hpp"
 #include <array>
 #include <bit>
 #include <cmath>
@@ -29,12 +30,18 @@ unsigned major(glm::dvec3 p) {
 void Definition::validate() const {
   if (generator != 1 || topology != 1 || !(radius >= 1.e5 && radius <= 1.e8))
     throw std::invalid_argument("unsupported planet definition");
+  validateMacro(macro);
 }
 std::string Definition::key() const {
   validate();
-  return std::to_string(id) + "-" + std::to_string(seed) + "-" +
-         std::to_string(generator) + "-" + std::to_string(topology) + "-" +
-         std::to_string(std::bit_cast<uint64_t>(radius));
+  auto result = std::to_string(id) + "-" + std::to_string(seed) + "-" +
+                std::to_string(generator) + "-" + std::to_string(topology) + "-" +
+                std::to_string(std::bit_cast<uint64_t>(radius));
+  // Keep old procedural keys unchanged: saves and cached terrain both use them.
+  if (macro.tier != 0)
+    result += "-macro-" + std::to_string(macro.revision) + "-" +
+              std::to_string(macro.tier) + "-" + std::to_string(macro.model);
+  return result;
 }
 void Tile::validate() const {
   if (face >= 6 || level > 24 || x >= (1u << level) || y >= (1u << level))

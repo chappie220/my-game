@@ -46,6 +46,8 @@ World::World(planet::Definition def, unsigned level, unsigned buildings, Orbit o
             land.push_back(i);
         c.air = c.surface = c.soilK = 301 - 44 * c.up.y * c.up.y - .006 * c.height;
         c.vapor = std::clamp(22 * std::exp(.063 * (c.air - 297)) * (c.ocean ? 1. : .6), .05, 40.);
+        if(def.macro.tier && !c.ocean)
+            c.vapor=std::clamp(c.vapor*(1.+1.35*s.moistureResidual),.05,40.);
         c.pressure = 101325 * std::exp(-c.height / 8400);
         const double saturation = 611.2 * std::exp(17.67 * (c.air - 273.15) / (c.air - 29.65));
         const double column = .30 * c.pressure / 9.81;

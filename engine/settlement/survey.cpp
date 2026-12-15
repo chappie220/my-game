@@ -76,6 +76,7 @@ void recover(const PlanningClimate &climate, RegionProfile &p,
            : h.sand > .42         ? env::Soil::sand
                                   : env::Soil::loam;
   f.vegetation = h.vegetation;
+  f.macroSuitability=h.macroSuitability;
   f.cover = h.ice > maximumSettlementIce ? Cover::Ice
             : h.vegetation > .5          ? Cover::Forest
             : h.vegetation > .12         ? Cover::Grass
@@ -152,6 +153,7 @@ RegionProfile surveyRegion(const PlanningClimate &climate, unsigned index,
               4. * slope - .00008 * h.height -
               .035 * std::hypot(double(k % side) - 2., double(k / side) - 2.);
     }
+    if (usable && h.macroSuitability>=0.f) score+=.36*double(h.macroSuitability);
     if (score > best) {
       s.anchor = k;
       best = score;

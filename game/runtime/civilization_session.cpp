@@ -5,15 +5,21 @@
 #include "game/runtime/settlement_landscape.hpp"
 #include <algorithm>
 #include <iostream>
+#include <limits>
+#include <tuple>
 
 namespace omg::city {
 namespace {
 using D = glm::dvec3;
 GlobalPlan load(const RuntimeConfig &c) {
-  if (!c.cityPlan.empty())
-    return replay(c.cityPlan);
+  if (!c.cityPlan.empty()) {
+    auto plan=replay(c.cityPlan,c.planetMacro.expected());
+    c.planetMacro.requireCompatible(plan.config.world.macro);
+    return plan;
+  }
   GlobalConfig spec;
   spec.world.seed = c.seed;
+  spec.world.macro = c.planetMacro.options();
   spec.level = c.regionLevel.value_or(spec.level);
   spec.population = c.population.value_or(spec.population);
   return planSettlements(spec);
@@ -25,7 +31,8 @@ CivilizationSession::CivilizationSession(const RuntimeConfig &c,
       stream_(catalog, plan_), overlay_(*plan_, stream_.network()),
       metropolis_(catalog, plan_, !c.frames && c.route != "settlements"),
       locations_(plan_->regions.size()), layer_(c.worldLayer),
-      touring_(c.route == "settlements"), interactive_(c.frames == 0) {
+      touring_(c.route == "settlements"), interactive_(c.frames == 0),
+      coastalReplay_(c.route == "land-coast") {
   for (auto &p : plan_->places)
     locations_[p.region].push_back({p.region, p.id, p.up});
   // An itinerary is selected from the generated world, never from fixture
@@ -127,6 +134,12 @@ void CivilizationSession::visit(Destination d, planet::FlightPose &state,
 }
 void CivilizationSession::land(planet::FlightPose &state, D up,
                                double altitude) {
+  if (coastalReplay_) {
+    const auto ground = planet::sample(world(), up);
+    if (ground.water >= .5f || glm::dot(ground.normal,up) <= .60)
+      throw std::runtime_error("coastal survey did not publish a dry, walkable anchor");
+    altitude=1.75;
+  }
   if (flight_)
     flight_->land(up, altitude);
   else {
@@ -138,21 +151,47 @@ void CivilizationSession::land(planet::FlightPose &state, D up,
 }
 bool CivilizationSession::update(planet::FlightPose &state,
                                  const Window &window, unsigned frame,
-                                 double seconds) {
+                                 double seconds, bool globePresented) {
   jumped_ = false;
   if (flight_) {
-    state = flight_->advance(seconds);
-    if (flight_->arrived())
+    // The checked headless recipe clocks the same spherical flight without
+    // tying the number of steps to wall time on software Vulkan.
+    state = flight_->advance(coastalReplay_ ? .05 : seconds);
+    if (flight_->arrived()) {
       flight_.reset();
+      if (coastalReplay_) {
+        state.pitch=-.10;
+        coastalArrived_=true;
+      }
+    }
   }
   auto &keys = window.input();
   auto pressed = [&](Key key) {
     return interactive_ && keys.button(key).pressed;
   };
-  for (unsigned i = 0; i < 7; ++i)
+  for (unsigned i = 0; i < 8; ++i)
     if (pressed(Key(i ? 29 + i : 39)))
       layer_ = i;
-  if (touring_) {
+  if (coastalReplay_ && globePresented && !coastalStarted_) {
+    const Place* selected=nullptr;
+    auto score=std::tuple{true, std::numeric_limits<double>::infinity(), Id{}};
+    for (const auto &p: plan_->places) {
+      // Ground replay deliberately uses a local town/village chart. The
+      // metropolitan map's safe destination is a distant aerial overlook.
+      if (p.type < SettlementType::Town || p.type > SettlementType::Hamlet ||
+          !plan_->survey.at(p.region).coast || !plan_->survey.at(p.region).usable)
+        continue;
+      const auto sample = planet::sample(world(),p.up);
+      if (sample.water>=.5f || glm::dot(sample.normal,p.up)<=.60) continue;
+      const auto key=std::tuple{p.role!=Function::Port, glm::distance(state.up,p.up), p.id};
+      if (!selected || key<score) { selected=&p; score=key; }
+    }
+    if (!selected) throw std::runtime_error("no dry coastal town or village for land-coast");
+    coastalStarted_=true;
+    std::cout << "Coastal flight selected place=" << selected->id
+              << " region=" << selected->region << " origin_altitude=" << state.altitude << '\n';
+    visit({selected->region,selected->id,selected->up},state,true);
+  } else if (touring_) {
     unsigned stop = frame / 12 % tour_.size();
     if (!visit_ || *visit_ != stop) {
       visit_ = stop;
@@ -280,6 +319,8 @@ bool CivilizationSession::update(planet::FlightPose &state,
       if (landing_)
         std::cerr << "Survey failed region=" << d.region << " place=" << d.place
                   << " error=" << status.error << '\n';
+      if (coastalReplay_)
+        throw std::runtime_error("coastal landing survey failed: "+status.error);
       landing_ = false;
       flight_.reset();
       return ready;

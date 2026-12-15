@@ -30,6 +30,10 @@ omg::RuntimeConfig parse(int argc, char **argv) {
             if(arg=="--character-creator") config.characterCreator=true;
             else if(i+1<argc) config.xiangzhouView=argv[++i];
             else throw std::invalid_argument("missing --xiangzhou-view");
+        } else if(arg=="--planet-ai") {
+            if (!sceneOptions.insert(arg).second || i+1>=argc)
+                throw std::invalid_argument("duplicate or missing --planet-ai");
+            config.planetMacro.enabled=omg::planet::parsePlanetAi(argv[++i]);
         } else if(arg=="--ai-effort") {
             if (!sceneOptions.insert(arg).second || i+1>=argc)
                 throw std::invalid_argument("duplicate or missing --ai-effort");
@@ -39,6 +43,7 @@ omg::RuntimeConfig parse(int argc, char **argv) {
             if (selected==names.end())
                 throw std::invalid_argument("--ai-effort requires low, medium, high, very_high or ultra");
             config.aiEffort=static_cast<omg::dit::Effort>(selected-names.begin());
+            config.planetMacro.effort=static_cast<unsigned>(selected-names.begin())+1u;
         } else if(arg=="--walkable-view" || arg=="--walkable-audit") {
             if(!sceneOptions.insert(arg).second) throw std::invalid_argument("duplicate walkable option");
             if(arg=="--walkable-audit") config.walkableAudit=true;
@@ -188,8 +193,8 @@ omg::RuntimeConfig parse(int argc, char **argv) {
         else if (arg=="--world-layer" && i+1<argc) {
             std::string_view s(argv[++i]);
             auto [end,ec]=std::from_chars(s.begin(),s.end(),config.worldLayer);
-            if(ec!=std::errc{}||end!=s.end()||config.worldLayer>6)
-                throw std::invalid_argument("world layer requires 0..6");
+            if(ec!=std::errc{}||end!=s.end()||config.worldLayer>7)
+                throw std::invalid_argument("world layer requires 0..7");
         } else if(arg=="--terrain-only")
             config.terrainOnly=true;
         else if (arg == "--planet")
@@ -452,6 +457,8 @@ omg::RuntimeConfig parse(int argc, char **argv) {
                                          config.orthographic || config.moveCamera))
             throw std::invalid_argument("metro route requires --frames >= 2 and selects its own camera");
     }
+    if (config.route=="land-coast" && config.headless && !config.frames && !config.capture.empty())
+        config.frames=1;
     if (config.headless && !config.frames && !config.checkWindow)
         throw std::invalid_argument("--headless requires --frames or --window-check");
     if (!config.sequence.empty()) {
@@ -479,6 +486,16 @@ omg::RuntimeConfig parse(int argc, char **argv) {
         config.settlement.clear();
         config.planet=true;
     }
+    if (!config.planet && config.settlement!="global") {
+        if (config.planetMacro.enabled)
+            throw std::invalid_argument("--planet-ai requires --planet or --settlement global");
+        config.planetMacro.effort.reset(); // Building layout profiles retain their own switch.
+    }
+    if (config.route=="land-coast" &&
+        (!config.planet || config.terrainOnly || !config.headless || config.environment ||
+         config.center || !config.worldState.empty() ||
+         config.site!="globe" || config.paused || config.timeScale!=1.))
+        throw std::invalid_argument("--route land-coast requires a headless planetary globe with civilization and no checkpoint");
     if ((config.terrainOnly || config.worldLayer) && !config.planet)
         throw std::invalid_argument("planet layers require a planetary scene");
     if (config.terrainOnly && (config.center || config.population || config.regionLevel ||
