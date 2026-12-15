@@ -1,14 +1,20 @@
 #!/usr/bin/env python3
-"""MCP stdio server that wraps headless `codex exec` as an Antigravity subagent."""
+"""MCP stdio server that wraps headless `codex exec` as an Antigravity subagent.
+
+Returns only Codex's final assistant text output and created/modified image paths,
+and provides a POSIX FIFO (`wait_command`) so the parent agent can block in-kernel
+via an async `run_command` and wake up immediately on completion with zero polling.
+"""
 
 from __future__ import annotations
 
 import atexit
-from collections import deque
 from dataclasses import dataclass, field
+import errno
 import json
 import os
 from pathlib import Path
+import re
 import shutil
 import signal
 import subprocess
@@ -20,14 +26,18 @@ import uuid
 from typing import Any
 
 SERVER_NAME = "codex-subagent"
-SERVER_VERSION = "1.0.0"
+SERVER_VERSION = "1.1.0"
 DEFAULT_PROTOCOL_VERSION = "2025-03-26"
 SUPPORTED_PROTOCOL_VERSIONS = {"2024-11-05", "2025-03-26", "2025-06-18"}
 VALID_SANDBOXES = {"read-only", "workspace-write", "danger-full-access"}
 VALID_EFFORTS = {"low", "medium", "high", "xhigh"}
-MAX_WAIT_SECONDS = 300.0
-MAX_RECENT_EVENTS = 40
-MAX_STDERR_LINES = 80
+MAX_WAIT_SECONDS = 120.0
+IMAGE_EXTS = {".png", ".jpg", ".jpeg", ".webp", ".ppm"}
+SKIP_DIRS = {".git", "build", "node_modules", "__pycache__", ".cache", ".venv", "venv"}
+IMAGE_PATH_RE = re.compile(
+    r"(?:sandbox:)?((?:/[^\s`'\"()<>]+|\.{0,2}/[^\s`'\"()<>]+|[A-Za-z0-9_.-]+(?:/[A-Za-z0-9_.-]+)+)\.(?:png|jpe?g|webp|ppm))",
+    re.IGNORECASE,
+)
 
 
 class ToolError(Exception):
@@ -68,6 +78,14 @@ def resolve_data_dir() -> Path:
     return tasks_dir
 
 
+def resolve_fifo_dir() -> Path:
+    # Always place FIFOs under /tmp so standard-sandbox `cat <fifo>` can read them.
+    override = os.environ.get("CODEX_FIFO_DIR", "").strip()
+    fifo_dir = Path(override) if override else Path(tempfile.gettempdir()) / "agy-codex-subagent" / "fifo"
+    fifo_dir.mkdir(parents=True, exist_ok=True)
+    return fifo_dir
+
+
 def resolve_cwd(raw_cwd: str | None) -> Path:
     cwd = Path(raw_cwd).expanduser() if raw_cwd else Path.cwd()
     cwd = cwd.resolve()
@@ -87,32 +105,56 @@ def validate_wait(value: Any, default: float) -> float:
     return wait
 
 
-def summarize_item(item: dict[str, Any]) -> dict[str, Any]:
-    item_type = str(item.get("type", "unknown"))
-    summary: dict[str, Any] = {"type": item_type}
-    if "id" in item:
-        summary["id"] = item["id"]
-    if item_type == "agent_message":
-        text = str(item.get("text", ""))
-        summary["text"] = text[:500] + ("..." if len(text) > 500 else "")
-    elif item_type == "command_execution":
-        if "command" in item:
-            summary["command"] = item["command"]
-        if "exit_code" in item:
-            summary["exit_code"] = item["exit_code"]
-        if "status" in item:
-            summary["status"] = item["status"]
-    elif item_type == "file_change":
-        if "changes" in item:
-            summary["changes"] = item["changes"]
-        if "status" in item:
-            summary["status"] = item["status"]
-    elif item_type == "reasoning":
-        text = str(item.get("text", ""))
-        summary["text"] = text[:300] + ("..." if len(text) > 300 else "")
-    elif "status" in item:
-        summary["status"] = item["status"]
-    return summary
+def snapshot_images(cwd: Path) -> dict[str, tuple[int, int]]:
+    """Capture (mtime_ns, size) for existing image files in /tmp and cwd."""
+    found: dict[str, tuple[int, int]] = {}
+    tmp_dir = Path(tempfile.gettempdir())
+    try:
+        for entry in tmp_dir.iterdir():
+            if entry.suffix.lower() in IMAGE_EXTS and entry.is_file():
+                try:
+                    st = entry.stat()
+                    found[str(entry.resolve())] = (st.st_mtime_ns, st.st_size)
+                except OSError:
+                    pass
+    except OSError:
+        pass
+
+    for root, dirs, files in os.walk(cwd):
+        dirs[:] = [d for d in dirs if d not in SKIP_DIRS]
+        for fname in files:
+            if Path(fname).suffix.lower() not in IMAGE_EXTS:
+                continue
+            fpath = Path(root) / fname
+            try:
+                st = fpath.stat()
+                found[str(fpath.resolve())] = (st.st_mtime_ns, st.st_size)
+            except OSError:
+                pass
+    return found
+
+
+def detect_modified_images(
+    cwd: Path, before: dict[str, tuple[int, int]], output_text: str
+) -> list[str]:
+    after = snapshot_images(cwd)
+    changed: set[str] = set()
+    for path, meta in after.items():
+        if before.get(path) != meta:
+            changed.add(path)
+
+    for match in IMAGE_PATH_RE.finditer(output_text):
+        raw = match.group(1)
+        candidate = Path(raw)
+        if not candidate.is_absolute():
+            candidate = cwd / candidate
+        try:
+            resolved = candidate.resolve()
+            if resolved.is_file() and resolved.suffix.lower() in IMAGE_EXTS:
+                changed.add(str(resolved))
+        except OSError:
+            pass
+    return sorted(changed)
 
 
 @dataclass
@@ -126,9 +168,8 @@ class CodexTask:
     worktree: bool
     command: list[str]
     last_message_path: Path
-    events_log_path: Path
-    stderr_log_path: Path
-    meta_path: Path
+    fifo_path: Path
+    before_images: dict[str, tuple[int, int]]
     started_at: float = field(default_factory=time.time)
     finished_at: float | None = None
     status: str = "running"
@@ -137,14 +178,15 @@ class CodexTask:
     parent_task_id: str | None = None
     latest_agent_message: str = ""
     final_message: str = ""
-    usage: dict[str, Any] | None = None
+    images: list[str] = field(default_factory=list)
     error: str | None = None
-    events: deque[dict[str, Any]] = field(default_factory=lambda: deque(maxlen=MAX_RECENT_EVENTS))
-    stderr_tail: deque[str] = field(default_factory=lambda: deque(maxlen=MAX_STDERR_LINES))
+    stderr_tail: list[str] = field(default_factory=list)
+    fifo_armed: bool = False
+    fifo_published: bool = False
     process: subprocess.Popen[str] | None = None
     done: threading.Event = field(default_factory=threading.Event)
 
-    def snapshot(self, include_events: bool = False) -> dict[str, Any]:
+    def snapshot(self) -> dict[str, Any]:
         end = self.finished_at if self.finished_at is not None else time.time()
         payload: dict[str, Any] = {
             "task_id": self.task_id,
@@ -152,55 +194,87 @@ class CodexTask:
             "role": self.role,
             "status": self.status,
             "session_id": self.session_id,
-            "cwd": self.cwd,
-            "sandbox": self.sandbox,
-            "model": self.model,
-            "worktree": self.worktree,
             "elapsed_seconds": round(max(0.0, end - self.started_at), 2),
-            "exit_code": self.exit_code,
         }
         if self.parent_task_id:
             payload["parent_task_id"] = self.parent_task_id
-        if self.usage:
-            payload["usage"] = self.usage
-        if self.error:
-            payload["error"] = self.error
         if self.status == "running":
-            if self.latest_agent_message:
-                payload["latest_message"] = self.latest_agent_message
-            if self.events:
-                payload["last_event"] = self.events[-1]
+            if self.fifo_armed:
+                payload["wait_command"] = f"cat {self.fifo_path}"
         else:
+            payload["exit_code"] = self.exit_code
             payload["output"] = self.final_message or self.latest_agent_message
-            if self.status != "completed" and self.stderr_tail:
-                payload["stderr_tail"] = "\n".join(self.stderr_tail)
-        if include_events:
-            payload["events"] = list(self.events)
-            if self.stderr_tail:
-                payload["stderr_tail"] = "\n".join(self.stderr_tail)
-        payload["logs"] = {
-            "events": str(self.events_log_path),
-            "stderr": str(self.stderr_log_path),
-            "last_message": str(self.last_message_path),
-        }
+            payload["images"] = list(self.images)
+            if self.error:
+                payload["error"] = self.error
         return payload
 
 
 class TaskManager:
-    def __init__(self, data_dir: Path | None = None) -> None:
+    def __init__(self, data_dir: Path | None = None, fifo_dir: Path | None = None) -> None:
         self.data_dir = data_dir or resolve_data_dir()
+        self.fifo_dir = fifo_dir or resolve_fifo_dir()
         self.data_dir.mkdir(parents=True, exist_ok=True)
+        self.fifo_dir.mkdir(parents=True, exist_ok=True)
         self._lock = threading.Lock()
         self._tasks: dict[str, CodexTask] = {}
 
-    def _persist_meta(self, task: CodexTask) -> None:
+    def _create_fifo(self, task_id: str) -> Path:
+        fifo_path = self.fifo_dir / f"{task_id}.wait.fifo"
+        if fifo_path.exists():
+            fifo_path.unlink()
+        os.mkfifo(fifo_path, 0o600)
+        return fifo_path
+
+    @staticmethod
+    def _cleanup_fifo(fifo_path: Path) -> None:
         try:
-            task.meta_path.write_text(
-                json.dumps(task.snapshot(include_events=False), ensure_ascii=False, indent=2),
-                encoding="utf-8",
-            )
+            fifo_path.unlink()
+        except FileNotFoundError:
+            pass
         except OSError:
             pass
+
+    def _publish_fifo(self, task: CodexTask, payload_text: str) -> None:
+        fd: int | None = None
+        try:
+            # Blocks until the parent's `cat <fifo>` opens the read end.
+            fd = os.open(str(task.fifo_path), os.O_WRONLY)
+            data = payload_text.encode("utf-8")
+            view = memoryview(data)
+            written = 0
+            while written < len(data):
+                try:
+                    n = os.write(fd, view[written:])
+                    if n <= 0:
+                        break
+                    written += n
+                except OSError as exc:
+                    if exc.errno == errno.EINTR:
+                        continue
+                    break
+        except OSError:
+            pass
+        finally:
+            if fd is not None:
+                try:
+                    os.close(fd)
+                except OSError:
+                    pass
+            with self._lock:
+                task.fifo_published = True
+            self._cleanup_fifo(task.fifo_path)
+
+    def _unblock_fifo_writer(self, task: CodexTask) -> None:
+        if not task.fifo_armed or task.fifo_published or not task.fifo_path.exists():
+            self._cleanup_fifo(task.fifo_path)
+            return
+        try:
+            fd = os.open(str(task.fifo_path), os.O_RDONLY | os.O_NONBLOCK)
+            os.close(fd)
+        except OSError:
+            pass
+        self._cleanup_fifo(task.fifo_path)
 
     def _start_process(
         self,
@@ -218,11 +292,9 @@ class TaskManager:
     ) -> CodexTask:
         task_id = f"codex-{uuid.uuid4().hex[:10]}"
         last_msg = self.data_dir / f"{task_id}.last.txt"
-        events_log = self.data_dir / f"{task_id}.events.jsonl"
-        stderr_log = self.data_dir / f"{task_id}.stderr.log"
-        meta_path = self.data_dir / f"{task_id}.meta.json"
+        fifo_path = self._create_fifo(task_id)
+        before_images = snapshot_images(cwd)
 
-        # Inject the generated -o path right after the subcommand flags marker.
         final_cmd = [str(last_msg) if tok == "__LAST_MSG_PATH__" else tok for tok in command]
 
         try:
@@ -239,6 +311,7 @@ class TaskManager:
                 start_new_session=True,
             )
         except OSError as exc:
+            self._cleanup_fifo(fifo_path)
             raise ToolError(f"Failed to launch Codex process: {exc}") from exc
 
         if prompt is not None and proc.stdin is not None:
@@ -249,6 +322,7 @@ class TaskManager:
                 proc.stdin.close()
             except OSError as exc:
                 self._terminate_process(proc)
+                self._cleanup_fifo(fifo_path)
                 raise ToolError(f"Failed to write prompt to Codex stdin: {exc}") from exc
 
         task = CodexTask(
@@ -261,16 +335,14 @@ class TaskManager:
             worktree=worktree,
             command=final_cmd,
             last_message_path=last_msg,
-            events_log_path=events_log,
-            stderr_log_path=stderr_log,
-            meta_path=meta_path,
+            fifo_path=fifo_path,
+            before_images=before_images,
             session_id=session_id,
             parent_task_id=parent_task_id,
             process=proc,
         )
         with self._lock:
             self._tasks[task_id] = task
-        self._persist_meta(task)
 
         threading.Thread(target=self._pump_stdout, args=(task,), daemon=True).start()
         threading.Thread(target=self._pump_stderr, args=(task,), daemon=True).start()
@@ -282,22 +354,17 @@ class TaskManager:
         if proc is None or proc.stdout is None:
             return
         try:
-            with task.events_log_path.open("w", encoding="utf-8") as log_file:
-                for raw_line in proc.stdout:
-                    log_file.write(raw_line)
-                    log_file.flush()
-                    line = raw_line.strip()
-                    if not line:
-                        continue
-                    try:
-                        event = json.loads(line)
-                    except json.JSONDecodeError:
-                        with self._lock:
-                            task.events.append({"type": "raw_stdout", "text": line[:400]})
-                        continue
-                    if not isinstance(event, dict):
-                        continue
-                    self._handle_event(task, event)
+            for raw_line in proc.stdout:
+                line = raw_line.strip()
+                if not line:
+                    continue
+                try:
+                    event = json.loads(line)
+                except json.JSONDecodeError:
+                    continue
+                if not isinstance(event, dict):
+                    continue
+                self._handle_event(task, event)
         finally:
             proc.stdout.close()
 
@@ -308,42 +375,30 @@ class TaskManager:
                 tid = event.get("thread_id")
                 if isinstance(tid, str) and tid:
                     task.session_id = tid
-                task.events.append({"type": "thread.started", "thread_id": task.session_id})
-            elif etype in ("item.completed", "item.started"):
+            elif etype == "item.completed":
                 item = event.get("item")
-                if isinstance(item, dict):
-                    summary = summarize_item(item)
-                    summary["event"] = etype
-                    task.events.append(summary)
-                    if etype == "item.completed" and item.get("type") == "agent_message":
-                        text = item.get("text")
-                        if isinstance(text, str) and text.strip():
-                            task.latest_agent_message = text
-            elif etype == "turn.completed":
-                usage = event.get("usage")
-                if isinstance(usage, dict):
-                    task.usage = usage
-                task.events.append({"type": "turn.completed", "usage": task.usage})
+                if isinstance(item, dict) and item.get("type") == "agent_message":
+                    text = item.get("text")
+                    if isinstance(text, str) and text.strip():
+                        task.latest_agent_message = text
             elif etype in ("turn.failed", "error"):
                 err = event.get("error") or event.get("message") or event
                 if isinstance(err, dict):
                     err = err.get("message") or json.dumps(err, ensure_ascii=False)
                 task.error = str(err)
-                task.events.append({"type": etype, "error": task.error})
 
     def _pump_stderr(self, task: CodexTask) -> None:
         proc = task.process
         if proc is None or proc.stderr is None:
             return
         try:
-            with task.stderr_log_path.open("w", encoding="utf-8") as log_file:
-                for raw_line in proc.stderr:
-                    log_file.write(raw_line)
-                    log_file.flush()
-                    line = raw_line.rstrip("\r\n")
-                    if line:
-                        with self._lock:
-                            task.stderr_tail.append(line)
+            for raw_line in proc.stderr:
+                line = raw_line.rstrip("\r\n")
+                if line:
+                    with self._lock:
+                        task.stderr_tail.append(line)
+                        if len(task.stderr_tail) > 20:
+                            del task.stderr_tail[:-20]
         finally:
             proc.stderr.close()
 
@@ -358,21 +413,49 @@ class TaskManager:
                 final_msg = task.last_message_path.read_text(encoding="utf-8").strip()
             except OSError:
                 final_msg = ""
+            try:
+                task.last_message_path.unlink()
+            except OSError:
+                pass
+
+        with self._lock:
+            output_text = final_msg or task.latest_agent_message
+        images = detect_modified_images(Path(task.cwd), task.before_images, output_text)
+
         with self._lock:
             task.exit_code = code
             task.finished_at = time.time()
             if final_msg:
                 task.final_message = final_msg
+            task.images = images
             if task.status == "running":
                 if code == 0 and not task.error:
                     task.status = "completed"
                 else:
                     task.status = "failed"
                     if not task.error:
-                        tail = "\n".join(list(task.stderr_tail)[-10:])
+                        tail = "\n".join(task.stderr_tail[-10:])
                         task.error = tail or f"codex exited with status {code}"
             task.done.set()
-        self._persist_meta(task)
+            should_publish = task.fifo_armed
+            payload_text = json.dumps(task.snapshot(), ensure_ascii=False, indent=2) + "\n"
+
+        if should_publish:
+            threading.Thread(
+                target=self._publish_fifo, args=(task, payload_text), daemon=True
+            ).start()
+        else:
+            self._cleanup_fifo(task.fifo_path)
+
+    def _finalize_launch(self, task: CodexTask, wait_seconds: float) -> dict[str, Any]:
+        if wait_seconds > 0:
+            task.done.wait(timeout=wait_seconds)
+        with self._lock:
+            if task.status == "running":
+                task.fifo_armed = True
+            else:
+                self._cleanup_fifo(task.fifo_path)
+            return task.snapshot()
 
     @staticmethod
     def _terminate_process(proc: subprocess.Popen[str]) -> None:
@@ -466,10 +549,7 @@ class TaskManager:
             command=cmd,
             prompt=prompt,
         )
-        if wait_seconds > 0:
-            task.done.wait(timeout=wait_seconds)
-        with self._lock:
-            return task.snapshot(include_events=False)
+        return self._finalize_launch(task, wait_seconds)
 
     def message(self, args: dict[str, Any]) -> dict[str, Any]:
         prompt = args.get("prompt")
@@ -488,7 +568,7 @@ class TaskManager:
                 raise ToolError(f"Unknown task_id: {task_id}")
             if parent.status == "running":
                 raise ToolError(
-                    f"Task {task_id} is still running. Wait for it with `codex_wait` before sending a follow-up."
+                    f"Task {task_id} is still running. Wait for its completion via its wait_command first."
                 )
             if not session_id:
                 session_id = parent.session_id
@@ -539,10 +619,7 @@ class TaskManager:
             session_id=session_id.strip(),
             parent_task_id=parent.task_id if parent else None,
         )
-        if wait_seconds > 0:
-            task.done.wait(timeout=wait_seconds)
-        with self._lock:
-            return task.snapshot(include_events=False)
+        return self._finalize_launch(task, wait_seconds)
 
     def review(self, args: dict[str, Any]) -> dict[str, Any]:
         cwd = resolve_cwd(args.get("cwd"))
@@ -587,17 +664,13 @@ class TaskManager:
             command=cmd,
             prompt=prompt_text,
         )
-        if wait_seconds > 0:
-            task.done.wait(timeout=wait_seconds)
-        with self._lock:
-            return task.snapshot(include_events=False)
+        return self._finalize_launch(task, wait_seconds)
 
     def wait(self, args: dict[str, Any]) -> dict[str, Any]:
         task_id = args.get("task_id")
         if not isinstance(task_id, str) or not task_id.strip():
             raise ToolError("`task_id` must be a non-empty string.")
         timeout = validate_wait(args.get("timeout_seconds"), default=60.0)
-        include_events = bool(args.get("include_events", False))
         with self._lock:
             task = self._tasks.get(task_id.strip())
         if task is None:
@@ -605,7 +678,7 @@ class TaskManager:
         if timeout > 0:
             task.done.wait(timeout=timeout)
         with self._lock:
-            return task.snapshot(include_events=include_events)
+            return task.snapshot()
 
     def list_tasks(self, args: dict[str, Any]) -> dict[str, Any]:
         only_running = bool(args.get("only_running", False))
@@ -614,7 +687,7 @@ class TaskManager:
             for task in self._tasks.values():
                 if only_running and task.status != "running":
                     continue
-                snap = task.snapshot(include_events=False)
+                snap = task.snapshot()
                 if "output" in snap and len(snap["output"]) > 300:
                     snap["output"] = snap["output"][:300] + "..."
                 items.append(snap)
@@ -636,69 +709,55 @@ class TaskManager:
             self._terminate_process(proc)
             task.done.wait(timeout=5.0)
         with self._lock:
-            return task.snapshot(include_events=False)
+            return task.snapshot()
 
     def shutdown(self) -> None:
         with self._lock:
-            running = [t for t in self._tasks.values() if t.process is not None and t.process.poll() is None]
-        for task in running:
-            if task.process is not None:
+            tasks = list(self._tasks.values())
+        for task in tasks:
+            if task.process is not None and task.process.poll() is None:
                 self._terminate_process(task.process)
+            self._unblock_fifo_writer(task)
 
 
 TOOLS: list[dict[str, Any]] = [
     {
         "name": "codex_spawn",
         "description": (
-            "Launch a headless Codex CLI (`codex exec`) subagent to research, edit, test, or debug. "
-            "Returns immediately with a task_id when wait_seconds=0 (great for parallel fan-out), "
-            "or waits up to wait_seconds before returning progress/final output."
+            "Launch a headless Codex CLI (`codex exec`) subagent. Defaults to wait_seconds=0 "
+            "and returns a `wait_command` (`cat <fifo>`) that you should run once via background "
+            "`run_command` (WaitMsBeforeAsync=500) so the system wakes you up automatically the "
+            "moment Codex finishes—with zero polling and returning only final text output & modified images."
         ),
         "inputSchema": {
             "type": "object",
             "properties": {
                 "prompt": {"type": "string", "description": "Clear task brief, scope, constraints, and acceptance criteria."},
                 "cwd": {"type": "string", "description": "Working directory for Codex (defaults to current workspace)."},
-                "role": {"type": "string", "description": "Short label differentiating sibling Codex subagents (e.g. 'C++ Implementer')."},
+                "role": {"type": "string", "description": "Short label differentiating sibling Codex subagents."},
                 "sandbox": {
                     "type": "string",
                     "enum": ["read-only", "workspace-write", "danger-full-access"],
                     "default": "workspace-write",
-                    "description": "Codex execution sandbox policy. Use 'read-only' for audits/research and 'workspace-write' for edits.",
+                    "description": "Codex execution sandbox policy.",
                 },
-                "model": {"type": "string", "description": "Optional Codex model override (omit to use Codex default)."},
+                "model": {"type": "string", "description": "Optional Codex model override."},
                 "profile": {"type": "string", "description": "Optional Codex config profile (-p)."},
                 "reasoning_effort": {
                     "type": "string",
                     "enum": ["low", "medium", "high", "xhigh"],
                     "description": "Optional Codex reasoning effort override.",
                 },
-                "worktree": {
-                    "type": "boolean",
-                    "default": False,
-                    "description": "Run Codex in an isolated managed Git worktree (--worktree) to prevent edit conflicts.",
-                },
-                "ephemeral": {
-                    "type": "boolean",
-                    "default": False,
-                    "description": "Do not persist Codex session files (ephemeral sessions cannot be resumed with codex_message).",
-                },
-                "skip_git_repo_check": {
-                    "type": "boolean",
-                    "default": False,
-                    "description": "Allow running Codex outside a Git repository.",
-                },
-                "add_dirs": {
-                    "type": "array",
-                    "items": {"type": "string"},
-                    "description": "Additional writable directories alongside cwd (--add-dir).",
-                },
+                "worktree": {"type": "boolean", "default": False, "description": "Run in an isolated managed Git worktree."},
+                "ephemeral": {"type": "boolean", "default": False, "description": "Do not persist Codex session files."},
+                "skip_git_repo_check": {"type": "boolean", "default": False},
+                "add_dirs": {"type": "array", "items": {"type": "string"}},
                 "wait_seconds": {
                     "type": "number",
                     "default": 0,
                     "minimum": 0,
-                    "maximum": 300,
-                    "description": "Seconds to wait before returning (0 = return immediately in background; never kills task on timeout).",
+                    "maximum": 120,
+                    "description": "Optional short sync wait (0 recommended; uses reactive wait_command on completion).",
                 },
             },
             "required": ["prompt"],
@@ -707,68 +766,65 @@ TOOLS: list[dict[str, Any]] = [
     {
         "name": "codex_message",
         "description": (
-            "Send a follow-up message to an existing Codex subagent session (`codex exec resume`), "
-            "preserving its full prior context."
+            "Send a follow-up message to an existing Codex subagent session (`codex exec resume`). "
+            "Returns `wait_command` when running so you can wait reactively via background `run_command` "
+            "and receive only final text output & modified images on completion."
         ),
         "inputSchema": {
             "type": "object",
             "properties": {
                 "task_id": {"type": "string", "description": "Previous task_id returned by codex_spawn / codex_message."},
-                "session_id": {"type": "string", "description": "Explicit Codex session/thread UUID (optional if task_id is given)."},
+                "session_id": {"type": "string", "description": "Explicit Codex session/thread UUID."},
                 "prompt": {"type": "string", "description": "Follow-up instructions or questions."},
-                "cwd": {"type": "string", "description": "Working directory override (defaults to parent task's cwd)."},
-                "model": {"type": "string", "description": "Optional model override."},
+                "cwd": {"type": "string"},
+                "model": {"type": "string"},
                 "reasoning_effort": {"type": "string", "enum": ["low", "medium", "high", "xhigh"]},
                 "skip_git_repo_check": {"type": "boolean", "default": False},
-                "wait_seconds": {"type": "number", "default": 0, "minimum": 0, "maximum": 300},
+                "wait_seconds": {"type": "number", "default": 0, "minimum": 0, "maximum": 120},
             },
             "required": ["prompt"],
         },
     },
     {
         "name": "codex_review",
-        "description": "Run a read-only headless Codex code review (`codex exec review`) against uncommitted changes, a base branch, or a commit.",
+        "description": (
+            "Run a read-only headless Codex code review (`codex exec review`). "
+            "Returns `wait_command` when running for zero-polling reactive wakeup on completion."
+        ),
         "inputSchema": {
             "type": "object",
             "properties": {
-                "cwd": {"type": "string", "description": "Repository directory to review."},
-                "uncommitted": {"type": "boolean", "description": "Review staged, unstaged, and untracked changes."},
-                "base": {"type": "string", "description": "Review changes against the given base branch."},
-                "commit": {"type": "string", "description": "Review changes introduced by a specific commit SHA."},
-                "prompt": {"type": "string", "description": "Optional custom review instructions."},
-                "role": {"type": "string", "description": "Optional label (default: 'Codex Reviewer')."},
+                "cwd": {"type": "string"},
+                "uncommitted": {"type": "boolean"},
+                "base": {"type": "string"},
+                "commit": {"type": "string"},
+                "prompt": {"type": "string"},
+                "role": {"type": "string"},
                 "model": {"type": "string"},
                 "reasoning_effort": {"type": "string", "enum": ["low", "medium", "high", "xhigh"]},
-                "wait_seconds": {"type": "number", "default": 0, "minimum": 0, "maximum": 300},
+                "wait_seconds": {"type": "number", "default": 0, "minimum": 0, "maximum": 120},
             },
         },
     },
     {
         "name": "codex_wait",
-        "description": "Wait for a Codex subagent task to finish (up to timeout_seconds) or poll its current status (timeout_seconds=0).",
+        "description": (
+            "Retrieve final text output and modified images for a completed task (or short wait up to 120s). "
+            "For long-running tasks, prefer running the `wait_command` returned by codex_spawn/codex_message "
+            "via background `run_command` instead of polling."
+        ),
         "inputSchema": {
             "type": "object",
             "properties": {
-                "task_id": {"type": "string", "description": "The task_id to wait for or inspect."},
-                "timeout_seconds": {
-                    "type": "number",
-                    "default": 60,
-                    "minimum": 0,
-                    "maximum": 300,
-                    "description": "Max seconds to wait before returning current state (0 = instant status check).",
-                },
-                "include_events": {
-                    "type": "boolean",
-                    "default": False,
-                    "description": "Include recent structured JSONL activity events (commands, file changes, reasoning).",
-                },
+                "task_id": {"type": "string"},
+                "timeout_seconds": {"type": "number", "default": 60, "minimum": 0, "maximum": 120},
             },
             "required": ["task_id"],
         },
     },
     {
         "name": "codex_list",
-        "description": "List all Codex subagent tasks launched in this session along with their status and session_id.",
+        "description": "List Codex subagent tasks launched in this session (clean status & final output only).",
         "inputSchema": {
             "type": "object",
             "properties": {
@@ -778,11 +834,11 @@ TOOLS: list[dict[str, Any]] = [
     },
     {
         "name": "codex_kill",
-        "description": "Terminate a running Codex subagent task and its child process group.",
+        "description": "Terminate a running Codex subagent task and unblock its wait_command immediately.",
         "inputSchema": {
             "type": "object",
             "properties": {
-                "task_id": {"type": "string", "description": "The running task_id to terminate."},
+                "task_id": {"type": "string"},
             },
             "required": ["task_id"],
         },
@@ -799,7 +855,6 @@ class McpStdioServer:
         req_id = message.get("id")
         params = message.get("params") or {}
 
-        # Notifications have no id and must not receive a response.
         if req_id is None:
             return None
 
