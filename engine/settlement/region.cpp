@@ -34,6 +34,7 @@ Features observe(const planet::Definition &def, const env::World &world,
   f.area = c.area;
   f.elevation = c.height;
   f.slope = c.slope;
+  f.macroSuitability=s.macroSuitability;
   for (unsigned j : c.adjacent) {
     const auto &n = world.grid()[j];
     double d = planet::arcDistance(c.up, n.up, def.radius);
@@ -142,6 +143,10 @@ void classify(RegionProfile &p) {
     p.excluded = "slope";
   if (p.excluded.empty()) {
     p.suitability = unit(std::accumulate(p.terms.begin(), p.terms.end(), 0.));
+    // A ranking prior only after the water, ice, habitat, flood and slope
+    // vetoes above. Rough/flooded sites cannot be revived by a strong score.
+    if(f.macroSuitability>=0. && p.suitability>.12)
+      p.suitability=unit(std::lerp(p.suitability,f.macroSuitability,.22));
     p.capacity = static_cast<Id>(f.area * 1.e-6 * (90. + 150. * f.water) *
                                  p.suitability * p.suitability);
     const double wet = .5 * f.moisture + .3 * f.water + .2 * rain;
@@ -213,6 +218,7 @@ RegionProfile observedCenter(const PlanningClimate &climate, unsigned i) {
   Id key = derive(def.id, 0x524547, def.seed);
   key = derive(key, def.topology, std::bit_cast<Id>(def.radius));
   key = derive(key, def.generator, regionalAddressVersion);
+  if(def.macro.tier) key=derive(key,0x4d4143524fULL+def.macro.tier,def.macro.model);
   RegionProfile p;
   p.worldKey = key;
   p.id = derive(key, climate.level, i);
