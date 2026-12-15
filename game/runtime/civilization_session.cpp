@@ -106,6 +106,7 @@ CivilizationSession::CivilizationSession(const RuntimeConfig &c,
             << " layer=" << layer_ << " tour_stops=" << tour_.size() << '\n';
 }
 void CivilizationSession::cancelTravel() {
+  walkArrival_=false;
   flight_.reset();
   landing_ = false;
   focus_.reset();
@@ -120,6 +121,7 @@ void CivilizationSession::visit(Destination d, planet::FlightPose &state,
       stream_.retry(d.region);
   }
   metropolis_.retry(d.place);
+  walkArrival_=false;
   focus_ = d;
   landing_ = true;
   if (animate)
@@ -132,13 +134,35 @@ void CivilizationSession::visit(Destination d, planet::FlightPose &state,
     jumped_ = true;
   }
 }
+bool CivilizationSession::coastalGround(const Place& p) const {
+  if(p.type<SettlementType::Town||p.type>SettlementType::Hamlet||
+     !plan_->survey.at(p.region).coast||!plan_->survey.at(p.region).usable)
+    return false;
+  const auto ground=planet::sample(world(),p.up);
+  return ground.height>=6. && ground.water<.1f &&
+         ground.ice<=maximumSettlementIce && glm::dot(ground.normal,p.up)>.9939;
+}
+void CivilizationSession::enterPlace(const Place& p, planet::FlightPose& state) {
+  // Return on a macro-enabled, usable small coastal settlement is a
+  // walk-height approach. Other destinations keep the legacy overlook.
+  visit({p.region,p.id,p.up},state,true);
+  walkArrival_=(coastalReplay_||world().macro.tier!=0)&&coastalGround(p);
+  if(walkArrival_)
+    std::cout<<"Coastal Enter selection place="<<p.id<<" region="<<p.region<<'\n';
+}
 void CivilizationSession::land(planet::FlightPose &state, D up,
                                double altitude) {
-  if (coastalReplay_) {
+  if (walkArrival_) {
     const auto ground = planet::sample(world(), up);
-    if (ground.water >= .5f || glm::dot(ground.normal,up) <= .60)
+    if (ground.height>=6. && ground.water<.1f &&
+        ground.ice<=maximumSettlementIce && glm::dot(ground.normal,up)>.9939)
+      altitude=1.75;
+    else if(coastalReplay_)
       throw std::runtime_error("coastal survey did not publish a dry, walkable anchor");
-    altitude=1.75;
+    else {
+      walkArrival_=false;
+      std::cerr<<"Coastal landing unavailable; retaining overlook\n";
+    }
   }
   if (flight_)
     flight_->land(up, altitude);
@@ -159,9 +183,10 @@ bool CivilizationSession::update(planet::FlightPose &state,
     state = flight_->advance(coastalReplay_ ? .05 : seconds);
     if (flight_->arrived()) {
       flight_.reset();
-      if (coastalReplay_) {
+      if (walkArrival_) {
         state.pitch=-.10;
-        coastalArrived_=true;
+        walkArrival_=false;
+        if(coastalReplay_) coastalArrived_=true;
       }
     }
   }
@@ -178,11 +203,7 @@ bool CivilizationSession::update(planet::FlightPose &state,
     for (const auto &p: plan_->places) {
       // Ground replay deliberately uses a local town/village chart. The
       // metropolitan map's safe destination is a distant aerial overlook.
-      if (p.type < SettlementType::Town || p.type > SettlementType::Hamlet ||
-          !plan_->survey.at(p.region).coast || !plan_->survey.at(p.region).usable)
-        continue;
-      const auto sample = planet::sample(world(),p.up);
-      if (sample.water>=.5f || glm::dot(sample.normal,p.up)<=.60) continue;
+      if(!coastalGround(p)) continue;
       const auto key=std::tuple{p.role!=Function::Port, glm::distance(state.up,p.up), p.id};
       if (!selected || key<score) { selected=&p; score=key; }
     }
@@ -190,7 +211,7 @@ bool CivilizationSession::update(planet::FlightPose &state,
     coastalStarted_=true;
     std::cout << "Coastal flight selected place=" << selected->id
               << " region=" << selected->region << " origin_altitude=" << state.altitude << '\n';
-    visit({selected->region,selected->id,selected->up},state,true);
+    enterPlace(*selected,state);
   } else if (touring_) {
     unsigned stop = frame / 12 % tour_.size();
     if (!visit_ || *visit_ != stop) {
@@ -202,11 +223,11 @@ bool CivilizationSession::update(planet::FlightPose &state,
     startAtCenter_ = false;
     visit_ = 0;
     visit(tour_.front(), state);
-  } else if (pressed(Key(40)) && !plan_->places.empty()) {
+  } else if (pressed(Key::enter) && !plan_->places.empty()) {
     auto p = std::ranges::min_element(plan_->places, {}, [&](const Place &x) {
       return glm::distance(state.up, x.up);
     });
-    visit({p->region, p->id, p->up}, state, true);
+    enterPlace(*p,state);
   } else if (pressed(Key::space) && (!flight_ || !flight_->overview())) {
     cancelTravel();
     flight_.emplace(state, state.up, world().radius, true);

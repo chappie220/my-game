@@ -1,5 +1,6 @@
 """Validate software Vulkan readback and ground support through real runtime entry points."""
 import hashlib
+import os
 from pathlib import Path
 import re
 import subprocess
@@ -37,3 +38,5 @@ with tempfile.TemporaryDirectory(prefix="macro-", dir=out) as tmp:
     if not all(s in log for s in ("origin_altitude=1e+07", "Published region=", "Coastal touchdown altitude=1.75",
                                   "collision_support=1 water=0")):
         raise AssertionError("globe-to-coastal-ground replay did not land on real ground")
+    if os.environ.get("OMG_REQUIRE_COASTAL_ENTER")=="1" and "Coastal Enter selection" not in log:
+        raise AssertionError("the camera did not pass through the shared Return selection handler")

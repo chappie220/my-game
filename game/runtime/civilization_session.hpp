@@ -55,7 +55,9 @@ private:
   unsigned layer_{};
   bool startAtCenter_{};
   bool touring_{}, jumped_{}, landing_{}, interactive_{};
-  bool coastalReplay_{}, coastalStarted_{}, coastalArrived_{};
+  bool coastalReplay_{}, coastalStarted_{}, coastalArrived_{}, walkArrival_{};
+  bool coastalGround(const Place&) const;
+  void enterPlace(const Place&, planet::FlightPose&);
   void visit(Destination, planet::FlightPose &, bool animate = false);
   void land(planet::FlightPose &, glm::dvec3, double);
 };
