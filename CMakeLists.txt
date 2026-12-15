@@ -229,5 +229,5 @@ if(BUILD_TESTING AND OMG_GRAPHICS_TESTS)
     "${PROJECT_SOURCE_DIR}/tests/planet_macro_graphics.py" $<TARGET_FILE:omg_runtime>
     "${CMAKE_BINARY_DIR}/planet-macro-captures")
   set_tests_properties(runtime.planet_macro PROPERTIES TIMEOUT 900 LABELS gpu RUN_SERIAL ON
-    ENVIRONMENT_MODIFICATION "DISPLAY=unset:;WAYLAND_DISPLAY=unset:;WAYLAND_SOCKET=unset:;XAUTHORITY=unset:;SDL_VIDEO_DRIVER=set:dummy")
+    ENVIRONMENT_MODIFICATION "OMG_REQUIRE_COASTAL_ENTER=set:1;DISPLAY=unset:;WAYLAND_DISPLAY=unset:;WAYLAND_SOCKET=unset:;XAUTHORITY=unset:;SDL_VIDEO_DRIVER=set:dummy")
 endif()
