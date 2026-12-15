@@ -64,20 +64,21 @@ std::shared_ptr<Overlay> panel(unsigned width,unsigned height,std::span<const st
                                std::span<const std::string> secondary,bool menu){
     auto overlay=std::make_shared<Overlay>();
     if(width<150 || height<64) return overlay;
+    const unsigned scale=width>=1000 && height>=580 ? 2u:1u;
     auto emit=[&](unsigned y,std::span<const std::string> content){
         if(content.empty()||height<=y+12) return;
         const unsigned w=std::min(width-28,std::max(menu?255u:155u,
-            22u+6u*static_cast<unsigned>(std::ranges::max(content,{},&std::string::size).size())));
-        const unsigned h=std::min(height-y-8,static_cast<unsigned>(content.size())*15+14);
+            26u+6u*scale*static_cast<unsigned>(std::ranges::max(content,{},&std::string::size).size())));
+        const unsigned h=std::min(height-y-8,static_cast<unsigned>(content.size())*(7*scale+8)+14);
         Overlay::Patch patch{14,y,w,h,std::vector<std::uint32_t>(std::size_t(w)*h,0xe31b1811)};
         for(unsigned j=0;j<h;++j) for(unsigned i=0;i<2;++i) patch.pixels[j*w+i]=0xffa3ca59;
         for(std::size_t row=0;row<content.size();++row){
-            unsigned x=12, yy=8+unsigned(row)*15;
-            if(yy+7>h) break;
+            unsigned x=12, yy=8+unsigned(row)*(7*scale+8);
+            if(yy+7*scale>h) break;
             const auto color=row==0?0xffbdf0ae:0xffefe9d8;
             for(unsigned char ch:content[row]){
-                if(x+5>w) break;
-                const auto g=city::home::hud::bitmap(static_cast<char32_t>(std::toupper(ch)),7);
+                if(x+5*scale>w) break;
+                const auto g=city::home::hud::bitmap(static_cast<char32_t>(std::toupper(ch)),static_cast<int>(7*scale));
                 for(int j=0;j<g.height;++j) for(int i=0;i<g.width;++i)
                     if(g.coverage[j*g.width+i]) patch.pixels[(yy+j)*w+x+i]=color;
                 x+=g.advance;
@@ -87,7 +88,7 @@ std::shared_ptr<Overlay> panel(unsigned width,unsigned height,std::span<const st
     };
     emit(14,lines);
     if(!secondary.empty()){
-        const auto h=static_cast<unsigned>(secondary.size())*15+32;
+        const auto h=static_cast<unsigned>(secondary.size())*(7*scale+8)+32;
         emit(height>h?height-h:14,secondary);
     }
     return overlay;
