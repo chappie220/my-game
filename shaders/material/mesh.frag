@@ -1,11 +1,14 @@
 #version 450
-#ifdef OMG_TRANSITION
+#if defined(OMG_TRANSITION) || defined(OMG_ALPHA_CUTOUT)
 #extension GL_EXT_terminate_invocation : require
 #endif
 #include "common/scene.glsl"
 #include "common/draw.glsl"
-#ifdef OMG_TRANSITION
+#if defined(OMG_TRANSITION) || defined(OMG_ALPHA_CUTOUT)
 #include "common/coverage.glsl"
+#endif
+#ifdef OMG_ALPHA_CUTOUT
+#include "common/cutout.glsl"
 #endif
 #include "common/walk_coverage.glsl"
 #include "lighting/brdf.glsl"
@@ -20,16 +23,17 @@ layout(location = 5) in vec4 lightSpace;
 
 layout(set = 0, binding = 1) uniform sampler2D albedoMap;
 layout(set = 0, binding = 3) uniform sampler2D normalMap;
+layout(set = 0, binding = 7) uniform sampler2D ormMap;
 layout(location = 0) out vec4 outColor;
 
 // Tag zero is the existing scene path. The avatar draws have constant
 // material tags, so the additional BRDF work is local to those fragments.
-vec3 response(Surface s,vec3 N,vec3 V,vec3 L,vec3 T,int tag,float param) {
+vec3 response(Surface s,vec3 N,vec3 V,vec3 L,vec3 T,int tag,float param,float sss) {
     if (tag==0) return scatter(s,N,V,L);
-    return characterScatter(s,N,V,L,T,tag,param);
+    return characterScatter(s,N,V,L,T,tag,param,sss);
 }
 
-vec3 localContribution(LocalLight lamp, Surface s, vec3 N, vec3 V,vec3 T,int tag,float param) {
+vec3 localContribution(LocalLight lamp, Surface s, vec3 N, vec3 V,vec3 T,int tag,float param,float sss) {
     // A bounded room source only illuminates its fitted interior.
     if (lamp.directionOuter.w < -2.5)
         return vec3(0.);
@@ -45,7 +49,7 @@ vec3 localContribution(LocalLight lamp, Surface s, vec3 N, vec3 V,vec3 T,int tag
         float cone = dot(-L, unitVector(lamp.directionOuter.xyz));
         attenuation *= smoothstep(outer, max(outer + .0001, lamp.params.x), cone);
     }
-    return lamp.colorIntensity.rgb * (lamp.colorIntensity.w * attenuation) * response(s,N,V,L,T,tag,param);
+    return lamp.colorIntensity.rgb * (lamp.colorIntensity.w * attenuation) * response(s,N,V,L,T,tag,param,sss);
 }
 
 layout(location = 6) in vec2 surfaceData;
@@ -165,10 +169,17 @@ vec3 opticalColor(vec3 tone,vec2 uv,float pixel,float shade) {
     return mix(iris,sclera,smoothstep(1.015-aa,1.045+aa,r))*upper*shade;
 }
 void detailSurface(inout Surface s,inout vec3 N,vec3 T,vec3 B,int tag,
-                   float param,vec2 uv,vec2 footprint) {
+                   float param,vec2 uv,vec2 footprint,bool textured) {
     float pixel=max(footprint.x,footprint.y);
     vec2 slope=vec2(0);
-    if (tag==4) {
+    if (tag==6 && textured) {
+        s.f0=vec3(.016);
+    } else if (tag==4 && textured) {
+        // Authored pigmentation and roughness replace procedural freckles,
+        // stubble and regional darkening. Retain only resolved micro-relief.
+        slope=.23*poreSlope(uv,pixel,770.)+.16*poreSlope(uv.yx+.003,pixel,1310.).yx;
+        s.f0=vec3(.029);
+    } else if (tag==4) {
         float lip=max(param,0.), beard=max(-param,0.);
         float blood=octave(uv,101.,pixel)+.6*octave(uv,291.,pixel);
         float melanin=octave(uv,54.,pixel)+octave(uv,454.,pixel);
@@ -193,8 +204,8 @@ void detailSurface(inout Surface s,inout vec3 N,vec3 T,vec3 B,int tag,
         s.rough=clamp(s.rough+.048*melanin-.102*lip-.081*nose-.042*cheeks,.38,.68);
         s.f0=vec3(.029);
     } else if (tag==5) {
-        s.albedo=opticalColor(s.albedo,uv,pixel,param);
-        s.rough=.035;
+        if (!textured) s.albedo=opticalColor(s.albedo,uv,pixel,param);
+        s.rough=textured ? .03 : .035;
         s.f0=vec3(.025);
     } else if (tag==6) {
         // U measures arc length across the bundle. V follows the strand.
@@ -227,14 +238,17 @@ void main() {
     vec3 geom = unitVector(n);
     vec3 T = unitVector(t.xyz - geom * dot(t.xyz, geom));
     vec3 B = cross(geom, T) * sign(t.w);
-    vec3 mapped = texture(normalMap, texCoord).xyz * 2. - 1.;
-    vec3 N = unitVector(geom * max(mapped.z, .001) + (T * mapped.x + B * mapped.y) * drawData.factors.y);
     // The depth row of the RH_ZO orthographic matrix points away from the eye.
     vec3 V = scene.settings.z > .5
         ? -unitVector(vec3(scene.viewProjection[0].z, scene.viewProjection[1].z, scene.viewProjection[2].z))
         : unitVector(scene.settings.w > 0. ? -world : scene.eye.xyz - world);
     vec3 L = unitVector(scene.lightDirection.xyz);
-    vec3 tint = mix(vec3(1.), texture(albedoMap, texCoord).rgb, drawData.factors.z);
+    uint code = uint(max(0., -drawData.factors.z));
+    uint maps = code >> 21u;
+    float weight = code == 0u ? drawData.factors.z : float((code >> 13u) & 255u) / 255.;
+    vec4 albedoSample = texture(albedoMap, texCoord);
+    vec4 orm = (maps & 4u) != 0u ? texture(ormMap,texCoord) : vec4(1.);
+    vec3 tint = mix(vec3(1.), albedoSample.rgb, weight);
     vec3 albedo = clamp(drawData.baseMetal.rgb * vertexColor * tint, 0., 1.);
     // SurveySurface uses its own weight and metric coordinates, including in
     // orthographic views. Planet terrain reserves 1 for climate interpolation.
@@ -243,13 +257,15 @@ void main() {
     vec2 dx=dFdx(texCoord),dy=dFdy(texCoord);
     vec2 uvPixel=max(abs(dx),abs(dy));
     vec3 wx=dFdx(world),wy=dFdy(world);
-    if (tag==4 || tag==7 || tag==8) {
+    if ((maps & 2u)==0u && (tag==4 || tag==7 || tag==8)) {
         // Respect the orientation of mirrored and cylindrical charts.
         float determinant=dx.x*dy.y-dx.y*dy.x;
         vec3 du=wx*dy.y-wy*dx.y, dv=wy*dx.x-wx*dy.x;
         T=unitVector(du-geom*dot(du,geom))*sign(determinant);
         B=cross(geom,T)*sign(dot(cross(geom,T),dv)*determinant);
     }
+    vec3 mapped = texture(normalMap, texCoord).xyz * 2. - 1.;
+    vec3 N = unitVector(geom * max(mapped.z, .001) + (T * mapped.x + B * mapped.y) * drawData.factors.y);
     bool survey = surfaceData.y > 1.5 && surfaceData.y < 2.5;
     float water = 0.;
     // Evaluate derivatives before diverging into wet and dry footprints.
@@ -350,21 +366,22 @@ void main() {
             albedo = mix(albedo,tint,glazing);
         }
     }
-    float metal = clamp(drawData.baseMetal.w, 0., 1.);
+    float metal = drawData.baseMetal.w * orm.b;
     Surface s = Surface(albedo, mix(vec3(.04), albedo, metal), metal, clamp(drawData.emissiveRough.w, .05, 1.));
-    if (tag!=0) detailSurface(s,N,T,B,tag,surfaceData.x,texCoord,uvPixel);
+    if (tag!=0) detailSurface(s,N,T,B,tag,surfaceData.x,texCoord,uvPixel,maps!=0u);
     else if (surfaceData.y < 0.) s.rough = mix(.69,.225,glazing);
     else if (survey) {
         s.rough = mix(.78, .19, water);
         s.f0 = mix(s.f0, vec3(.0204), water);
     } else if (scene.settings.w > 0.)
         s.rough = mix(s.rough, .24, max(wet,surfaceData.x));
+    if ((maps & 4u) != 0u) s.rough = clamp(s.rough * orm.g, .05, 1.);
     vec3 sun = scene.sunColor.rgb * scene.lightDirection.w;
     float cosine=max(dot(geom,L),0.);
     float shadow=visibility(lightSpace,cosine);
     // Blur incident shadowing across a millimetre of tissue only where
     // the directional map resolves it. Local lights retain their full contrast.
-    if (tag==4 && scene.eye.w>0.) {
+    if (tag==4 && orm.a>0. && scene.eye.w>0.) {
         float radius=.0015*length(transpose(mat3(scene.lightVP))[0]);
         if (radius*textureSize(shadowMap,0).x>2.) {
             float sum=0.;
@@ -373,13 +390,23 @@ void main() {
                 vec2 offset=radius*vec2(cos(angle),sin(angle));
                 sum+=visibility(lightSpace+vec4(offset,0.,0.),cosine);
             }
-            shadow=mix(shadow,sum/6.,.62);
+            shadow=mix(shadow,sum/6.,.62*orm.a);
         }
     }
-    vec3 direct = sun * response(s,N,V,L,T,tag,surfaceData.x) * shadow;
+    // Strand UV sheets run along V, except for horizontal eyebrow strips.
+    if (tag==6 && maps!=0u) {
+        // Double sided ribbons expose their backs as the head turns. Orient
+        // both sides to the viewer and vary the fibre tangent within a clump.
+        if (dot(N,V)<0.) N=-N;
+        if (surfaceData.x>.5) {
+            vec2 slope=(maps & 2u)!=0u ? mapped.xy*drawData.factors.y : vec2(0.);
+            T=unitVector(B+.40*slope.x*T+.14*slope.y*N);
+        }
+    }
+    vec3 direct = sun * response(s,N,V,L,T,tag,surfaceData.x,orm.a) * shadow;
     int count = clamp(int(scene.settings.y), 0, 16);
     for (int i = 0; i < count; ++i)
-        direct += localContribution(scene.lights[i],s,N,V,T,tag,surfaceData.x);
+        direct += localContribution(scene.lights[i],s,N,V,T,tag,surfaceData.x,orm.a);
     vec3 indirect;
     if (survey) {
         // Use the actual radial surface, independent of which face of the
@@ -398,7 +425,7 @@ void main() {
     } else {
         indirect = environment(s, N, V);
     }
-    vec3 hdr = direct + indirect * drawData.factors.x + drawData.emissiveRough.rgb;
+    vec3 hdr = direct + indirect * (drawData.factors.x * orm.r) + drawData.emissiveRough.rgb;
     // Reduced walk facades use the local distance to the porch light
     // (two tangent components plus normal distance) in place of texture
     // coordinates. Glass and small emitters have a constant return.
@@ -425,13 +452,16 @@ void main() {
         hdr = mix(vec3(.02), levelColor * (.42+.65*max(0.,dot(geom,L))),
                   smoothstep(.25,1.2,min(edge.x,edge.y)));
     }
-#ifdef OMG_TRANSITION
+    float alpha = scene.sky.w<-.5 ? detailTag : 1.;
+#ifdef OMG_ALPHA_CUTOUT
+    cutout(albedoSample.a, world);
+    if (tag==6 && scene.sky.w<-.5) alpha = strandTag;
+#elif defined(OMG_TRANSITION)
     if (!covered(world)) terminateInvocation;
-    // A walking shell covers [lower,1). Other views use normal opacity.
-    float alpha = scene.sky.w<-.5 ?
-        shellTag + float((uint(-drawData.factors.w)>>11u)&2047u)/2047. : 1.;
-    outColor = vec4(clamp(hdr, 0., 65504.), alpha);
-#else
-    outColor = vec4(clamp(hdr, 0., 65504.), scene.sky.w<-.5 ? detailTag : 1.);
+    if (scene.sky.w<-.5)
+        alpha = shellTag + float((uint(-drawData.factors.w)>>11u)&2047u)/2047.;
 #endif
+    if (tag==4)
+        alpha = encodeSkin(orm.a);
+    outColor = vec4(clamp(hdr, 0., 65504.), alpha);
 }

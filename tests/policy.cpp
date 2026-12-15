@@ -89,8 +89,9 @@ TEST(Policy, AggregatesParentsInSpatialOrderAcrossResolutions) {
       EXPECT_EQ(a[i].architecture.height, other.architecture.height);
       for (auto &l : a[i].levels) {
         auto [it, inserted] = shared.emplace(l.id, l.demand);
-        if (!inserted)
+        if (!inserted) {
           EXPECT_EQ(it->second, l.demand);
+        }
       }
     }
     EXPECT_THROW(policies(r, {{unsigned(r.size()), Identity::Delta}}),

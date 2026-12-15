@@ -95,8 +95,9 @@ TEST(HomeStreet, WindowsLightsAndPorchIrradianceRespectTheAddress) {
         auto delta = source - q;
         ASSERT_NEAR(std::sqrt(glm::dot(v.uv, v.uv) + depth * depth),
                     glm::length(delta), .0001);
-        if (std::abs(v.normal.z) < .5)
+        if (std::abs(v.normal.z) < .5) {
           ASSERT_NEAR(v.uv.y, delta.z, .0001);
+        }
       }
       ++illum;
     }

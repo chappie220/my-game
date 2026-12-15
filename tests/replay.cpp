@@ -124,9 +124,9 @@ TEST_F(Replay, OnlyOneConcurrentPublisherAndNoFollow) {
   auto a = planSettlements(config);
   config.world.seed++;
   auto b = planSettlements(config);
-  auto publish = [](const auto &path, const auto &plan) {
+  auto publish = [](const auto &destination, const auto &plan) {
     try {
-      saveRecipe(path, plan);
+      saveRecipe(destination, plan);
       return true;
     } catch (const std::system_error &) {
       return false;

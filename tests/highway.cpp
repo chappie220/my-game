@@ -83,8 +83,9 @@ TEST(Highway, GradeSeparatedRiverAndValley) {
     EXPECT_GE(s.clearance, 4. - 1e-9);
     if (crossing == Crossing::RiverBridge) {
       for (auto &n : a.nodes)
-        if (std::abs(n.position.x) < 60)
+        if (std::abs(n.position.x) < 60) {
           EXPECT_GE(n.position.z - n.terrain, 4. - 1e-9);
+        }
     }
     EXPECT_LE(s.span, 150.);
     EXPECT_NEAR(s.meters, s.spans * s.span, 1e-6);

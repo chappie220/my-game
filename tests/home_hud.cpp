@@ -147,8 +147,9 @@ TEST(HomeHud, ResizesNoticesAndDegenerateFramesRespectUploadBudget) {
     state.help = false;
     auto normal = hud.draw(state);
     auto count = validate(state, *normal);
-    if (width < 12)
+    if (width < 12) {
       EXPECT_EQ(count, 0u);
+    }
     if (width >= 640) {
       EXPECT_EQ(normal->patches.size(), 5u);
       EXPECT_LT(count, size_t(width) * height / 8);

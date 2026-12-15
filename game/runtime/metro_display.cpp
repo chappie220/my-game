@@ -198,7 +198,7 @@ bool Display::draw(Frame &frame, const glm::mat4 &model, Point eye,
     } while (!ready);
     std::cout << std::format("Metro endpoint extra_steps={}\n", steps);
   }
-  constexpr std::array<Material, 1> palette{};
+  const std::array<Material, 1> palette{};
   if (!data_->horizon.indices.empty())
     submitInstance(frame,
                    {std::shared_ptr<const Mesh>(data_, &data_->horizon), {}},

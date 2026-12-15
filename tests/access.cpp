@@ -19,10 +19,12 @@ TEST(Access, OneBoundaryPerCorridorAndControlledAccess) {
     EXPECT_GT(e.cost, 0.);
     for (auto i : {e.a, e.b}) {
       auto k = n.nodes[i].kind;
-      if (k == AccessKind::Interchange || k == AccessKind::Toll)
+      if (k == AccessKind::Interchange || k == AccessKind::Toll) {
         EXPECT_TRUE(e.ramp || standard(e.road).controlled);
-      if (standard(e.road).controlled)
+      }
+      if (standard(e.road).controlled) {
         EXPECT_TRUE(k == AccessKind::Interchange || k == AccessKind::Boundary);
+      }
     }
   }
   for (auto &v : n.nodes)

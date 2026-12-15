@@ -135,10 +135,11 @@ TEST(Corridors, FaceSeamAndInteriorHazards) {
     // The next parallel pair also has dry, gentle endpoints, but fails its
     // interior survey.
     ASSERT_EQ(result.corridors.size(), y == 11 ? 1u : 0u);
-    if (y == 11)
+    if (y == 11) {
       EXPECT_DOUBLE_EQ(
           result.corridors.front().meters,
           planet::arcDistance(regions[0].up, regions[1].up, 6371000.));
+    }
   }
 }
 

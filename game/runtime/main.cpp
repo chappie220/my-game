@@ -25,7 +25,13 @@ omg::RuntimeConfig parse(int argc, char **argv) {
             arg == "--play" || arg == "--cutaway" || arg == "--hour" || arg == "--building" ||
             arg == "--no-hud" || arg == "--capture-audio")
             repeatedSceneOption |= !sceneOptions.insert(arg).second;
-        if(arg=="--character-creator" || arg=="--xiangzhou-view") {
+        if(arg=="--character-asset") {
+            if(!sceneOptions.insert(arg).second || i+1==argc)
+                throw std::invalid_argument("duplicate or missing --character-asset");
+            config.characterAsset=argv[++i];
+            if(config.characterAsset.extension()!=".glb")
+                throw std::invalid_argument("--character-asset requires a .glb file");
+        } else if(arg=="--character-creator" || arg=="--xiangzhou-view") {
             if(!sceneOptions.insert(arg).second) throw std::invalid_argument("duplicate Xiangzhou option");
             if(arg=="--character-creator") config.characterCreator=true;
             else if(i+1<argc) config.xiangzhouView=argv[++i];
@@ -364,10 +370,12 @@ omg::RuntimeConfig parse(int argc, char **argv) {
                            config.cutaway || !config.captureAudio.empty() || sceneOptions.contains("--hour");
     config.xiangzhouPlay=config.settlement=="study-xiangzhou" &&
         (config.characterCreator || (play && !surveyHouse));
+    if(!config.characterAsset.empty() && !config.xiangzhouPlay)
+        throw std::invalid_argument("--character-asset requires Xiangzhou play or creator");
     if(config.characterCreator && !config.xiangzhouPlay)
         throw std::invalid_argument("--character-creator requires --settlement study-xiangzhou or no settlement");
     if(config.xiangzhouPlay) {
-        const std::set<std::string> views{"creator","street","drive","quest","aerial","audit"};
+        const std::set<std::string> views{"creator","front","three-quarter","female","bust","full","street","drive","quest","aerial","audit"};
         if((sceneOptions.contains("--xiangzhou-view") &&
            (!config.headless || !views.contains(config.xiangzhouView))) || config.building || config.cutaway ||
            config.route!="fixed" || !config.cityPlan.empty() || !config.cityChanges.empty() ||

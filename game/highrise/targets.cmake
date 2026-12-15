@@ -25,6 +25,8 @@ if(BUILD_TESTING)
   foreach(test IN ITEMS scene motion)
     add_executable(omg_highrise_${test}_tests "tests/highrise_${test}.cpp")
     target_link_libraries(omg_highrise_${test}_tests PRIVATE omg_highrise_play)
+    # Inline altitude calculations must round exactly as in omg_highrise_core.
+    target_compile_options(omg_highrise_${test}_tests PRIVATE -ffp-contract=off)
     if(test STREQUAL "motion")
       add_test(NAME highrise.motion COMMAND omg_highrise_motion_tests "${OMG_ASSETS}" 1 4 both 5)
     else()
@@ -56,6 +58,7 @@ endif()
 if(BUILD_TESTING)
   add_executable(omg_mixed_motion_tests tests/mixed_motion.cpp)
   target_link_libraries(omg_mixed_motion_tests PRIVATE omg_highrise_play)
+  target_compile_options(omg_mixed_motion_tests PRIVATE -ffp-contract=off)
   # The 64-building scenario sweep is a Release acceptance job; the
   # instrumented preset covers the identical geometry and full replay
   # for 4 canaries without duplicating the very long highrise stress sweep.

@@ -33,6 +33,7 @@ struct Context {
     VkPhysicalDevice physical{};
     VkPhysicalDeviceProperties properties{};
     uint32_t graphicsFamily{}, presentFamily{}, timestampBits{};
+    float textureAnisotropy{};
     VkDevice device{};
     VkQueue graphics{}, present{};
 

@@ -123,7 +123,7 @@ struct Device::State {
         if (scene && sceneFormat == format) {
             scene->resize(extent);
         } else {
-            scene = std::make_unique<SceneGpu>(ctx.physical, ctx.device, format, extent);
+            scene = std::make_unique<SceneGpu>(ctx.physical, ctx.device, format, extent, ctx.textureAnisotropy);
             sceneFormat = format;
         }
         dirty = false;

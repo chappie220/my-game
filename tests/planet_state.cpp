@@ -60,8 +60,9 @@ TEST(PlanetWalking, RealGroundAcrossSeamReloadAndSlope) {
         auto contact = raycast(*tile, eye, -dir, 2.);
         ASSERT_TRUE(contact);
         EXPECT_NEAR(contact->distance, 1.75, 1e-6);
-        if (previous)
+        if (previous) {
             EXPECT_LT(glm::distance(hit->position, previous->position), .5);
+        }
         previous = hit;
     }
     EXPECT_EQ(mask, 17u);

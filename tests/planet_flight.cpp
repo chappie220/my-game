@@ -25,8 +25,9 @@ void verify(Flight &trip, FlightPose start, D destination, double height) {
     ASSERT_LE(std::abs(std::log(pose.altitude / last.altitude)), .08);
     ASSERT_GT(glm::dot(facing(last), facing(pose)), .99);
     double along = arcDistance(last.up, pose.up, radius);
-    if (along > .01)
+    if (along > .01) {
       ASSERT_GT(pose.altitude, 10000.);
+    }
     total += along;
     last = pose;
   }

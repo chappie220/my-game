@@ -1,4 +1,6 @@
 #pragma once
+#include "engine/renderer/material.hpp"
+#include "engine/renderer/mesh.hpp"
 #include <array>
 #include <cstdint>
 #include <string>
@@ -6,12 +8,13 @@
 
 namespace omg::character {
 enum class Category : unsigned { face, features, hair_skin, body_style, count };
-// Serialized in this order by OMG-XIANGZHOU-2.
+// OMG-XIANGZHOU-3 preserves the v2 prefix through trousers.
+// Gender runs from feminine to masculine, with zero neutral. Age zero is a young adult.
 enum class Field : unsigned {
     face_width, jaw, chin, cheekbones, brow_ridge,
     eye_spacing, eye_shape, eye_color, eyebrows, nose_bridge, nose_width, lip_fullness, mouth_width,
     hair, hair_color, facial_hair, skin,
-    height, build, shoulders, top, trousers, count
+    height, build, shoulders, top, trousers, gender, age, count
 };
 struct Profile {
     std::array<int, static_cast<unsigned>(Field::count)> values{};
@@ -28,15 +31,12 @@ bool valid(const Profile&) noexcept;
 Profile randomize(std::uint64_t seed) noexcept;
 
 struct Pose { float gait_phase{}, gait_weight{}; bool seated{}; };
-enum class MaterialGroup : std::uint8_t { skin, eyes, hair, cloth, leather };
-struct Vertex {
-    std::array<float,3> position, normal, color;
-    MaterialGroup material{MaterialGroup::skin};
-    // Metric surface coordinates, except iris radii for eyes and flow for hair.
-    std::array<float,2> uv{};
-    std::array<float,3> tangent{1,0,0};
-    float surface_param{};
+struct Part {
+    omg::Mesh mesh;
+    omg::Material material;
+    std::string group;
+    unsigned surfaceTag;
 };
-struct Mesh { std::vector<Vertex> vertices; std::vector<std::uint32_t> indices; };
-Mesh mesh(const Profile&, Pose = {});
-}
+std::array<float,3> tint(Field, int value);
+std::vector<Part> mesh(const Profile&, Pose = {});
+} // namespace omg::character

@@ -538,8 +538,9 @@ TEST(MetroSurface, DryRiverMarginsRecruitAcrossTheSurveyWithoutTakingLand) {
       const auto &c = p.cells[i];
       // Even sparsely vegetated sand bars that qualify for a page must
       // provide some actual cover under the reference climates.
-      if (city.index.banks[i] && c.vegetation < .25f)
+      if (city.index.banks[i] && c.vegetation < .25f) {
         EXPECT_FALSE(grow(i, Lod::Neighborhood).trees.empty()) << i;
+      }
       if (wet != none || c.terrain != GroundType::River ||
           !city.index.streets[i].empty())
         continue;

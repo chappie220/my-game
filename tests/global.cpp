@@ -29,12 +29,15 @@ TEST(GlobalSettlement, PopulationLandAndCorridorBudgets) {
     residents += c.population;
     auto &l = plan.land[c.region];
     EXPECT_GT(l.rural + l.urban, 0.);
-    if (c.tier == Tier::Megacity)
+    if (c.tier == Tier::Megacity) {
       EXPECT_GE(c.population, 10000000u);
-    if (c.tier == Tier::LargeCity)
+    }
+    if (c.tier == Tier::LargeCity) {
       EXPECT_GE(c.population, 1000000u);
-    if (c.tier == Tier::MediumCity)
+    }
+    if (c.tier == Tier::MediumCity) {
       EXPECT_GE(c.population, 200000u);
+    }
   }
   EXPECT_EQ(residents, plan.config.population);
   EXPECT_EQ(plan.unallocated, 0u);
@@ -66,8 +69,9 @@ TEST(GlobalSettlement, PopulationLandAndCorridorBudgets) {
     EXPECT_NEAR(l.urban + l.rural + l.farmland + l.transport + l.reserve,
                 p.features.area, p.features.area * 1e-12);
     EXPECT_LE(l.farmland, p.agriculture * p.features.area);
-    if (!p.excluded.empty())
+    if (!p.excluded.empty()) {
       EXPECT_DOUBLE_EQ(l.reserve, p.features.area);
+    }
   }
 }
 

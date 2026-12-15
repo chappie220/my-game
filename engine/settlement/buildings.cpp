@@ -234,9 +234,9 @@ bool clear(const Building &a, const Building &b, Point wind) {
                                        : 0.,
                          .12 * height + .22 * south * std::abs(dir.y) +
                              .9 * std::abs(glm::dot(dir, wind))});
-  for (auto *shape : {&p, &q})
+  for (auto *outline : {&p, &q})
     for (int i : {1, 3}) {
-      auto axis = glm::normalize((*shape)[i] - shape->front());
+      auto axis = glm::normalize((*outline)[i] - outline->front());
       auto radius = [&](const Polygon &shape) {
         return .5 * (std::abs(glm::dot(shape[1] - shape[0], axis)) +
                      std::abs(glm::dot(shape[3] - shape[0], axis)));

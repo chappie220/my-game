@@ -26,6 +26,7 @@ struct RuntimeConfig {
     std::string walkableView;
     bool walkableAudit{}, xiangzhouPlay{}, characterCreator{};
     std::string xiangzhouView;
+    std::filesystem::path characterAsset;
     std::string cityView;
     std::optional<std::uint64_t> building;
     std::filesystem::path homeState;

@@ -8,7 +8,8 @@
 namespace omg {
 class SceneGpu {
   public:
-    SceneGpu(VkPhysicalDevice adapter, VkDevice device, VkFormat color, VkExtent2D extent);
+    SceneGpu(VkPhysicalDevice adapter, VkDevice device, VkFormat color, VkExtent2D extent,
+             float textureAnisotropy);
     ~SceneGpu();
     // The owner waits for all submissions before resizing.
     void resize(VkExtent2D extent);

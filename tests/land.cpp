@@ -31,8 +31,9 @@ TEST(Planning, GreatCircleZonesCoverEveryCellAndConserveBudgets) {
                     l.area(Land::Urban) + l.area(Land::Suburban) +
                     l.area(Land::Civic) + l.area(Land::Commercial),
                 l.urban, r.features.area * 1.e-10);
-    if (!r.excluded.empty())
+    if (!r.excluded.empty()) {
       EXPECT_EQ(l.area(Land::Industrial), 0.);
+    }
   }
   for (auto use :
        {Land::Green, Land::Civic, Land::Industrial, Land::Commercial,

@@ -69,10 +69,12 @@ TEST(PlanetTerrain, StitchedCornersCoverExactlyOneGridAndFaceOutwards) {
         EXPECT_DOUBLE_EQ(area, 1);
         for (auto i : idx) {
             unsigned x = i % (cells + 1), y = i / (cells + 1);
-            if ((!x && (mask & Left)) || (x == cells && (mask & Right)))
+            if ((!x && (mask & Left)) || (x == cells && (mask & Right))) {
                 ASSERT_EQ(y % 2, 0u);
-            if ((!y && (mask & Bottom)) || (y == cells && (mask & Top)))
+            }
+            if ((!y && (mask & Bottom)) || (y == cells && (mask & Top))) {
                 ASSERT_EQ(x % 2, 0u);
+            }
         }
     }
 }

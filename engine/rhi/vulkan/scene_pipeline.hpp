@@ -7,7 +7,7 @@
 #include <stdexcept>
 
 namespace omg::scene_detail {
-enum class Variant { Standard, Interior, InteriorTransition, Glass, Overlay, DepthPost };
+enum class Variant { Standard, Cutout, CutoutReverse, CutoutShadow, Interior, InteriorTransition, Glass, Overlay, DepthPost };
 inline VkPipeline makePipeline(VkDevice device, VkPipelineLayout layout, VkFormat color, PassId pass,
                                bool reverse = false, bool transition = false,
                                Variant variant = Variant::Standard) {
@@ -18,13 +18,19 @@ inline VkPipeline makePipeline(VkDevice device, VkPipelineLayout layout, VkForma
     static_assert(sizeof(Vertex) == 68 && offsetof(Vertex, tangent) == 52);
     static_assert(sizeof(glm::mat4) == 64);
     const bool shadow = pass == PassId::Shadow;
-    Shader vertex(device, overlay    ? "overlay.vert.spv"
+    const bool cutoutShadow = variant == Variant::CutoutShadow;
+    Shader vertex(device, cutoutShadow ? "shadow_cutout.vert.spv"
+                          : overlay    ? "overlay.vert.spv"
                           : tone       ? "tone.vert.spv"
                           : triangle ? "triangle.vert.spv"
                           : shadow   ? "shadow.vert.spv"
                                      : "mesh.vert.spv");
     std::optional<Shader> fragment;
-    if (overlay)
+    if (cutoutShadow)
+        fragment.emplace(device, "shadow_cutout.frag.spv");
+    else if (variant == Variant::Cutout || variant == Variant::CutoutReverse)
+        fragment.emplace(device, "mesh_cutout.frag.spv");
+    else if (overlay)
         fragment.emplace(device, "overlay.frag.spv");
     else if (variant == Variant::DepthPost)
         fragment.emplace(device, "walk_tone.frag.spv");
@@ -62,13 +68,13 @@ inline VkPipeline makePipeline(VkDevice device, VkPipelineLayout layout, VkForma
         VkVertexInputAttributeDescription{5, 0, VK_FORMAT_R32G32B32A32_SFLOAT, offsetof(Vertex, tangent)},
         instanceAttr(0), instanceAttr(1), instanceAttr(2), instanceAttr(3)};
     const std::array shadowAttrs{attrs.front(), instanceAttr(0), instanceAttr(1),
-                                instanceAttr(2), instanceAttr(3)};
+                                instanceAttr(2), instanceAttr(3), attrs[4]};
     VkPipelineVertexInputStateCreateInfo input{};
     input.sType = VK_STRUCTURE_TYPE_PIPELINE_VERTEX_INPUT_STATE_CREATE_INFO;
     if (!triangle) {
         input.vertexBindingDescriptionCount = static_cast<std::uint32_t>(bindings.size());
         input.pVertexBindingDescriptions = bindings.data();
-        input.vertexAttributeDescriptionCount = static_cast<std::uint32_t>(shadow ? shadowAttrs.size() : attrs.size());
+        input.vertexAttributeDescriptionCount = static_cast<std::uint32_t>(shadow ? shadowAttrs.size() - !cutoutShadow : attrs.size());
         input.pVertexAttributeDescriptions = shadow ? shadowAttrs.data() : attrs.data();
     }
     VkPipelineInputAssemblyStateCreateInfo assembly{};
@@ -146,16 +152,20 @@ struct Pipelines {
     VkDevice device;
     VkPipeline triangle{}, opaque{}, reversed{}, shadow{}, tone{};
     VkPipeline transition{}, transitionReverse{}, transitionShadow{};
+    VkPipeline cutout{}, cutoutReverse{}, cutoutShadow{};
     VkPipeline interior{}, interiorTransition{}, glazing{}, overlay{}, walkTone{};
     explicit Pipelines(VkDevice dev) : device(dev) {}
     Pipelines(const Pipelines &) = delete;
     ~Pipelines() {
         for (auto p : {triangle, opaque, reversed, shadow, tone, transition, transitionReverse, transitionShadow,
-                       interior, interiorTransition, glazing, overlay, walkTone})
+                       cutout, cutoutReverse, cutoutShadow, interior, interiorTransition, glazing, overlay, walkTone})
             vkDestroyPipeline(device, p, nullptr);
     }
     VkPipeline &optionalPipeline(Variant variant) {
         switch (variant) {
+        case Variant::Cutout: return cutout;
+        case Variant::CutoutReverse: return cutoutReverse;
+        case Variant::CutoutShadow: return cutoutShadow;
         case Variant::Overlay: return overlay;
         case Variant::DepthPost: return walkTone;
         case Variant::Glass: return glazing;
@@ -170,8 +180,9 @@ struct Pipelines {
         auto &slot = optionalPipeline(variant);
         if (!slot) {
             bool display = variant == Variant::Overlay || variant == Variant::DepthPost;
-            slot = makePipeline(device, layout, display ? format : hdrFormat,
-                                display ? PassId::Tone : PassId::Opaque, false, false, variant);
+            auto pass = display ? PassId::Tone : variant == Variant::CutoutShadow ? PassId::Shadow : PassId::Opaque;
+            slot = makePipeline(device, layout, display ? format : hdrFormat, pass,
+                                variant == Variant::CutoutReverse, false, variant);
         }
     }
     void rebuild(VkPipelineLayout layout, VkFormat format) {
@@ -184,11 +195,17 @@ struct Pipelines {
         next.transition = makePipeline(device, layout, hdrFormat, PassId::Opaque, false, true);
         next.transitionReverse = makePipeline(device, layout, hdrFormat, PassId::Opaque, true, true);
         next.transitionShadow = makePipeline(device, layout, format, PassId::Shadow, false, true);
+        for (auto variant : {Variant::Cutout, Variant::CutoutReverse, Variant::CutoutShadow}) {
+            if (optionalPipeline(variant)) next.ensure(layout, format, variant);
+        }
         if (interior) next.ensure(layout, format, Variant::Interior);
         if (interiorTransition) next.ensure(layout, format, Variant::InteriorTransition);
         if (glazing) next.ensure(layout, format, Variant::Glass);
         if (overlay) next.ensure(layout, format, Variant::Overlay);
         if (walkTone) next.ensure(layout, format, Variant::DepthPost);
+        std::swap(cutout, next.cutout);
+        std::swap(cutoutReverse, next.cutoutReverse);
+        std::swap(cutoutShadow, next.cutoutShadow);
         std::swap(walkTone, next.walkTone);
         std::swap(interior, next.interior);
         std::swap(interiorTransition, next.interiorTransition);

@@ -1,0 +1,186 @@
+#include "game/character/model.hpp"
+#include <algorithm>
+#include <cassert>
+#include <cmath>
+#include <glm/ext/matrix_transform.hpp>
+
+namespace omg::character {
+namespace {
+using enum Field;
+using glm::vec3;
+using glm::mat4;
+
+float weight(const Profile& profile, std::string_view name) {
+    static constexpr std::pair<std::string_view,Field> controls[]{
+        {"face_width",face_width},{"jaw",jaw},{"chin",chin},{"cheekbones",cheekbones},
+        {"brow_ridge",brow_ridge},{"eye_spacing",eye_spacing},{"eye_shape",eye_shape},
+        {"eyebrows",eyebrows},{"nose_bridge",nose_bridge},{"nose_width",nose_width},
+        {"lip_fullness",lip_fullness},{"mouth_width",mouth_width},{"height",height},
+        {"build",build},{"shoulders",shoulders},{"gender",gender},{"age",age}
+    };
+    for(auto [key,f]:controls) {
+        if(key==name) {
+            const float value=profile.values[unsigned(f)]*.1f;
+            // Negative age values stay within the young adult range.
+            return f==age && value<0 ? value*.22f : value;
+        }
+    }
+    // Extra custom targets (e.g. expressions) are neutral in the creator.
+    return 0.f;
+}
+
+mat4 around(vec3 origin,float angle,vec3 axis) {
+    return glm::translate(glm::rotate(glm::translate(mat4(1),origin),angle,axis),-origin);
+}
+
+// The original 13 body joints are followed by a wrist and 3 joints for each
+// of thumb, index, middle, ring and little finger, first left then right.
+constexpr unsigned bodyJoints=13, handJoints=16, fullRig=bodyJoints+2*handJoints;
+
+vec3 jointAxis(vec3 a,vec3 b) {
+    const auto axis=glm::cross(a,b);
+    const auto length=glm::length(axis);
+    if(!(length>0 && std::isfinite(length))) throw std::domain_error("degenerate hand joint axis");
+    return axis/length;
+}
+
+void poseHand(std::vector<mat4>& m,const std::vector<vec3>& bind,unsigned elbow,
+              unsigned wrist,float sign,float swing,Pose pose) {
+    const auto origin=bind[wrist];
+    const auto index=bind[wrist+4], little=bind[wrist+13];
+    // Derive axes in morphed bind space. Both palms face inward, so only
+    // the palm normal needs a handedness correction.
+    const auto palm=-sign*jointAxis(index-origin,little-origin);
+    const auto bend=jointAxis(bind[wrist+7]-origin,palm);
+    const float flex=pose.seated?.14f:.07f+.06f*swing;
+    m[wrist]=m[elbow]*around(origin,flex,bend);
+
+    // Relaxed grip deepens towards the little finger. The thumb opposes
+    // the fingers instead of rotating about their knuckle axis.
+    constexpr float curl[]{.42f,.72f,.86f,1.f,1.06f};
+    constexpr float radians[]{.19f,.36f,.19f};
+    for(unsigned digit=0;digit<5;++digit) {
+        const unsigned root=wrist+1+digit*3;
+        const auto direction=bind[root+1]-bind[root];
+        const auto axis=jointAxis(direction,digit==0?index-bind[root]:palm);
+        const float grip=curl[digit]*(pose.seated?1.55f:1.f+.16f*pose.gait_weight+.08f*swing);
+        for(unsigned k=0;k<3;++k) {
+            const unsigned joint=root+k;
+            m[joint]=m[k==0?wrist:joint-1]*around(bind[joint],grip*radians[k],axis);
+        }
+    }
+}
+
+std::vector<mat4> articulate(const GltfCharacter& model,const Profile& profile,Pose pose) {
+    if(model.jointOrigins.empty()) return {};
+    auto bind=model.jointOrigins;
+    for(const auto& [name,deltas]:model.jointMorphs) {
+        const float w=weight(profile,name);
+        for(unsigned i=0;i<bind.size();++i) bind[i]+=w*deltas[i];
+    }
+    const vec3 x{1,0,0},y{0,1,0},z{0,0,1};
+    const float stride=std::sin(pose.gait_phase)*pose.gait_weight;
+    std::vector<mat4> m(bind.size(),mat4(1));
+    m[1]=around(bind[1],stride*.045f,y);
+    m[2]=m[1]*around(bind[2],-.023f*stride,y);
+    // Keep curled tips clear of denim as shoulder span, arm length and
+    // thigh volume change. The original body-only rig keeps its bind pose.
+    const float armDrop=bind.size()==fullRig ?
+        .44f+std::min(.06f,.05f*weight(profile,"gender")+.04f*weight(profile,"shoulders")
+                           +.02f*weight(profile,"height")-.02f*weight(profile,"build")) : .58f;
+    for(unsigned i:{3u,8u}) {
+        const float sign=i==3?1.f:-1.f;
+        const float swing=sign*stride;
+        const float lift=pose.gait_weight*std::max(0.f,sign*std::cos(pose.gait_phase));
+        // hm08 has an A-pose. Lower the arms in the shoulder frame before
+        // swinging them. Bend the elbows in the rotated frame.
+        m[i]=around(bind[i],pose.seated?-.65f:swing*.31f,x)
+            *around(bind[i],-sign*(pose.seated?.73f:armDrop),z);
+        m[i+1]=m[i]*around(bind[i+1],pose.seated?-.38f:.49f-.18f*pose.gait_weight,x)
+            *around(bind[i+1],-.10f*sign,z)
+            *around(bind[i+1],.14f*sign,y);
+        if(bind.size()==fullRig)
+            poseHand(m,bind,i+1,bodyJoints+(i==3?0:handJoints),sign,swing,pose);
+        m[i+2]=around(bind[i+2],pose.seated?-1.43f:-.41f*swing-.15f*lift,x)
+            *around(bind[i+2],-sign*.064f,z);
+        m[i+3]=m[i+2]*around(bind[i+3],pose.seated?1.17f:.58f*lift,x);
+        m[i+4]=m[i+3]*around(bind[i+4],pose.seated?.25f:.29f*swing-.2f*lift,x);
+    }
+    return m;
+}
+
+vec3 palette(const Profile& p,Field f) {
+    auto [r,g,b]=tint(f,p.values[unsigned(f)]);
+    return {r,g,b};
+}
+void customize(Part& part,const Profile& p) {
+    auto& multiplier=part.material.baseColor;
+    if(part.group=="skin") multiplier*=glm::min(vec3(1),palette(p,skin)/vec3(.78f,.49f,.38f));
+    if(part.group=="top") multiplier*=glm::min(vec3(1),palette(p,top)*1.42f);
+    if(part.group=="trousers") multiplier*=glm::sqrt(palette(p,trousers));
+    if(part.surfaceTag==6) multiplier*=glm::min(vec3(1),palette(p,hair_color)*(part.group=="brows"?4.2f:2.2f));
+    if(part.surfaceTag==6 && part.group!="brows")
+        for(auto& v:part.mesh.vertices) v.metalRough.x=1.f;
+    if(part.group=="eyes") {
+        const auto iris=glm::min(vec3(1),palette(p,eye_color)*vec3(4.6f,4.6f,4.6f));
+        for(auto& v:part.mesh.vertices) {
+            // The two iris islands share the MakeHuman eye atlas.
+            const float distance=glm::distance(v.uv,v.uv.x<.5f?glm::vec2(.29f,.71f):glm::vec2(.71f,.29f));
+            v.albedo*=glm::mix(iris,vec3(1),glm::smoothstep(.103f,.124f,distance));
+        }
+    }
+}
+}
+
+Model::Model(const std::filesystem::path& overridePath) {
+    const std::filesystem::path directory(OMG_CHARACTER_DIR);
+    auto path=overridePath;
+    if(path.empty()) {
+        const auto custom=directory/"custom.glb";
+        path=std::filesystem::exists(custom)?custom:directory/"human.glb";
+    }
+    asset=loadGltfCharacter(path);
+    if(!asset.jointOrigins.empty() && asset.jointOrigins.size()!=bodyJoints &&
+       asset.jointOrigins.size()!=fullRig)
+        throw std::runtime_error("expected OMG 13- or 45-joint character rig");
+    for(const auto& part:asset.primitives)
+        if(part.jointCount && asset.jointOrigins.empty())
+            throw std::runtime_error("missing character skin bind origins");
+}
+
+std::vector<Part> Model::evaluate(const Profile& profile,Pose pose) const {
+    assert(valid(profile));
+    const auto matrices=articulate(asset,profile,pose);
+    const auto style="hair"+std::to_string(profile.values[unsigned(hair)]);
+    const auto beard="beard"+std::to_string(profile.values[unsigned(facial_hair)]);
+    std::vector<Part> parts;
+    float floor=std::numeric_limits<float>::max();
+    for(const auto& p:asset.primitives) {
+        if((p.group.starts_with("hair") && p.group.size()==5 && p.group!=style) ||
+           (p.group.starts_with("beard") && p.group.size()==6 && p.group!=beard)) continue;
+        std::vector<float> mix(p.targets.size());
+        for(unsigned i=0;i<p.targetNames.size();++i) mix[i]=weight(profile,p.targetNames[i]);
+        auto& part=parts.emplace_back(evaluateGltf(p,mix,matrices),p.material,p.group,p.surfaceTag);
+        floor=std::min(floor,part.mesh.bounds.minimum.y);
+        customize(part,profile);
+    }
+    if(parts.empty()) throw std::runtime_error("character has no geometry for selected style");
+    // Right-handed glTF (+Y up, +Z facing viewer) to the Z-up walkable world.
+    auto rotate=[](vec3 v){return vec3(-v.x,v.z,v.y);};
+    for(auto& part:parts) {
+        auto& b=part.mesh.bounds;
+        for(auto& v:part.mesh.vertices) {
+            v.position=rotate(v.position)-vec3(0,0,floor);
+            v.normal=rotate(v.normal);
+            v.tangent={rotate(vec3(v.tangent)),v.tangent.w};
+        }
+        b={{-b.maximum.x,b.minimum.z,b.minimum.y-floor},{-b.minimum.x,b.maximum.z,b.maximum.y-floor}};
+    }
+    return parts;
+}
+
+std::vector<Part> mesh(const Profile& p,Pose pose) {
+    static const Model standard(std::filesystem::path(OMG_CHARACTER_DIR)/"human.glb");
+    return standard.evaluate(p,pose);
+}
+} // namespace omg::character

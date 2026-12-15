@@ -13,10 +13,13 @@ CONTRACT = {
     "triangle.vert": ([], [3], [], False),
     "triangle.frag": ([3], [4], [], False),
     "shadow.vert": ({0: 3, 6: 4, 7: 4, 8: 4, 9: 4}, [3], [0], True),
+    "shadow_cutout.vert": ({0: 3, 4: 2, 6: 4, 7: 4, 8: 4, 9: 4}, [3, 2], [0], True),
+    "shadow_cutout.frag": ([3, 2], [], [0, 1], True),
+    "mesh_cutout.frag": (VARYINGS, [4], [0, 1, 2, 3, 7], True),
     "coverage.frag": ([3], [], [0], True),
-    "transition.frag": (VARYINGS, [4], [0, 1, 2, 3], True),
+    "transition.frag": (VARYINGS, [4], [0, 1, 2, 3, 7], True),
     "mesh.vert": ([3, 3, 3, 2, 2, 4, 4, 4, 4, 4], VARYINGS, [0], True),
-    "mesh.frag": (VARYINGS, [4], [0, 1, 2, 3], True),
+    "mesh.frag": (VARYINGS, [4], [0, 1, 2, 3, 7], True),
     "home.frag": (VARYINGS, [4], [0, 2], True),
     "home_transition.frag": (VARYINGS, [4], [0, 2], True),
     "overlay.vert": ([], [], [], True),
@@ -45,9 +48,11 @@ def reflect(name, assembly):
         if not condition:
             raise ValueError(f"{name} ABI mismatch: {message}")
 
-    if name in ("home.frag", "home_transition.frag"):
+    if name.endswith(".frag"):
         cutout = "OpTerminateInvocation" in assembly or "OpKill" in assembly
-        require(cutout == (name == "home_transition.frag"), "unexpected coverage path")
+        masked = {"transition.frag", "home_transition.frag", "coverage.frag",
+                  "mesh_cutout.frag", "shadow_cutout.frag"}
+        require(cutout == (name in masked), "unexpected coverage path")
 
     def vector(t):
         op = ops[t]
@@ -135,17 +140,22 @@ def build(output, compiler, validator, disassembler, radius, *sources):
     out.mkdir(exist_ok=True)
     target = "--target-env=vulkan1.3"
     version = subprocess.check_output([compiler, "--version"], text=True).strip()
-    manifest = {"abi": 10, "compiler": version, "target": target, "modules": {}}
+    manifest = {"abi": 12, "compiler": version, "target": target, "modules": {}}
     with TemporaryDirectory(dir=out) as temp:
         transitions = {"transition.frag": "material/mesh.frag",
                        "home_transition.frag": "material/home.frag"}
-        for source in (*sources, *transitions):
+        cutouts = {"mesh_cutout.frag": "material/mesh.frag",
+                   "shadow_cutout.vert": "shadow/shadow.vert"}
+        for source in (*sources, *transitions, *cutouts):
             name = Path(source).name
             flags = [target, "-I."]
             if name in transitions:
                 # Keep discard out of the full-coverage pipeline for early Z.
                 source = transitions[name]
                 flags.append("-DOMG_TRANSITION")
+            elif name in cutouts:
+                source = cutouts[name]
+                flags.append("-DOMG_ALPHA_CUTOUT")
             if source in transitions.values():
                 flags.append(f"-DPCF_RADIUS={radius}")
             expanded = subprocess.check_output([compiler, *flags, "-E", source])

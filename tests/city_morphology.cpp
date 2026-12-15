@@ -61,10 +61,11 @@ TEST(CityMorphology, FrontagesKeepFullConflictAndSightEnvelopeClear) {
     ASSERT_EQ(block.edges.size(), 1u);
     strips.insert(block.id);
     for (auto &other : s.blocks.blocks)
-      if (block.id != other.id)
+      if (block.id != other.id) {
         EXPECT_TRUE(separated(block.boundary, other.boundary, 0.) ||
                     (other.openFrontage &&
                      separated(other.boundary, block.boundary, 0.)));
+      }
   }
   std::set<std::tuple<Use, unsigned, long, long>> envelopes;
   for (auto &p : s.parcels) {
@@ -149,9 +150,10 @@ TEST(CityMorphology, FrontagesKeepFullConflictAndSightEnvelopeClear) {
       EXPECT_TRUE(separated(j.exclusion, q, p.setback) ||
                   separated(q, j.exclusion, p.setback));
     for (auto &other : s.buildings)
-      if (b.id < other.id)
+      if (b.id < other.id) {
         EXPECT_TRUE(separated(q, other.footprint, 2.59) ||
                     separated(other.footprint, q, 2.59));
+      }
   }
   EXPECT_GT(outside, 8u);
   EXPECT_GT(deep, 10u);

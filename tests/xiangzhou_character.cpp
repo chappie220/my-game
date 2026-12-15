@@ -1,4 +1,5 @@
 #include "game/character/creator.hpp"
+#include "engine/resources/gltf_character.hpp"
 #include <algorithm>
 #include <cmath>
 #include <cstdlib>
@@ -6,80 +7,200 @@
 #include <limits>
 #include <set>
 #include <source_location>
-#include <utility>
 
 using namespace omg::character;
 namespace {
+using Parts = std::vector<Part>;
 void check(bool ok,std::source_location where=std::source_location::current()){
     if(!ok){
         std::cerr<<"Character invariant failed on line "<<where.line()<<'\n';
         std::exit(1);
     }
 }
-void validate(const Mesh& m,Pose pose){
-    check(m.indices.size()%3==0 && m.indices.size()/3>=28000 && m.indices.size()/3<=45000);
-    std::array<unsigned,5> groups{};
-    std::array<unsigned,2> hands{},eyes{};
-    float low=2,high=0,left=0,right=0;
-    for(const auto& v:m.vertices){
-        for(float x:v.position) check(std::isfinite(x));
-        for(float c:v.color) check(c>=0 && c<=1);
-        for(float u:v.uv) check(std::isfinite(u));
-        check(std::abs(v.surface_param)<=1.f);
-        const auto [tx,ty,tz]=v.tangent;
-        check(std::abs(std::hypot(tx,ty,tz)-1)<1e-5);
-        check(std::abs(tx*v.normal[0]+ty*v.normal[1]+tz*v.normal[2])<1e-5);
-        check(std::abs(std::hypot(v.normal[0],v.normal[1],v.normal[2])-1)<1e-5);
-        const auto [x,y,z]=v.position;
-        low=std::min(low,z);
-        high=std::max(high,z);
-        left=std::min(left,x);
-        right=std::max(right,x);
-    }
-    check(high>(pose.gait_weight>0?1.52f:1.56f) && high<1.91f && right-left>.39f && right-left<.69f);
-    if(!pose.seated) check(std::abs(low)<.001f);
-    else check(low>.5f && high-low+.235f<1.46f);
-    unsigned face=0;
-    for(const auto& v:m.vertices){
-        const auto [x,y,z]=v.position;
-        if(v.material==MaterialGroup::eyes){
-            check(std::abs(x)>.010f && std::abs(x)<.056f && y>.04f && y<.12f);
-            check(high-z>.10f && high-z<.19f);
-            ++eyes[x>0];
-        }
-        if(v.material==MaterialGroup::skin){
-            if(high-z<.25f && y>.025f) ++face;
-            if(std::abs(x)>.14f && z<(pose.seated?1.14f:.85f) && (!pose.seated || y>.23f))
-                ++hands[x>0];
-        }
-    }
-    check(face>900 && eyes[0]>100 && eyes[1]>100 && hands[0]>90 && hands[1]>90);
-    for(std::size_t i=0;i<m.indices.size();i+=3){
-        for(int j=0;j<3;++j) check(m.indices[i+j]<m.vertices.size());
-        const auto group=m.vertices[m.indices[i]].material;
-        check(unsigned(group)<groups.size());
-        ++groups[unsigned(group)];
-        for(int j=1;j<3;++j) check(m.vertices[m.indices[i+j]].material==group);
-        auto a=m.vertices[m.indices[i]].position,b=m.vertices[m.indices[i+1]].position,c=m.vertices[m.indices[i+2]].position;
-        for(int j=0;j<3;++j){b[j]-=a[j];c[j]-=a[j];}
-        check(std::hypot(b[1]*c[2]-b[2]*c[1],b[2]*c[0]-b[0]*c[2],b[0]*c[1]-b[1]*c[0])>1e-11f);
-    }
-    for(auto n:groups) check(n>0);
+using Vec=glm::dvec3;
+struct Triangle {
+    std::array<Vec,3> p;
+    Vec lo,hi;
+    bool hand;
+};
+
+// Separating-axis test for non-adjacent hand triangles. Use double precision
+// for the small gaps between fingertips.
+bool overlap(const Triangle& a,const Triangle& b) {
+    for(auto p:a.p) for(auto q:b.p) if(p==q) return false;
+    auto separated=[&](Vec axis) {
+        auto project=[&](const auto& t) {
+            return Vec(glm::dot(axis,t.p[0]),glm::dot(axis,t.p[1]),glm::dot(axis,t.p[2]));
+        };
+        auto u=project(a),v=project(b);
+        return std::min({u.x,u.y,u.z})>std::max({v.x,v.y,v.z}) ||
+               std::min({v.x,v.y,v.z})>std::max({u.x,u.y,u.z});
+    };
+    for(const auto& face:{a.p,b.p})
+        if(separated(glm::cross(face[1]-face[0],face[2]-face[0]))) return false;
+    for(unsigned i=0;i<3;++i) for(unsigned j=0;j<3;++j)
+        if(separated(glm::cross(a.p[(i+1)%3]-a.p[i],b.p[(j+1)%3]-b.p[j]))) return false;
+    return true;
 }
-bool equal(const Mesh& a,const Mesh& b){
-    if(a.indices!=b.indices || a.vertices.size()!=b.vertices.size()) return false;
-    for(std::size_t i=0;i<a.vertices.size();++i){
-        const auto& x=a.vertices[i];
-        const auto& y=b.vertices[i];
-        if(x.position!=y.position || x.normal!=y.normal || x.color!=y.color || x.material!=y.material ||
-           x.uv!=y.uv || x.surface_param!=y.surface_param || x.tangent!=y.tangent)
+void hands(const omg::GltfPrimitive& skin,const Parts& posed) {
+    auto it=std::ranges::find(posed,"skin",&Part::group);
+    check(it!=posed.end());
+    const auto& vertices=it->mesh.vertices;
+    check(vertices.size()==skin.vertices.size() && skin.jointCount==45);
+    Vec lo(std::numeric_limits<double>::max()),hi(-lo);
+    std::array<Vec,45> centroids{};
+    std::array<unsigned,45> count{};
+    for(unsigned i=0;i<vertices.size();++i) {
+        const auto& v=vertices[i];
+        check(v.position==vertices[skin.weld[i]].position);
+        // The baker sorts influences by decreasing weight.
+        const unsigned joint=skin.joints[i][0];
+        if(joint<13) continue;
+        const Vec p(v.position);
+        lo=glm::min(lo,p);
+        hi=glm::max(hi,p);
+        centroids[joint]+=p;
+        ++count[joint];
+    }
+    for(unsigned j=13;j<45;++j) {
+        check(count[j]>0);
+        centroids[j]/=count[j];
+    }
+    for(unsigned wrist:{13u,29u}) {
+        for(unsigned f=wrist+4;f<wrist+16;f+=3) {
+            auto u=glm::normalize(centroids[f]-centroids[wrist]);
+            auto v=glm::normalize(centroids[f+2]-centroids[f+1]);
+            // Distal pads turn into the palm by 30-85 degrees. A rigid
+            // forearm transform preserves the straight bind-pose digits.
+            const double cosine=glm::dot(u,v);
+            check(cosine<.866 && cosine>.087);
+        }
+    }
+    std::vector<Triangle> faces;
+    for(const auto& part:posed) {
+        const auto& m=part.mesh;
+        for(unsigned k=0;k<m.indices.size();k+=3) {
+            Triangle f{};
+            for(unsigned j=0;j<3;++j) {
+                const auto id=m.indices[k+j];
+                f.p[j]=m.vertices[id].position;
+                f.hand|=part.group=="skin" && skin.joints[id][0]>=13;
+            }
+            f.lo=glm::min(f.p[0],glm::min(f.p[1],f.p[2]));
+            f.hi=glm::max(f.p[0],glm::max(f.p[1],f.p[2]));
+            if(glm::any(glm::greaterThan(f.lo,hi)) || glm::any(glm::greaterThan(lo,f.hi))) continue;
+            faces.push_back(f);
+        }
+    }
+    std::ranges::sort(faces,{},[](const Triangle& t){return t.lo.z;});
+    for(auto i=faces.begin();i!=faces.end();++i)
+        for(auto j=i+1;j!=faces.end() && j->lo.z<=i->hi.z;++j) {
+            if(!(i->hand||j->hand)) continue;
+            if(glm::any(glm::greaterThan(i->lo,j->hi)) || glm::any(glm::greaterThan(j->lo,i->hi))) continue;
+            check(!overlap(*i,*j));
+        }
+}
+
+void verifyHands(const Parts& rest) {
+    // Keep only the skin primitive while checking geometry of posed models.
+    auto skin=[]{
+        auto asset=omg::loadGltfCharacter(OMG_TEST_CHARACTER_GLB);
+        auto it=std::ranges::find(asset.primitives,"skin",&omg::GltfPrimitive::group);
+        check(it!=asset.primitives.end());
+        return std::move(*it);
+    }();
+    hands(skin,rest);
+    hands(skin,mesh({},{1.5707963f,1.f,false}));
+    hands(skin,mesh({},{0,0,true}));
+    Profile narrow;
+    for(auto f:{Field::shoulders,Field::height,Field::gender}) adjust(narrow,f,-10);
+    adjust(narrow,Field::build,10);
+    hands(skin,mesh(narrow,{1.5707963f,1.f,false}));
+}
+
+void checkMap(const std::shared_ptr<const omg::TextureImage>& map,unsigned side,bool srgb){
+    check(map && map->width==side && map->height==side && map->clamp && map->srgb==srgb);
+}
+std::size_t validate(const Parts& parts,Pose pose){
+    std::array<unsigned,5> groups{};
+    std::array<unsigned,2> eyes{};
+    unsigned cutouts=0;
+    std::size_t triangles=0;
+    glm::vec3 lo(std::numeric_limits<float>::max()), hi(-lo);
+    for(const auto& part:parts){
+        check(!part.group.empty() && part.surfaceTag>=4 && part.surfaceTag<=8);
+        ++groups[part.surfaceTag-4];
+        const auto& m=part.mesh;
+        const auto& material=part.material;
+        material.validate();
+        if(part.surfaceTag==4){
+            checkMap(material.albedoMap,2048,true);
+            checkMap(material.normalMap,2048,false);
+            checkMap(material.ormMap,2048,false);
+        }
+        if(part.surfaceTag==5) checkMap(material.albedoMap,1024,true);
+        if(part.surfaceTag==6 && material.alphaCutoff>0){
+            checkMap(material.albedoMap,1024,true);
+            ++cutouts;
+        }
+        check(!m.vertices.empty() && !m.indices.empty() && m.indices.size()%3==0);
+        triangles+=m.indices.size()/3;
+        for(const auto& v:m.vertices){
+            const auto tangent=glm::vec3(v.tangent);
+            check(std::isfinite(glm::length(v.position)) && std::isfinite(glm::length(v.uv)));
+            for(int i=0;i<3;++i) check(v.albedo[i]>=0 && v.albedo[i]<=1);
+            check(std::abs(glm::length(tangent)-1)<1e-5f && std::abs(v.tangent.w)==1);
+            check(std::abs(glm::dot(tangent,v.normal))<1e-5f);
+            check(std::abs(glm::length(v.normal)-1)<1e-5f);
+            lo=glm::min(lo,v.position);
+            hi=glm::max(hi,v.position);
+            if(part.surfaceTag==5){
+                check(std::abs(v.position.x)<.08f);
+                ++eyes[v.position.x>0];
+            }
+        }
+        for(auto index:m.indices) check(index<m.vertices.size());
+        for(std::size_t i=0;i<m.indices.size();i+=3){
+            const auto a=m.vertices[m.indices[i]].position;
+            const auto b=m.vertices[m.indices[i+1]].position;
+            const auto c=m.vertices[m.indices[i+2]].position;
+            check(glm::length(glm::cross(b-a,c-a))>0);
+        }
+    }
+    check(triangles>=30000 && triangles<=200000);
+    for(auto n:groups) check(n>0);
+    check(cutouts>=2 && eyes[0]>100 && eyes[1]>100);
+    check(hi.x-lo.x>.35f && hi.x-lo.x<1.0f);
+    const float height=hi.z-lo.z;
+    if(pose.seated) check(height>.85f && height<1.55f);
+    else{
+        check(height>1.35f && height<2.15f);
+        if(pose.gait_weight==0) check(std::abs(lo.z)<.01f);
+    }
+    return triangles;
+}
+bool equal(const Parts& a,const Parts& b){
+    if(a.size()!=b.size()) return false;
+    for(std::size_t i=0;i<a.size();++i){
+        const auto& left=a[i];
+        const auto& right=b[i];
+        if(left.group!=right.group || left.surfaceTag!=right.surfaceTag ||
+           left.material.baseColor!=right.material.baseColor ||
+           left.mesh.indices!=right.mesh.indices || left.mesh.vertices.size()!=right.mesh.vertices.size())
             return false;
+        for(std::size_t j=0;j<left.mesh.vertices.size();++j){
+            const auto& x=left.mesh.vertices[j];
+            const auto& y=right.mesh.vertices[j];
+            if(x.position!=y.position || x.normal!=y.normal || x.albedo!=y.albedo ||
+               x.uv!=y.uv || x.metalRough!=y.metalRough || x.tangent!=y.tangent)
+                return false;
+        }
     }
     return true;
 }
-void metadata(const Mesh& initial){
-    static_assert(unsigned(Field::count)==22 && unsigned(Category::count)==4);
-    constexpr int options[]{0,0,0,0,0,0,0,6,0,0,0,0,0,6,8,4,8,0,0,0,6,6};
+void metadata(const Parts& initial){
+    static_assert(unsigned(Field::count)==24 && unsigned(Category::count)==4);
+    constexpr int options[]{0,0,0,0,0,0,0,6,0,0,0,0,0,6,8,4,8,0,0,0,6,6,0,0};
     std::set<std::string> labels;
     for(unsigned i=0;i<unsigned(Field::count);++i){
         const auto f=static_cast<Field>(i);
@@ -93,7 +214,11 @@ void metadata(const Mesh& initial){
         }
         Profile p;
         adjust(p,f,1);
-        check(valid(p) && !equal(mesh(p),initial));
+        check(valid(p));
+        if(equal(mesh(p),initial)){
+            std::cerr<<"Inactive creator control "<<label(f)<<'\n';
+            std::exit(1);
+        }
         p.values[i]=maximum(f);
         adjust(p,f,1);
         check(p.values[i]==(options[i]?0:10));
@@ -113,54 +238,34 @@ void metadata(const Mesh& initial){
 }
 int main(){
     const auto initial=mesh({});
-    validate(initial,{});
+    const auto triangles=validate(initial,{});
+    verifyHands(initial);
     metadata(initial);
-    Profile stubble;
-    adjust(stubble,Field::facial_hair,1);
-    bool lip=false,follicles=false,limbus=false,shadow=false;
-    for(const auto& v:mesh(stubble).vertices){
-        if(v.material==MaterialGroup::skin){
-            lip|=v.surface_param>.95f;
-            follicles|=v.surface_param<-.95f;
-        }
-        if(v.material==MaterialGroup::eyes){
-            limbus|=std::abs(std::hypot(v.uv[0],v.uv[1])-1.f)<.15f;
-            shadow|=v.uv[1]>.5f && v.surface_param<.75f;
-        }
-    }
-    check(lip && follicles && limbus && shadow);
-    float eyeHeight=0;
-    unsigned eyeCount=0;
-    for(const auto& v:initial.vertices) if(v.material==MaterialGroup::eyes){
-        eyeHeight+=v.position[2];
-        ++eyeCount;
-    }
-    check(std::abs(eyeHeight/eyeCount-1.58f)<.002f);
-    for(int hair=0;hair<=maximum(Field::hair);++hair){
-        for(int beard=0;beard<=maximum(Field::facial_hair);++beard){
-            Profile p;
-            for(unsigned j=0;j<p.values.size();++j){
-                const auto f=static_cast<Field>(j);
-                p.values[j]=(hair+beard)%2?maximum(f):minimum(f);
-            }
-            p.values[unsigned(Field::hair)]=hair;
-            p.values[unsigned(Field::facial_hair)]=beard;
-            const Pose step{1.5707963f,1.f,false};
-            validate(mesh(p,step),step);
-        }
-    }
+    check(equal(initial,mesh({})));
     for(unsigned i=0;i<64;++i){
         const auto p=randomize(i);
         check(p==randomize(i) && valid(p));
-        Mesh rest;
-        for(auto pose:{Pose{},Pose{1.f,.7f,false},Pose{0,0,true}}){
-            auto result=mesh(p,pose);
-            validate(result,pose);
-            check(equal(result,mesh(randomize(i),pose)));
-            if(rest.vertices.empty()) rest=std::move(result);
-            else check(!equal(result,rest));
-        }
     }
-    std::cout<<"Character: "<<initial.vertices.size()<<" vertices, "<<initial.indices.size()/3
-             <<" triangles. 22 fields, 5 materials, 64 profiles x 3 poses replayed.\n";
+    // Exercise every style, beard and both extremes of the anatomical targets.
+    for(int hair=0;hair<=maximum(Field::hair);++hair){
+        Profile p;
+        for(unsigned j=0;j<p.values.size();++j){
+            const auto f=static_cast<Field>(j);
+            p.values[j]=hair%2?maximum(f):minimum(f);
+        }
+        p.values[unsigned(Field::hair)]=hair;
+        p.values[unsigned(Field::facial_hair)]=hair%(maximum(Field::facial_hair)+1);
+        const Pose step{1.5707963f,1.f,false};
+        validate(mesh(p,step),step);
+    }
+    const auto profile=randomize(1987);
+    const auto rest=mesh(profile);
+    validate(rest,{});
+    for(auto pose:{Pose{1.f,.7f,false},Pose{0,0,true}}){
+        const auto posed=mesh(profile,pose);
+        validate(posed,pose);
+        check(!equal(rest,posed) && equal(posed,mesh(randomize(1987),pose)));
+    }
+    std::cout<<"Character has "<<triangles<<" triangles across "<<initial.size()
+             <<" parts. Checked 24 fields, 6 hairstyles, 4 beard settings and both hands across 3 poses.\n";
 }

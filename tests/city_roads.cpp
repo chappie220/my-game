@@ -135,8 +135,9 @@ TEST(CityRoads, ManifoldClippedJunctions) {
     for (auto &[pair, n] : incidence) {
       EXPECT_LE(n, 2u);
       auto a = pair.first;
-      if (std::hypot(a[0], a[1]) < 5000)
+      if (std::hypot(a[0], a[1]) < 5000) {
         EXPECT_EQ(n, 2u);
+      }
     }
     auto id = g.intersections[0].id;
     pave(g, plane);
