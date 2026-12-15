@@ -5,12 +5,17 @@
 #include "game/settlement/xiangzhou_site.hpp"
 #include <span>
 #include <string>
+#include <string_view>
 
+namespace omg::city::home::hud { class Font; }
 namespace omg::xiangzhou {
-std::shared_ptr<const Mesh> avatar(const character::Profile&, character::Pose={});
+struct AvatarMeshes { std::shared_ptr<const Mesh> skin, eyes, hair, cloth, leather; };
+AvatarMeshes avatar(const character::Profile&, character::Pose={});
 struct CarMeshes { std::shared_ptr<const Mesh> body, glass; };
 CarMeshes car(vehicles::Model);
 std::shared_ptr<const Mesh> coast(const settlement::walkable::XiangzhouSite&);
-std::shared_ptr<Overlay> panel(unsigned width,unsigned height,std::span<const std::string> lines,
-                               std::span<const std::string> secondary={},bool menu=false);
+std::shared_ptr<Overlay> panel(city::home::hud::Font&,unsigned width,unsigned height,std::span<const std::string> lines,
+                               std::span<const std::string> secondary={});
+std::shared_ptr<Overlay> creatorPanel(city::home::hud::Font&,unsigned width,unsigned height,
+                                      const character::Profile&,character::Field,std::string_view camera);
 }
