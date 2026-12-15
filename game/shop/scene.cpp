@@ -151,7 +151,38 @@ void Layout::put(const char *asset,double x,double y,double w,double d,double h,
                  double base,bool solid) {
     if(!(w>0 && d>0 && h>0 && std::isfinite(x+y+w+d+h+yaw+base)))
         throw std::invalid_argument("invalid shop component");
+    if (scorer) {
+        if (solid) {
+            const double gap=y-frontY-.5*(std::abs(std::sin(yaw))*w+std::abs(std::cos(yaw))*d);
+            scorer->clearance -= std::max(0.,.85-gap)*std::max(0.,h-.95);
+            scorer->circulation += .04*std::clamp(std::abs(x-entryX)-.5*w,0.,2.);
+        }
+        return;
+    }
     props.push_back({{{x,y,base+h*.5},{w*.5,d*.5,h*.5},yaw,asset,solid,false},asset,0,0});
+}
+
+dit::LayoutScorer measure_tokens(Type type,std::span<const float> tokens) {
+    namespace c=highrise::commercial;
+    std::array<std::byte,4096> space{};
+    std::pmr::monotonic_buffer_resource scratch(space.data(),space.size(),std::pmr::null_memory_resource());
+    Layout trial(&scratch);
+    trial.clear.reserve(16);
+    trial.reach.reserve(32);
+    dit::LayoutScorer metrics;
+    trial.scorer=&metrics;
+    if(type==Type::Cafe) furnishCafe(trial,c::decode(tokens));
+    else furnishStore(trial,c::decode(tokens));
+    return metrics;
+}
+
+void sample_tokens(dit::NetworkLease &network,Type type,std::uint64_t seed,Tokens &samples) {
+    namespace c=highrise::commercial;
+    const auto condition=c::condition(type==Type::Cafe?c::Room::Cafe:c::Room::ConvenienceStore,
+                                     2*innerX,rearY-frontY,entryX/innerX,-1,0,1);
+    network.sample(condition,seed,samples,{&type,[](void *ptr,std::span<const float> candidate) {
+        return measure_tokens(*static_cast<Type *>(ptr),candidate).score();
+    }});
 }
 
 Shop generate(Type type,std::uint64_t seed,const std::filesystem::path &assets,
@@ -168,12 +199,11 @@ Shop generate(Type type,std::uint64_t seed,const std::filesystem::path &assets,
     shell(s,type,frontageSide);
     namespace c=highrise::commercial;
     dit::NetworkLease network(weights.empty()?assets/"highrise"/"commercial"/"commercial.bin":weights);
-    std::array<float,c::slots*c::features> samples{};
-    network.sample(c::condition(type==Type::Cafe?c::Room::Cafe:c::Room::ConvenienceStore,
-                  2*innerX,rearY-frontY,entryX/innerX,-1,0,1),seed,samples);
+    Tokens samples{};
+    sample_tokens(network,type,seed,samples);
+    Layout layout;
     ++s.callsCommercial;
     const auto tokens=c::decode(samples);
-    Layout layout;
     if(type==Type::Cafe) furnishCafe(layout,tokens);
     else furnishStore(layout,tokens);
     for(auto &p:layout.props) {
@@ -183,8 +213,8 @@ Shop generate(Type type,std::uint64_t seed,const std::filesystem::path &assets,
     for(auto &r:layout.clear) r=turn(r,frontageSide);
     for(auto &p:layout.reach) p=turn(p,frontageSide);
     s.props=std::move(layout.props);
-    result.clear=std::move(layout.clear);
-    result.reach=std::move(layout.reach);
+    result.clear.assign(layout.clear.begin(),layout.clear.end());
+    result.reach.assign(layout.reach.begin(),layout.reach.end());
     return result;
 }
 }

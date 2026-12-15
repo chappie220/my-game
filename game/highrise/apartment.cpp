@@ -1,3 +1,5 @@
+#include "engine/hillside/furnish/layout_effort.hpp"
+#include "engine/hillside/floor_effort.hpp"
 #include "builder.hpp"
 #include "wall_socket.hpp"
 
@@ -141,7 +143,7 @@ void Builder::apartment(Unit &u) {
     const auto offset=(u.seed&1?1.:-1.)*(.91+.07*double((u.seed>>1)%10));
     const h::Program program{11.4,9.5,7.2,offset};
     std::array<float,112> layout{};
-    a->sample(h::condition(program),u.seed,layout);
+    h::sample_plan(*a,h::condition(program),u.seed,layout,program);
     ++s.callsA;
     const auto f=flat(program,layout);
     for(const auto &r:f.rooms) {
@@ -204,11 +206,11 @@ void Builder::apartment(Unit &u) {
             cell.doors.push_back({x,y,nx,ny,d.width,d.a<0});
         }
         std::array<float,648> tokens{};
-        b->sample(l::condition(cell),derive(u.seed,level,static_cast<int>(i)),tokens);
+        l::sample_furniture(*b,cell,derive(u.seed,level,static_cast<int>(i)),tokens);
         ++s.callsB;
         auto decoded=l::decode(cell,tokens);
         auto valid=l::validate(cell,decoded.items);
-        if(!valid.ok) throw std::logic_error("apartment: "+valid.reason);
+        if(!valid.ok) throw std::logic_error(std::string("apartment: ")+valid.reason);
         for(const auto &p:decoded.items) {
             const auto name=l::registry[p.cat].name;
             s.props.push_back({{{centre.x+p.x,Y(p.y),p.z+p.h*.5},{p.w*.5,p.d*.5,p.h*.5},

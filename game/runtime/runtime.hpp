@@ -1,6 +1,7 @@
 #pragma once
 
 #include "engine/settlement/metro/options.hpp"
+#include "engine/hillside/model/dit.hpp"
 #include <cstdint>
 #include <filesystem>
 #include <string>
@@ -8,6 +9,7 @@
 
 namespace omg {
 struct RuntimeConfig {
+    dit::Effort aiEffort{dit::Effort::High};
     bool hillsideHouse{}, housePlay{};
     bool highrise{}, highrisePlay{};
     bool shop{},shopPlay{};

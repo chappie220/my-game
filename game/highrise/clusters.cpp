@@ -1,5 +1,6 @@
 #include "builder.hpp"
 #include "engine/highrise/commercial.hpp"
+#include "engine/hillside/model/layout_scorer.hpp"
 #include <numbers>
 #include <utility>
 
@@ -71,12 +72,24 @@ struct Fit {
     double x,y,sign;
     std::array<c::Proposal,c::slots> predictions;
     std::array<bool,c::slots> taken{};
-    Fit(Builder &b, std::uint32_t id, c::Room role, std::uint64_t seed, double cx, double cy,
-        double inward) : owner(b),room(id),x(cx),y(cy),sign(inward) {
+    dit::LayoutScorer *scorer{};
+    Fit(Builder &b, std::uint32_t id, double cx, double cy, double inward)
+        : owner(b),room(id),x(cx),y(cy),sign(inward) {}
+    void sample(c::Room role, std::uint64_t seed) {
         std::array<float,c::slots*c::features> output{};
-        b.commercial.sample(c::condition(role,11.,9.1,0.,-sign,0.,sign),seed,output);
+        struct Context { Fit &fit; c::Room role; } ctx{*this,role};
+        owner.commercial.sample(c::condition(role,11.,9.1,0.,-sign,0.,sign),seed,output,
+            {&ctx, [](void *ptr, std::span<const float> raw) {
+                auto &context=*static_cast<Context *>(ptr);
+                auto trial=context.fit;
+                dit::LayoutScorer metrics;
+                trial.scorer=&metrics;
+                trial.predictions=c::decode(raw);
+                trial.dress(context.role);
+                return metrics.score();
+            }});
         predictions=c::decode(output);
-        ++b.s.callsCommercial;
+        ++owner.s.callsCommercial;
     }
     void put(c::Category category,Rect region,int direction, bool optional=false) {
         double best=1e30;
@@ -96,7 +109,17 @@ struct Fit {
         const double px=x+std::clamp(5.5*p.x,region.x0,region.x1);
         const double py=y+sign*std::clamp(sign*4.55*p.y,region.y0,region.y1);
         if(direction<0) direction=p.fy<0?2:0;
-        Kit{owner.s,owner.level,room,px,py,direction}.expand(category);
+        if (scorer) {
+            const std::array<double,4> fx{0,-1,0,1}, fy{1,0,-1,0};
+            const double u=px-x, v=py-y;
+            scorer->placement(u-5.5*p.x,v-4.55*p.y,p.category==category && p.exists>0,
+                              fx[direction]*p.fx+fy[direction]*p.fy);
+            if (category==STORAGE_CABINET || category==PANTRY_COUNTER)
+                scorer->clearance += 1.;
+            // Protect the centre approach and push taller clusters away from exterior glazing.
+            scorer->circulation += std::min(1.,std::max(std::abs(u),std::abs(v+sign*4.))*.45);
+        } else
+            Kit{owner.s,owner.level,room,px,py,direction}.expand(category);
     }
     // Fit along the core-side wall. A legal interval must cover the entire
     // back of the cabinet, excluding door openings and every glazed segment.
@@ -172,11 +195,15 @@ void Builder::office(Unit &u) {
     } else partition(false,side,lo,hi,.2,-1);
     for(double i:{-3.,0.,3.}) for(double j:{-2.1,2.1})
         lamp(cx+i,cy+j,1.80,.28);
-    Fit(*this,u.rooms.front(),type,u.seed,cx,cy,n).dress(type);
+    Fit fit(*this,u.rooms.front(),cx,cy,n);
+    fit.sample(type,u.seed);
+    fit.dress(type);
 }
 
 void Builder::lobby() {
-    Fit(*this,static_cast<std::uint32_t>(hall),c::Room::Lobby,derive(s.seed,0,0),0,-6.35,1.).dress(c::Room::Lobby);
+    Fit fit(*this,static_cast<std::uint32_t>(hall),0,-6.35,1.);
+    fit.sample(c::Room::Lobby,derive(s.seed,0,0));
+    fit.dress(c::Room::Lobby);
     for(double x:{-12.,-8.,-4.,0.,4.,8.,12.}) for(double y:{-8.55,-4.15,7.6})
         lamp(x,y,1.64,.24);
     for(double k:{-1.,1.}) {
