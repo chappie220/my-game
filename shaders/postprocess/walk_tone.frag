@@ -1,5 +1,6 @@
 #version 450
 #include "common/scene.glsl"
+#include "common/film.glsl"
 #include "common/walk_coverage.glsl"
 
 layout(set = 0, binding = 4) uniform sampler2D hdrImage;
@@ -15,8 +16,15 @@ struct Lens {
 };
 Lens camera(vec2 size) {
     mat4 rows = transpose(scene.viewProjection);
-    vec2 pitch = 2. / size / vec2(length(rows[0].xyz), length(rows[1].xyz));
     bool ortho = scene.settings.z > .5;
+    // Remove the principal-point shift from off-axis perspective rows.
+    vec3 right = rows[0].xyz, down = rows[1].xyz;
+    if (!ortho) {
+        vec3 axis = normalize(rows[3].xyz);
+        right -= dot(right,axis)*axis;
+        down -= dot(down,axis)*axis;
+    }
+    vec2 pitch = 2. / size / vec2(length(right), length(down));
     float A = ortho ? length(rows[2].xyz)
                     : dot(rows[2].xyz,rows[3].xyz) / max(dot(rows[3].xyz,rows[3].xyz),1.e-8);
     return Lens(pitch,vec2(A,A * rows[3].w - rows[2].w),ortho);
@@ -114,13 +122,6 @@ vec3 skyRadiance(vec2 ray) {
 float luma(vec3 value) {
     return dot(value,vec3(.2126,.7152,.0722));
 }
-vec3 film(vec3 radiance) {
-    vec3 x = clamp(radiance*scene.settings.x,0.,160.);
-    // Rational toe and shoulder on linear scene radiance. The framebuffer
-    // performs the only sRGB encode after UI compositing.
-    vec3 display = x*(1.65*x+.19)/(x*(1.65*x+.74)+.227);
-    return clamp(mix(vec3(luma(display)),display,1.045),0.,1.);
-}
 vec3 composite(vec4 s,vec3 sky) {
     // Empty pixels clear to transparent so a pane in front of the sky keeps
     // its reflection even though it does not contribute a depth sample.
@@ -172,7 +173,7 @@ vec4 transitionColor(ivec2 px,ivec2 limit,vec3 sky,Lens lens,float ao,
             if (shellSample(tap.a)) {
                 shell+=sampleSum;
                 fraction+=weight*(tap.a-shellTag);
-            } else if (tap.a>0. && tap.a!=detailTag) detail+=sampleSum;
+            } else if (transitionSample(tap.a)) detail+=sampleSum;
             else background+=sampleSum;
         }
     bool reduced=shellSample(alpha);
@@ -190,13 +191,67 @@ vec4 transitionColor(ivec2 px,ivec2 limit,vec3 sky,Lens lens,float ao,
     vec3 blended=mix(here,other.rgb/other.a,t);
     return vec4(blended*blended,smoothstep(0.,.12,t));
 }
-vec3 resolve(ivec2 px,ivec2 limit,vec3 sky,Lens lens,float ao,float mist) {
+// Three concentric diffusion lobes in metres. The centre retains most of
+// the short-wavelength response. Normalize each channel over accepted taps.
+vec3 diffuseSkin(vec4 center, Lens lens, ivec2 px, ivec2 limit, float z) {
+    const float radiusM[3] = float[3](.0008, .0020, .0038);
+    const vec3 energy[3] = vec3[3](vec3(.22,.21,.16), vec3(.23,.095,.024), vec3(.15,.025,.006));
+    vec2 pitch = lens.pitch * (lens.ortho ? 1. : z);
+    float mask = skinWeight(center.a);
+    if (mask == 0. || min(pitch.x,pitch.y) > 2.*radiusM[2]) return center.rgb;
+    vec3 weight = vec3(.40,.67,.81);
+    vec3 sum = center.rgb * weight;
+    const mat2 turn = mat2(.5,.8660254,-.8660254,.5);
+    vec2 dir = vec2(1.,0.);
+    for (int ring=0; ring<3; ++ring) {
+        vec2 reach = radiusM[ring] / pitch;
+        for (int i=0; i<6; ++i) {
+            ivec2 q = px + ivec2(round(dir*reach));
+            dir = turn*dir;
+            if (any(lessThan(q,ivec2(0))) || any(greaterThan(q,limit))) continue;
+            vec4 tap = texelFetch(hdrImage,q,0);
+            if (!skinSample(tap.a)) continue;
+            float dz = abs(linearZ(lens,texelFetch(depthImage,q,0).r) - z);
+            if (dz >= .006) continue;
+            vec3 w = energy[ring] * (skinWeight(tap.a)*(1.-smoothstep(.001,.006,dz))/6.);
+            weight += w;
+            sum += tap.rgb*w;
+        }
+        dir = mat2(.8660254,.5,-.5,.8660254)*dir;
+    }
+    return mix(center.rgb,sum/weight,mask);
+}
+
+vec3 resolve(ivec2 px,ivec2 limit,vec3 sky,Lens lens,float ao,float mist,float z) {
     float density=ao*(1.-mist);
     vec3 air=scene.fog.rgb*mist;
     vec4 center = texelFetch(hdrImage,px,0);
+    if (skinSample(center.a) || center.a==strandTag) {
+        // Resolve subpixel cutouts after diffusion. Average only across
+        // nearby hair/skin boundaries so distant silhouettes stay sharp.
+        bool strand = center.a==strandTag;
+        vec3 base = strand ? center.rgb : diffuseSkin(center,lens,px,limit,z);
+        vec3 display = sqrt(film(base*density+air));
+        vec3 correction = vec3(0.);
+        for(int i=-1; i<=1; ++i)
+            for(int j=-1; j<=1; ++j) {
+                ivec2 q = clamp(px+ivec2(i,j),ivec2(0),limit);
+                vec4 tap = texelFetch(hdrImage,q,0);
+                // Neighbouring hair layers can be much thinner than one
+                // pixel. Resolve their alternating coverage locally as well.
+                if (tap.a!=strandTag && !(strand && skinSample(tap.a))) continue;
+                float dz = abs(linearZ(lens,texelFetch(depthImage,q,0).r)-z);
+                bool layers = strand && tap.a==strandTag;
+                float reach = layers ? .045 : .022;
+                float weight = (i*j==0 ? .117 : .049)*(1.-smoothstep(.008,reach,dz));
+                correction += weight*(sqrt(film(tap.rgb*density+air))-display);
+            }
+        display += correction;
+        return display*display;
+    }
     vec3 c = film(composite(center,sky)*density+air);
     vec4 transition = vec4(0.);
-    if (center.a>0. && center.a!=detailTag)
+    if (transitionSample(center.a))
         transition = transitionColor(px,limit,sky,lens,ao,center.a,c);
     if (transition.a>=1.) return transition.rgb;
     vec3 n = film(sampleColor(max(px-ivec2(0,1),ivec2(0)),sky)*density+air);
@@ -244,7 +299,7 @@ vec3 resolve(ivec2 px,ivec2 limit,vec3 sky,Lens lens,float ao,float mist) {
 vec3 weights(float t) {
     return vec3(.5*(.5-t)*(.5-t),.75-t*t,.5*(.5+t)*(.5+t));
 }
-vec3 equidistant(vec2 coord, ivec2 size, vec3 sky) {
+vec3 equidistant(vec2 coord, ivec2 size, vec3 sky, Lens lens) {
     // A quadratic B-spline integrates neighbouring coverage samples instead
     // of magnifying one pixel of a distant facade during a LOD handover.
     ivec2 p = ivec2(floor(coord+.5));
@@ -254,7 +309,10 @@ vec3 equidistant(vec2 coord, ivec2 size, vec3 sky) {
     for (int j=0;j<3;++j)
         for (int i=0;i<3;++i) {
             ivec2 q = clamp(p+ivec2(i-1,j-1),ivec2(0),size-1);
-            result += sampleColor(q,sky)*(x[i]*y[j]);
+            vec4 tap = texelFetch(hdrImage,q,0);
+            if (skinSample(tap.a))
+                tap.rgb = diffuseSkin(tap,lens,q,size-1,linearZ(lens,texelFetch(depthImage,q,0).r));
+            result += composite(tap,sky)*(x[i]*y[j]);
         }
     return result;
 }
@@ -286,11 +344,11 @@ void main() {
     vec3 sky = lens.ortho ? vec3(0.) : skyRadiance(ray);
     vec3 color;
     if (halfAngle>0.) {
-        vec3 radiance = mix(equidistant(coord,size,sky)*visibilityFactor,scene.fog.rgb,mist);
+        vec3 radiance = mix(equidistant(coord,size,sky,lens)*visibilityFactor,scene.fog.rgb,mist);
         float optical = .93*(1.-.39*radial*radial)*(1.-smoothstep(.954,1.,radial));
         color = film(radiance*max(optical,0.));
     } else {
-        color = resolve(px,size-1,sky,lens,visibilityFactor,mist);
+        color = resolve(px,size-1,sky,lens,visibilityFactor,mist,z);
     }
     outColor=vec4(color,1.);
 }

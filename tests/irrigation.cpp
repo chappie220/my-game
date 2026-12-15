@@ -51,8 +51,9 @@ TEST(Irrigation, DrawsDrainageAndLocalStorageBalance) {
     auto &to = n.nodes[link.to];
     EXPECT_NE(from.p, to.p);
     EXPECT_EQ(from.farm, to.farm);
-    if (link.kind == WaterLink::Canal || link.kind == WaterLink::Drainage)
+    if (link.kind == WaterLink::Canal || link.kind == WaterLink::Drainage) {
       EXPECT_GE(from.elevation, to.elevation);
+    }
   }
   for (size_t i = 0; i < n.nodes.size(); ++i) {
     auto &v = n.nodes[i];

@@ -5,10 +5,10 @@
 #include <cassert>
 #include <cmath>
 #include <cstdint>
+#include <optional>
 
 namespace omg::xiangzhou {
 namespace {
-glm::vec3 vec(std::array<float,3> v){return {v[0],v[1],v[2]};}
 void vertex(Mesh& m,glm::vec3 p,glm::vec3 n,glm::vec3 color){
     const auto tangent=glm::normalize(glm::cross(std::abs(n.z)>.85f?glm::vec3(0,1,0):glm::vec3(0,0,1),n));
     m.vertices.push_back({p,n,color,{},{p.x,p.y},{tangent,1.f}});
@@ -21,38 +21,18 @@ void tri(Mesh& m,glm::vec3 a,glm::vec3 b,glm::vec3 c,glm::vec3 color){
     }
 }
 }
-AvatarMeshes avatar(const character::Profile& p,character::Pose pose){
-    const auto source=character::mesh(p,pose);
-    std::array<std::shared_ptr<Mesh>,5> parts;
-    std::array<std::size_t,5> counts{};
-    for(const auto& v:source.vertices) ++counts[unsigned(v.material)];
-    for(unsigned i=0;i<parts.size();++i) if(counts[i]){
-        parts[i]=std::make_shared<Mesh>();
-        parts[i]->vertices.reserve(counts[i]);
-        parts[i]->indices.reserve(6*counts[i]);
+AvatarMeshes avatar(const character::Model& model,const character::Profile& p,character::Pose pose) {
+    AvatarMeshes result;
+    std::optional<float> eyes;
+    for(auto& part:model.evaluate(p,pose)) {
+        const auto& b=part.mesh.bounds;
+        result.crown=std::max(result.crown,b.maximum.z);
+        if(part.surfaceTag==5) eyes=.5f*(b.minimum.z+b.maximum.z);
+        result.parts.push_back({std::make_shared<Mesh>(std::move(part.mesh)),std::move(part.material)});
     }
-    std::vector<std::uint32_t> local;
-    local.reserve(source.vertices.size());
-    for(const auto& v:source.vertices){
-        auto& part=*parts[unsigned(v.material)];
-        local.push_back(static_cast<std::uint32_t>(part.vertices.size()));
-        // Tags 4..8 are local to the standard mesh shader. Keep the GPU layout unchanged.
-        const auto n=vec(v.normal), t=vec(v.tangent);
-        const auto tangent=glm::normalize(t-n*glm::dot(n,t));
-        part.vertices.push_back({vec(v.position),n,vec(v.color),
-            {v.surface_param,4.f+unsigned(v.material)},{v.uv[0],v.uv[1]},{tangent,1.f}});
-    }
-    for(std::size_t i=0;i<source.indices.size();i+=3){
-        const auto group=source.vertices[source.indices[i]].material;
-        auto& indices=parts[unsigned(group)]->indices;
-        for(unsigned j=0;j<3;++j){
-            const auto index=source.indices[i+j];
-            assert(source.vertices[index].material==group);
-            indices.push_back(local[index]);
-        }
-    }
-    for(auto& part:parts) if(part) part->finalize();
-    return {parts[0],parts[1],parts[2],parts[3],parts[4]};
+    // Untagged, single-mesh replacements have no separate eye bounds.
+    result.eyeZ=eyes.value_or(.925f*result.crown);
+    return result;
 }
 CarMeshes car(vehicles::Model model){
     auto body=std::make_shared<Mesh>(),glass=std::make_shared<Mesh>();

@@ -195,11 +195,11 @@ AccessNetwork buildAccess(const GlobalPlan &plan) {
             return stops;
           D prev = up;
           for (unsigned k = 0; k < stops; ++k) {
-            auto v =
+            auto next =
                 glm::normalize(glm::mix(up, gate, double(k + 1) / (stops + 1)));
-            if (!clear(world, prev, v))
+            if (!clear(world, prev, next))
               return {};
-            prev = v;
+            prev = next;
           }
           if (!clear(world, prev, gate))
             return {};

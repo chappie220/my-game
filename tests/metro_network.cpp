@@ -100,8 +100,9 @@ TEST(MetroNetwork, SharedPortsBridgeDeckAndControlledAccess) {
     EXPECT_LT(std::abs(a.elevation - b.elevation) /
                   glm::distance(a.point, b.point),
               .10);
-    if (r.kind <= StreetClass::UrbanExpressway)
+    if (r.kind <= StreetClass::UrbanExpressway) {
       EXPECT_TRUE(a.elevated && b.elevated);
+    }
     if (r.crossing == Crossing::RiverBridge)
       ++bridges;
     else if (a.elevated != b.elevated) {

@@ -104,8 +104,9 @@ void transport(const Plan &p) {
   for (auto &center : p.centers) {
     auto node = p.cells.at(center.cell).node;
     EXPECT_TRUE(major.at(node)) << name(center.role);
-    if (center.role == Function::Industry || center.role == Function::Logistics)
+    if (center.role == Function::Industry || center.role == Function::Logistics) {
       EXPECT_TRUE(cargo.at(node)) << center.id;
+    }
     if (center.role == Function::Transit ||
         center.role == Function::Commercial) {
       EXPECT_TRUE(reservations.at(node)) << center.id;
@@ -247,8 +248,9 @@ void fabric(const Plan &p) {
     EXPECT_NEAR(gardens, land.garden * km2, .5 * largestCell);
     EXPECT_NEAR(paddy, arable * land.paddyShare, .125 * largestCell);
     EXPECT_NEAR(tea, gardens * land.teaShare, .125 * largestCell);
-    if (land.woodland > 0.)
+    if (land.woodland > 0.) {
       EXPECT_NEAR(woods, land.woodland * km2, .5 * largestCell);
+    }
   }
   EXPECT_EQ(v.unreachableFields, 0u);
   EXPECT_EQ(v.farmHaul.contacts, std::ranges::count(p.cells, Pattern::Farmland,
@@ -372,8 +374,9 @@ void districts(const Plan &p) {
     assigned += total.assigned;
     capacity += total.capacity;
     employers += center.secondary && total.assigned.employment() > 0;
-    if (d.role == Function::Waterfront)
+    if (d.role == Function::Waterfront) {
       EXPECT_TRUE(p.cells[center.cell].waterfront);
+    }
     if (d.role == Function::Village && p.pitch >= 320.) {
       auto &c = p.cells.at(center.cell);
       std::set<Zone> junction;
@@ -393,18 +396,23 @@ void districts(const Plan &p) {
       EXPECT_EQ(c.blockCount, 16u);
       EXPECT_GT(c.totals.services, 0u);
       EXPECT_GT(c.totals.assigned.residents, 0u);
-      if (!c.waterfront)
+      if (!c.waterfront) {
         EXPECT_LT(c.totals.publicSpace, .2 * c.area);
+      }
     }
-    if (d.role == Function::Industry)
+    if (d.role == Function::Industry) {
       EXPECT_GT(total.assigned.jobs[unsigned(Sector::Industrial)], 0u);
-    if (d.role == Function::Logistics)
+    }
+    if (d.role == Function::Logistics) {
       EXPECT_GT(total.assigned.jobs[unsigned(Sector::Transport)], 0u);
-    if (d.role == Function::Core || d.role == Function::Commercial)
+    }
+    if (d.role == Function::Core || d.role == Function::Commercial) {
       EXPECT_GT(total.assigned.jobs[unsigned(Sector::Commercial)], 0u);
+    }
     if (d.role == Function::HighDensity || d.role == Function::MediumDensity ||
-        d.role == Function::LowDensity)
+        d.role == Function::LowDensity) {
       EXPECT_GT(total.assigned.residents, 0u);
+    }
   }
   for (unsigned i = 0; i < p.cells.size(); ++i)
     ASSERT_EQ(memberships[i], unsigned(p.cells[i].built())) << i;
@@ -698,8 +706,9 @@ TEST(MetroPlanning, HighlandTerracesRespectMarketsAndExplicitAreaLimits) {
     EXPECT_EQ(p.totals.assigned.residents, p.place.residents);
     EXPECT_EQ(p.totals.assigned.employment(), p.place.jobs);
     for (auto &c : p.cells) {
-      if (c.frozenSoil)
+      if (c.frozenSoil) {
         EXPECT_NE(c.pattern, Pattern::Farmland);
+      }
       if (!c.built())
         continue;
       cold += c.frozenSoil;
@@ -785,9 +794,10 @@ TEST(MetroPlanning, RuralPlansProtectNeighboringSettlementsInBothDirections) {
       ASSERT_TRUE(std::ranges::contains(p.reserves, site.id, &Place::id));
       auto center = Point(p.frame.local(site.up * p.world.radius));
       for (auto &cell : p.cells)
-        if (cell.built() || cell.pattern == Pattern::Farmland)
+        if (cell.built() || cell.pattern == Pattern::Farmland) {
           EXPECT_GE(glm::distance(center, cell.center),
                     site.radius + p.pitch * .84);
+        }
     }
   }
 }
@@ -1000,8 +1010,9 @@ TEST(MetroPlanning, HousingOnConstrainedLandDoesNotDisplaceRequiredJobs) {
     Id homes = 0;
     for (auto &district : p.districts) {
       if (district.role == Function::Industry ||
-          district.role == Function::Logistics)
+          district.role == Function::Logistics) {
         EXPECT_EQ(district.totals.capacity.residents, 0u);
+      }
       for (auto i : district.cells)
         for (auto &lot : generate(p, i).lots) {
           auto &b = lot.building;
@@ -1122,8 +1133,9 @@ TEST(MetroPlanning, ZhuhaiAndItsThreeDistrictsUseSeparateCatchments) {
       EXPECT_NEAR(p.continuity.garden / km2, 31341. / 1500., .14);
       EXPECT_GT(p.continuity.bridges, 0u);
     }
-    if (ref.key == "jinwan")
+    if (ref.key == "jinwan") {
       EXPECT_GT(p.continuity.water, .10 * p.continuity.jurisdiction);
+    }
   }
   EXPECT_EQ(residents, 2543100u);
   EXPECT_EQ(residents, all.catchment);

@@ -190,10 +190,10 @@ TEST(CityLots, RepositionWhenGroundFailsAndKeepPublicLandOpen) {
   auto lots = std::array{p, garden};
   auto original = construct({}, lots, plain);
   ASSERT_EQ(original.size(), 1u);
-  auto wetFront = [](Point p) {
-    auto g = plain(p);
+  auto wetFront = [](Point point) {
+    auto g = plain(point);
     // The direct entrance remains dry, but the west corner cannot be built.
-    if (p.x < 14 && p.y < 8.2)
+    if (point.x < 14 && point.y < 8.2)
       g.water = 1;
     return g;
   };
@@ -211,9 +211,9 @@ TEST(CityLots, RepositionWhenGroundFailsAndKeepPublicLandOpen) {
   }
   EXPECT_TRUE(
       construct({}, lots, [](Point) { return Ground{0, .23}; }).empty());
-  auto river = [](Point p) {
-    auto g = plain(p);
-    g.river = p.y > 0. ? .5 : 0.;
+  auto river = [](Point point) {
+    auto g = plain(point);
+    g.river = point.y > 0. ? .5 : 0.;
     return g;
   };
   EXPECT_TRUE(construct({}, lots, river).empty());
@@ -271,16 +271,19 @@ TEST(CityLots, FormControlsDensityAppearanceAndEntrance) {
     auto dense = make();
     p.intensity = 0;
     auto sparse = make();
-    if (form == Form::Tower || form == Form::Housing)
+    if (form == Form::Tower || form == Form::Housing) {
       EXPECT_GT(dense.floors, sparse.floors);
+    }
     if (form == Form::Boulevard) {
       EXPECT_EQ(dense.use, Use::Office);
       EXPECT_EQ(sparse.use, Use::Shop);
     }
-    if (form == Form::Civic)
+    if (form == Form::Civic) {
       EXPECT_EQ(dense.use, Use::Civic);
-    if (form == Form::Hillside)
+    }
+    if (form == Form::Hillside) {
       EXPECT_LE(dense.floors, 2u);
+    }
     EXPECT_GE(dense.apron, p.setback);
     EXPECT_NEAR(dense.entrance.y, dense.apron, 1.e-6);
     EXPECT_GT(dense.entrance.x, 0);

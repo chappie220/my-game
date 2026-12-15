@@ -1,7 +1,7 @@
 #include "engine/rhi/vulkan/scene_gpu.hpp"
 #include "engine/rhi/vulkan/scene_pipeline.hpp"
 #include "mesh_buffers.hpp"
-#include "scene_bindings.hpp"
+#include "scene_textures.hpp"
 #include "overlay_gpu.hpp"
 #include "transient_images.hpp"
 #include <algorithm>
@@ -51,9 +51,16 @@ Access accessFor(GraphAccess usage, bool depth) {
     }
     throw std::logic_error("unknown graph access");
 }
-VkSampler sampler(VkDevice device, VkFilter filter, VkSamplerAddressMode address) {
+VkSampler sampler(VkDevice device, VkFilter filter, VkSamplerAddressMode address,
+                  float anisotropy = 0.f) {
     VkSamplerCreateInfo info{};
     info.sType = VK_STRUCTURE_TYPE_SAMPLER_CREATE_INFO;
+    if (filter == VK_FILTER_LINEAR) {
+        info.mipmapMode = VK_SAMPLER_MIPMAP_MODE_LINEAR;
+        info.maxLod = VK_LOD_CLAMP_NONE;
+        info.anisotropyEnable = anisotropy > 0.f;
+        info.maxAnisotropy = anisotropy;
+    }
     info.magFilter = filter;
     info.minFilter = filter;
     info.addressModeU = address;
@@ -71,7 +78,8 @@ struct SceneGpu::Impl {
     VkDevice device;
     VkExtent2D extent;
     TransientImages images;
-    Image albedo, normal;
+    Image albedo, normal, orm;
+    SceneTextures textures;
     Buffer uniforms;
     OverlayGpu overlay;
     std::unique_ptr<Buffer> staging;
@@ -84,7 +92,7 @@ struct SceneGpu::Impl {
     std::vector<std::uint32_t> instanceOffsets;
     std::size_t instanceCapacity{};
     std::unordered_map<const Mesh *, std::unique_ptr<MeshBuffers>> meshes;
-    VkSampler tileSampler{}, shadowSampler{};
+    VkSampler tileSampler{}, repeatSampler{}, clampSampler{}, shadowSampler{};
     VkFormat format;
     Bindings bindings;
     Pipelines pipelines;
@@ -93,6 +101,8 @@ struct SceneGpu::Impl {
     Impl(VkPhysicalDevice a, VkDevice dev, VkExtent2D size, VkFormat color)
         : adapter(a), device(dev), extent(size), format(color), bindings(dev), pipelines(dev) {}
     ~Impl() {
+        vkDestroySampler(device, clampSampler, nullptr);
+        vkDestroySampler(device, repeatSampler, nullptr);
         vkDestroySampler(device, tileSampler, nullptr);
         vkDestroySampler(device, shadowSampler, nullptr);
     }
@@ -107,14 +117,17 @@ struct SceneGpu::Impl {
                    from.layout, to.layout, from.stage, from.mask, to.stage, to.mask);
     }
     static constexpr unsigned tileBytes = tileExtent.width * tileExtent.height * 4;
-    void createResources() {
+    void createResources(float anisotropy) {
         normal.create(adapter, device, VK_FORMAT_R8G8B8A8_UNORM, tileExtent,
                       VK_IMAGE_USAGE_TRANSFER_DST_BIT | VK_IMAGE_USAGE_SAMPLED_BIT,
                       VK_IMAGE_ASPECT_COLOR_BIT);
         albedo.create(adapter, device, VK_FORMAT_R8G8B8A8_SRGB, tileExtent,
                       VK_IMAGE_USAGE_TRANSFER_DST_BIT | VK_IMAGE_USAGE_SAMPLED_BIT,
                       VK_IMAGE_ASPECT_COLOR_BIT);
-        std::array<std::uint8_t, tileBytes * 2> pixels{};
+        orm.create(adapter, device, VK_FORMAT_R8G8B8A8_UNORM, {1, 1},
+                   VK_IMAGE_USAGE_TRANSFER_DST_BIT | VK_IMAGE_USAGE_SAMPLED_BIT, VK_IMAGE_ASPECT_COLOR_BIT);
+        std::array<std::uint8_t, tileBytes * 2 + 4> pixels{};
+        std::fill_n(pixels.begin() + tileBytes * 2, 3, 255);
         for (std::uint32_t y = 0; y < tileExtent.height; ++y) {
             for (std::uint32_t x = 0; x < tileExtent.width; ++x) {
                 auto offset = 4 * (y * tileExtent.width + x);
@@ -131,23 +144,19 @@ struct SceneGpu::Impl {
         staging->create(adapter, device, pixels.size(), VK_BUFFER_USAGE_TRANSFER_SRC_BIT, pixels.data());
         uniforms.create(adapter, device, sizeof(Uniforms), VK_BUFFER_USAGE_UNIFORM_BUFFER_BIT);
         tileSampler = sampler(device, VK_FILTER_LINEAR, VK_SAMPLER_ADDRESS_MODE_REPEAT);
+        repeatSampler = sampler(device, VK_FILTER_LINEAR, VK_SAMPLER_ADDRESS_MODE_REPEAT, anisotropy);
+        clampSampler = sampler(device, VK_FILTER_LINEAR, VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_EDGE, anisotropy);
         shadowSampler = sampler(device, VK_FILTER_NEAREST, VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_BORDER);
     }
 
-    void uploadTexture(VkCommandBuffer cmd, const Image &texture, unsigned offset) {
-        transition(cmd, texture.handle, VK_IMAGE_ASPECT_COLOR_BIT, VK_IMAGE_LAYOUT_UNDEFINED,
-                   VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT, 0,
-                   VK_PIPELINE_STAGE_TRANSFER_BIT, VK_ACCESS_TRANSFER_WRITE_BIT);
-        VkBufferImageCopy copy{};
-        copy.bufferOffset = offset;
-        copy.imageSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1};
-        copy.imageExtent = {tileExtent.width, tileExtent.height, 1};
-        vkCmdCopyBufferToImage(cmd, staging->handle, texture.handle, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL,
-                               1, &copy);
-        transition(cmd, texture.handle, VK_IMAGE_ASPECT_COLOR_BIT, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL,
-                   VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL, VK_PIPELINE_STAGE_TRANSFER_BIT,
-                   VK_ACCESS_TRANSFER_WRITE_BIT, VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT,
-                   VK_ACCESS_SHADER_READ_BIT);
+    MaterialImages defaults() const {
+        constexpr auto layout = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
+        return {{{tileSampler, albedo.view, layout}, {tileSampler, normal.view, layout},
+                 {tileSampler, orm.view, layout}}};
+    }
+    void update(VkDescriptorSet set, const MaterialImages &maps) {
+        bindings.update(set, uniforms, shadowSampler, maps, images.get(ShadowMap), images.get(Hdr),
+                        images.get(Depth));
     }
 
     void renderPass(VkCommandBuffer cmd, PassId pass, VkImageView target, const Frame &frame,
@@ -198,6 +207,7 @@ struct SceneGpu::Impl {
                                     &bindings.descriptor, 0, nullptr);
         if (useDepth) {
             auto bound = selected;
+            auto descriptor = bindings.descriptor;
             const auto transition = shadowPass ? pipelines.transitionShadow
                 : frame.reverseNear > 0 ? pipelines.transitionReverse : pipelines.transition;
             const VkDeviceSize identityOffset = 0;
@@ -206,11 +216,23 @@ struct SceneGpu::Impl {
                 if (shadowPass ? (!draw.castsShadow || !frame.shadows) : !draw.visible)
                     continue;
                 auto pipeline = draw.coverage.full() ? selected : transition;
-                if (!shadowPass && draw.material.model != Material::Model::Standard)
+                const auto &m = draw.material;
+                const bool cutout = m.alphaCutoff > 0.f;
+                if (cutout)
+                    pipeline = shadowPass ? pipelines.cutoutShadow
+                               : frame.reverseNear > 0 ? pipelines.cutoutReverse : pipelines.cutout;
+                else if (!shadowPass && m.model != Material::Model::Standard)
                     pipeline = pipelines.optionalPipeline(interiorVariant(draw));
                 if (bound != pipeline) {
                     vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, pipeline);
                     bound = pipeline;
+                }
+                const auto set = (!shadowPass || cutout) && m.textured()
+                                     ? textures.descriptor(m) : bindings.descriptor;
+                if (set != descriptor) {
+                    vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, bindings.layout, 0, 1,
+                                            &set, 0, nullptr);
+                    descriptor = set;
                 }
                 auto packed = draw.debugLevel;
                 if (!draw.coverage.full()) {
@@ -221,11 +243,10 @@ struct SceneGpu::Impl {
                                     (cutoff(draw.coverage.lower) << 11) | cutoff(draw.coverage.upper));
                 }
                 auto &mesh = *meshes.at(draw.mesh.get());
-                const auto &m = draw.material;
                 ObjectData data{draw.model,
                                 {m.baseColor, m.metallic},
                                 {m.emissive, m.roughness},
-                                {m.ao, m.normalScale, m.albedoWeight, packed}, draw.climate};
+                                {m.ao, m.normalScale, textureFactors(m), packed}, draw.climate};
                 vkCmdPushConstants(cmd, bindings.layout, objectStages, 0, sizeof(data), &data);
                 auto geometry = mesh.handle();
                 vkCmdBindVertexBuffers(cmd, 0, 1, &geometry, &mesh.offset);
@@ -249,6 +270,7 @@ struct SceneGpu::Impl {
         using Clock = std::chrono::steady_clock;
         if (textureReady)
             staging.reset();
+        textures.beginFrame();
         transfers.beginFrame();
         if (!frame.triangle()) {
             // This host-coherent buffer is updated only after the previous frame fence.
@@ -313,8 +335,9 @@ struct SceneGpu::Impl {
             if (!frame.volumes.empty() && frame.volumes.size() != frame.lights.size())
                 throw std::invalid_argument("local light volume count");
             if (!textureReady) {
-                uploadTexture(cmd, albedo, 0);
-                uploadTexture(cmd, normal, tileBytes);
+                uploadTexture(cmd, albedo, *staging, tileExtent, 1);
+                uploadTexture(cmd, normal, *staging, tileExtent, 1, tileBytes);
+                uploadTexture(cmd, orm, *staging, {1, 1}, 1, tileBytes * 2);
                 textureReady = true;
             }
             Uniforms u{
@@ -369,6 +392,15 @@ struct SceneGpu::Impl {
                     !(frame.blendSphere.w > 0.f && std::isfinite(glm::length(frame.blendSphere))))
                     throw std::invalid_argument("invalid coverage sphere");
                 draw.material.validate();
+                if (draw.material.textured())
+                    textures.use(adapter, device, cmd, draw.material);
+                if (draw.material.alphaCutoff > 0.f) {
+                    if (draw.visible)
+                        pipelines.ensure(bindings.layout, format,
+                                         frame.reverseNear > 0 ? Variant::CutoutReverse : Variant::Cutout);
+                    if (draw.castsShadow && frame.shadows)
+                        pipelines.ensure(bindings.layout, format, Variant::CutoutShadow);
+                }
                 if (draw.material.model != Material::Model::Standard) {
                     const bool glass = draw.material.model == Material::Model::Glass;
                     if (frame.reverseNear > 0 || (glass && draw.castsShadow))
@@ -399,6 +431,8 @@ struct SceneGpu::Impl {
             if (timestamps)
                 vkCmdWriteTimestamp2(cmd, VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT, timestamps, 7);
         }
+        textures.finish(bindings, defaults(), repeatSampler, clampSampler,
+                        [this](auto set, const auto &maps) { update(set, maps); });
         for (auto it = meshes.begin(); it != meshes.end();) {
             auto &mesh = it->second;
             if (mesh->used) {
@@ -414,14 +448,15 @@ struct SceneGpu::Impl {
         }
         // All leases, including shadow-only draws, are now accounted for.
         stats.meshBytes += walking.collect();
-        stats.allocatedBytes = overlay.bytes() + images.bytes() + albedo.allocated + normal.allocated + uniforms.allocated +
+        stats.allocatedBytes = overlay.bytes() + images.bytes() + albedo.allocated + normal.allocated + orm.allocated + uniforms.allocated +
                                (staging ? staging->allocated : 0) +
                                (instanceBuffer ? instanceBuffer->allocated : 0);
         for (auto &[key, mesh] : meshes)
             stats.meshBytes += mesh->geometry.allocated;
         for (const auto &mesh : freePages)
             stats.meshBytes += mesh->geometry.allocated;
-        stats.deviceLocalBytes = images.bytes() + albedo.allocated + normal.allocated + stats.meshBytes;
+        stats.deviceLocalBytes = images.bytes() + albedo.allocated + normal.allocated + orm.allocated + stats.meshBytes;
+        textures.account(stats.deviceLocalBytes, stats.allocatedBytes);
         for (const auto &upload : uploadPages)
             stats.meshBytes += upload->allocated;
         // As with dedicated transfers, temporary staging is scene memory.
@@ -429,9 +464,10 @@ struct SceneGpu::Impl {
     }
 };
 
-SceneGpu::SceneGpu(VkPhysicalDevice adapter, VkDevice device, VkFormat color, VkExtent2D extent)
+SceneGpu::SceneGpu(VkPhysicalDevice adapter, VkDevice device, VkFormat color, VkExtent2D extent,
+                   float textureAnisotropy)
     : impl_(std::make_unique<Impl>(adapter, device, extent, color)) {
-    impl_->createResources();
+    impl_->createResources(textureAnisotropy);
     impl_->bindings.create();
     resize(extent);
     impl_->pipelines.rebuild(impl_->bindings.layout, color);
@@ -443,8 +479,8 @@ void SceneGpu::resize(VkExtent2D extent) {
     if (gpu.images.bytes() && gpu.extent.width == extent.width && gpu.extent.height == extent.height)
         return;
     gpu.images.resize(gpu.adapter, gpu.device, extent);
-    gpu.bindings.update(gpu.uniforms, gpu.tileSampler, gpu.shadowSampler, gpu.albedo,
-                        gpu.images.get(ShadowMap), gpu.normal, gpu.images.get(Hdr), gpu.images.get(Depth));
+    gpu.textures.invalidate(gpu.bindings);
+    gpu.update(gpu.bindings.descriptor, gpu.defaults());
     gpu.extent = extent;
 }
 

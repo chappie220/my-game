@@ -230,10 +230,12 @@ TEST(HomeDoors, EveryLeverRemainsWithinItsPhysicalEnvelopeWhenDepressed) {
       auto room = std::ranges::find(p->rooms, d.to, &Room::id);
       ASSERT_NE(room, p->rooms.end());
       if (!d.from || room->purpose == Purpose::Bedroom ||
-          room->purpose == Purpose::Bath)
+          room->purpose == Purpose::Bath) {
         EXPECT_EQ(state.doors[i], 0.);
-      if (room->purpose == Purpose::Living)
+      }
+      if (room->purpose == Purpose::Living) {
         EXPECT_EQ(state.doors[i], 1.);
+      }
       auto leaf = buildDoor(d, b.designKey(), b.use);
       if (!d.from) {
         inspect(leaf.panel);
@@ -278,8 +280,9 @@ TEST(HomeDoors, LockDrivesASeparateKnobAndPreventsLeverOrWheelTravel) {
       if (e.kind == Kind::Lock || e.kind == Kind::Unlock ||
           e.kind == Kind::Rattle)
         sounds.push_back(e.kind);
-    if (!g.room())
+    if (!g.room()) {
       EXPECT_FALSE(g.canTurnBolt(g.action()));
+    }
   };
   Tour(game, "locked").advance(game, 0, 1, capture);
   auto &state = game.session().homes.at(p.building);
@@ -305,8 +308,9 @@ TEST(HomeDoors, LockDrivesASeparateKnobAndPreventsLeverOrWheelTravel) {
   for (int i = 0; i < 9; ++i) {
     game.step({.use = i == 0, .doorNotches = 3}, tick);
     capture(game);
-    if (i == 2)
+    if (i == 2) {
       EXPECT_GT(game.rattle(p.building), .8);
+    }
     EXPECT_EQ(state.doors.front(), 0.);
     EXPECT_EQ(state.targetDegrees.front(), 0u);
   }

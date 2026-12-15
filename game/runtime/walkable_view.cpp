@@ -210,6 +210,7 @@ struct View::State {
         {vehicles::Model::electric,-31.0f,-2.95f,-.056f,0.f},
         {vehicles::Model::trail,12.f,3.02f,-.056f,0.f}}};
     std::array<xiangzhou::CarMeshes,2> carMeshes{};
+    std::optional<character::Model> avatarModel;
     xiangzhou::AvatarMeshes avatarMeshes{};
     city::home::hud::Font hudFont;
     unsigned studioView{};
@@ -247,6 +248,7 @@ struct View::State {
                                            site->surveyLayout,site->surveyOrigin.z));
             publicSpace.push_back(draw(xiangzhou::coast(*site),coat({1,1,1})));
             rampSupport=makeDistrictSupport(district);
+            avatarModel.emplace(c.characterAsset);
             profileSlot.emplace(c.homeState,c.seed);
             const auto profile=profileSlot->load({character::randomize(c.seed).values});
             avatarProfile.values=profile.appearance;
@@ -254,6 +256,16 @@ struct View::State {
             thirdPerson=profile.thirdPerson;
             creator=c.characterCreator||c.xiangzhouView=="creator";
             draft=avatarProfile;
+            const auto& view=c.xiangzhouView;
+            if(view=="front" || view=="three-quarter" || view=="female" || view=="bust" || view=="full") {
+                creator=true;
+                draft={};
+                const bool feminine=view=="female";
+                draft.values[unsigned(character::Field::gender)]=feminine?-10:7;
+                draft.values[unsigned(character::Field::hair)]=feminine?3:0;
+                angle=view=="front"?0.:view=="full"?.14:.64;
+                studioView=view=="full"?2u:view=="bust"?1u:0u;
+            }
             for(unsigned i=0;i<cars.size();++i) {
                 carMeshes[i]=xiangzhou::car(cars[i].model);
                 if(!vehicles::support(cars[i],[&](float x,float y){return driveSurface(x,y);}))
@@ -846,8 +858,8 @@ struct View::State {
             const auto phase=static_cast<int>(32.*gait/6.2831853072);
             const auto weight=static_cast<int>(6.*walkWeight+.5);
             const auto key=driving?4096:weight*64+(weight?phase:0);
-            if(!avatarMeshes.skin||key!=poseKey){
-                avatarMeshes=xiangzhou::avatar(avatarProfile,{static_cast<float>(phase*6.2831853072/32.),
+            if(avatarMeshes.parts.empty()||key!=poseKey){
+                avatarMeshes=xiangzhou::avatar(*avatarModel,avatarProfile,{static_cast<float>(phase*6.2831853072/32.),
                     static_cast<float>(weight/6.),driving.has_value()});
                 poseKey=key;
             }
@@ -855,7 +867,7 @@ struct View::State {
         glm::mat4 pose;
         if(driving){
             // Place the soles on the cabin floor and follow the vehicle on slopes.
-            const float seat=.235f-avatarMeshes.leather->bounds.minimum.z;
+            constexpr float seat=.235f;
             const auto cabin=glm::translate(carPose(cars[*driving]),{0,.33f,seat});
             pose=glm::rotate(cabin,-1.57079633f,up);
         } else {
@@ -863,18 +875,8 @@ struct View::State {
             const float yaw=creator?float(angle):float(std::atan2(forward.y,forward.x)-1.570796326795);
             pose=glm::rotate(glm::translate(glm::mat4(1),creator?studioOrigin:vector(here())),yaw,up);
         }
-        auto submit=[&](const std::shared_ptr<const Mesh>& part,float roughness){
-            if(!part) return;
-            Material material;
-            material.model=Material::Model::Standard;
-            material.roughness=roughness;
-            frame.draws.push_back(draw(part,material,pose));
-        };
-        submit(avatarMeshes.skin,.58f);
-        submit(avatarMeshes.eyes,.035f);
-        submit(avatarMeshes.hair,.54f);
-        submit(avatarMeshes.cloth,.88f);
-        submit(avatarMeshes.leather,.44f);
+        for(const auto& part:avatarMeshes.parts)
+            frame.draws.push_back(draw(part.mesh,part.material,pose));
     }
     void earlyHud(Frame& frame,const Window& window) {
         const auto [w,h]=window.pixels();
@@ -947,23 +949,23 @@ struct View::State {
         auto aim=overview?glm::vec3{14,-2,2.2}:street?glm::vec3{4,1,3.8}:corner?glm::vec3{14.8f,-13.4f,1.45f}:eye+vector(walker.facing());
         bool showAvatar=false;
         if(creator){
-            if(!avatarMeshes.skin) avatarMeshes=xiangzhou::avatar(draft);
-            const auto& eyes=avatarMeshes.eyes->bounds;
-            const float eyeZ=(eyes.minimum.z+eyes.maximum.z)*.5f;
-            const float crown=avatarMeshes.hair->bounds.maximum.z;
-            const std::array centers{eyeZ+.012f,eyeZ-.16f,crown*.5f};
-            const std::array distances{.79f,1.55f,crown*2.32f};
+            if(avatarMeshes.parts.empty()) avatarMeshes=xiangzhou::avatar(*avatarModel,draft);
+            const float eyeZ=avatarMeshes.eyeZ;
+            const float crown=avatarMeshes.crown;
+            const std::array centers{eyeZ-.008f,eyeZ-.17f,crown*.5f};
+            const std::array distances{.650f,1.42f,crown*2.24f};
             const float centerZ=centers[studioView];
             verticalOffset=std::clamp(verticalOffset,.04f-centerZ,crown-centerZ);
-            aim=studioOrigin+up*(centerZ+verticalOffset);
+            const float depth=studioView==0?.073f:studioView==1?.04f:0.f;
+            aim=studioOrigin+up*(centerZ+verticalOffset)+depth*glm::vec3(-std::sin(angle),std::cos(angle),0);
             eye=aim+glm::vec3{0,distances[studioView]*zoom,0};
             const auto lightCenter=studioOrigin+up*eyeZ;
             auto lamp=[&](glm::vec3 offset,glm::vec3 color,float power){
                 frame.lights.push_back({{lightCenter+offset,4.5f},{color,power},{0,0,0,-2.f},{}});
             };
-            lamp({-.94f,1.21f,.42f},{1.f,.96f,.91f},5.3f);
-            lamp({1.08f,1.07f,.035f},{1.f,.91f,.84f},1.62f);
-            lamp({.86f,-.81f,.51f},{.76f,.87f,1.f},7.2f);
+            lamp({-1.21f,.92f,.78f},{1.f,.956f,.925f},6.15f);
+            lamp({1.08f,1.07f,.12f},{.72f,.83f,1.f},1.23f);
+            lamp({.86f,-.81f,.51f},{.72f,.84f,1.f},9.8f);
         }
         if(site&&!creator&&!overview&&!street&&!corner&&!walker.peeking()){
             const auto pp=here();
@@ -1004,9 +1006,9 @@ struct View::State {
         else {
             frame.clear={.024f,.026f,.030f};
             frame.fog={.013f,.0145f,.0175f,0.f};
-            frame.light.intensity=1.56f;
+            frame.light.intensity=1.26f;
             frame.light.color={1.f,.97f,.95f};
-            frame.exposure=1.08f;
+            frame.exposure=1.04f;
         }
         emitEarly(frame,showAvatar);
         if(site&&!creator&&quests.active()==quests::Quest::Drive) {

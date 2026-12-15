@@ -7,6 +7,7 @@
 #include <sstream>
 #include <stdexcept>
 #include <system_error>
+#include <string_view>
 #include <utility>
 #include <fcntl.h>
 #include <sys/file.h>
@@ -36,13 +37,20 @@ std::uint64_t hash(std::string_view bytes) {
     for(unsigned char c:bytes) h=(h^c)*1099511628211ULL;
     return h;
 }
-std::string encode(const Profile& p,std::uint64_t key) {
+struct Format {
+    std::string_view magic;
+    std::size_t sliders;
+};
+constexpr Format v2{"OMG-XIANGZHOU-2",22},v3{"OMG-XIANGZHOU-3",24};
+static_assert(static_cast<unsigned>(character::Field::gender)==v2.sliders);
+static_assert(static_cast<unsigned>(character::Field::count)==v3.sliders);
+std::string encode(const Profile& p,std::uint64_t key,Format format) {
     quests::QuestManager test;
     if(!test.restore(p.quests)) problem("invalid quest progression");
-    std::string body=std::format("OMG-XIANGZHOU-2 {} {} {}",key,p.thirdPerson,unsigned(p.quests.active));
+    std::string body=std::format("{} {} {} {}",format.magic,key,p.thirdPerson,unsigned(p.quests.active));
     for(auto n:p.quests.steps) body+=std::format(" {}",unsigned(n));
     if(!character::valid(character::Profile{p.appearance})) problem("invalid character profile");
-    for(auto n:p.appearance) body+=std::format(" {}",n);
+    for(std::size_t i=0;i<format.sliders;++i) body+=std::format(" {}",p.appearance[i]);
     return std::format("{}\n{}\n",body,hash(body));
 }
 Profile decode(const std::string& bytes,std::uint64_t key) {
@@ -52,7 +60,7 @@ Profile decode(const std::string& bytes,std::uint64_t key) {
     std::string magic,mode;
     std::uint64_t seed;
     unsigned active;
-    if(!(in>>magic>>seed>>mode>>active) || magic!="OMG-XIANGZHOU-2" || seed!=key
+    if(!(in>>magic>>seed>>mode>>active) || (magic!=v2.magic && magic!=v3.magic) || seed!=key
        || (mode!="true" && mode!="false") || active>2)
         problem("incompatible Xiangzhou profile");
     p.thirdPerson=mode=="true";
@@ -62,8 +70,11 @@ Profile decode(const std::string& bytes,std::uint64_t key) {
         if(!(in>>value) || value>4) problem("invalid quest step");
         step=static_cast<std::uint8_t>(value);
     }
-    for(auto& n:p.appearance) if(!(in>>n)) problem("missing character slider");
-    if(encode(p,key)!=bytes) problem("Xiangzhou profile checksum mismatch");
+    // Verify the original encoding before migrating. The new sliders default to zero in memory.
+    const auto format=magic==v2.magic?v2:v3;
+    for(std::size_t i=0;i<format.sliders;++i)
+        if(!(in>>p.appearance[i])) problem("missing character slider");
+    if(encode(p,key,format)!=bytes) problem("Xiangzhou profile checksum mismatch");
     return p;
 }
 }
@@ -74,7 +85,7 @@ ProfileSlot::ProfileSlot(std::filesystem::path path,std::uint64_t seed):path_(st
 Profile ProfileSlot::load(Profile fallback) const {return cached_.value_or(fallback);}
 void ProfileSlot::save(const Profile& p) {
     if(path_.empty()) return;
-    auto bytes=encode(p,key_);
+    auto bytes=encode(p,key_,v3);
     if(bytes==revision_) return;
     const auto parent=path_.has_parent_path()?path_.parent_path():std::filesystem::path(".");
     const File directory{open(parent.c_str(),O_RDONLY|O_DIRECTORY|O_CLOEXEC)};

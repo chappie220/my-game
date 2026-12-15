@@ -41,8 +41,9 @@ TEST_P(SettlementTerrain, ConnectedFromSurveyToConsumers) {
               std::accumulate(best.terms.begin(), best.terms.end(), 0.),
               1.e-12);
   for (auto &a : s.site.candidates)
-    if (a.rejected.empty())
+    if (a.rejected.empty()) {
       EXPECT_GE(best.score, a.score);
+    }
   auto &grid = *s.grid;
   EXPECT_NEAR(grid(Point{}).height, best.ground.height, 1e-6);
   EXPECT_THROW(grid(Point(grid.extent() + 1, 0)), std::out_of_range);
@@ -115,9 +116,10 @@ TEST_P(SettlementTerrain, ConnectedFromSurveyToConsumers) {
         EXPECT_GE(glm::dot(p - boundary[i], Point{-d.y, d.x}), -1e-5);
       }
     for (auto &other : s.buildings)
-      if (b.id < other.id)
+      if (b.id < other.id) {
         EXPECT_TRUE(separated(b.footprint, other.footprint) ||
                     separated(other.footprint, b.footprint));
+      }
   }
   auto &first = s.buildings.front();
   auto center =
@@ -133,9 +135,10 @@ TEST_P(SettlementTerrain, ConnectedFromSurveyToConsumers) {
     for (auto &edge : net.links) {
       EXPECT_GE(edge.flow, -1e-7);
       EXPECT_LE(edge.flow, edge.capacity + 1.e-6);
-      if (net.kind == Utility::Drain)
+      if (net.kind == Utility::Drain) {
         EXPECT_GE(net.nodes.at(edge.from).elevation + 1e-7,
                   net.nodes.at(edge.to).elevation);
+      }
     }
   }
   EXPECT_EQ(s.buildings.size(), s.utilities.interiors.size());

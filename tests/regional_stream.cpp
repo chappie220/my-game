@@ -39,9 +39,10 @@ TEST(RegionalStream, EveryLinkHasOneOwnerAndTwoPagesShareThePort) {
       ASSERT_LT(e.a, n.nodes.size());
       ASSERT_LT(e.b, n.nodes.size());
       EXPECT_TRUE(links.insert(e.id).second);
-      if (e.corridor)
+      if (e.corridor) {
         EXPECT_TRUE(std::ranges::contains(v.page->corridors, e.corridor,
                                           &Corridor::id));
+      }
     }
     for (auto &c : v.page->corridors) {
       EXPECT_TRUE(c.a == i || c.b == i);

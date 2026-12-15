@@ -58,8 +58,9 @@ TEST(CityUtilities, BalanceRoutingAndServices) {
       EXPECT_LE(edge.flow, edge.capacity);
       balance[edge.from] -= edge.flow;
       balance[edge.to] += edge.flow;
-      if (net.kind == Utility::Drain)
+      if (net.kind == Utility::Drain) {
         EXPECT_GE(net.nodes[edge.from].elevation, net.nodes[edge.to].elevation);
+      }
     }
     unsigned customers = 0;
     for (size_t i = 0; i < net.nodes.size(); ++i) {

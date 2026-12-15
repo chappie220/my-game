@@ -124,8 +124,9 @@ TEST(Hydrology, AnnualWaterAndSedimentClosure) {
     for (auto &c : a) {
         EXPECT_GE(c.water, 0);
         EXPECT_GE(c.sediment, 0);
-        if (c.receiver >= 0)
+        if (c.receiver >= 0) {
             EXPECT_GE(c.spill, a[c.receiver].spill);
+        }
         wet += (c.moisture + c.groundwater + c.water + c.snow) * c.area;
         cut += c.erosion * c.area;
         solids += (c.sediment + c.deposited) * c.area;

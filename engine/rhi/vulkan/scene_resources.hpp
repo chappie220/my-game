@@ -89,14 +89,14 @@ struct Image {
     VkDeviceSize allocated{};
     VkImageView view{};
     void create(VkPhysicalDevice adapter, VkDevice dev, VkFormat format, VkExtent2D size,
-                VkImageUsageFlags usage, VkImageAspectFlags aspect) {
+                VkImageUsageFlags usage, VkImageAspectFlags aspect, std::uint32_t mipLevels = 1) {
         device = dev;
         VkImageCreateInfo info{};
         info.sType = VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO;
         info.imageType = VK_IMAGE_TYPE_2D;
         info.format = format;
         info.extent = {size.width, size.height, 1};
-        info.mipLevels = 1;
+        info.mipLevels = mipLevels;
         info.arrayLayers = 1;
         info.samples = VK_SAMPLE_COUNT_1_BIT;
         info.tiling = VK_IMAGE_TILING_OPTIMAL;
@@ -116,7 +116,7 @@ struct Image {
         vi.image = handle;
         vi.viewType = VK_IMAGE_VIEW_TYPE_2D;
         vi.format = format;
-        vi.subresourceRange = {aspect, 0, 1, 0, 1};
+        vi.subresourceRange = {aspect, 0, mipLevels, 0, 1};
         check(vkCreateImageView(dev, &vi, nullptr, &view), "create scene image view");
     }
     ~Image() {
@@ -131,7 +131,8 @@ struct Image {
 
 inline void transition(VkCommandBuffer cmd, VkImage image, VkImageAspectFlags aspect,
                        VkImageLayout oldLayout, VkImageLayout newLayout, VkPipelineStageFlags2 srcStage,
-                       VkAccessFlags2 srcAccess, VkPipelineStageFlags2 dstStage, VkAccessFlags2 dstAccess) {
+                       VkAccessFlags2 srcAccess, VkPipelineStageFlags2 dstStage, VkAccessFlags2 dstAccess,
+                       std::uint32_t baseMip = 0, std::uint32_t mipCount = 1) {
     VkImageMemoryBarrier2 b{};
     b.sType = VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER_2;
     b.srcStageMask = srcStage;
@@ -143,7 +144,7 @@ inline void transition(VkCommandBuffer cmd, VkImage image, VkImageAspectFlags as
     b.srcQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
     b.dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
     b.image = image;
-    b.subresourceRange = {aspect, 0, 1, 0, 1};
+    b.subresourceRange = {aspect, baseMip, mipCount, 0, 1};
     VkDependencyInfo deps{};
     deps.sType = VK_STRUCTURE_TYPE_DEPENDENCY_INFO;
     deps.imageMemoryBarrierCount = 1;

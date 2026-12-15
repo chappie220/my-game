@@ -158,8 +158,9 @@ TEST_F(MetroEdits, OverviewAndFinerMeshesAgreeAfterUnload) {
     for (auto lod : {Lod::District, Lod::Neighborhood, Lod::Building}) {
       auto mesh = geometry(model, {p.core, lod, a.building.entrance});
       EXPECT_EQ(mesh.facades + mesh.proxies, page.lots.size() - 1);
-      if (lod == Lod::Building)
+      if (lod == Lod::Building) {
         EXPECT_GT(mesh.facades, 0u);
+      }
       EXPECT_TRUE(
           std::ranges::contains(mesh.mesh.vertices, paint, &Vertex::albedo));
     }

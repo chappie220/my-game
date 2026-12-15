@@ -220,6 +220,11 @@ void Context::initialize(SDL_Window* target, bool validation, bool windowSurface
     const char* required = VK_KHR_SWAPCHAIN_EXTENSION_NAME;
     VkDeviceCreateInfo request{};
     request.sType = VK_STRUCTURE_TYPE_DEVICE_CREATE_INFO;
+    VkPhysicalDeviceFeatures enabled{};
+    enabled.samplerAnisotropy = support.features.samplerAnisotropy;
+    if (enabled.samplerAnisotropy)
+        textureAnisotropy = std::min(8.f, properties.limits.maxSamplerAnisotropy);
+    request.pEnabledFeatures = &enabled;
     request.pNext = &features;
     request.queueCreateInfoCount = graphicsFamily == presentFamily ? 1u : 2u;
     request.pQueueCreateInfos = queues;

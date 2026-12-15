@@ -159,10 +159,10 @@ void retainCore(Graph &g, unsigned root) {
 // Never publish an unmodelled crossing or overlap with a separate street.
 bool conflict(const Graph &g, unsigned a, unsigned b, const Polygon &line,
               double width) {
-  auto near = [](Point p, Point a, Point b, double pad) {
-    Point u = b - a;
+  auto near = [](Point p, Point start, Point end, double pad) {
+    Point u = end - start;
     return glm::distance(p,
-                         a + u * std::clamp(glm::dot(p - a, u) / glm::dot(u, u),
+                         start + u * std::clamp(glm::dot(p - start, u) / glm::dot(u, u),
                                             0., 1.)) < pad;
   };
   for (auto &e : g.edges) {

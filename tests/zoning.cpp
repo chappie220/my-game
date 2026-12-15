@@ -108,10 +108,12 @@ TEST(Zoning, FreightAccessAndReversedInput) {
     ASSERT_NE(z, zones.end());
     EXPECT_NE(z->use, Land::Green);
     EXPECT_EQ(z->use == Land::Industrial, b.use == Use::Factory);
-    if (z->use == Land::Commercial)
+    if (z->use == Land::Commercial) {
       EXPECT_TRUE(b.use == Use::Shop || b.use == Use::Office);
-    if (z->use == Land::Civic)
+    }
+    if (z->use == Land::Civic) {
       EXPECT_EQ(b.use, Use::Civic);
+    }
     if (b.use == Use::Factory) {
       factory = true;
       auto &e = x.g.edges.at(p->edge);
@@ -136,9 +138,10 @@ TEST(Zoning, AccessEnergyWaterAndConservationVetoes) {
     auto zones = zoneBlocks(x.l, x.g, x.b, level, x.d);
     EXPECT_FALSE(
         std::ranges::contains(zones, Land::Industrial, &LocalZone::use));
-    if (i == 3)
+    if (i == 3) {
       EXPECT_TRUE(std::ranges::all_of(
           zones, [](auto &z) { return z.use == Land::Protected; }));
+    }
   }
 }
 TEST(Zoning, AnImpossibleSetbackVetoesIndustryRatherThanHousing) {
@@ -169,10 +172,11 @@ TEST(Zoning, ConfigurableFloodAndIndustrialBuffers) {
   EXPECT_TRUE(std::ranges::contains(zones, Land::Industrial, &LocalZone::use));
   EXPECT_TRUE(std::ranges::contains(zones, Land::Urban, &LocalZone::use));
   for (auto &z : zones)
-    if (z.use == Land::Industrial)
+    if (z.use == Land::Industrial) {
       for (auto &other : zones)
         EXPECT_GE(separation(z.boundary, other.boundary),
                   matrix.distance(z.use, other.use));
+    }
 }
 } // namespace
 } // namespace omg::city

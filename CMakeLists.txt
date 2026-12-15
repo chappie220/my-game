@@ -36,13 +36,14 @@ if(NOT OMG_PCF_RADIUS MATCHES "^[01]$")
 endif()
 set(shader_sources debug/triangle.vert debug/triangle.frag material/mesh.vert
     material/mesh.frag material/home.frag postprocess/overlay.vert postprocess/overlay.frag
-    shadow/shadow.vert shadow/coverage.frag postprocess/tone.vert postprocess/tone.frag
+    shadow/shadow.vert shadow/coverage.frag shadow/shadow_cutout.frag postprocess/tone.vert postprocess/tone.frag
     postprocess/walk_tone.frag)
 set(shader_dependencies ${shader_sources} common/scene.glsl common/draw.glsl common/coverage.glsl
-    common/walk_coverage.glsl lighting/brdf.glsl shadow/filter.glsl)
+    common/cutout.glsl common/film.glsl common/walk_coverage.glsl lighting/brdf.glsl shadow/filter.glsl)
 list(TRANSFORM shader_dependencies PREPEND "shaders/")
 set(shader_outputs "${OMG_SHADER_DIR}/manifest.json" "${OMG_SHADER_DIR}/transition.frag.spv"
-    "${OMG_SHADER_DIR}/home_transition.frag.spv")
+    "${OMG_SHADER_DIR}/home_transition.frag.spv" "${OMG_SHADER_DIR}/mesh_cutout.frag.spv"
+    "${OMG_SHADER_DIR}/shadow_cutout.vert.spv")
 foreach(shader IN LISTS shader_sources)
   get_filename_component(name "${shader}" NAME)
   list(APPEND shader_outputs "${OMG_SHADER_DIR}/${name}.spv")
@@ -170,7 +171,14 @@ if(BUILD_TESTING)
   add_executable(omg_graph_tests tests/test_render_graph.cpp tests/visibility.cpp tests/mesh_ranges.cpp)
   target_link_libraries(omg_graph_tests PRIVATE omg_options glm::glm GTest::gtest_main)
   gtest_discover_tests(omg_graph_tests DISCOVERY_MODE PRE_TEST)
+  add_executable(omg_texture_tests tests/texture_pbr_pipeline.cpp)
+  target_link_libraries(omg_texture_tests PRIVATE omg_options glm::glm GTest::gtest_main)
+  add_test(NAME texture.contract COMMAND omg_texture_tests --gtest_filter=TextureContract.*)
   if(OMG_GRAPHICS_TESTS)
+    target_compile_definitions(omg_texture_tests PRIVATE OMG_GRAPHICS_TESTS)
+    target_link_libraries(omg_texture_tests PRIVATE omg_platform omg_rhi)
+    add_test(NAME runtime.texture_pbr COMMAND omg_texture_tests --gtest_filter=TexturePipeline.*)
+    set_tests_properties(runtime.texture_pbr PROPERTIES TIMEOUT 120 LABELS gpu RUN_SERIAL ON)
     add_test(NAME runtime.interiors COMMAND "${Python3_EXECUTABLE}" "${PROJECT_SOURCE_DIR}/tests/home_graphics.py"
         $<TARGET_FILE:omg_runtime> "${CMAKE_BINARY_DIR}/interior-captures")
     set_tests_properties(runtime.interiors PROPERTIES TIMEOUT 420 LABELS gpu RUN_SERIAL ON)
@@ -201,7 +209,7 @@ if(BUILD_TESTING)
     add_test(NAME runtime.planet COMMAND "${Python3_EXECUTABLE}" "${PROJECT_SOURCE_DIR}/tests/planet_graphics.py" $<TARGET_FILE:omg_runtime> "${CMAKE_BINARY_DIR}/planet-captures")
     set_tests_properties(runtime.planet PROPERTIES TIMEOUT 240 LABELS gpu RUN_SERIAL ON)
     # Keep the suite isolated even if a new CLI case forgets --headless.
-    set_tests_properties(runtime.interiors runtime.metropolitan runtime.civilization runtime.settlement runtime.mesh_residency runtime.input
+    set_tests_properties(runtime.interiors runtime.metropolitan runtime.civilization runtime.settlement runtime.mesh_residency runtime.texture_pbr runtime.input
         runtime.graphics runtime.environment runtime.planet PROPERTIES ENVIRONMENT_MODIFICATION
         "DISPLAY=unset:;WAYLAND_DISPLAY=unset:;WAYLAND_SOCKET=unset:;XAUTHORITY=unset:;SDL_VIDEO_DRIVER=set:dummy")
   endif()

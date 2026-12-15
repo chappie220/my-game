@@ -1,5 +1,6 @@
 #version 450
 #include "common/scene.glsl"
+#include "common/film.glsl"
 
 layout(set = 0, binding = 4) uniform sampler2D hdrImage;
 layout(location = 0) out vec4 outColor;
@@ -19,6 +20,5 @@ void main() {
         hdr += scene.sunColor.rgb * scene.lightDirection.w * exp(-scene.sunColor.w/24000.)
              * (.18*pow(alignment,32.)+3.*smoothstep(.99995,.99999,alignment));
     }
-    hdr *= scene.settings.x;
-    outColor = vec4(hdr / (1. + hdr), 1.);
+    outColor = vec4(film(hdr), 1.);
 }

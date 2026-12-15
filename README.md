@@ -2,6 +2,10 @@
 
 OMG 是以 C++23、SDL3 和 Vulkan 1.3 实现的独立引擎。当前可在程序化行星上从全球交通和农业网络进入多中心城市，按需生成街坊、住宅、公共空间与农田。
 
+## 角色工作室
+
+运行 `build/release/omg_runtime --character-creator` 编辑人物。香洲街区与工作室共用 [hm08 人物和内嵌贴图](assets/character/README.md)。[角色接入说明](docs/XIANGZHOU_PLAYABLE.md)列出自定义 GLB 的约定和离屏回读命令。
+
 ## 步行进屋
 
 [构建 Release](#cachyos-构建与运行) 后，先用无头模式看一扇半开的住宅门。
@@ -52,7 +56,7 @@ build/release/omg_runtime --headless --play --frames 1 --route ajar \
 在已配置 Vulkan 驱动的 CachyOS 上安装工具和开发库。使用系统包提供的 Loader、头文件与着色器工具。
 
 ```bash
-sudo pacman -S --needed clang compiler-rt cmake ninja sdl3 vulkan-headers vulkan-icd-loader vulkan-tools vulkan-validation-layers shaderc spirv-tools glm gtest python
+sudo pacman -S --needed clang compiler-rt cmake ninja sdl3 vulkan-headers vulkan-icd-loader vulkan-tools vulkan-validation-layers shaderc spirv-tools glm gtest python json-c libpng
 tools/probe-environment.sh
 cmake --preset debug -DOMG_GRAPHICS_TESTS=ON
 cmake --build --preset debug
@@ -82,6 +86,7 @@ ctest --preset asan
 | SDL3（Zlib） | 窗口、输入、系统事件、Surface、门声播放和资源路径 |
 | 可选 FreeType 和 Fontconfig | 解析本机字体和绘制步行提示。缺少依赖或中文字形时使用内置英文点阵 |
 | Vulkan Loader / Headers（Loader 为 Apache-2.0，Headers 为 Apache-2.0 或 MIT） | 系统图形 API 与设备分派 |
+| json-c（MIT）、libpng（PNG Reference Library License） | GLB 元数据和内嵌 PNG 解码，形变、蒙皮与材质绑定由 OMG 实现 |
 | GLM（MIT） | 相机、坐标变换与材质向量 |
 | shaderc、SPIRV-Tools（Apache-2.0） | 构建期 GLSL 编译、SPIR-V 验证与反汇编，Python 3 标准库执行接口检查 |
 | GoogleTest（BSD-3-Clause） | 测试目标 |

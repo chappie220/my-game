@@ -242,8 +242,9 @@ Vec route(const Plan &plan, unsigned slices) {
     for (unsigned i = 0; i < slices; ++i) {
       auto next = walk(c, feet, d / double(slices));
       EXPECT_TRUE(canStand(c, next));
-      if (slices >= 100)
+      if (slices >= 100) {
         EXPECT_LE(std::abs(next.z - feet.z), stepHeight);
+      }
       feet = next;
     }
   };

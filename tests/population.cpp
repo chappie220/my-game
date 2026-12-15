@@ -13,8 +13,9 @@ TEST(Population, CatchmentsConservePeopleAndSupportSatelliteLoading) {
   std::vector<Id> sum(p.regions.size());
   for (auto &a : p.places) {
     ASSERT_TRUE(ids.insert(a.id).second);
-    if (a.parent)
+    if (a.parent) {
       EXPECT_TRUE(ids.contains(a.parent));
+    }
     sum[a.region] += a.residents;
     EXPECT_LE(a.jobs, a.residents);
     EXPECT_GE(3 * a.homes, a.residents);

@@ -340,10 +340,11 @@ TEST(HomeScene, LightHeightsAndFadeIntervalsMatchSurveySpace) {
       auto mask = draw.coverage;
       EXPECT_GT(std::round(mask.upper * 2047), std::round(mask.lower * 2047));
       if (distance >= 22.95 &&
-          draw.material.model != omg::Material::Model::Standard)
+          draw.material.model != omg::Material::Model::Standard) {
         EXPECT_GT(
             glm::distance(glm::vec3(draw.model[3]), glm::vec3(plan.origin)),
             .01f);
+      }
     }
   }
 }

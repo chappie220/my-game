@@ -77,8 +77,9 @@ TEST(Weather, AnnualResponseAndAltitude) {
         weather(cells, {}, k, b);
         if (k == 2700)
             summer = cells[3].air;
-        if (k == 7100)
+        if (k == 7100) {
             EXPECT_GT(summer, cells[3].air + 15.);
+        }
         for (auto &c : cells) {
             ASSERT_GT(c.air, 160.);
             ASSERT_LT(c.air, 350.);

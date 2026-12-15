@@ -33,17 +33,19 @@ TEST(MultiRegion, FullPlanetConservesPopulationAndSeparatesSettlementCaps) {
     inhabited.insert(s.landmass);
     if (a.type <= SettlementType::SmallCity)
       cities.insert(s.landmass);
-    if (a.residents >= 1000000)
+    if (a.residents >= 1000000) {
       EXPECT_TRUE(connected.contains(a.region));
+    }
     if (a.type == SettlementType::Farmstead &&
         planet::arcDistance(a.up, r.up, p.config.world.radius) > 5000)
       ++separate;
     for (unsigned j = 0; j < i; ++j) {
       auto &b = p.places[j];
       if (glm::distance(a.up, b.up) * p.config.world.radius <=
-          a.radius + b.radius)
+          a.radius + b.radius) {
         EXPECT_GT(planet::arcDistance(a.up, b.up, p.config.world.radius),
                   a.radius + b.radius);
+      }
     }
   }
   for (unsigned i = 0; i < p.regions.size(); ++i) {
@@ -114,8 +116,9 @@ TEST(MultiRegion, SparseWorldBoundsAgricultureAndHonorsTheActualFoundation) {
   for (auto &hub : p.centers) {
     auto &s = p.survey[hub.region];
     EXPECT_TRUE(s.usableMask & (1u << s.anchor));
-    if (hub.population >= 1000000)
+    if (hub.population >= 1000000) {
       EXPECT_GT(p.land[hub.region].transport, 0.);
+    }
   }
 }
 TEST(MultiRegion, NestedPlanningAndMalformedQueueSizes) {

@@ -3,6 +3,7 @@
 #include <chrono>
 #include <cmath>
 #include <numbers>
+#include <optional>
 
 namespace omg::city::metro {
 namespace {
@@ -77,7 +78,7 @@ bool against(const Plan &p, const Neighborhood &c, const Block &b,
 }
 
 struct OpenSpace {
-  Point central;
+  std::optional<Point> central;
   double parkRadius{};
   const Plan &p;
   explicit OpenSpace(const Plan &plan) : p(plan) {
@@ -135,7 +136,8 @@ struct OpenSpace {
                  : Space::None;
     }
     auto pos = (p.nodes[b.nodes[0]].point + p.nodes[b.nodes[2]].point) * .5;
-    if (c.urban() && i != p.core && glm::distance(pos, central) < parkRadius)
+    // This urban, non-industrial cell was itself eligible in the site search.
+    if (c.urban() && i != p.core && glm::distance(pos, central.value()) < parkRadius)
       return Space::CentralPark;
     if (i == center.cell && ordinal == c.blockCount - 1)
       return Space::DistrictPark;

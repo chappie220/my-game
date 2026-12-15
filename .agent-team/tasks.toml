@@ -794,3 +794,126 @@ evidence = ".agent-team/reports/hillside-house.md，独立检查网格绕序、�
 [task.gate.performance]
 result = "passed"
 evidence = ".agent-team/reports/hillside-house.md，参考场景固定帧预算与绘制数烟测；软件驱动，不据此承诺显卡帧率"
+
+[[task]]
+id = "OMG-HUMAN-001"
+title = "人物渲染一期：材质贴图、毛发裁剪、皮肤扩散与 AgX"
+team = "Rendering"
+owner = "studio-cto"
+input = "681d7cea9cbc0b8156d0d7e4712c321c5b240654fc5de6b26089e3fddf0a8211"
+output = "材质及 Vulkan 实现、着色器 ABI、离屏验证与回归"
+paths = ["engine/renderer", "engine/rhi/vulkan", "shaders", "tools/shader_build.py", "CMakeLists.txt", "tests/texture_pbr_pipeline.cpp", "game/runtime/metro_display.cpp", "engine/settlement/access.cpp", "engine/settlement/buildings.cpp", "engine/settlement/roads.cpp", "docs/RENDERING.md", "docs/MATERIAL_SYSTEM.md", "docs/GPU_RESOURCE_LIFECYCLE.md", "docs/PBR_IMPLEMENTATION.md", ".agent-team"]
+depends = []
+acceptance = ["全变体 SPIR-V 验证", "贴图、裁剪、投影与扩散离屏验证", "香洲六视角无验证错误"]
+branch = "main"
+candidate = "c24b061401c749dadee09b9ac694560329772696b5255747ada6390b66b01b40"
+status = "Completed"
+implementer = "studio-cto"
+
+[task.gate.build]
+result = "passed"
+evidence = ".agent-team/reports/human-phase1.md，GCC 15.2 -Werror 完整构建，PCF 0、1 两组各 17 个 SPIR-V 模块"
+
+[task.gate.test]
+result = "passed"
+by = "test-engineer"
+evidence = ".agent-team/reports/human-phase1.md，独立执行 5 项测试与 17 个模块验证，llvmpipe 核心和同步验证零错误"
+
+[task.gate.static]
+result = "passed"
+evidence = "git diff --check，零编译警告，Vulkan 1.3 SPIR-V 反射检查"
+
+[task.gate.interface]
+result = "passed"
+evidence = "ABI 11 保留 128 B 推送常量，材质、网格驻留、步行、香洲与通用图形回归通过"
+
+[task.gate.review]
+result = "passed"
+by = "independent-code-reviewer"
+evidence = ".agent-team/reports/human-phase1.md，复审眼睛粗糙度、玻璃覆盖、裁剪噪声、UV、阴影与资源寿命通过"
+
+[task.gate.performance]
+result = "passed"
+evidence = ".agent-team/reports/human-phase1.md，固定 512×320 参考场景，24 次绘制，设备本地分配增加 64 B"
+
+[[task]]
+id = "OMG-HUMAN-002"
+title = "人物二三期 GLB、人体烘焙与香洲接入"
+team = "Rendering"
+owner = "studio-cto"
+input = "681d7ce + OMG-HUMAN-001 工作区"
+output = "人物资产、导入器、编辑器、存档与离屏验证"
+paths = ["engine/resources", "game/character", "game/xiangzhou", "game/runtime", "game/settlement/walkable_targets.cmake", "tools/bake_character_assets.py", "tools/character_maps.py", "tools/capture_character.py", "tools/shader_build.py", "docs/RENDERING.md", "docs/XIANGZHOU_PLAYABLE.md", "README.md", "assets/character", "tests", "CMakeLists.txt", "shaders"]
+depends = ["OMG-HUMAN-001"]
+acceptance = ["GLB 与形变测试", "离屏六视图", "来源复核", "特写局部画质留给 OMG-HUMAN-003"]
+branch = "main"
+candidate = "12b198f340a7adfa11fd20ac9fb8c176e3d4bd1e7a26c262db73adc8c8531bd1"
+status = "Completed"
+implementer = "studio-cto"
+
+[task.gate.build]
+result = "passed"
+evidence = ".agent-team/reports/human-phase23.md，GCC 15.2 -Werror、ABI 12 及 17 个模块"
+
+[task.gate.test]
+result = "passed"
+by = "test-engineer"
+evidence = ".agent-team/reports/human-phase23.md，独立运行 7 项通过，核心及同步验证零错误，摄影级观感单独验收"
+
+[task.gate.review]
+result = "passed"
+by = "independent-code-reviewer"
+evidence = ".agent-team/reports/human-phase23.md，复核骨架、权重、UV、眼色、胡须绕序、材质和裁剪标记"
+
+[task.gate.static]
+result = "passed"
+evidence = ".agent-team/reports/human-phase23.md，GLB 校验零诊断，SPIR-V 验证、git diff --check"
+
+[task.gate.interface]
+result = "passed"
+evidence = ".agent-team/reports/human-phase23.md，存档第 2 版迁移、内置路径、自定义优先级与损坏输入"
+
+[task.gate.performance]
+result = "passed"
+evidence = ".agent-team/reports/human-phase23.md，32 个姿态样本 CPU 中位 11.34 至 14.11 ms，独显未测"
+
+[[task]]
+id = "OMG-HUMAN-003"
+title = "人物特写毛发、眼周与手部姿势定向修订"
+team = "Rendering"
+owner = "studio-cto"
+input = "OMG-HUMAN-002 快照 12b198f340a7adfa11fd20ac9fb8c176e3d4bd1e7a26c262db73adc8c8531bd1"
+output = "更新烘焙资产与 CPU 手部动画，六视图对照"
+paths = ["game/character", "game/settlement/walkable_targets.cmake", "engine/settlement/metro/land_use.cpp", "game/highrise/targets.cmake", "tools/bake_character_assets.py", "tools/character_maps.py", "assets/character", "tests", "shaders", "docs", ".agent-team"]
+depends = ["OMG-HUMAN-002"]
+acceptance = ["睫毛与眉毛采样、眼周色调", "长短发边缘和层次", "三姿势腕指关节与形变", "确定性和离屏验证"]
+branch = "main"
+candidate = "1a6147adf11cfaac1c4404a2d1b08741ebb31cddb7a4db05ac2da72c29740bef"
+status = "Review"
+implementer = "studio-cto"
+
+[task.gate.build]
+result = "passed"
+evidence = ".agent-team/reports/human-polish.md，GCC 15.2 -Werror，17 个 Vulkan 1.3 SPIR-V 模块"
+
+[task.gate.test]
+result = "passed"
+by = "test-engineer"
+evidence = ".agent-team/reports/human-polish.md，10 项独立验收和 3 项公园用例通过，六机位回读"
+
+[task.gate.static]
+result = "passed"
+evidence = ".agent-team/reports/human-polish.md，Khronos 验证无诊断，重复烘焙逐字节相同，git diff --check"
+
+[task.gate.interface]
+result = "passed"
+evidence = ".agent-team/reports/human-polish.md，保留 13 个旧关节编号，45 关节新档，存档与着色器 ABI 不变"
+
+[task.gate.review]
+result = "passed"
+by = "independent-code-reviewer"
+evidence = ".agent-team/reports/human-polish.md，复核切线基、法线、鬓角接缝、关节轴及 GCC 告警修订"
+
+[task.gate.performance]
+result = "passed"
+evidence = ".agent-team/reports/human-polish.md，32 个步态样本对照，默认 CPU 中位 13.56 与 13.55 ms"

@@ -22,7 +22,11 @@ static_assert(offsetof(Uniforms, volumes) == 1264 && sizeof(LightVolume) == 208 
 static_assert(sizeof(ObjectData) == 128 && offsetof(ObjectData, climate) == 112);
 constexpr auto objectStages = VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT;
 
+using MaterialImages = std::array<VkDescriptorImageInfo, 3>;
+
 struct Bindings {
+    static constexpr unsigned maxMaterials = 128;
+    std::vector<VkDescriptorSet> freeSets;
     VkDevice device;
     VkDescriptorSetLayout descriptorLayout{};
     VkDescriptorPool pool{};
@@ -37,7 +41,7 @@ struct Bindings {
         vkDestroyDescriptorSetLayout(device, descriptorLayout, nullptr);
     }
     void create() {
-        std::array<VkDescriptorSetLayoutBinding, 7> bindings{};
+        std::array<VkDescriptorSetLayoutBinding, 8> bindings{};
         bindings[0] = {0, VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER, 1, objectStages, nullptr};
         for (unsigned i = 1; i < 5; ++i)
             bindings[i] = {i, VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, 1, VK_SHADER_STAGE_FRAGMENT_BIT,
@@ -45,27 +49,25 @@ struct Bindings {
         bindings[5] = {5, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, 1, VK_SHADER_STAGE_FRAGMENT_BIT, nullptr};
         bindings[6] = {6, VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, 1, VK_SHADER_STAGE_FRAGMENT_BIT,
                        nullptr};
+        bindings[7] = {7, VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, 1, VK_SHADER_STAGE_FRAGMENT_BIT,
+                       nullptr};
         VkDescriptorSetLayoutCreateInfo set{};
         set.sType = VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO;
         set.bindingCount = bindings.size();
         set.pBindings = bindings.data();
         check(vkCreateDescriptorSetLayout(device, &set, nullptr, &descriptorLayout),
               "create descriptor set layout");
-        const VkDescriptorPoolSize sizes[] = {{VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER, 1},
-                                              {VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, 5},
-                                              {VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, 1}};
+        constexpr unsigned count = 1 + maxMaterials;
+        const VkDescriptorPoolSize sizes[] = {{VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER, count},
+                                              {VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, 6 * count},
+                                              {VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, count}};
         VkDescriptorPoolCreateInfo pi{};
         pi.sType = VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO;
-        pi.maxSets = 1;
+        pi.maxSets = count;
         pi.poolSizeCount = 3;
         pi.pPoolSizes = sizes;
         check(vkCreateDescriptorPool(device, &pi, nullptr, &pool), "create descriptor pool");
-        VkDescriptorSetAllocateInfo ai{};
-        ai.sType = VK_STRUCTURE_TYPE_DESCRIPTOR_SET_ALLOCATE_INFO;
-        ai.descriptorPool = pool;
-        ai.descriptorSetCount = 1;
-        ai.pSetLayouts = &descriptorLayout;
-        check(vkAllocateDescriptorSets(device, &ai, &descriptor), "allocate scene descriptors");
+        descriptor = allocate();
         VkPushConstantRange range{objectStages, 0, sizeof(ObjectData)};
         VkPipelineLayoutCreateInfo li{};
         li.sType = VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO;
@@ -74,6 +76,21 @@ struct Bindings {
         li.pushConstantRangeCount = 1;
         li.pPushConstantRanges = &range;
         check(vkCreatePipelineLayout(device, &li, nullptr, &layout), "create scene pipeline layout");
+    }
+    VkDescriptorSet allocate() {
+        if (!freeSets.empty()) {
+            auto result = freeSets.back();
+            freeSets.pop_back();
+            return result;
+        }
+        VkDescriptorSetAllocateInfo ai{};
+        ai.sType = VK_STRUCTURE_TYPE_DESCRIPTOR_SET_ALLOCATE_INFO;
+        ai.descriptorPool = pool;
+        ai.descriptorSetCount = 1;
+        ai.pSetLayouts = &descriptorLayout;
+        VkDescriptorSet result{};
+        check(vkAllocateDescriptorSets(device, &ai, &result), "allocate scene descriptors");
+        return result;
     }
     void overlay(const Buffer &pixels, VkDeviceSize bytes) {
         VkDescriptorBufferInfo storage{pixels.handle, 0, bytes};
@@ -86,21 +103,21 @@ struct Bindings {
         write.pBufferInfo = &storage;
         vkUpdateDescriptorSets(device, 1, &write, 0, nullptr);
     }
-    void update(const Buffer &uniforms, VkSampler tile, VkSampler nearest, const Image &albedo,
-                const Image &shadow, const Image &normal, const Image &hdr, const Image &depth) {
+    void update(VkDescriptorSet dst, const Buffer &uniforms, VkSampler nearest, const MaterialImages &maps,
+                const Image &shadow, const Image &hdr, const Image &depth) {
         VkDescriptorBufferInfo buffer{uniforms.handle, 0, sizeof(Uniforms)};
         const VkDescriptorImageInfo images[] = {
-            {tile, albedo.view, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL},
+            maps[0],
             {nearest, shadow.view, VK_IMAGE_LAYOUT_DEPTH_STENCIL_READ_ONLY_OPTIMAL},
-            {tile, normal.view, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL},
+            maps[1],
             {nearest, hdr.view, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL},
-            {nearest, depth.view, VK_IMAGE_LAYOUT_DEPTH_STENCIL_READ_ONLY_OPTIMAL}};
-        constexpr std::array<unsigned, 6> slots{0, 1, 2, 3, 4, 6}; // 5 belongs to the sparse overlay
+            {nearest, depth.view, VK_IMAGE_LAYOUT_DEPTH_STENCIL_READ_ONLY_OPTIMAL}, maps[2]};
+        constexpr std::array<unsigned, 7> slots{0, 1, 2, 3, 4, 6, 7}; // 5 belongs to the sparse overlay
         std::array<VkWriteDescriptorSet, slots.size()> writes{};
         for (unsigned i = 0; i < writes.size(); ++i) {
             auto &w = writes[i];
             w.sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET;
-            w.dstSet = descriptor;
+            w.dstSet = dst;
             w.dstBinding = slots[i];
             w.descriptorCount = 1;
             w.descriptorType =

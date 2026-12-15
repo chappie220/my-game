@@ -91,8 +91,9 @@ void expectReservedSpace(const Lot &plot, const Courtyard &yard) {
     };
     EXPECT_TRUE(separate(b.footprint));
     EXPECT_TRUE(separate(arrival));
-    if (!b.serviceBay.empty())
+    if (!b.serviceBay.empty()) {
       EXPECT_TRUE(separate(b.serviceBay));
+    }
   }
 }
 
@@ -366,8 +367,9 @@ TEST_F(MetroYards, RepeatableProgramsWithPrivateAccessAndCrownClearance) {
       EXPECT_GT(clearance(yard.boundary, tree.center), tree.radius);
       EXPECT_LT(clearance(yard.activity, tree.center), -tree.radius);
       EXPECT_LT(clearance(yard.approach, tree.center), -tree.radius);
-      if (yard.path)
+      if (yard.path) {
         EXPECT_LT(clearance(*yard.path, tree.center), -tree.radius);
+      }
     }
   }
   EXPECT_EQ(kinds.size(), 6u);
@@ -551,8 +553,9 @@ TEST_F(MetroYards, SidewalkAndParkCanopiesRespectAccessAndLocalClimate) {
       canopy.append(mesh);
       for (auto &v : mesh.vertices) {
         // Road width 12 m, 1.74 m footway on each side.
-        if (v.position.z < tree.root.z + 3.75)
+        if (v.position.z < tree.root.z + 3.75) {
           EXPECT_GT(std::abs(v.position.y + 7.), 4.26);
+        }
       }
     } else {
       ++inPark;

@@ -74,8 +74,9 @@ TEST(MetroCamera, LongDistrictFlightsShowTheGroundAndAcceptRedirects) {
     auto now = reverse.sample(i / 360.);
     EXPECT_GT(glm::dot(now.forward(), previous.forward()), .999);
     EXPECT_GT(now.eye.z, now.datum + 1.7);
-    if (now.eye.z - now.datum < 200.)
+    if (now.eye.z - now.datum < 200.) {
       EXPECT_EQ(Point(now.eye), Point(village.eye));
+    }
     previous = now;
   }
   EXPECT_EQ(previous.eye, village.eye);
@@ -111,8 +112,9 @@ TEST(MetroCamera, FlightEasesBothEndsAndTakesShortTurn) {
     double shift = glm::distance(next.eye, sample.eye);
     EXPECT_LT(shift, 35.);
     EXPECT_GT(glm::dot(next.forward(), sample.forward()), .999);
-    if (!steps || f.arrived())
+    if (!steps || f.arrived()) {
       EXPECT_LT(shift, 1.);
+    }
     if (steps == 20) {
       EXPECT_GT(next.eye.z, sample.eye.z);
       EXPECT_EQ(Point(next.eye), Point(street.eye));
@@ -157,8 +159,9 @@ TEST(MetroCamera, OrthographicToStreetMaintainsScaleAndCanReverse) {
     ASSERT_LE(width(a), previous);
     ASSERT_GT(width(a), .955 * previous);
     ASSERT_GT(a.eye.z, a.datum + 1.7);
-    if (a.eye.z - a.datum < 200.)
+    if (a.eye.z - a.datum < 200.) {
       ASSERT_EQ(Point(a.eye), Point(street.eye));
+    }
     previous = width(a);
   }
   EXPECT_DOUBLE_EQ(previous, width(street));
@@ -247,10 +250,12 @@ TEST(MetroCamera, FringeFollowsTheAllocatedFarmLegsAndConnectedStreets) {
       auto q = Point(s.eye) * (p.world.radius / (p.world.radius + s.eye.z));
       auto cell = index.locate(p, q);
       ASSERT_NE(cell, none);
-      if (!i)
+      if (!i) {
         EXPECT_EQ(cell, route.field);
-      if (i == 360)
+      }
+      if (i == 360) {
         EXPECT_EQ(cell, route.urban);
+      }
       market |= cell == route.service;
       if (cell != previous) {
         previous = cell;
@@ -261,15 +266,17 @@ TEST(MetroCamera, FringeFollowsTheAllocatedFarmLegsAndConnectedStreets) {
         auto &f = b.footprint;
         auto uv =
             glm::inverse(glm::dmat2(f[1] - f[0], f[3] - f[0])) * (q - f[0]);
-        if (glm::clamp(uv, -.1, 1.1) == uv)
+        if (glm::clamp(uv, -.1, 1.1) == uv) {
           ASSERT_GT(s.eye.z, project(p, q, b.base + b.height).z + 2.);
+        }
       }
       double floor = project(p, q, surface.height(p, cell, q)).z;
       ASSERT_NEAR(s.datum, floor, 1.e-6);
       double altitude = s.eye.z - floor;
       ASSERT_GT(altitude, 35.);
-      if (cell == route.service || !i || i == 360)
+      if (cell == route.service || !i || i == 360) {
         ASSERT_LT(altitude, 200.);
+      }
       auto delta = s.eye - last.eye;
       ASSERT_LT(glm::length(delta), .3 * altitude);
       ASSERT_LT(glm::length(delta - velocity), .08 * altitude);

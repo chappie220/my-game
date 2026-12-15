@@ -1,6 +1,6 @@
 #pragma once
 #include "engine/renderer/frame.hpp"
-#include "game/character/creator.hpp"
+#include "game/character/model.hpp"
 #include "game/vehicles/vehicles.hpp"
 #include "game/settlement/xiangzhou_site.hpp"
 #include <span>
@@ -9,8 +9,15 @@
 
 namespace omg::city::home::hud { class Font; }
 namespace omg::xiangzhou {
-struct AvatarMeshes { std::shared_ptr<const Mesh> skin, eyes, hair, cloth, leather; };
-AvatarMeshes avatar(const character::Profile&, character::Pose={});
+struct AvatarPart {
+    std::shared_ptr<const Mesh> mesh;
+    Material material;
+};
+struct AvatarMeshes {
+    std::vector<AvatarPart> parts;
+    float eyeZ{}, crown{};
+};
+AvatarMeshes avatar(const character::Model&,const character::Profile&,character::Pose={});
 struct CarMeshes { std::shared_ptr<const Mesh> body, glass; };
 CarMeshes car(vehicles::Model);
 std::shared_ptr<const Mesh> coast(const settlement::walkable::XiangzhouSite&);
