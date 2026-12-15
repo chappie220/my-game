@@ -1,28 +1,41 @@
 ---
 name: gameplay-systems
-description: 实现 OMG 的玩家控制、交互和会话状态。适用于暂停恢复、失效交互、异步场景切换或重复结算。
+description: 实现和验证 OMG 的玩家控制、镜头切换、角色定制界面、门窗交互、会话状态与香洲可玩循环。适用于暂停恢复、失效交互、异步切场和防重复结算。
 ---
 
 # 玩法状态与交互
 
 ## 适用与边界
 
-适用于输入、镜头、交互、暂停、会话和玩家状态。将 [RuntimeConfig](../../../game/runtime/runtime.hpp) 与 [运行循环](../../../game/runtime/runtime.cpp) 分开检查。地表探索已由 [planet::Session](../../../game/runtime/planet_session.cpp) 和 [Expedition](../../../engine/persistence/planet_state.hpp) 维护。聚落查看器读 [SettlementView](../../../game/runtime/settlement_view.cpp)，都市圈镜头读 [metro::View](../../../game/runtime/metro_view.cpp)。就业容量不代表已实现职业、背包或工资结算。
+- **触发条件**：玩家输入与镜头控制、香洲角色捏脸/交互会话、局部街区步行与门窗操作、暂停/失焦状态迁移及防重复业务结算。
+- **不适用**：持久化文件协议交 `save-persistence`，物理碰撞扫掠交 `physics-simulation`，NPC 自主规划交 `autonomous-npc`。
+- **真实入口**：
+  - 主循环与镜头：[参数入口](../../../game/runtime/main.cpp)、[RuntimeConfig](../../../game/runtime/runtime.hpp)、[运行循环](../../../game/runtime/runtime.cpp)、[planet::Session](../../../game/runtime/planet_session.cpp)、[Expedition](../../../engine/persistence/planet_state.hpp)、[SettlementView](../../../game/runtime/settlement_view.cpp) 与 [metro::View](../../../game/runtime/metro_view.cpp)。
+  - 香洲可玩模式与角色定制：[角色定制器](../../../game/character/creator.hpp)（24 项外观参数、4 分类与 3 镜头预设）、[角色模型](../../../game/character/model.hpp) 与 [香洲可玩说明](../../../docs/XIANGZHOU_PLAYABLE.md)（就业规划容量不等于已实现的职业/工资/背包结算）。
+  - `--play` 局部街区步行：[步行会话](../../../game/gameplay/neighborhood.cpp)、[HomeView](../../../game/runtime/home_view.cpp)、[HomeTour](../../../game/gameplay/home_tour.cpp) 与 [门窗交互](../../../game/gameplay/door_controls.cpp)。
 
-镜头切换检查起止姿态、短弧转向、时间步与插值中断，覆盖尚未就绪时的第二次输入。分别测试交互路径和固定路线回放。用 [输入事件](../../../tests/tests_input.cpp)、[窗口](../../../tests/platform.cpp) 与 [跨地表运行](../../../tests/planet_civilization.py) 定位输入丢失或瞬移。
+## 执行流程
 
-局部街区的 [步行会话](../../../game/gameplay/neighborhood.cpp) 由 `--play` 进入。[View](../../../game/runtime/home_view.cpp) 锁存 SDL 事件，[Tour](../../../game/gameplay/home_tour.cpp) 在无头环境驱动同一固定步。先按 [门窗交互](../../../game/gameplay/door_controls.cpp) 区分朝向、距离、所在房间、供电与锁舌状态，再核对意图、执行进度和音效事件。用 [输入夹具](../../../tests/home_controls.cpp) 验证零步、补步和失焦。半开、反锁与猫眼应覆盖保存后恢复以及退离门扇扫掠区。
+1. **绘制完整状态转移表**：沿 `main.cpp`、[窗口实现](../../../engine/platform/window.cpp) 与 [帧时钟](../../../engine/core/frame_clock.hpp) 追踪输入到 tick 的链路，显式定义源状态、事件、前置条件、目标状态与副作用，明确暂停、失焦和卸载时输入锁存、音频与模拟的行为。
+2. **隔离输入意图与权威提交**：用 C++23 值对象表示玩家意图，在世界 tick 起点按稳定顺序消费（单 tick 消费 `m` 条命令为 `O(m)`）。查询与实际提交间重新校验实体代际、距离、朝向、所在房间、供电与锁舌状态，条件失效时给出明确拒绝反馈且不卡死后续交互。
+3. **用独立代际隔离异步切场与结算**：会话、世界与异步请求使用独立身份；离开或重载前先失效请求代际再释放资源，晚到回调在提交前校验代际。重试复用同一业务结算 ID，由经济或保存所有者在提交边界去重。
+4. **镜头与可玩交互边界处理**：镜头切换核对起止姿态、短弧转向、步长及尚未就绪时的第二次输入中断；分别测试实时交互与固定路线回放（如 `HomeTour` 无头驱动同一固定步）。门窗半开、反锁、猫眼须覆盖保存恢复及退离门扇扫掠区。
+5. **保持状态提交串行可控**：后台仅准备不可变加载结果，在主模拟线程统一提交；测得真实阻塞前不引入并发状态修改。
 
-## 约束与工作流程
+## 质量检查与验收
 
-1. 从 [参数入口](../../../game/runtime/main.cpp)、[窗口实现](../../../engine/platform/window.cpp) 和 [帧时钟](../../../engine/core/frame_clock.hpp) 追踪输入与 tick。草拟源状态、事件、前置条件、目标状态和副作用。暂停、窗口失焦和世界卸载各自定义持有输入、播放和模拟的行为。
-2. 以 C++23 值对象表示意图，把输入转换与游戏权威状态更新放在不同边界。世界 tick 开始时按稳定顺序消费命令。在查询与实际提交之间重新校验实体代际、距离或前置条件，失效后仍能继续交互。
-3. 会话、世界与异步请求使用各自明确的身份。离开和重载时先失效请求代际，再释放持有的资源。晚到结果在提交前验证代际。重试一次可复用同一业务结算 ID，由经济或保存所有者在自己的提交边界去重。
-4. 单 tick 消费 m 条命令是 O(m)，队列空间随保留条目线性增长。为状态准备不可变的后台加载结果，在主模拟线程提交；在测到阻塞之前保持状态转移串行。
+- 运行输入、角色、步行与香洲玩法回归：
+  ```bash
+  ctest --preset debug --no-tests=error -R '^(xiangzhou\.(quests|character|vehicles|profile)|HomeControls)'
+  ```
+- 结合 SDL3 真实路径与固定 tick 夹具（[输入事件](../../../tests/tests_input.cpp)、[窗口](../../../tests/platform.cpp)、[输入夹具](../../../tests/home_controls.cpp)、[香洲角色测试](../../../tests/xiangzhou_character.cpp) 与 [跨地表运行](../../../tests/planet_civilization.py)），覆盖零步/补步、同 tick 互斥事件、焦点丢失、过期回调、取消重试与双击确认，验证业务副作用唯一且拒绝有反馈。
 
-## 验收与常见错误
+## 常见错误
 
-运行 SDL3 下的真实用户路径，并用固定 tick 的自动夹具重放正常进入、同 tick 的互斥事件、焦点丢失、过期资源回调、取消后重试与两次确认。业务副作用只有一个，所有拒绝均有明确反馈。常见错误有直接让窗口回调改变世界、取消后忽略晚到结果，以及将按钮禁用当作持久化去重方案。
+- 在 SDL 窗口回调中直接修改权威世界状态。
+- 取消异步加载或切换镜头后未校验代际，被晚到结果覆写新会话。
+- 仅靠 UI 禁用按钮代替提交边界的业务去重。
+- 把香洲或聚落的就业/人口规划容量当作已落地的职业与工资结算逻辑。
 
 ## 参考资料
 

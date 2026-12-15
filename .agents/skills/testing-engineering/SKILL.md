@@ -1,44 +1,47 @@
 ---
 name: testing-engineering
-description: 为 OMG 独立设计和执行单元、运行时、确定性及回归验收。用于选择 CTest 用例、Sanitizer 和带可重复判据的测试夹具。
+description: 为 OMG 独立设计和执行单元、运行时、确定性、Sanitizer 及图形回读回归验收。用于选择 CTest 用例、构造可重复测试夹具与记录缺测。
 ---
 
 # 测试工程
 
 ## 适用与边界
 
-从公开入口验证基础系统、图形运行时和生成系统的行为。性能预算与图像目视分别由对应负责人验证。评估技能时，分别记录结构、客户端识别、路由判断和实作结果。
+- **触发条件**：为引擎基础系统、程序生成、持久化、玩法或 Vulkan 无头运行时设计回归用例、执行独立验收及 Sanitizer 排查。
+- **不适用**：性能归因交 `performance-analysis`，纯代码静态审查交 `code-review`，目视画质最终签核由具备显示条件的验收者完成。
+- **构建与发现入口**：先查 [构建目标](../../../CMakeLists.txt)、[基础目标](../../../engine/foundation.cmake)、[可步行与香洲目标](../../../game/settlement/walkable_targets.cmake) 和 [CMake 预设](../../../CMakePresets.json)；始终用 `ctest --preset <preset> -N` 确认匹配，并附加 `--no-tests=error` 防空跑。
 
-查看 [目标与标签](../../../CMakeLists.txt) 以及 [基础目标](../../../engine/foundation.cmake)。先构建再以 `ctest --preset release -N` 核对发现结果。过滤用例附加 `--no-tests=error`。使用无头测试，Vulkan 设备与验证层可用时显式配置 `cmake --preset release -DOMG_GRAPHICS_TESTS=ON`，执行 `cmake --build --preset release` 与 `ctest --preset release -L gpu --no-tests=error`。普通配置默认关闭图形测试，记录缓存开关。聚落验收分别测 [跨区域运行](../../../tests/planet_civilization.py)、[都市圈导出](../../../tests/metropolitan.py)、[球面与连续性](../../../tests/metro_planning.cpp) 和 [分页](../../../tests/metro_stream.cpp)。
+## 执行流程
 
-步行与门窗优先用 `cmake --build --preset release --target omg_runtime omg_home_tests`，随后执行 `SDL_VIDEO_DRIVER=dummy SDL_AUDIO_DRIVER=dummy build/release/omg_home_tests`。开启图形测试后执行 `ctest --preset release -R '^runtime[.]interiors$' --no-tests=error --output-on-failure`。用 [无头路线](../../../tests/home_graphics.py) 对照门锁和玻璃角度恢复、猫眼、遮挡、受阻与 WAV 的模拟步数。奇数尺寸要跨提示淡出连续回读。单帧终点图不覆盖完整动作。
-
-检查玻璃与门灯时，以 `--route frontage --building 6420633451704098691` 在同一时间比例抽样。白天与黄昏要分别检查，画面差异与终点姿态应分开记录。回归看局部亮度偏差、门灯可见性和实际画面。静止读档和刚结束步行时的瞬时眼高可能不同，像素对照必须用同一种方式到达机位。可用独立构建暂时关闭过渡重建，确认相同用例能检出覆盖噪点。
-
-## 约束
-
-复用 C++23 和 GoogleTest，用 CMake + Ninja 的原生 CachyOS 预设，渲染集成走 SDL3 / Vulkan 1.3。固定随机种子、模拟时间步和输入事件。用受控调度和显式信号覆盖并发路径，避免以固定睡眠作为正确性的前提。
-
-## 流程与实现
-
-1. 读用户目标、接口契约和相关现有测试。写明输入、判据、失败应答和运行前置条件。先让回归用例能在旧行为下失败，再执行修复版。
-2. 从已有的 [基础测试](../../../tests/foundation_tests.cpp)、[渲染图测试](../../../tests/test_render_graph.cpp) 或 [窗口图形运行测试](../../../tests/graphics.py) 选择最小层级，并至少通过一个正常调用入口复测。优先测试输出、状态和所有权，用可观测注入点控制异常、取消和分配失败。
-3. 对序列敏感的系统用正序、逆序、并行、卸载重载四条路径校验稳定 ID、边界与业务不变量。先规定逐位一致的范围和浮点容差。对有限资源验证失败后对象仍可销毁，重试只发布一次。
-4. 从仓库根目录运行以下命令。变更内存生命周期或并发时，分别用 [ASan 与 TSan 预设](../../../CMakePresets.json) 重复相关命令。图形回归使用 `--headless`，不要反复在用户桌面启动窗口。验证层与 Vulkan 设备按 [环境说明](../../../README.md) 运行。
-
-    cmake --preset debug
-    cmake --build --preset debug
-    ctest --preset debug --no-tests=error --output-on-failure
-
-5. 验收者对准候选提交或固定文件摘要，保存命令、设备、预设、退出码、实际执行数、错误样本和缺测原因。图形回读语义及目视另作记录。
+1. **先立判据再写复现**：从需求与契约明确输入、精确判据、失败应答与前置条件；先确认回归用例在旧实现上稳定失败，再验证修复版本。
+2. **选最小层级并打通公开入口**：从 [基础测试](../../../tests/foundation_tests.cpp)、[渲染图测试](../../../tests/test_render_graph.cpp) 或 [窗口图形测试](../../../tests/graphics.py) 选最小夹具，并至少通过一个公开运行时/CLI 入口复测。固定随机种子、模拟步长与事件流，用受控调度和显式信号测并发，禁用 `sleep` 作为同步前提。
+3. **四路径验证顺序敏感系统**：对生成、流送与持久化系统执行正序、逆序、并行、卸载重载验证稳定 ID、边界与业务不变量；明确逐位一致范围与浮点容差，验证失败后对象可安全析构且重试仅发布一次。
+4. **按作用域执行 CTest 与 Sanitizer**：
+   ```bash
+   cmake --preset debug && cmake --build --preset debug
+   ctest --preset debug --no-tests=error --output-on-failure
+   # 纹理契约、glTF 角色与香洲核心回归
+   ctest --preset debug --no-tests=error -R '^(texture\.contract|gltf_character|xiangzhou\.(quests|character|vehicles|survey_anchor|profile))$'
+   # GPU 无头图形回归（需 Vulkan 1.3 设备与验证层，见 README.md）
+   cmake --preset release -DOMG_GRAPHICS_TESTS=ON && cmake --build --preset release
+   ctest --preset release -L gpu --no-tests=error --output-on-failure
+   ```
+   - 内存生命周期或并发改动必须重跑 `asan` / `tsan` 预设。
+   - 聚落与都市圈分别核对 [跨区域](../../../tests/planet_civilization.py)、[都市圈导出](../../../tests/metropolitan.py)、[规划连续性](../../../tests/metro_planning.cpp) 与 [分页](../../../tests/metro_stream.cpp)。
+   - 步行与门窗先跑 `SDL_VIDEO_DRIVER=dummy SDL_AUDIO_DRIVER=dummy build/release/omg_home_tests`，再跑 `runtime.interiors` 与 [无头路线](../../../tests/home_graphics.py)；检查玻璃与门灯时以 `--route frontage --building 6420633451704098691` 分白天/黄昏、同到达方式抽样，奇数尺寸跨提示淡出连续回读。
+5. **留存可复算证据**：对准候选提交哈希记录命令、预设、设备/驱动、退出码、实际执行用例数、失败种子/ID 与缺测原因；图形回读与目视结论分开记录。
 
 ## 质量检查与验收
 
-首次失败易于局部重现，日志有种子、用例名或资源 ID。至少有正常、边界和失败回滚用例，改变异步路径时验证取消后的回调。当前范围内的 CTest 通过，缺少兼容的 Vulkan 设备或验证层时明确对应缺测与影响。
+- 首次失败可局部复现且日志包含种子、用例名或资源 ID；至少覆盖正常、边界和失败回滚路径，异步改动额外覆盖取消后晚到回调。
+- 目标范围内 CTest 全部通过且无 0 用例匹配；缺少 Vulkan 设备或验证层时显式记录缺测及影响范围，详见 [环境说明](../../../README.md)。
 
 ## 常见错误
 
-匹配表达式选中零条测试、仅对私有函数断言而错过入口断线、用单一无竞争调度证明线程安全、用像素分数替代目视、用格式校验推断模型会正确执行任务。
+- 正则匹配选中 0 条测试却误报通过（未加 `--no-tests=error`）。
+- 仅测内部私有辅助函数而遗漏公开入口断线，或用单次无竞争调度宣称线程安全。
+- 用整图平均像素差替代局部目视验收，或混用不同到达路径（静止读档 vs 步行结束）的眼高做像素对照。
+- 用格式校验通过推断运行时行为已验证，或评估技能时未区分结构、发现、路由与实作。
 
 ## 参考资料
 

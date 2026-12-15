@@ -1,32 +1,41 @@
 ---
 name: terrain-surface
-description: 将 OMG 的地形与水域数据转换为一致的网格、LOD、碰撞和表面查询，诊断混合 LOD 裂缝、法线、岸线和可走边界。
+description: 将 OMG 地形与水域场转为一致的网格、LOD 缝合、碰撞三角面和表面查询，排查混合 LOD 裂缝、法线跳变、岸线漂移与桥下净空异常。
 ---
 
 # 地表网格与可交互边界
 
-## 使用场景和约束
+## 适用与边界
 
-适用于混合 LOD 裂缝、接地台阶、桥下净空、法线与岸线漂移。区分 [行星地表](../../../engine/terrain/surface.cpp)、[地表射线](../../../engine/terrain/collision.cpp)、[局部聚落铺装](../../../engine/settlement/pavement.cpp) 和 [都市圈地表](../../../game/runtime/metro_surface.cpp)。基础地貌见 [terrain-geology](../terrain-geology/SKILL.md)，上传激活见 [world-streaming](../world-streaming/SKILL.md)。
+- **触发条件**：混合 LOD 接边裂缝、接地台阶、桥面/河床/侧坡几何错位、跨块法线不连续及岸线/涉水边界漂移。
+- **不适用**：底层高程/流域生成错误交 `terrain-geology`，异步块调度与替换交 `world-streaming`，材质过渡变淡先查 [覆盖权重](../../../shaders/common/coverage.glsl) 而非强改高程。
+- **真实入口**：[行星地表](../../../engine/terrain/surface.cpp)、[Patch 与 stitch 掩码](../../../engine/planet/types.hpp)、[地表射线](../../../engine/terrain/collision.cpp)、[局部聚落铺装](../../../engine/settlement/pavement.cpp) 及 [都市圈地表](../../../game/runtime/metro_surface.cpp)。
 
-[Patch](../../../engine/planet/types.hpp) 在 Tile 外另带 stitch 掩码。固定 Tile 切换 stitch 并复验三角形和射线。都市圈沿共享边对照两侧剖分、河道加密与桥头横坡，分别检查桥面、河床及侧坡。用 [地表测试](../../../tests/metro_surface.cpp) 核对几何，再看真实斜视和近景。绘制变淡时先核对 [覆盖权重](../../../shaders/common/coverage.glsl)，避免通过改高程补显示缝。
+## 执行流程
 
-## 工作流程和实现
+1. **全局整数顶点与一圈 Halo 法线**：每边 `R` 格区块采用 `R+1` 顶点采样，边角由全局整数地址确定；中心差分法线增加一圈邻块 halo 并按真实采样间距计算切向差。局部基插值法线保持归一化，刻意断开的崖壁用显式拓扑表达。
+2. **统一渲染网格与碰撞查询契约**：固定三角剖分方向与插值规则，把允许的高度、坡度与法线误差写入接口契约；分阶段执行采样 -> 网格生成 -> 上传 -> 碰撞安装（单块 `O(R²)`，跨块并行求样），提交前核对同源数据版本。
+3. **确定性 2:1 混合 LOD 接边**：相邻差一级时按 `Patch` 的 `stitch` 掩码在共享边做 `2:1` 三角带合并（单边 `O(R)`），使细边可见顶点与粗边共用端点；更大级差须限制邻块等级差或补过渡。裙边仅作显示兜底，不能替代缝合与碰撞校验。
+4. **同源水域与涉水迟滞**：从同一高程和水域接口派生岸距、坡度与入水/出水迟滞阈值；视觉波峰仅用于渲染，触发与浮力的权威水位留在模拟侧。地形修改递增版本号，协调网格、碰撞与导航同步切换。
+5. **用相机相对回读定位斜视与近景缺陷**：基于 [渲染链路](../../../docs/RENDERING.md) 固定视角核对跨块色彩、法线与碰撞偏差；诊断视图在 renderer 层消费数据，不向 RHI 泄漏地形逻辑。
 
-1. 每边 R 个格子的区块使用 R+1 个顶点采样。边和角由全局整数采样地址确定，法线若依赖中心差分则加一层邻块 halo，按实际采样间距计算切向差。地形法线在局部基下插值时保持归一化，设计刻意断开的崖壁或两侧法线使用显式拓扑。
-2. 固定网格三角剖分与游戏查询的插值规则。将允许的高度偏差、坡度和法线误差写入接口契约，让渲染与碰撞可核对同一位置。按采样、网格生成、上传、碰撞安装分阶段。固定每块的 R 时网格 O(R²) 时间和空间，跨块可并行求样，提交前验证同源数据版本。
-3. 若相邻 LOD 相差一级，在共享边按 2:1 比率调整三角带，让细边可见顶点和粗边共用端点。为角点组合写验证夹具。单条接边调整 O(R)。对于更大 LOD 差，限制邻居等级差或补齐过渡。选固定碰撞精度或具有验证的过渡网格。裙边可用作显示兜底。
-4. 从同一高程和水域接口派生岸距、材料坡度和进入或离开水域的阈值。设置显式迟滞，若表面视觉波浪只影响画面，触发和漂浮的权威水位留在模拟侧。修改地形后产生新版本，协调地形、碰撞和导航的激活边界。
-5. 利用 [现有渲染链路](../../../docs/RENDERING.md) 的相机相对坐标和回读模式建立固定视角。新增按区块颜色、法线和碰撞偏差的诊断时在 renderer 层消费数据，GPU 实现细节留给 RHI。
+## 质量检查与验收
 
-## 质量检查和验收
-
-比较水平及竖直接边上的采样、相邻切向基与误差上界。覆盖四块交角、负坐标、混合 LOD 特殊角、陡坡、低画质、重载和更新同一块时出现陈旧结果的情况。实际运行跨边走动与水陆双向穿越，记录钩子采样中的高度和触发次数并目视检查。报告块网格构造时间、几何内存和碰撞刷新延迟。
+- 运行地表与都市圈表面几何回归：
+  ```bash
+  ctest --preset debug --no-tests=error -R '(PlanetTerrain|PlanetLod|MetroSurface)'
+  ```
+- 固定 `Tile` 切换全部 `stitch` 组合复验三角形与射线命中；沿都市圈共享边核对河道加密、桥头横坡、桥面、河床与侧坡（对照 [地表测试](../../../tests/metro_surface.cpp)）。
+- 覆盖四块交角、负坐标、混合 LOD 特殊角、陡坡、重载陈旧结果、跨边步行与水陆双向穿越，记录网格构造耗时、几何内存与碰撞刷新延迟并做斜视/近景目视核对。
 
 ## 常见错误
 
-仅加裙边后关闭碰撞测试。把最高地形采样分辨率等同于所有系统 LOD。在局部网格参数中用块编号决定共享边三角形方向。用渲染波峰直接切换游泳状态。
+- 仅靠裙边遮挡视觉裂缝后关闭接边与碰撞测试。
+- 用区块局部编号决定共享边对角线方向，破坏跨块对称性。
+- 把最高地形分辨率假定为所有系统的固定 LOD，或用渲染波峰直接切换游泳/涉水状态。
+- 用修改高程的方式掩盖覆盖权重导致的视觉变淡。
 
-## 参考
+## 参考资料
 
-[Open Game Skills 的地表契约及验收场景](https://github.com/jammyfu/open-game-skills/tree/cdd133e8fd71b45fb519c49cd3532b1bed3ec83c/skills/disciplines/terrain-surface)。[Cesium 多分辨率地形规格中的边索引说明](https://github.com/CesiumGS/quantized-mesh/blob/50f791a33672e17cb099b70fd73455bafdcfc3e6/README.md)。
+- [Open Game Skills 的地表契约及验收场景](https://github.com/jammyfu/open-game-skills/tree/cdd133e8fd71b45fb519c49cd3532b1bed3ec83c/skills/disciplines/terrain-surface)
+- [Cesium 多分辨率地形规格中的边索引说明](https://github.com/CesiumGS/quantized-mesh/blob/50f791a33672e17cb099b70fd73455bafdcfc3e6/README.md)
