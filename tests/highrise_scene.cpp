@@ -17,6 +17,19 @@ int main(int argc,char **argv) try {
         auto seed=start+static_cast<std::uint64_t>(i);
         const auto s=generate(mode,4+seed%3,seed,argv[1]);
         validate(s);
+        const auto frames=std::ranges::count_if(s.props,[](const auto &p){return wall_socket::framedArt(p.asset);});
+        validation::check(mode==Mode::Apartment ? frames>0 : frames==0,"wall decor appeared in wrong mode");
+        if(!i && mode==Mode::Apartment) {
+            auto damaged=s;
+            auto frame=std::ranges::find_if(damaged.props,[](const auto &p){return wall_socket::framedArt(p.asset);});
+            const auto p=std::ranges::find_if(damaged.portals,[&](const auto &d){return d.level==frame->level;});
+            frame->box.center.x=p->center.x;
+            frame->box.center.y=p->center.y;
+            try {
+                validation::geometry(damaged);
+                throw std::logic_error("unbacked wall art negative control missed");
+            } catch(const std::runtime_error &) {}
+        }
         if(!i && mode==Mode::Office) {
             auto expectRejected=[](const Scene &changed) {
                 try { validate(changed); }
@@ -47,7 +60,7 @@ int main(int argc,char **argv) try {
         }
         std::cout<<"seed="<<seed<<" mode="<<(mode==Mode::Office?"office":"apartment")
                  <<" storeys="<<s.floors<<" units="<<s.units.size()<<" props="<<s.props.size()
-                 <<" shell="<<s.shell.size()<<" calls="<<s.callsA<<"/"<<s.callsB<<"/"<<s.callsCommercial
+                 <<" wall_frames="<<frames<<" shell="<<s.shell.size()<<" calls="<<s.callsA<<"/"<<s.callsB<<"/"<<s.callsCommercial
                  <<" blocked_curtain=0 solid_shell_overlap=0 solid_prop_overlap=0 solid_prop_shell_overlap=0 core_delta=0"<<std::endl;
     }
 } catch(const std::exception &e) {
