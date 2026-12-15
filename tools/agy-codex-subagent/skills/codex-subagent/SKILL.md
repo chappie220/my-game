@@ -2,29 +2,26 @@
 name: codex-subagent
 description: >-
   Delegate tasks to local headless Codex CLI (`codex exec`) as an Antigravity
-  subagent using the `codex-subagent` MCP server (`codex_spawn`, `codex_wait`,
-  `codex_message`, `codex_review`, `codex_list`, `codex_kill`) or the `codex`
-  plugin subagent type.
+  subagent using the `codex-subagent` MCP server (`codex_spawn`, `codex_message`,
+  `codex_review`, `codex_wait`, `codex_list`, `codex_kill`) with zero-polling
+  reactive completion wakeup and output-only (final text + modified images) results.
 ---
 
-# Codex Subagent Delegation
+# Codex Subagent Delegation (Zero-Polling Reactive Workflow)
 
-Use this skill when the user wants Antigravity to delegate work to headless **Codex CLI** (`codex exec`)—for example second-opinion code reviews, parallel implementation workers, isolated Git worktree tasks, or multi-turn Codex subagent sessions.
+Use this skill when delegating coding, debugging, refactoring, or review tasks to headless **Codex CLI** (`codex exec`).
 
-## Available MCP Tools (`codex-subagent`)
+## Mandatory Zero-Polling Workflow
 
-- `codex_spawn`: Start a headless `codex exec --json` worker.
-  - Use `sandbox="read-only"` for audits/research, `sandbox="workspace-write"` for normal edits, and `worktree=true` when multiple workers edit the same repo simultaneously.
-  - Set `wait_seconds=0` to fan out multiple parallel Codex workers immediately, or `wait_seconds=60` for quick single tasks.
-- `codex_wait`: Block up to `timeout_seconds` (max 300s) for a task to finish, or pass `timeout_seconds=0` to check status/events (`include_events=true`).
-- `codex_message`: Continue a completed Codex worker's conversation (`codex exec resume <session_id>`) using its `task_id` or `session_id`.
-- `codex_review`: Run a read-only `codex exec review` against `--uncommitted`, `--base <branch>`, or `--commit <sha>`.
-- `codex_list`: Inspect all Codex tasks launched in this session.
-- `codex_kill`: Terminate a stuck or unneeded Codex worker process group.
-
-## Recommended Workflow
-
-1. **Scope tightly**: Give Codex exact target files, acceptance criteria, and verification commands. Tell it not to add speculative fallbacks or unrelated refactors.
-2. **Parallel fan-out**: Call `codex_spawn(..., wait_seconds=0)` for each independent slice (with `worktree=true` if they write files), then gather results with `codex_wait`.
-3. **Iterate instead of restarting**: When Codex needs follow-up fixes or tests, call `codex_message(task_id=..., prompt=...)` so it keeps its prior context.
-4. **Verify independently**: Inspect diffs and test output before declaring the task complete.
+1. **Launch asynchronously (`wait_seconds=0`, the default)**:
+   - Call `codex_spawn`, `codex_message`, or `codex_review` with `wait_seconds=0`.
+   - When the task is running, the MCP server returns a `wait_command` (e.g. `cat /tmp/agy-codex-subagent/fifo/<task_id>.wait.fifo`).
+2. **Wait reactively with ONE sandboxed `run_command` (NEVER poll, NEVER set timers)**:
+   - Immediately call `run_command(CommandLine=wait_command, WaitMsBeforeAsync=500)` (`BypassSandbox: false`) and **end your turn** (call no more tools).
+   - `cat <fifo>` blocks inside the kernel at 0% CPU with no 3-minute MCP timeout. The exact millisecond Codex finishes, the MCP server writes the final result to the FIFO, `cat` exits 0, and Antigravity wakes you up automatically.
+   - Do **NOT** loop on `codex_wait` and do **NOT** set `schedule` polling timers while a `wait_command` task is active.
+3. **Consume ONLY final text output & modified images**:
+   - The completion payload contains strictly `task_id`, `status`, `session_id`, `elapsed_seconds`, `output` (Codex's final assistant text), `images` (newly created/modified image paths), and `error` (on failure)—no intermediate bash commands or raw logs.
+   - Inspect returned `images` directly with `read_file` when visual verification applies.
+4. **Iterate via `codex_message` instead of restarting**:
+   - Pass the previous `task_id` or `session_id` to `codex_message` to preserve Codex's full context, and again wait reactively with its returned `wait_command`.
