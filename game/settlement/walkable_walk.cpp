@@ -1,4 +1,5 @@
 #include "game/settlement/walkable_walk.hpp"
+#include "engine/persistence/world_save.hpp"
 #include <algorithm>
 #include <cmath>
 #include <numbers>
@@ -59,17 +60,93 @@ bool Walker::peeking() const {
     const auto c=lookup_(parcel_->id);
     return c.high?c.high->peeking():c.house->peeking();
 }
+void Walker::capture(planet::DistrictState& out) const {
+    const auto p=feet(),f=facing();
+    out.feet={p.x,p.y,p.z};
+    out.facing={f.x,f.y,f.z};
+    out.building=owner();
+    if(parcel_) {
+        const auto c=lookup_(parcel_->id);
+        out.floor=unsigned(c.high?c.high->floor():c.house->floor());
+        out.doors=c.high?c.high->saveDoors():c.house->saveDoors();
+    } else {
+        out.floor=0;
+        out.doors.clear();
+    }
+}
+void Walker::restore(const planet::DistrictState& in) {
+    const Point p{in.feet.x,in.feet.y,in.feet.z},f{in.facing.x,in.facing.y,in.facing.z};
+    if(std::abs(f.z)>std::sin(1.4)+1.e-12 || !in.windows.empty() || !in.rooms.empty() || in.deadbolt!=0.)
+        throw std::invalid_argument("invalid saved street controller state");
+    if(!in.building) {
+        if(propBlocks(p) || lotBlocks(p))
+            throw std::invalid_argument("saved outdoor pose is obstructed");
+        // The stepper slews the feet over curbs and ramps. Preserve that exact
+        // in-flight height instead of snapping back to the support surface.
+        if(height_) {
+            const auto ground=height_(p.x,p.y);
+            if(!ground || std::abs(*ground-p.z)>.27)
+                throw std::invalid_argument("saved outdoor pose lacks support");
+        }
+        outdoors_=p;
+        yaw_=std::atan2(f.y,f.x);
+        pitch_=std::asin(f.z);
+        parcel_=nullptr;
+    } else {
+        const auto it=std::ranges::find(plan_.parcels,*in.building,&Parcel::id);
+        if(it==plan_.parcels.end() || !contains(it->footprint,p,4.25))
+            throw std::invalid_argument("saved walker outside active parcel");
+        const auto c=lookup_(it->id);
+        if(!exists(c)) throw std::logic_error("restore requires the active parcel payload");
+        const auto direction=rotate(f,-it->yaw);
+        const auto adopt=[&](auto& motion) {
+            motion.restoreDoors(in.doors);
+            if(!motion.adopt(local(*it,p),{direction.x,direction.y,direction.z}) ||
+               unsigned(motion.floor())!=in.floor)
+                throw std::invalid_argument("invalid saved building pose or floor");
+        };
+        if(c.high) adopt(*c.high); else adopt(*c.house);
+        parcel_=&*it;
+    }
+    events_.clear();
+    returnPath_.clear();
+}
+double Walker::opening() const {
+    if(!parcel_) throw std::logic_error("street walker has no active building");
+    const auto c=lookup_(parcel_->id);
+    return c.high?c.high->opening():c.house->opening();
+}
+void Walker::collect(std::span<const city::home::DoorEvent> events) {
+    for(auto event:events) {
+        const auto q=event.location;
+        const auto p=world(*parcel_,{q.x,q.y,q.z});
+        event.location={p.x,p.y,p.z};
+        event.id|=parcel_->id<<32;
+        events_.push_back(event);
+    }
+}
 void Walker::outdoorGeometry(Support height,Obstacle obstacle) {
     height_=std::move(height);
     obstacle_=std::move(obstacle);
-    if(height_&&!parcel_) outdoors_.z=height_(outdoors_.x,outdoors_.y);
+    if(!parcel_) outdoors_.z=height_(outdoors_.x,outdoors_.y).value();
+}
+bool Walker::streetClear(Point p) const {
+    return !propBlocks(p) && std::ranges::none_of(plan_.parcels,[&](const auto& lot){
+        return contains(lot.footprint,p,radius);
+    });
 }
 bool Walker::adoptOutside(Point p,double yaw) {
-    if(parcel_||!std::isfinite(p.x)||!std::isfinite(p.y)||!std::isfinite(yaw)) return false;
-    if(height_) p.z=height_(p.x,p.y);
-    if(!std::isfinite(p.z)||propBlocks(p)||std::ranges::any_of(plan_.parcels,[&](const auto& lot){
-        return contains(lot.footprint,p,radius);
-    })) return false;
+    if(!std::isfinite(p.x)||!std::isfinite(p.y)||!std::isfinite(p.z)||!std::isfinite(yaw))
+        throw std::invalid_argument("invalid outdoor pose");
+    if(height_) {
+        const auto ground=height_(p.x,p.y);
+        if(!ground) return false;
+        p.z=*ground;
+    }
+    if(!streetClear(p)) return false;
+    // A successful external arrival releases any previous room controller.
+    parcel_=nullptr;
+    returnPath_.clear();
     outdoors_=p;
     yaw_=std::remainder(yaw,2*std::numbers::pi);
     pitch_=0.;
@@ -104,6 +181,15 @@ bool Walker::propBlocks(Point target) const {
     }
     return false;
 }
+bool Walker::lotBlocks(Point target) const {
+    return std::ranges::any_of(plan_.parcels,[&](const auto& p) {
+        if(!contains(p.footprint,target,radius)) return false;
+        const auto c=lookup_(p.id);
+        // A house may reserve a landscaping footprint larger than the house.
+        // Permit the front apron, but still block the wall itself.
+        return !c.house || local(p,target).y>=anchor(c).y+3.25-radius;
+    });
+}
 bool Walker::outsideStep(Point target,double delta) {
     if(propBlocks(target)) return false;
     // Do not permit an inactive building to be crossed while its interiors
@@ -131,19 +217,14 @@ bool Walker::outsideStep(Point target,double delta) {
         }
         break;
     }
-    if(std::ranges::any_of(plan_.parcels,[&](const auto& p) {
-        if(!contains(p.footprint,target,radius)) return false;
-        const auto c=lookup_(p.id);
-        // A house may reserve a landscaping footprint larger than the house.
-        // Permit the front apron, but still block the wall itself.
-        return !c.house || local(p,target).y>=anchor(c).y+3.25-radius;
-    })) return false;
+    if(lotBlocks(target)) return false;
     outdoors_=target;
     return false;
 }
 void Walker::step(city::home::Intent in,double delta) {
     if(!(delta>0. && delta<=.1) || !std::isfinite(in.turn) || !std::isfinite(in.tilt) ||
         !std::isfinite(in.move.x)||!std::isfinite(in.move.y)) throw std::invalid_argument("invalid street motion");
+    events_.clear();
     if(!parcel_) {
         yaw_=std::remainder(yaw_+in.turn,2*std::numbers::pi);
         pitch_=std::clamp(pitch_+in.tilt,-1.4,1.4);
@@ -153,8 +234,8 @@ void Walker::step(city::home::Intent in,double delta) {
         auto p=outdoors_;
         p.x+=shift.x*speed;p.y+=shift.y*speed;
         const auto support=height_?height_(p.x,p.y):0.;
-        if(std::isfinite(support) && (!height_ || std::abs(support-p.z)<.27)) {
-            p.z+=std::clamp(support-p.z,-delta*1.8,delta*1.8);
+        if(support && (!height_ || std::abs(*support-p.z)<.27)) {
+            p.z+=std::clamp(*support-p.z,-delta*1.8,delta*1.8);
             outsideStep(p,delta);
         }
     }
@@ -165,6 +246,7 @@ void Walker::step(city::home::Intent in,double delta) {
         const auto speed=(in.run?3.85:1.82)*delta/std::max(1.,std::hypot(ahead.x,ahead.y));
         if(propBlocks({current.x+speed*ahead.x,current.y+speed*ahead.y,current.z})) in.move={};
         if(c.high) c.high->step(in,delta); else c.house->step(in,delta);
+        collect(c.high?c.high->events():c.house->events());
         const auto p=feet();
         const auto q=local(*parcel_,p);
         const auto a=anchor(c);
@@ -224,7 +306,9 @@ bool Walker::visit(const Parcel& lot,std::string_view view) {
     if(!go(lot)) return false;
     const auto c=lookup_(lot.id);
     returnPath_={feet()};
-    const auto record=[&](const auto&) {
+    const auto record=[&](const auto& motion) {
+        events_.clear();
+        collect(motion.events());
         const auto p=feet();
         // Keep every horizontal step so reversing a stair traverse follows
         // the same landings, without cutting across a rail or sloped tread.

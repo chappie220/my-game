@@ -1,4 +1,5 @@
 #include "game/hillside/motion.hpp"
+#include "engine/persistence/world_save.hpp"
 #include <algorithm>
 #include <cmath>
 #include <limits>
@@ -10,6 +11,7 @@ namespace {
 namespace walk = city::home;
 using V = walk::Vec;
 using P = city::Point;
+using Sound = walk::DoorEvent::Kind;
 constexpr double story = 3.05, eyeHeight = 1.60;
 V cv(Point p) {
   return {p.x, p.y, p.z};
@@ -86,6 +88,7 @@ struct Leaf {
   // frame. Do not let exterior classification clamp width to the legacy 1.01 m
   // entry or force a slider to rotate around a pin.
   walk::Door hinge;
+  walk::DoorTravel travel;
   double progress{}, goal{}, slide{};
   P u, n;
   explicit Leaf(const Portal &p)
@@ -212,6 +215,7 @@ struct Motion::State {
   std::vector<walk::OrientedBody> bodies;
   std::size_t fixed{}, entry{};
   std::vector<Leaf> panels;
+  std::vector<walk::DoorEvent> events;
   V position{};
   double yaw{}, pitch{}, eyeZ{};
   bool bolt{}, peek{}, obstruction{};
@@ -349,6 +353,11 @@ struct Motion::State {
     return glm::length(delta) < 1.05 && std::abs(glm::dot(P(delta), d.u)) < .4 &&
            glm::dot(delta, facing()) > .91 * glm::length(delta) && insideEntry();
   }
+  void emit(const Leaf &leaf, Sound kind) {
+    events.push_back({kind, std::uint64_t(&leaf - panels.data()) + 1,
+                      leaf.portal.kind == DoorKind::Entry,
+                      cv(leaf.portal.center) + V{0, 0, leaf.portal.height * .5}});
+  }
   void animate(double dt) {
     bool changed = false;
     for (auto &l : panels) {
@@ -356,7 +365,9 @@ struct Motion::State {
         continue;
       auto step = dt / (l.portal.kind == DoorKind::Interior ? .72 : .86);
       auto next = l.progress + std::clamp(l.goal - l.progress, -step, step);
+      const auto sound = [&](Sound kind) { emit(l, kind); };
       if (!l.clear(position, next)) {
+        l.travel.blocked(sound);
         obstruction = true;
         if (next < l.progress) {
           ++stats.blockedClosures;
@@ -366,6 +377,7 @@ struct Motion::State {
         changed = true;
         if (next == 1.)
           ++stats.opened;
+        l.travel.moved(l.progress, next, l.goal, l.slide ? 0. : walk::Door::released, sound);
         l.progress = next;
       }
     }
@@ -376,6 +388,7 @@ struct Motion::State {
     if (!(dt > 0. && dt <= .1) || !std::isfinite(glm::length(in.move)) ||
         !std::isfinite(in.turn) || !std::isfinite(in.tilt))
       throw std::invalid_argument("invalid HillsideHouse walk input");
+    events.clear();
     ++stats.ticks;
     obstruction = false;
     peek = in.lookThrough && viewer();
@@ -384,15 +397,18 @@ struct Motion::State {
     yaw = std::remainder(yaw + in.turn, 2. * std::numbers::pi);
     pitch = std::clamp(pitch + in.tilt, -1.4, 1.4);
     if (in.bolt) {
-      if (insideEntry() && glm::distance(P(position), xy(scene.entry)) <= 1.55)
+      if (insideEntry() && glm::distance(P(position), xy(scene.entry)) <= 1.55) {
         bolt = !bolt;
+        emit(panels[entry], bolt ? Sound::Lock : Sound::Unlock);
+      }
     } else if (in.use || in.doorNotches) {
       const int index = target();
       if (index >= 0) {
         auto &l = panels[index];
-        if (std::size_t(index) == entry && bolt)
+        if (std::size_t(index) == entry && bolt) {
           obstruction = true;
-        else if (in.use)
+          emit(l, Sound::Rattle);
+        } else if (in.use)
           l.goal = l.goal > 0 ? 0. : 1.;
         else {
           auto degrees = 90. * (l.slide ? l.goal
@@ -433,6 +449,37 @@ Motion &Motion::operator=(Motion &&) noexcept = default;
 Motion::~Motion() = default;
 void Motion::step(city::home::Intent in, double dt) {
   state_->step(in, dt);
+}
+std::span<const walk::DoorEvent> Motion::events() const { return state_->events; }
+int Motion::floor() const { return state_->position.z + 1e-7 >= story ? 1 : 0; }
+double Motion::opening() const {
+  double widest{};
+  for (const auto &l : state_->panels)
+    if (l.portal.kind != DoorKind::Interior)
+      widest = std::max(widest, l.slide ? walk::Door::ease(l.progress)
+                                        : std::abs(std::sin(l.hinge.angle(l.progress))));
+  return widest;
+}
+std::vector<planet::SavedDoor> Motion::saveDoors() const {
+  std::vector<planet::SavedDoor> result;
+  result.reserve(state_->panels.size());
+  for (const auto &l : state_->panels)
+    result.push_back({l.progress, l.goal, l.portal.kind == DoorKind::Entry && state_->bolt});
+  return result;
+}
+void Motion::restoreDoors(std::span<const planet::SavedDoor> doors) {
+  if (doors.size() != state_->panels.size())
+    throw std::invalid_argument("saved door count differs from house");
+  for (std::size_t i = 0; i < doors.size(); ++i) {
+    auto &l = state_->panels[i];
+    if (doors[i].locked && i != state_->entry)
+      throw std::invalid_argument("saved lock on house door without bolt");
+    l.progress = doors[i].progress;
+    l.goal = doors[i].target;
+    l.travel = {};
+  }
+  state_->bolt = doors[state_->entry].locked;
+  state_->sync();
 }
 Point Motion::streetAnchor() const {
   const auto q=xy(scene().entry)-3.25*xy(scene().entryDirection);

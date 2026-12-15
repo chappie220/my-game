@@ -1,4 +1,5 @@
 #include "game/highrise/motion.hpp"
+#include "engine/persistence/world_save.hpp"
 
 #include <algorithm>
 #include <cmath>
@@ -11,6 +12,7 @@ namespace {
 namespace walk = city::home;
 using V = walk::Vec;
 using P = city::Point;
+using Sound = walk::DoorEvent::Kind;
 constexpr double eyeHeight = 1.6;
 V vec(Point p) { return {p.x, p.y, p.z}; }
 Point point(V v) { return {v.x, v.y, v.z}; }
@@ -82,6 +84,7 @@ struct Gate {
     std::array<walk::Door, 2> doors{};
     double pos{}, goal{};
     bool bolted{};
+    walk::DoorTravel travel;
     std::vector<const Box *> nearby;
 
     explicit Gate(const Portal &p) : portal(p), u{p.inward.y, -p.inward.x}, n(xy(p.inward)) {
@@ -221,6 +224,7 @@ struct Nearby {
 struct Motion::State {
     const Scene &scene;
     std::vector<Gate> gates;
+    std::vector<walk::DoorEvent> events;
     std::vector<Obstacle> solids;
     mutable Nearby nearby;
     V feet{};
@@ -337,10 +341,17 @@ struct Motion::State {
                        glm::dot(v, facing()) < .91 * glm::length(v))) return -1;
         return i;
     }
+    void emit(const Gate &gate, Sound kind) {
+        events.push_back({kind, std::uint64_t(&gate - gates.data()) + 1, gate.portal.kind == Kind::Entrance,
+                          vec(gate.portal.center) + V{0, 0, gate.portal.height * .5}});
+    }
     void operate(const walk::Intent &in) {
         if (in.bolt) {
             int i = inside(false);
-            if (i >= 0) gates[i].bolted = !gates[i].bolted;
+            if (i >= 0) {
+                gates[i].bolted = !gates[i].bolted;
+                emit(gates[i], gates[i].bolted ? Sound::Lock : Sound::Unlock);
+            }
             return;
         }
         if (in.use) {
@@ -355,8 +366,10 @@ struct Motion::State {
         auto &g = gates[index];
         const bool restricted=scene.mixedUse && index==0 && !residentAccess &&
             glm::dot(P(feet)-xy(g.portal.center),g.n)<0.;
-        if (g.bolted || restricted) obstruction = true;
-        else if (in.use) g.goal = g.goal > 0 ? 0. : 1.;
+        if (g.bolted || restricted) {
+            obstruction = true;
+            emit(g, Sound::Rattle);
+        } else if (in.use) g.goal = g.goal > 0 ? 0. : 1.;
         else {
             const auto deg = std::abs(g.doors[0].angle(g.goal)) * (180. / std::numbers::pi);
             const int add = std::clamp(in.doorNotches, -9, 9) * 10;
@@ -367,16 +380,19 @@ struct Motion::State {
         for (auto &g : gates) {
             if (g.pos == g.goal) continue;
             const auto next = g.pos + std::clamp(g.goal - g.pos, -dt / .78, dt / .78);
+            const auto sound = [&](Sound kind) { emit(g, kind); };
             // Player-vs-leaf is an exact swept arc (including the handle).
             // Also reject parked or moving panels that would overlap in this frame.
             if (!g.safe(feet, next) || !g.clearAt(next, gates)) {
                 obstruction = true;
+                g.travel.blocked(sound);
                 if (next < g.pos) {
                     ++stats.blockedClosures;
                     g.goal = 1.;
                 }
             } else {
                 if (next == 1.) ++stats.opened;
+                g.travel.moved(g.pos, next, g.goal, walk::Door::released, sound);
                 g.pos = next;
                 nearby.changed = true;
             }
@@ -386,6 +402,7 @@ struct Motion::State {
         if (!(dt > 0. && dt <= .1) || !std::isfinite(glm::length(in.move)) ||
             !std::isfinite(in.turn) || !std::isfinite(in.tilt))
             throw std::invalid_argument("invalid highrise motion input");
+        events.clear();
         ++stats.ticks;
         obstruction = false;
         peek = in.lookThrough ? inside(true) : -1;
@@ -424,6 +441,39 @@ Motion::Motion(Motion &&) noexcept = default;
 Motion &Motion::operator=(Motion &&) noexcept = default;
 Motion::~Motion() = default;
 void Motion::step(city::home::Intent in, double dt) { state_->step(in, dt); }
+std::span<const walk::DoorEvent> Motion::events() const { return state_->events; }
+double Motion::opening() const {
+    double widest{};
+    for (const auto &g : state_->gates)
+        if (g.portal.kind == Kind::Entrance)
+            widest = std::max(widest, std::abs(std::sin(g.doors.front().angle(g.pos))));
+    return widest;
+}
+std::vector<planet::SavedDoor> Motion::saveDoors() const {
+    std::vector<planet::SavedDoor> result;
+    result.reserve(state_->gates.size());
+    for (const auto &g : state_->gates)
+        result.push_back({g.pos, g.goal, g.bolted});
+    return result;
+}
+void Motion::restoreDoors(std::span<const planet::SavedDoor> doors) {
+    auto &gates = state_->gates;
+    if (doors.size() != gates.size())
+        throw std::invalid_argument("saved door count differs from highrise");
+    for (std::size_t i = 0; i < gates.size(); ++i) {
+        auto &g = gates[i];
+        if (doors[i].locked && g.portal.kind != Kind::Apartment)
+            throw std::invalid_argument("saved lock on highrise door without bolt");
+        g.pos = doors[i].progress;
+        g.goal = doors[i].target;
+        g.bolted = doors[i].locked;
+        g.travel = {};
+    }
+    for (const auto &g : gates)
+        if (!g.clearAt(g.pos, gates))
+            throw std::invalid_argument("saved highrise door intersects solids");
+    state_->nearby.changed = true;
+}
 Point Motion::streetAnchor() const {
     return point(vec(scene().entry)-2.*vec(scene().portals.front().inward));
 }

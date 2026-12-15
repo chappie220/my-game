@@ -217,8 +217,14 @@ omg::RuntimeConfig parse(int argc, char **argv) {
             config.site = argv[++i];
         else if (arg == "--route" && i + 1 < argc)
             config.route = argv[++i];
-        else if (arg == "--world-state" && i + 1 < argc)
+        else if (arg == "--world-save" && i + 1 < argc) {
+            if (!config.worldSave.empty() || !argv[i+1][0])
+                throw std::invalid_argument("duplicate or empty --world-save");
+            config.worldSave = argv[++i];
+        } else if (arg == "--world-state" && i + 1 < argc) {
             config.worldState = argv[++i];
+            if (config.worldState.empty()) throw std::invalid_argument("empty world checkpoint");
+        }
         else if (arg == "--tile-log" && i + 1 < argc)
             config.tileLog = argv[++i];
         else if (arg == "--planet-stats" && i + 1 < argc)
@@ -362,7 +368,28 @@ omg::RuntimeConfig parse(int argc, char **argv) {
         config.mixedPlay=play;
         if(config.headless && !config.frames && !config.capture.empty()) config.frames=1;
     } else if(!mixedOptions.empty()) throw std::invalid_argument("--mixed-view requires --mixed-use");
-    if(config.characterCreator && config.settlement.empty()) config.settlement="study-xiangzhou";
+    config.planetPlay=config.planet && play;
+    const bool handoff=config.route=="unified-handoff";
+    if (!config.worldSave.empty()) {
+        if (!config.planet || !config.worldState.empty() || !config.homeState.empty() ||
+            !config.environmentLog.empty() || config.terrainOnly || config.center ||
+            (config.route!="fixed" && !handoff))
+            throw std::invalid_argument("--world-save requires --planet and conflicts with legacy checkpoints, center and benchmark routes");
+        config.environment = true;
+    }
+    if(handoff && (!config.planetPlay || !config.headless || config.characterCreator ||
+                   (!config.xiangzhouView.empty() && config.xiangzhouView!="street") ||
+                   !config.worldState.empty() || (config.frames && config.frames<3)))
+        throw std::invalid_argument("unified-handoff requires --planet --play --headless and at least three frames without a checkpoint or alternate view");
+    if(config.planetPlay) {
+        if(config.terrainOnly || !config.settlement.empty() || !config.cityView.empty() ||
+           config.triangle || config.orthographic || config.moveCamera || config.checkWindow ||
+           repeatedSceneOption || explicitRings || (config.route!="fixed" && !handoff))
+            throw std::invalid_argument("conflicting planet play options");
+        config.environment=true;
+        if(handoff && !config.frames) config.frames=3;
+    }
+    if(config.characterCreator && !config.planet && config.settlement.empty()) config.settlement="study-xiangzhou";
     // Existing survey-house tours or address-specific runs still use
     // Neighborhood. Plain --play selects the new district when no older
     // walking program was requested.
@@ -370,24 +397,27 @@ omg::RuntimeConfig parse(int argc, char **argv) {
                            config.cutaway || !config.captureAudio.empty() || sceneOptions.contains("--hour");
     config.xiangzhouPlay=config.settlement=="study-xiangzhou" &&
         (config.characterCreator || (play && !surveyHouse));
-    if(!config.characterAsset.empty() && !config.xiangzhouPlay)
+    const bool districtPlay=config.xiangzhouPlay || config.planetPlay;
+    if(!config.characterAsset.empty() && !districtPlay)
         throw std::invalid_argument("--character-asset requires Xiangzhou play or creator");
-    if(config.characterCreator && !config.xiangzhouPlay)
+    if(config.characterCreator && !districtPlay)
         throw std::invalid_argument("--character-creator requires --settlement study-xiangzhou or no settlement");
-    if(config.xiangzhouPlay) {
+    if(districtPlay) {
         const std::set<std::string> views{"creator","front","three-quarter","female","bust","full","street","drive","quest","aerial","audit"};
         if((sceneOptions.contains("--xiangzhou-view") &&
-           (!config.headless || !views.contains(config.xiangzhouView))) || config.building || config.cutaway ||
-           config.route!="fixed" || !config.cityPlan.empty() || !config.cityChanges.empty() ||
-           config.planet || config.triangle || config.moveCamera || config.orthographic || config.checkWindow ||
-           !config.captureAudio.empty() || config.district || config.layers || !config.worldState.empty() ||
+           (!config.headless || (!views.contains(config.xiangzhouView) &&
+              !(config.planetPlay && (config.xiangzhouView=="roam" || config.xiangzhouView=="survey-home"))))) || config.building || config.cutaway ||
+           (config.xiangzhouPlay && (config.route!="fixed" || !config.cityPlan.empty() ||
+                                     config.planet || !config.worldState.empty())) ||
+           !config.cityChanges.empty() || config.triangle || config.moveCamera || config.orthographic || config.checkWindow ||
+           !config.captureAudio.empty() || config.district || config.layers ||
            !config.cityView.empty())
             throw std::invalid_argument("conflicting Xiangzhou play options; named views require --headless");
         play=true;
         if(config.headless && !config.frames && !config.capture.empty()) config.frames=1;
     } else if(sceneOptions.contains("--xiangzhou-view"))
         throw std::invalid_argument("--xiangzhou-view requires --settlement study-xiangzhou --play");
-    if (play && !config.hillsideHouse && !config.highrise && !config.shop && !config.mixedUse) {
+    if (play && !config.planetPlay && !config.hillsideHouse && !config.highrise && !config.shop && !config.mixedUse) {
         if (!config.cityView.empty() && config.cityView != "walk")
             throw std::invalid_argument("--play selects its own camera");
         config.cityView = "walk";
@@ -425,7 +455,7 @@ omg::RuntimeConfig parse(int argc, char **argv) {
             throw std::invalid_argument("walking requires a local settlement survey and unique options");
         if (homeTour && (!config.frames || config.cutaway || config.paused || config.timeScale != 1.))
             throw std::invalid_argument("walking tour requires --frames and controls its own timing and camera");
-    } else if (config.building || config.cutaway || !config.homeState.empty() || config.hideHud ||
+    } else if (config.building || config.cutaway || (!config.planetPlay && (!config.homeState.empty() || config.hideHud)) ||
                sceneOptions.contains("--hour") || homeTour)
         throw std::invalid_argument("walking options require --play or --city-view walk");
     const bool global = config.settlement=="global" || config.settlement=="metro";
@@ -504,6 +534,11 @@ omg::RuntimeConfig parse(int argc, char **argv) {
             paths.emplace_back(config.worldState.string() + ".0");
             paths.emplace_back(config.worldState.string() + ".1");
         }
+    }
+    if (!config.worldSave.empty()) {
+        paths.push_back(config.worldSave);
+        paths.emplace_back(config.worldSave.string() + ".prev");
+        paths.push_back(config.characterAsset);
     }
     if (!config.homeState.empty()) {
         paths.push_back(config.homeState);

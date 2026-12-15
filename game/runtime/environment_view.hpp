@@ -15,9 +15,12 @@ class EnvironmentView {
     void publish();
 
   public:
-    EnvironmentView(TaskSystem &, planet::Definition, const RuntimeConfig &);
+    EnvironmentView(TaskSystem &, planet::Definition, const RuntimeConfig &, std::optional<double> restoredHour = {});
+    Outdoor outdoorAt(glm::dvec3 up, double height) const;
+    double hour() const { return current_.time()+pending_+inFlight_; }
     void tick(double hours);
     D light(Frame &, D up);
+    glm::uvec4 climate(const planet::Terrain &);
     void terrain(Frame &, size_t first, const planet::Terrain &);
     void plants(Frame &, const planet::Definition &, std::span<const planet::Lease>, D);
     void finish(const RuntimeConfig &);

@@ -67,6 +67,11 @@ class Grid {
 public:
   static constexpr double pitch = 2;
   Grid(const Config &, const Site &);
+  // Apply an engineered grade to a private copy before publishing it.
+  template<class Elevation> void grade(Elevation elevation) {
+    for (unsigned i = 0; i < cells_.size(); ++i)
+      cells_[i].height = elevation(point(i), cells_[i].height);
+  }
   Ground operator()(Point) const;
   double extent() const { return (side_ - 1) * pitch * .5; }
   unsigned side() const { return side_; }

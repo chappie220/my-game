@@ -917,3 +917,89 @@ evidence = ".agent-team/reports/human-polish.md，复核切线基、法线、鬓
 [task.gate.performance]
 result = "passed"
 evidence = ".agent-team/reports/human-polish.md，32 个步态样本对照，默认 CPU 中位 13.56 与 13.55 ms"
+
+[[task]]
+id = "OMG-UNIFIED-001"
+title = "行星会话接入实测可玩街区，里程碑一"
+team = "Engine"
+owner = "studio-cto"
+input = "bd4e13c，常驻测区、行星地形租约、香洲步行会话"
+output = "行星锚点、统一入口、降落和起飞、角色与环境、离屏回读"
+paths = ["game/runtime", "game/settlement/planet_anchor.hpp", "game/settlement/xiangzhou_site.hpp", "game/settlement/xiangzhou_site.cpp", "engine/input/input.hpp",
+         "game/settlement/walkable_walk.cpp", "game/settlement/walkable_walk.hpp", "game/settlement/walkable_targets.cmake",
+         "tests/planet_anchor.cpp", "tests/planet_unified.py", "docs/ARCHITECTURE.md", "docs/MULTI_REGION.md", ".agent-team"]
+depends = []
+acceptance = ["地球尺度双向变换和干燥选址", "单会话切换深度和持久化", "独立入口回归及 Vulkan 验证"]
+branch = "main"
+status = "Completed"
+candidate = "47dde542e4c8b1202127472dde1d8d5f8484835bbf7e0c96b402116dc80a45f8"
+implementer = "studio-cto"
+
+[task.gate.build]
+result = "passed"
+evidence = ".agent-team/reports/unified-planet.md，release 增量编译及链接通过"
+
+[task.gate.test]
+result = "passed"
+by = "test-engineer"
+evidence = ".agent-team/reports/unified-planet.md，独立 CLI 36 组与 CPU 10 项，另有 44 项回归及 3 项离屏测试"
+
+[task.gate.static]
+result = "passed"
+evidence = ".agent-team/reports/unified-planet.md，git diff --check、Studio 校验与 Vulkan 验证"
+
+[task.gate.interface]
+result = "passed"
+evidence = ".agent-team/reports/unified-planet.md，地球尺度坐标、独立入口、双存档和多次模式切换"
+
+[task.gate.review]
+result = "passed"
+by = "independent-code-reviewer"
+evidence = ".agent-team/reports/unified-planet.md，独立复审核对输入所有权、检查点、室内重入和画面切换"
+
+[task.gate.performance]
+result = "passed"
+evidence = ".agent-team/reports/unified-planet.md，相同限时下重新完成 74 帧行程，未测独立显卡"
+
+[[task]]
+id = "OMG-UNIFIED-002"
+title = "统一实测街区、出行、室内气候与单槽世界存档"
+team = "Engine"
+owner = "studio-cto"
+input = "bd4e13c 上未提交的 OMG-UNIFIED-001，实测城市快照"
+output = "同源起降、跨街区漫游、入户空气与门声、OMG-WORLD-1"
+paths = ["game/runtime", "game/settlement/planet_roam.cpp", "game/settlement/planet_roam.hpp", "game/settlement/walkable_walk.cpp", "game/settlement/walkable_walk.hpp", "game/settlement/xiangzhou_site.cpp", "game/settlement/xiangzhou_site.hpp", "game/gameplay", "game/vehicles", "game/highrise/motion.cpp", "game/highrise/motion.hpp", "game/hillside/motion.cpp", "game/hillside/motion.hpp", "engine/persistence", "engine/settlement/site.hpp", "game/settlement/walkable_targets.cmake",
+         "tests/planet_anchor.cpp", "tests/planet_roam.cpp", "tests/planet_unified_m2.py", "tests/world_save.cpp",
+         "docs/ARCHITECTURE.md", "docs/MULTI_REGION.md", ".agent-team/tasks.toml", ".agent-team/reports/unified-planet-m2.md"]
+depends = ["OMG-UNIFIED-001"]
+acceptance = ["实测道路与室内可达", "单槽恢复与回退", "离屏验证和独立入口回归"]
+branch = "main"
+status = "Completed"
+candidate = "9786fca08e8e1406d67aa6878ce930301ffc847db104138aa40c8b6242932ab9"
+implementer = "studio-cto"
+
+[task.gate.build]
+result = "passed"
+evidence = ".agent-team/reports/unified-planet-m2.md，release 增量编译、链接及重复构建"
+
+[task.gate.test]
+result = "passed"
+by = "test-engineer"
+evidence = ".agent-team/reports/unified-planet-m2.md，独立执行 40 项 CPU 用例与 25 组 CLI 拒绝检查，另有 9 项音频及 5 项离屏回归"
+
+[task.gate.static]
+result = "passed"
+evidence = ".agent-team/reports/unified-planet-m2.md，Git 空白、Studio 静态校验与单元测试、Vulkan 验证日志"
+
+[task.gate.interface]
+result = "passed"
+evidence = ".agent-team/reports/unified-planet-m2.md，两种深度模式、街区和住宅控制器、世界槽重启及独立入口回归"
+
+[task.gate.review]
+result = "passed"
+by = "independent-code-reviewer"
+evidence = ".agent-team/reports/unified-planet-m2.md，复核起降视角、访问信息、前庭碰撞与门窗恢复，最终代码快照无阻塞项"
+
+[task.gate.performance]
+result = "passed"
+evidence = ".agent-team/reports/unified-planet-m2.md，三帧起降与 74 帧巡览复测，记录软件 Vulkan 环境和局限"

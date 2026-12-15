@@ -5,6 +5,7 @@
 #include <algorithm>
 #include <cmath>
 #include <iostream>
+#include <format>
 #include <numbers>
 
 namespace omg::planet {
@@ -31,7 +32,7 @@ const std::map<std::string, Site> sites{
     {"edge", {{1, 0, 1}, 2300}},
     {"corner", {{1, 1, 1}, 120000}}};
 Site startingSite(const RuntimeConfig &c) {
-  if (c.route == "settlements")
+  if (c.route == "settlements" || c.route == "unified-handoff")
     return sites.at("globe");
   if (c.route == "walk")
     return sites.at("walk");
@@ -73,16 +74,38 @@ void logFile(std::ofstream &out, const std::filesystem::path &path,
 }
 } // namespace
 Session::Session(const RuntimeConfig &c, ResourceManager &catalog, Scene &scene, TaskSystem &workers)
-     : config_(c),
+     : config_(c), workers_(workers),
       civilization_(c.terrainOnly ? std::nullopt :
         std::optional<city::CivilizationSession>(std::in_place,c,catalog)),
       def_(civilization_ ? civilization_->world() : Definition{1,c.seed}),
       stream_(catalog, def_, 16, 48, 960),
       debug_(c.tileDebug) {
   const auto site = startingSite(c);
-  if(c.environment) environment_.emplace(workers,def_,c);
   state_.up = unitDirection(site.axis);
   state_.altitude = site.height;
+  if (!c.worldSave.empty()) {
+    slot_=loadWorld(c.worldSave,def_);
+    if (slot_) {
+      if (c.route!="fixed" || !c.xiangzhouView.empty())
+        throw std::invalid_argument("planet replay requires a fresh world slot");
+      state_=slot_->expedition;
+      pitch_=slot_->pitch;
+      resuming_=slot_->grounded;
+      if (slot_->district)
+        civilization_->resumeDistrict(slot_->district->place,resuming_);
+      if (resuming_) {
+        previous_=locate(state_.up,19);
+        landing_.emplace(false,std::nullopt);
+      }
+      std::clog << std::format("[WorldSave] restored revision={} grounded={} hour={} recovered={}\n",
+        state_.revision,resuming_,slot_->hour,slot_->recovered);
+    } else {
+      slot_.emplace();
+      slot_->profile=character::randomize(def_.seed);
+    }
+  }
+  if(c.environment) environment_.emplace(workers,def_,c,
+      slot_ && state_.revision ? std::optional{slot_->hour} : std::nullopt);
   if (!c.worldState.empty()) {
     if (c.route != "fixed")
       throw std::invalid_argument(
@@ -191,13 +214,184 @@ void Session::navigate(const Window &window, const FrameTiming &time,
     walked_ += metres;
   east_ = unitDirection(east_ - glm::dot(u, east_) * u);
 }
+void Session::syncPlayer(double altitude) {
+  state_.up = unitDirection(district_->playerPlanetPosition());
+  state_.heading = district_->playerPlanetHeading();
+  state_.altitude = altitude;
+  east_ = Tangent::at(state_.up).axes[0];
+}
+
+bool Session::prepareDistrict(const city::Lease& lease) {
+  const auto& survey=*lease;
+  namespace walk = settlement::walkable;
+  const auto layout = survey.site.layout.id;
+  if (districtLayout_ != layout) {
+    auto site = walk::trySelectPlayableSite(survey, def_.seed);
+    if (!site) {
+      unsuitable_ = layout;
+      return false;
+    }
+    if (district_) {
+      if (slot_) district_->capture(*slot_);
+      district_->finish();
+    }
+    anchor_ = walk::makeAnchor(def_, survey, *site);
+    auto config = config_;
+    config.seed = def_.seed;
+    const auto place=civilization_->districtPlace();
+    district_.emplace(config, std::move(*site), *anchor_,lease,place);
+    districtLayout_ = layout;
+    if (slot_) {
+      if (resuming_ && slot_->district->place!=place) throw std::invalid_argument("saved settlement mismatch");
+      if (slot_->district && slot_->district->place!=place) slot_->district.reset();
+      const auto pos=slot_->district ? anchor_->toPlanet({slot_->district->feet.x,
+        slot_->district->feet.y,slot_->district->feet.z}) : anchor_->originPlanet();
+      district_->restore(*slot_,environment_->outdoorAt(unitDirection(pos),glm::length(pos)-def_.radius));
+    }
+  }
+  return true;
+}
+
+bool Session::land(Frame &frame, const city::Lease &lease, unsigned index) {
+  if(!prepareDistrict(lease)) return false;
+  const auto layout=lease->site.layout.id;
+  if (resuming_) {
+    if (glm::distance(unitDirection(district_->playerPlanetPosition()),slot_->expedition.up)>1.e-9 ||
+        std::abs(std::remainder(district_->playerPlanetHeading()-slot_->expedition.heading,2.*std::numbers::pi))>1.e-6)
+      throw std::invalid_argument("saved planet and street poses disagree");
+    pitch_=slot_->pitch;
+    resuming_=false;
+  } else if (landing_->arrival && glm::dot(landing_->arrival->up, anchor_->localToPlanetBasis()[2]) > 0.) {
+    const auto &arrival = *landing_->arrival;
+    // Intersect the radial flight ray with the district datum in double
+    // precision. In particular a 65 m ascent must not move the return point.
+    const auto normal = anchor_->localToPlanetBasis()[2];
+    const auto scale = glm::dot(normal, anchor_->originPlanet()) / glm::dot(normal, arrival.up);
+    const auto facing = glm::cross(arrival.up,arrival.east)*std::cos(arrival.heading) +
+                        arrival.east*std::sin(arrival.heading);
+    const auto axes = Tangent::at(arrival.up).axes;
+    district_->landFromPlanet(arrival.up * scale,
+                              std::atan2(glm::dot(facing,axes[0]),glm::dot(facing,axes[1])));
+  } else {
+    district_->landFromPlanet(district_->playerPlanetPosition(), district_->playerPlanetHeading());
+  }
+  if (landing_->creator)
+    district_->setCreator(true);
+  if (!environment_)
+    environment_.emplace(workers_, def_, config_);
+  landing_.reset();
+  desiredHeight_.reset();
+  syncPlayer(1.75);
+  speed_ = 0.;
+  mode_ = Mode::GroundedDistrict;
+  departing_ = false;
+  lift_ = !config_.headless && presented_ && !district_->inCreator() ? 1. : 0.;
+  frame.setDepthPost(true);
+  frame.reverseNear = 0.f;
+  frame.shadows = config_.shadows;
+  frame.shadowStrength = 1.f;
+  frame.materialOrigin = {};
+  ready_ = false;
+  const auto height = glm::length(district_->playerPlanetPosition()) - def_.radius;
+  View view{state_.up * (def_.radius + height + state_.altitude),
+            -state_.up, 1.14, double(config_.height), 0., height};
+  view.tolerance = 1.5;
+  target_ = select(def_, view);
+  stream_.update(target_, true);
+  std::clog << std::format("[PlanetUnified] mode=district frame={} layout={} up={:.12f},{:.12f},{:.12f} heading={:.9f} creator={}\n",
+                           index, layout, state_.up.x, state_.up.y, state_.up.z, state_.heading, district_->inCreator());
+  return true;
+}
+
+void Session::takeoff(Frame &frame, unsigned index) {
+  syncPlayer(65.);
+  pitch_ = .22;
+  mode_ = Mode::OrbitFlight;
+  frame.setDepthPost(false);
+  frame.overlay.reset();
+  frame.lights.clear();
+  frame.volumes.clear();
+  frame.blendSphere = {};
+  frame.equidistantHalfAngle = 0.f;
+  frame.exposure = 1.f;
+  ready_ = false;
+  std::clog << std::format("[PlanetUnified] mode=orbit frame={} altitude=65 up={:.12f},{:.12f},{:.12f} heading={:.9f}\n",
+                           index, state_.up.x, state_.up.y, state_.up.z, state_.heading);
+}
+
+void Session::updateDistrict(Frame &frame, Scene &scene, const Window &window,
+                             const FrameTiming &time, unsigned index) {
+  frame.residentMeshes.clear();
+  for (const auto &tile : stream_.uploads())
+    frame.residentMeshes.emplace_back(tile, &tile->mesh);
+  for (const auto &tile : stream_.active())
+    frame.residentMeshes.emplace_back(tile, &tile->mesh);
+  if (!stream_.settled() && config_.headless) {
+    frame.draws.clear();
+    return;
+  }
+  ready_ = stream_.settled();
+  const auto [w, h] = window.pixels();
+  frame.altitude = float(state_.altitude);
+  const auto sun = environment_->light(frame, state_.up);
+  const auto local = glm::transpose(anchor_->localToPlanetBasis());
+  climate_.clear();
+  for (const auto &tile : stream_.active())
+    climate_.push_back(environment_->climate(*tile));
+  const settlement::walkable::PlanetLight light{
+      glm::vec3(local * sun), {1.f,.945f,.86f}, frame.light.intensity,
+      {glm::vec3(local * state_.up), frame.sky.w}, frame.fog, frame.clear,
+      environment_->outdoorAt(state_.up,glm::length(district_->playerPlanetPosition())-def_.radius), climate_};
+  district_->setFlightBlend(float(glm::smoothstep(0., 1., lift_)));
+  district_->updateInPlanet(frame, window, time, float(w)/h, index, light, stream_.active(), def_);
+  scene.transform(player_).position = district_->playerPlanetPosition();
+  syncPlayer(1.75);
+  if (ready_) {
+    const auto cell=locate(state_.up,19);
+    if (previous_!=cell) {
+      ++state_.visits[cell];
+      previous_=cell;
+    }
+  }
+  terrainVisible_ = unsigned(std::ranges::count_if(frame.draws, [](const Draw &d) {
+    return d.visible && d.coverage.region == Coverage::Region::Exterior;
+  }));
+}
+
 void Session::update(Frame &frame, Scene &scene, const Window &window,
                      const FrameTiming &time, unsigned index) {
-  if(ready_&&environment_)environment_->tick(time.fixedDelta*time.fixedSteps*config_.weatherSpeed);
+  const bool replay = config_.route == "unified-handoff";
+  if (ready_ && environment_)
+    environment_->tick(time.fixedDelta * (replay ? 1 : time.fixedSteps) * config_.weatherSpeed);
+  if (mode_ == Mode::GroundedDistrict) {
+    if (district_->wantsTakeoff())
+      departing_ = true;
+    const auto step = std::min(time.elapsed, .05) / .85;
+    lift_ = std::clamp(lift_ + (departing_ ? step : -step), 0., 1.);
+    if ((departing_ && lift_ == 1.) || (replay && index == config_.frames - 1))
+      takeoff(frame, index);
+    else {
+      if (!ready_) stream_.update(target_);
+      updateDistrict(frame, scene, window, time, index);
+      return;
+    }
+  }
   const bool wasGrounded = state_.altitude <= 2.;
-  if (ready_)
+  if (ready_ && !landing_)
     navigate(window, time, index);
   FlightPose camera{state_.up, east_, state_.altitude, state_.heading, pitch_};
+  const auto key = [&](Key k) {
+    return !config_.frames && window.input().focused() && window.input().button(k).pressed;
+  };
+  const bool startup = config_.planetPlay && !district_ && !replay && !(slot_ && state_.revision);
+  if (civilization_ && !landing_ && (startup || (replay && index == 1) || key(Key::g) || key(Key::c))) {
+    const bool resume = startup && state_.revision;
+    landing_.emplace(key(Key::c), std::nullopt);
+    if (resume || civilization_->activeSurvey())
+      landing_->arrival = camera;
+    civilization_->requestDistrict(resume ? std::optional{state_.up} : std::nullopt, !startup && !replay);
+    ready_ = false;
+  }
   bool published = !civilization_ ||
                    civilization_->update(camera, window, index, time.elapsed);
   state_.up = camera.up;
@@ -210,6 +404,32 @@ void Session::update(Frame &frame, Scene &scene, const Window &window,
     east_ = Tangent::at(state_.up).axes[0];
     pitch_ = state_.altitude < 5000 ? 1.04 : 0.;
     ready_ = false;
+  }
+  const bool restoreFlight = slot_ && slot_->district && !district_ && !landing_;
+  if (civilization_ && (restoreFlight || (!config_.frames && state_.altitude<350.))) {
+    auto survey=civilization_->activeSurvey();
+    if (survey && unsuitable_!=survey->site.layout.id && districtLayout_!=survey->site.layout.id &&
+        (!restoreFlight || civilization_->districtPlace()==slot_->district->place)) {
+      if(!prepareDistrict(survey) && restoreFlight) throw std::runtime_error("saved district unavailable");
+    }
+  }
+  if (civilization_ && (landing_ || (!config_.frames && state_.altitude < 45. && !civilization_->travelling()))) {
+    auto survey = civilization_->activeSurvey();
+    if (!landing_ && survey && unsuitable_ != survey->site.layout.id) {
+      const auto axis = survey->site.candidates.at(survey->site.chosen.value()).up;
+      if (glm::distance(axis, state_.up)*def_.radius <= survey->grid->extent())
+        landing_.emplace(false, camera);
+    }
+    if (landing_ && !civilization_->travelling() && (survey || published)) {
+      if (survey && land(frame, survey, index)) {
+        updateDistrict(frame, scene, window, time, index);
+        return;
+      }
+      landing_.reset();
+      if (startup || replay || resuming_)
+        throw std::runtime_error("no playable street at the selected planetary settlement");
+      std::clog << "[PlanetUnified] landing unavailable at this settlement\n";
+    }
   }
   if (window.input().button(Key::tab).pressed)
     debug_ = !debug_;
@@ -237,7 +457,7 @@ void Session::update(Frame &frame, Scene &scene, const Window &window,
   stream_.update(target_,
                  jump || (!wasGrounded && altitude <= 2.) ||
                      (config_.route == "churn" && index && index % 30 == 0));
-  if (published && stream_.settled() && !stream_.active().empty() && view.budget > 6)
+  if (!landing_ && published && stream_.settled() && !stream_.active().empty() && view.budget > 6)
     ready_ = true;
   footing_ = support(stream_.active(), up);
   if (footing_) {
@@ -319,14 +539,24 @@ void Session::draw(Frame &frame, D eye, D forward) {
         frame.draws[i].debugLevel = 1 + tile->patch.tile.level;
   }
   terrainVisible_ = frame.visible;
-  if(environment_&&!debug_)environment_->plants(frame,def_,stream_.active(),eye);
-  if (civilization_ && !civilization_->draw(frame,eye,state_.altitude,debug_)
-      && (config_.route=="settlements" || !presented_))
+  frame.blendSphere={};
+  const bool localCity=district_ && !debug_ && state_.altitude<10000. &&
+      glm::distance(state_.up,unitDirection(anchor_->originPlanet()))*def_.radius<8900.;
+  if(environment_&&!debug_ && !localCity) environment_->plants(frame,def_,stream_.active(),eye);
+  if(localCity) district_->drawFlight(frame,eye);
+  if (civilization_ && !civilization_->draw(frame,eye,state_.altitude,debug_,localCity?districtLayout_:std::nullopt)
+      && (config_.route=="settlements" || config_.route=="unified-handoff" || !presented_))
     ready_=false;
+  // Loading submissions advance the upload fence, but offscreen itineraries
+  // never present or capture their partial city pages.
+  if (config_.headless && !ready_ && (config_.planetPlay || config_.route=="settlements"))
+    frame.draws.clear();
 }
 void Session::submitted(const RenderStats &gpu, const Frame &,
                         unsigned index, double ms) {
   const auto &s = stream_.stats();
+  if (ready_ && !presented_ && mode_ == Mode::OrbitFlight && config_.planetPlay)
+    std::clog << "[PlanetUnified] mode=orbit frame=" << index << " altitude=" << state_.altitude << '\n';
   if (ready_) presented_=true;
   if (stats_.is_open()) {
     stats_ << (ready_ ? "run" : "loading") << ',' << index << ',' << s.epoch
@@ -377,20 +607,35 @@ void Session::submitted(const RenderStats &gpu, const Frame &,
     lastState_.clear();
 }
 void Session::finish() {
-  if(environment_&&ready_)environment_->finish(config_);
+  if (mode_ == Mode::GroundedDistrict)
+    syncPlayer(1.75);
+  if (district_)
+    district_->finish();
+  const bool committed = ready_ || (district_ && !landing_);
+  if (environment_ && committed) environment_->finish(config_);
   if (stats_.is_open())
     stats_.close();
   if (tiles_.is_open())
     tiles_.close();
   if (events_.is_open())
     events_.close();
-  if (ready_ && !config_.worldState.empty()) {
+  if (committed && (slot_ || !config_.worldState.empty())) {
     const auto axes = Tangent::at(state_.up).axes;
     const D facing = glm::cross(state_.up, east_) * std::cos(state_.heading) +
                      east_ * std::sin(state_.heading);
     state_.heading =
         std::atan2(glm::dot(facing, axes[0]), glm::dot(facing, axes[1]));
-    checkpoint(config_.worldState, def_, state_);
+    if (slot_) {
+      slot_->expedition=state_;
+      slot_->pitch=pitch_;
+      slot_->hour=environment_->hour();
+      slot_->grounded=mode_==Mode::GroundedDistrict;
+      if (district_) district_->capture(*slot_);
+      saveWorld(config_.worldSave,def_,*slot_);
+      state_.revision=slot_->expedition.revision;
+      std::clog << std::format("[WorldSave] saved revision={} grounded={} hour={}\n",
+          state_.revision,slot_->grounded,slot_->hour);
+    } else checkpoint(config_.worldState, def_, state_);
   }
   const auto &s = stream_.stats();
   std::clog << "[Planet] epoch=" << s.epoch

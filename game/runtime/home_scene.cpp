@@ -300,7 +300,7 @@ void HomeScene::building(Frame &frame, Neighborhood &game, const Address &lot,
 }
 
 void HomeScene::draw(Frame &frame, Neighborhood &game, double seconds,
-                     Id inspect, int floor) {
+                     Id inspect, int floor, double range) {
   if (!lamp_)
     lamp_ = std::make_shared<Mesh>(diffuser());
   glass_.clear();
@@ -315,7 +315,7 @@ void HomeScene::draw(Frame &frame, Neighborhood &game, double seconds,
     if (inspect && id != inspect)
       continue;
     double d = lot.distance(Point(frame.eyeWorld));
-    if (!inspect && d > 480.) {
+    if (!inspect && d > range) {
       if (meshes_.erase(id))
         game.release(id);
       continue;

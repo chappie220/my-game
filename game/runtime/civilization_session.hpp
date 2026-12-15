@@ -14,12 +14,17 @@ class CivilizationSession {
 public:
   CivilizationSession(const RuntimeConfig &, ResourceManager &);
   const planet::Definition &world() const { return plan_->config.world; }
+  Lease activeSurvey() const;
+  Id districtPlace() const { return request_.value().config.settlement; }
+  void resumeDistrict(Id place, bool grounded);
+  const Place &primaryPlace() const;
+  void requestDistrict(std::optional<glm::dvec3> resume, bool animate);
   bool update(planet::FlightPose &, const Window &, unsigned frame,
               double seconds);
   double elevation(glm::dvec3 up, double fallback) const {
     return metropolis_.elevation(up, fallback);
   }
-  bool draw(Frame &, glm::dvec3 eye, double altitude, bool debug);
+  bool draw(Frame &, glm::dvec3 eye, double altitude, bool debug, std::optional<Id> replaced = {});
   bool jumped() const { return jumped_; }
   bool travelling() const { return flight_.has_value(); }
   void cancelTravel();
@@ -47,6 +52,9 @@ private:
   std::vector<Destination> tour_;
   std::map<unsigned, Resident> residents_;
   std::optional<Destination> focus_;
+  std::optional<Id> districtPlace_;
+  std::optional<Destination> districtVisit_;
+  bool animateDistrict_{};
   std::optional<planet::Flight> flight_;
   std::optional<Request> request_;
   std::optional<unsigned> visit_;

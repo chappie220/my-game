@@ -9,6 +9,13 @@ This file applies to Antigravity / Gemini sessions in this repository and takes 
 - Do not run `tools/validate_studio.py` or update `.agent-team/` ledgers/worktrees unless explicitly requested by the user.
 - Built-in Antigravity skills and global `~/.gemini/config/` customizations remain unaffected.
 
+## Mandatory Codex-Only Iteration
+
+- **All code iteration in this repository MUST be delegated to headless Codex** via the `codex-subagent` MCP tools (`codex_spawn` / `codex_message` / `codex_review`) — including feature implementation, architecture refactoring, bug fixes, shaders, tests, and asset/build scripts.
+- Antigravity acts as the **orchestrator, architect, independent diff/test/visual verifier, and rule/documentation maintainer**. Do **NOT** directly edit engine/game source code (`engine/`, `game/`, `shaders/`, `tests/`, `CMakeLists.txt`, `tools/`) yourself unless the user explicitly overrides this rule for a specific edit.
+- Always pass clear scope, target files, verification commands, and the **Codex Anti-Over-Defensive Counter-Prompt** below to Codex, and inspect Codex's final output, diff, tests, and rendered images before reporting completion.
+- Use the `codex-subagent` zero-polling reactive completion flow (`wait_seconds=0` + running the returned FIFO `wait_command` once via `run_command(WaitMsBeforeAsync=500)` and ending the turn to wait until Codex finishes). Never poll `codex_wait` on short intervals.
+
 ## What Still Applies
 
 - Follow `AGENTS.md` Sections 1–22 (including `## 5.2 Boundary Validation vs. Internal Invariants (Avoid Over-Defensive Coding)`), project engineering standards, build/test verification, and Git rules.

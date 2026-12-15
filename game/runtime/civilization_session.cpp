@@ -98,6 +98,49 @@ CivilizationSession::CivilizationSession(const RuntimeConfig &c,
             << " corridors=" << plan_->transport.corridors.size()
             << " layer=" << layer_ << " tour_stops=" << tour_.size() << '\n';
 }
+Lease CivilizationSession::activeSurvey() const {
+  if (!request_ || !focus_ || !focus_->place)
+    return {};
+  return stream_.view(focus_->region).local;
+}
+
+const Place &CivilizationSession::primaryPlace() const {
+  if (plan_->places.empty())
+    throw std::runtime_error("no settlements in this planetary plan");
+  return *std::ranges::max_element(plan_->places, {}, &Place::residents);
+}
+
+void CivilizationSession::resumeDistrict(Id place, bool grounded) {
+  auto it = std::ranges::find(plan_->places, place, &Place::id);
+  if (it == plan_->places.end()) throw std::invalid_argument("unknown saved settlement");
+  districtPlace_ = place;
+  if (grounded)
+    districtVisit_ = Destination{it->region, place, it->up};
+  else
+    focus_ = Destination{it->region, place, it->up};
+}
+
+void CivilizationSession::requestDistrict(std::optional<D> resume, bool animate) {
+  // Request a street survey even for a place normally presented as a metro.
+  flight_.reset();
+  if (startAtCenter_) {
+    districtPlace_ = tour_.front().place;
+    return;
+  }
+  if (focus_ && focus_->place) {
+    districtPlace_ = focus_->place;
+    return;
+  }
+  const Place *place = &primaryPlace();
+  if (resume)
+    place = &*std::ranges::min_element(plan_->places, {}, [&](const Place &p) {
+      return glm::distance(*resume, p.up);
+    });
+  districtPlace_ = place->id;
+  animateDistrict_ = animate;
+  districtVisit_ = Destination{place->region, place->id, place->up};
+}
+
 void CivilizationSession::cancelTravel() {
   flight_.reset();
   landing_ = false;
@@ -152,7 +195,10 @@ bool CivilizationSession::update(planet::FlightPose &state,
   for (unsigned i = 0; i < 7; ++i)
     if (pressed(Key(i ? 29 + i : 39)))
       layer_ = i;
-  if (touring_) {
+  if (districtVisit_) {
+    visit(*districtVisit_, state, animateDistrict_);
+    districtVisit_.reset();
+  } else if (touring_) {
     unsigned stop = frame / 12 % tour_.size();
     if (!visit_ || *visit_ != stop) {
       visit_ = stop;
@@ -228,7 +274,8 @@ bool CivilizationSession::update(planet::FlightPose &state,
   // until its local focus expires. Never replace it on the next frame.
   bool local = focus_ && request_ &&
                (!focus_->place || focus_->place == request_->config.settlement);
-  const auto *site =
+  const bool district = focus_ && districtPlace_ == focus_->place;
+  const auto *site = district ? nullptr :
       metropolis_.select(state, (approaching || touring_ || local) && focus_
                                     ? std::optional{focus_->place}
                                     : std::nullopt);
@@ -319,7 +366,7 @@ bool CivilizationSession::update(planet::FlightPose &state,
   return ready && !landing_;
 }
 bool CivilizationSession::draw(Frame &frame, D eye, double altitude,
-                               bool debug) {
+                               bool debug, std::optional<Id> replaced) {
   if (debug)
     return true;
   bool ready = metropolis_.draw(frame, eye, altitude);
@@ -336,6 +383,7 @@ bool CivilizationSession::draw(Frame &frame, D eye, double altitude,
   }
   for (auto &[i, r] : residents_) {
     auto &s = *r.local;
+    if (s.site.layout.id == replaced) continue;
     auto axis = s.site.candidates.at(*s.site.chosen).up;
     const double distance =
         glm::distance(axis, glm::normalize(eye)) * world().radius;
