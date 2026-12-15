@@ -1,0 +1,43 @@
+#pragma once
+#include "engine/persistence/world_save.hpp"
+#include "game/runtime/home_scene.hpp"
+#include "game/runtime/settlement_landscape.hpp"
+#include "game/settlement/planet_roam.hpp"
+
+namespace omg::settlement::walkable {
+// One survey lease and one graded presentation shared by both lenses.
+// Neighborhood owns motion near surveyed entrances, Walker elsewhere.
+class PlanetCity {
+    const XiangzhouSite& site_;
+    city::Lease source_;
+    std::shared_ptr<city::Snapshot> graded_;
+    std::shared_ptr<Mesh> ground_, paths_, farms_;
+    city::Planting plants_;
+    std::map<city::Id,Geometry> buildings_;
+    std::optional<city::home::Neighborhood> homes_;
+    city::home::HomeScene scene_;
+    glm::dmat3 axes_;
+    glm::mat4 local_;
+    bool visiting_{};
+    unsigned floor() const;
+public:
+    const PlanetRoam roam;
+    const city::Id place;
+    PlanetCity(const XiangzhouSite&,city::Lease,city::Id,std::function<bool(Point)> streetClear);
+    glm::vec4 coverage() const;
+    void draw(Frame&,double seconds);
+    void visitHome(env::Outdoor);
+    bool visiting() const { return visiting_; }
+    Point feet() const;
+    Point eye() const;
+    Point facing() const;
+    bool approach(Point,Point,env::Outdoor);
+    void step(city::home::Intent,double dt,env::Outdoor,double seconds);
+    bool leaving() const;
+    void depart() { visiting_=false; }
+    const auto& homes() const { return *homes_; }
+    const env::Room* room();
+    void capture(planet::DistrictState&) const;
+    void restore(const planet::DistrictState&,env::Outdoor);
+};
+}

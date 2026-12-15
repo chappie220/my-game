@@ -9,6 +9,7 @@
 #include "engine/scene/scene.hpp"
 #include "engine/streaming/tiles.hpp"
 #include "game/runtime/runtime.hpp"
+#include "game/runtime/walkable_view.hpp"
 #include <fstream>
 namespace omg::planet {
 class Session {
@@ -20,12 +21,33 @@ class Session {
     void finish();
 
   private:
+    enum class Mode { OrbitFlight, GroundedDistrict };
+    struct Landing {
+        bool creator;
+        std::optional<FlightPose> arrival;
+    };
     const RuntimeConfig &config_;
+    TaskSystem &workers_;
+    Mode mode_{Mode::OrbitFlight};
+    double lift_{};
+    bool departing_{};
+    std::optional<Landing> landing_;
+    std::optional<settlement::walkable::View> district_;
+    std::optional<settlement::walkable::PlanetAnchor> anchor_;
+    std::optional<city::Id> districtLayout_, unsuitable_;
+    std::vector<glm::uvec4> climate_;
+    void syncPlayer(double altitude);
+    bool land(Frame &, const city::Lease &, unsigned);
+    void takeoff(Frame &, unsigned);
+    void updateDistrict(Frame &, Scene &, const Window &, const FrameTiming &, unsigned);
     std::optional<city::CivilizationSession> civilization_;
     Definition def_;
     TileStream stream_;
     std::optional<env::EnvironmentView> environment_;
     Expedition state_;
+    std::optional<WorldSave> slot_;
+    bool resuming_{};
+    bool prepareDistrict(const city::Lease&);
     Entity camera_, player_;
     Lease footing_;
     std::optional<Tile> previous_;

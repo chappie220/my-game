@@ -1,19 +1,46 @@
 #pragma once
 
 #include "engine/core/frame_clock.hpp"
+#include "engine/persistence/world_save.hpp"
+#include "engine/settlement/stream.hpp"
 #include "engine/platform/window.hpp"
 #include "engine/renderer/frame.hpp"
 #include "game/runtime/runtime.hpp"
+#include "game/settlement/xiangzhou_site.hpp"
 #include <memory>
+#include <span>
 
 namespace omg::settlement::walkable {
+struct PlanetLight {
+    glm::vec3 sunDirection, sunColor;
+    float intensity;
+    glm::vec4 sky, fog; // sky.xyz is local up, sky.w is cloud cover
+    glm::vec3 clear;
+    env::Outdoor outside;
+    std::span<const glm::uvec4> climate; // packed corners in active tile order
+};
+
 class View {
 public:
     explicit View(const RuntimeConfig&);
+    View(const RuntimeConfig&,XiangzhouSite,PlanetAnchor,city::Lease,city::Id place);
+    void capture(planet::WorldSave&) const;
+    void restore(const planet::WorldSave&,env::Outdoor);
+    void drawFlight(Frame&,glm::dvec3 eye);
     ~View();
     View(const View&)=delete;
     View& operator=(const View&)=delete;
     void update(Frame&,const Window&,const FrameTiming&,float aspect,unsigned frameIndex);
+    void updateInPlanet(Frame&,const Window&,const FrameTiming&,float aspect,unsigned frameIndex,
+                        const PlanetLight&,std::span<const planet::Lease>,const planet::Definition&);
+    glm::dvec3 playerPlanetPosition() const;
+    double playerPlanetHeading() const;
+    void landFromPlanet(glm::dvec3,double);
+    bool wantsTakeoff();
+    void setFlightBlend(float amount);
+    bool inCreator() const;
+    void setCreator(bool);
+    void finish();
 private:
     struct State;
     std::unique_ptr<State> state_;

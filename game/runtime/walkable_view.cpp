@@ -4,6 +4,8 @@
 #include "engine/renderer/reference_mesh.hpp"
 #include "engine/renderer/visibility.hpp"
 #include "game/runtime/foliage.hpp"
+#include "game/runtime/door_audio.hpp"
+#include "game/runtime/planet_city.hpp"
 #include "game/runtime/highrise_view.hpp"
 #include "game/runtime/hillside_view.hpp"
 #include "game/runtime/home_hud_font.hpp"
@@ -24,7 +26,7 @@
 #include <format>
 #include <future>
 #include <map>
-#include <limits>
+#include <utility>
 #include <span>
 #include <stdexcept>
 #include <string_view>
@@ -192,6 +194,14 @@ struct Payload {
 struct View::State {
     const RuntimeConfig config;
     std::optional<XiangzhouSite> site;
+    std::optional<PlanetAnchor> anchor;
+    std::optional<PlanetCity> cityView;
+    std::optional<city::home::DoorAudio> audio;
+    env::Outdoor outside;
+    std::optional<env::Room> air;
+    bool takeoff{}, arriving{};
+    bool flightLogged{};
+    float flightBlend{},flightHeight{};
     Plan district;
     Stream stream;
     dit::ResidentModels models;
@@ -202,7 +212,7 @@ struct View::State {
     std::map<std::uint64_t,Payload> live;
     Walker walker;
     Intent input{};
-    Walker::Support rampSupport;
+    std::function<double(double,double)> rampSupport;
     std::optional<xiangzhou::ProfileSlot> profileSlot;
     character::Profile avatarProfile{}, draft{};
     quests::QuestManager quests;
@@ -230,13 +240,19 @@ struct View::State {
     unsigned prepared{};
     unsigned framesSeen{};
 
-    explicit State(const RuntimeConfig &c)
-        : config(c),site(c.xiangzhouPlay?std::optional{xiangzhouSite(c.seed)}:std::nullopt),
+    State(const RuntimeConfig &c,std::optional<XiangzhouSite> selected,std::optional<PlanetAnchor> chart,city::Lease survey={},city::Id place={})
+        : config(c),site(std::move(selected)),anchor(chart),
           district(site?site->district:plan(c.seed)),stream(bounds(district)),furniture(streetProps(district,c.seed)),
           walker(district,[this](std::uint64_t id){
               if(auto i=live.find(id);i!=live.end()) return i->second.controls();
               return Controllers{};
           },furniture) {
+        if(anchor) {
+            cityView.emplace(*site,std::move(survey),place,[this](Point p) {
+                return outdoorSupport(p.x,p.y).has_value() && walker.streetClear(p);
+            });
+            if(!c.headless) audio.emplace();
+        }
         for(const auto &p:district.parcels) shell(p);
         streets();
         auto ground=districtTerrain(district);
@@ -246,7 +262,7 @@ struct View::State {
         if(site) {
             log(LogLevel::info,std::format("Xiangzhou survey road={} layout={} datum={:.3f}",site->surveyRoad,
                                            site->surveyLayout,site->surveyOrigin.z));
-            publicSpace.push_back(draw(xiangzhou::coast(*site),coat({1,1,1})));
+            if(!anchor) publicSpace.push_back(draw(xiangzhou::coast(*site),coat({1,1,1})));
             rampSupport=makeDistrictSupport(district);
             avatarModel.emplace(c.characterAsset);
             profileSlot.emplace(c.homeState,c.seed);
@@ -272,11 +288,12 @@ struct View::State {
                     throw std::runtime_error("invalid Xiangzhou parking bay");
             }
             walker.outdoorGeometry([this](double x,double y){return outdoorSupport(x,y);},[this](Point p){
+                if(cityView && cityView->roam.blocked(p)) return true;
                 return std::ranges::any_of(cars,[&](const auto& v){
                     return vehicles::overlaps({float(p.x),float(p.y),float(p.z+.83),0,.25f,.25f,.83f},vehicles::bounds(v));
                 });
             });
-            walker.lookAt({-16.,-8.,1.40});
+            walker.lookAt(anchor?Point{-16.,-3.2,1.65}:Point{-16.,-8.,1.40});
             frameFeet=walker.feet();
         }
         if(c.walkableAudit) audit();
@@ -436,7 +453,7 @@ struct View::State {
         result.buildMs=std::chrono::duration<double,std::milli>(Clock::now()-start).count();
         return result;
     }
-    void updateStream(bool synchronous,std::optional<Point> focus={}) {
+    void updateStream(bool synchronous,std::optional<Point> focus={},std::optional<city::Id> pin={}) {
         const auto p=focus.value_or(site?here():walker.feet());
         if(queued && generation.valid() && generation.wait_for(std::chrono::seconds(0))==std::future_status::ready) {
             const auto &q=parcel(*queued);
@@ -470,7 +487,7 @@ struct View::State {
             generation=std::async(std::launch::async,[this,p=parcel(id)]{return build(p);});
             return false;
         };
-        stream.update(p.x,p.y,walker.owner(),onLoad,[&](std::uint64_t id){live.erase(id);},1);
+        stream.update(p.x,p.y,pin?pin:walker.owner(),onLoad,[&](std::uint64_t id){live.erase(id);},1);
     }
     void audit() {
         auto list=bounds(district);
@@ -501,7 +518,12 @@ struct View::State {
         log(LogLevel::info,std::format("Walkable audit reload_pairs=20 loads={} unloads={} retained={} networks={} scratch_bytes={} byte_identical=1",
             a.metrics().loads,a.metrics().unloads,active.size(),m.models,m.scratchBytes));
     }
-    double outdoorSupport(double x,double y) const {
+    std::optional<double> outdoorSupport(double x,double y) const {
+        if(cityView) {
+            const auto b=districtTerrainBounds(district);
+            if(x>=b.x0&&x<=b.x1&&y>=b.y0&&y<=b.y1) return rampSupport(x,y);
+            return cityView->roam.walk(x,y);
+        }
         for(const auto &r:district.roads) if(x>=r.a.x&&x<=r.b.x) {
             const auto dy=std::abs(y-r.a.y);
             if(dy<r.halfWidth) return -.057;
@@ -510,7 +532,7 @@ struct View::State {
         if(x< -66.||x>85.||y< -47.||y>47.) {
             if(x<site->minX||y<site->minY||x>site->minX+site->step*(site->nx-1)||
                y>site->minY+site->step*(site->ny-1)||site->surveyedWater(x,y)>.55f)
-                return std::numeric_limits<double>::quiet_NaN();
+                return std::nullopt;
             return site->outsideHeight(x,y);
         }
         const auto b=districtTerrainBounds(district);
@@ -518,20 +540,20 @@ struct View::State {
         return -.09;
     }
     std::optional<float> driveSurface(float x,float y) const {
+        if(cityView) return cityView->roam.drive(x,y);
         for(const auto &r:district.roads)
             if(x>=r.a.x&&x<=r.b.x && std::abs(y-r.a.y)<r.halfWidth-.06) return -.057f;
         return {};
     }
     bool trafficBlocked(const vehicles::Obb& obb,unsigned self) const {
-        bool fits=false;
-        for(const auto &r:district.roads) {
+        if(cityView) {
+            if(cityView->roam.occupied(obb)) return true;
+        } else {
             const float half=std::abs(std::sin(obb.yaw))*obb.hx+std::abs(std::cos(obb.yaw))*obb.hy;
-            if(obb.x>=r.a.x&&obb.x<=r.b.x&&std::abs(obb.y-r.a.y)+half<r.halfWidth-.07) fits=true;
+            if(!std::ranges::any_of(district.roads,[&](const auto& r){
+                return obb.x>=r.a.x && obb.x<=r.b.x && std::abs(obb.y-r.a.y)+half<r.halfWidth-.07;
+            })) return true;
         }
-        if(!fits) return true;
-        for(const auto &p:district.parcels)
-            if(vehicles::overlaps(obb,{float(p.origin.x),float(p.origin.y),float(p.origin.z+3),0,
-                  float((p.footprint.x1-p.footprint.x0)*.5),float((p.footprint.y1-p.footprint.y0)*.5),3})) return true;
         for(const auto &p:furniture)
             if(vehicles::overlaps(obb,{float(p.center.x),float(p.center.y),float(p.center.z),0,
                 float(p.half.x),float(p.half.y),float(p.half.z)})) return true;
@@ -555,7 +577,11 @@ struct View::State {
         if(i==district.parcels.end()) throw std::logic_error("missing Xiangzhou quest parcel");
         return *i;
     }
+    bool visiting() const { return cityView && cityView->visiting(); }
+    Point eyePoint() const { return visiting()?cityView->eye():walker.eye(); }
+    Point facing() const { return visiting()?cityView->facing():walker.facing(); }
     Point here() const {
+        if(visiting()) return cityView->feet();
         return driving?Point{cars[*driving].x,cars[*driving].y,cars[*driving].z}:walker.feet();
     }
     static Point toWorld(const Parcel& p,highrise::Point q) {
@@ -637,18 +663,31 @@ struct View::State {
             notice="NO ROOM TO EXIT";feedback=2.;
             return true;
         }
-        if(walker.owner()) return false;
+        if(walker.owner() || visiting()) return false;
         const auto p=walker.feet();
         for(unsigned i=0;i<cars.size();++i)
             if(near(p,{cars[i].x,cars[i].y,cars[i].z},2.24)) {driving=i;carThird=true;return true;}
         return false;
+    }
+    void setCreator(bool enabled) {
+        creator=enabled;
+        draft=avatarProfile;
+        avatarMeshes={};
+        input={};
     }
     bool earlyControls(const Window& window,const FrameTiming& timing) {
         if(!site) return false;
         const auto& keys=window.input();
         const auto pressed=[&](auto key){return keys.button(key).pressed;};
         if(!keys.focused()) return creator||driving.has_value();
-        if(pressed(Key::c)&&!driving) {creator=!creator;draft=avatarProfile;avatarMeshes={};}
+        if(pressed(Key::c)&&!driving) {
+            setCreator(!creator);
+            return true;
+        }
+        if(anchor&&!creator&&!driving&&pressed(Key::o)) {
+            takeoff=true;
+            return true;
+        }
         if(creator){
             const auto n=static_cast<unsigned>(character::Field::count);
             const auto active=character::category(static_cast<character::Field>(slider));
@@ -669,7 +708,7 @@ struct View::State {
             if(pressed(Key::r)) {draft=character::randomize(config.seed+ ++rolls);avatarMeshes={};}
             if(pressed(Key::backspace)) {draft={};avatarMeshes={};}
             if(pressed(Key::enter)) {
-                avatarProfile=draft;save();creator=config.characterCreator;avatarMeshes={};
+                avatarProfile=draft;save();setCreator(!anchor && config.characterCreator);
             }
             if(pressed(Key::v)){
                 studioView=(studioView+1)%studioViews.size();
@@ -698,6 +737,52 @@ struct View::State {
             [this,i](const vehicles::Obb& o){return trafficBlocked(o,i);});
         interactQuest(false);
     }
+    double airSeconds(double dt) const {
+        return dt*(config.weatherSpeed?3600.*config.weatherSpeed:1.);
+    }
+    void coreClimate(double seconds) {
+        if(!walker.inside()) {
+            air.reset();
+            return;
+        }
+        if(!air) {
+            const auto& b=parcel(walker.owner().value()).footprint;
+            const auto area=(b.x1-b.x0)*(b.y1-b.y0);
+            air=env::room(area*3.,outside);
+            air->occupants=1;
+            air->leakage=air->volume*.18/3600.;
+            air->conductance=area*1.5;
+            air->glazing=.045*area;
+            air->capacity=32000.*area;
+        }
+        air->window=.22*walker.opening();
+        env::indoorStep({&*air,1},{},outside,seconds);
+    }
+    void walkStep(Intent step,double dt) {
+        if(visiting()) {
+            cityView->step(step,dt,outside,airSeconds(dt));
+            const auto& home=cityView->homes();
+            if(audio) for(const auto& event:home.events())
+                audio->play(city::home::localize(event,home.eye(),home.session().yaw));
+            if(cityView->leaving()) {
+                auto dir=facing();
+                if(!walker.adoptOutside(here(),std::atan2(dir.y,dir.x)))
+                    throw std::logic_error("survey exit lost street support");
+                auto eye=walker.eye();
+                walker.lookAt({eye.x+dir.x,eye.y+dir.y,eye.z+dir.z});
+                cityView->depart();
+            }
+            return;
+        }
+        walker.step(step,dt);
+        if(!cityView) return;
+        if(audio) for(const auto& event:walker.events()) {
+            auto ear=walker.eye(),dir=walker.facing();
+            audio->play(city::home::localize(event,{ear.x,ear.y,ear.z},std::atan2(dir.y,dir.x)));
+        }
+        coreClimate(airSeconds(dt));
+        if(!walker.owner()) cityView->approach(here(),facing(),outside);
+    }
     void controls(const Window &window,const FrameTiming &timing) {
         if(earlyControls(window,timing)) {input={};return;}
         const auto &keys=window.input();
@@ -717,7 +802,7 @@ struct View::State {
             step.turn/=timing.fixedSteps-i;step.tilt/=timing.fixedSteps-i;
             if(site&&step.use&&(interactQuest(true)||useCar())) step.use=false;
             if(driving) driveStep(q.forward,-q.sideways,down(Key::space),timing.fixedDelta);
-            else walker.step(step,timing.fixedDelta);
+            else walkStep(step,timing.fixedDelta);
             input.turn-=step.turn;input.tilt-=step.tilt;
             input.use=input.bolt=false;
             if(site) interactQuest(false);
@@ -733,14 +818,14 @@ struct View::State {
                     view,pos.x,pos.y,pos.z,walker.owner().value_or(0)));
             }
         };
-        (void)quests.restore({});
+        if(!quests.restore({})) throw std::logic_error("invalid initial quests");
         walk(Kind::Cafe,"coffee-pickup");
         if(!interactQuest(true)) throw std::runtime_error("coffee pickup could not be confirmed at the bar");
         walk(Kind::MixedUse,"coffee-delivery");
         if(!interactQuest(true)||!quests.complete(quests::Quest::Coffee))
             throw std::runtime_error("coffee delivery could not be confirmed at the apartment");
         walk(Kind::HillsideHouse,"living");
-        (void)quests.select(quests::Quest::Drive);
+        if(!quests.select(quests::Quest::Drive)) throw std::logic_error("missing Drive quest");
         // Exit along the exact recorded route before moving to the parked car.
         if(!walker.leaveBuilding(step)) throw std::runtime_error("could not exit hillside house");
         const auto& vehicle=cars[0];
@@ -755,7 +840,7 @@ struct View::State {
         }
         if(!quests.complete(quests::Quest::Drive)) throw std::runtime_error("coastal checkpoint or parking not accepted");
         if(!useCar()||driving) throw std::runtime_error("could not safely exit vehicle");
-        (void)quests.select(quests::Quest::Office);
+        if(!quests.select(quests::Quest::Office)) throw std::logic_error("missing Office quest");
         if(!walker.moveTo({-3.72,walker.feet().y,0})||!walker.moveTo({-3.72,-5.62,0}))
             throw std::runtime_error("coastal parking to zebra return blocked");
         walk(Kind::HighRise,"inspection");
@@ -768,7 +853,7 @@ struct View::State {
         if(!site||prepared||config.xiangzhouView.empty()) return;
         ++prepared;
         if(config.xiangzhouView=="audit") questReplay();
-        if(config.xiangzhouView=="street") thirdPerson=true;
+        if(config.xiangzhouView=="street" && !anchor) thirdPerson=true;
         if(config.xiangzhouView=="quest") {
             const auto& cafe=first(Kind::Cafe);
             if(!walker.tourParcel(cafe.id,"interior",[&]{updateStream(true);}))
@@ -777,11 +862,25 @@ struct View::State {
             if(g.exact) walker.lookAt({g.point.x,g.point.y,1.22});
             log(LogLevel::info,"Xiangzhou replay reached cafe interior through its door");
         }
-        if(config.xiangzhouView=="drive"){
+        if(config.xiangzhouView=="survey-home") {
+            cityView->visitHome(outside);
+            frameFeet=here();
+        }
+        if(config.xiangzhouView=="drive" || config.xiangzhouView=="roam"){
             const auto& car=cars[0];
             if(!walker.moveTo({car.x,car.y-1.5,car.z})||!useCar()||!driving)
                 throw std::runtime_error("Xiangzhou vehicle entry replay blocked");
-            (void)quests.select(quests::Quest::Drive);
+            if(!quests.select(quests::Quest::Drive)) throw std::logic_error("missing Drive quest");
+            if(config.xiangzhouView=="roam") {
+                for(int i=0;i<2400 && here().x<115.;++i) {
+                    const auto cmd=cityView->roam.cruise(car);
+                    driveStep(cmd.throttle,cmd.turn,cmd.handbrake,1./60.);
+                }
+                if(here().x<115.) throw std::runtime_error(std::format("survey drive blocked at {},{}",here().x,here().y));
+                log(LogLevel::info,std::format("[SurveyDrive] x={} y={} z={} speed={}",car.x,car.y,car.z,car.speed));
+                frameFeet=here();
+                return;
+            }
             for(int i=0;i<192;++i) {driveStep(.78f,0,false,1./60.);updateStream(true);}
             if(here().x<carSpawn+8.) throw std::runtime_error("Xiangzhou vehicle did not traverse the road");
             log(LogLevel::info,std::format("Xiangzhou driving replay x={:.2f} speed={:.2f}",here().x,cars[0].speed));
@@ -866,12 +965,13 @@ struct View::State {
         }
         glm::mat4 pose;
         if(driving){
-            // Place the soles on the cabin floor and follow the vehicle on slopes.
-            constexpr float seat=.235f;
+            // Adjust the driving position to leave headroom under the roof.
+            const auto ceiling=vehicles::spec(cars[*driving].model).height-.055f;
+            const float seat=std::min(.235f,ceiling-avatarMeshes.crown);
             const auto cabin=glm::translate(carPose(cars[*driving]),{0,.33f,seat});
             pose=glm::rotate(cabin,-1.57079633f,up);
         } else {
-            const auto forward=walker.facing();
+            const auto forward=facing();
             const float yaw=creator?float(angle):float(std::atan2(forward.y,forward.x)-1.570796326795);
             pose=glm::rotate(glm::translate(glm::mat4(1),creator?studioOrigin:vector(here())),yaw,up);
         }
@@ -888,7 +988,7 @@ struct View::State {
             return;
         }
         std::vector<std::string> lines,hints;
-        lines={"XIANGZHOU COAST",std::string(quests.name())};
+        lines={anchor?"PLANET DISTRICT":"XIANGZHOU COAST",std::string(quests.name())};
         if(const auto objective=quests.objective()){
             const auto g=goal(objective->target);
             const auto p=here();
@@ -896,11 +996,18 @@ struct View::State {
             lines.push_back(std::format("{:.0f} M  {}",std::hypot(std::hypot(p.x-g.point.x,p.y-g.point.y),p.z-g.point.z),
                 g.exact?"":"TO BUILDING"));
         }else lines.emplace_back("MISSION COMPLETE");
+        if(const auto* room=visiting()?cityView->room():air?&*air:nullptr) {
+            lines.push_back(std::format("OUTSIDE  {:.1f} C   {:.0f}% RH   {:.0f} W/m2",
+                outside.kelvin-273.15,outside.humidity*100,outside.solar));
+            lines.push_back(std::format("INSIDE     {:.1f} C   {:.0f}% RH   CO2 {:.0f} ppm",
+                room->kelvin-273.15,room->humidity()*100,room->co2Ppm()));
+        }
         if(feedback>0.) lines.push_back(notice);
         if(driving) lines.push_back(std::format("{:.0f} KM/H",std::abs(cars[*driving].speed)*3.6));
         hints=help?std::vector<std::string>{"WASD MOVE / DRIVE   SHIFT RUN   SPACE BRAKE",
             "ARROWS / MOUSE DRAG LOOK   V VIEW   C CREATOR","E USE / ENTER / EXIT   F LOCK   RMB PEEPHOLE","J MISSION   H HELP"}:
             std::vector<std::string>{"J MISSION   H HELP   V VIEW"};
+        if(anchor&&!driving) hints.emplace_back("O TAKE OFF");
         frame.overlay=xiangzhou::panel(hudFont,unsigned(w),unsigned(h),lines,hints);
     }
     void prepare(unsigned index) {
@@ -928,25 +1035,34 @@ struct View::State {
              name,walker.owner().value_or(0),p.x,p.y,p.z));
         ++prepared;
     }
-    void tick(Frame &frame,const Window &window,const FrameTiming &t,float aspect,unsigned index) {
+    void tick(Frame &frame,const Window &window,const FrameTiming &t,float aspect,unsigned index,
+              const PlanetLight* light=nullptr,std::span<const planet::Lease> tiles={},float farPlane=215.f) {
         const bool overview=config.walkableView=="overview" || config.xiangzhouView=="aerial" ||
-            (config.walkableView.empty() && config.cityView!="walk");
+            (!anchor && config.walkableView.empty() && config.cityView!="walk");
         const bool street=config.walkableView=="street",corner=config.walkableView=="corner";
+        if(light) outside=light->outside;
         if(window.headless()) {prepare(index);earlyReplay();}
+        if(light && !creator && !visiting() && walker.inside() && !air) coreClimate(airSeconds(t.fixedDelta));
         if(corner && window.headless() && !index && !stream.metrics().loads) {
             const Point apron{16.5,-13.8,0};
             updateStream(true,apron);
             updateStream(true,apron);
         }
-        else if(!overview&&!corner) controls(window,t);
+        else if(!overview&&!corner&&!arriving&&!flightBlend) controls(window,t);
+        if(light && !arriving && !window.input().focused() && !creator && !flightBlend) {
+            if(visiting()) {
+                for(unsigned i=0;i<t.fixedSteps;++i) walkStep({},t.fixedDelta);
+            } else if(walker.inside()) coreClimate(airSeconds(t.fixedSteps*t.fixedDelta));
+        }
+        arriving=false;
         if(!overview && !corner && config.walkableView!="tour" && !creator) {
             updateStream(window.headless());
             if(street && !index) updateStream(true);
         }
         frame.draws.clear();frame.lights.clear();frame.volumes.clear();
         frame.visible=frame.culled=0; frame.overlay.reset();
-        auto eye=overview?glm::vec3{15,-34,91}:street?glm::vec3{-33,-5.9f,1.60f}:corner?glm::vec3{-5.5f,-1.95f,6.4f}:vector(walker.eye());
-        auto aim=overview?glm::vec3{14,-2,2.2}:street?glm::vec3{4,1,3.8}:corner?glm::vec3{14.8f,-13.4f,1.45f}:eye+vector(walker.facing());
+        auto eye=overview?glm::vec3{15,-34,91}:street?glm::vec3{-33,-5.9f,1.60f}:corner?glm::vec3{-5.5f,-1.95f,6.4f}:vector(eyePoint());
+        auto aim=overview?glm::vec3{14,-2,2.2}:street?glm::vec3{4,1,3.8}:corner?glm::vec3{14.8f,-13.4f,1.45f}:eye+vector(facing());
         bool showAvatar=false;
         if(creator){
             if(avatarMeshes.parts.empty()) avatarMeshes=xiangzhou::avatar(*avatarModel,draft);
@@ -973,10 +1089,11 @@ struct View::State {
             gait=std::fmod(gait+step*6.5,6.2831853072);
             walkWeight=std::lerp(walkWeight,std::clamp(step/std::max(.001,t.variableDelta*1.64),0.,1.),.26);
             frameFeet=pp;
-            const auto forward=driving?glm::vec3(std::cos(cars[*driving].yaw),std::sin(cars[*driving].yaw),0):vector(walker.facing());
+            const auto forward=driving?glm::vec3(std::cos(cars[*driving].yaw),std::sin(cars[*driving].yaw),0):vector(facing());
             const auto heading=glm::normalize(glm::vec3(forward.x,forward.y,0));
             if(driving){eye=vector(pp)+glm::vec3(0,0,1.39f)+heading*.37f;aim=eye+heading;}
-            const bool behind=driving?carThird:thirdPerson;
+            const bool behind=driving?carThird:(!visiting() && thirdPerson) || config.route=="unified-handoff" ||
+                config.xiangzhouView=="street";
             cameraMix=window.headless()?double(behind):std::lerp(cameraMix,double(behind),std::clamp(t.variableDelta*11.,0.,1.));
             const auto look=eye+heading*.72f-glm::vec3(0,0,driving?.18f:.39f);
             const auto desired=eye-heading*(driving?5.55f:2.95f)+glm::vec3(0,0,driving?1.56f:.62f);
@@ -984,8 +1101,21 @@ struct View::State {
             if(amount>.09f){eye=glm::mix(eye,desired,amount);aim=glm::mix(aim,look,amount);}
             showAvatar=amount>.26f;
         }
+        if(flightBlend>0.f) {
+            // Ease the same local camera between the pedestrian lens and
+            // the 65 m departure pose without moving the player capsule.
+            const auto feet=vector(here());
+            const auto f=vector(facing());
+            const auto heading=glm::normalize(glm::vec3(f.x,f.y,0.f));
+            const auto dip=.35f+.24f*glm::smoothstep(0.f,6.f,std::log(65.f));
+            const auto away=heading*std::cos(dip)-up*std::sin(dip);
+            const auto gaze=glm::mix(glm::normalize(aim-eye),away,flightBlend);
+            eye=glm::mix(eye,feet+flightHeight*up,flightBlend);
+            aim=eye+gaze;
+        }
         frame.eyeWorld=eye;
-        auto projection=glm::perspectiveRH_ZO(creator?.50f:overview?.93f:street?1.13f:corner?.96f:1.14f,aspect,.052f,215.f);
+        const float fov=creator?.50f:overview?.93f:street?1.13f:corner?.96f:1.14f;
+        auto projection=glm::perspectiveRH_ZO(std::lerp(fov,glm::radians(52.f),flightBlend),aspect,.052f,creator?215.f:farPlane);
         projection[1][1]*=-1.f;
         // Off-axis framing leaves the turntable square to the lens beside the editor.
         if(creator&&!config.hideHud) projection[2][0]=-.32f;
@@ -994,14 +1124,42 @@ struct View::State {
         frame.equidistantHalfAngle=peeking?.97f:0.f;
         frame.sky={up,-1};frame.fog={.59f,.70f,.80f,0.f};frame.clear={.47f,.65f,.83f};
         frame.exposure=overview||street||corner?1.10f:1.19f;
-        const auto sun=glm::normalize(creator?glm::vec3{-.92f,1.08f,.92f}:glm::vec3{-4.2f,-5.2f,7.4f});
+        const bool planetary=light&&!creator;
+        const auto sun=planetary?light->sunDirection:glm::normalize(creator?glm::vec3{-.92f,1.08f,.92f}:glm::vec3{-4.2f,-5.2f,7.4f});
         // Fit the shadow texels to the subject at the current focal distance.
         const float extent=creator?.45f*glm::distance(eye,aim):55.f;
         auto shadow=glm::orthoRH_ZO(-extent,extent,-extent,extent,.3f,creator?5.f:168.f);
         shadow[1][1]*=-1.f;
         const glm::vec3 center=creator?aim:overview?glm::vec3{0,3,7}:glm::vec3(eye.x,eye.y,4);
-        const auto lightView=glm::lookAtRH(center+sun*(creator?2.5f:85.f),center,up);
+        const auto shadowUp=std::abs(sun.z)>.99f?glm::vec3{0,1,0}:up;
+        const auto lightView=glm::lookAtRH(center+sun*(creator?2.5f:85.f),center,shadowUp);
         frame.light={sun,shadow*lightView,{1.f,.93f,.84f},3.6f};
+        if(planetary) {
+            frame.sky=light->sky;
+            frame.fog=light->fog;
+            frame.clear=light->clear;
+            frame.light.color=light->sunColor;
+            frame.light.intensity=light->intensity;
+            frame.blendSphere=cityView->coverage();
+            cityView->draw(frame,t.variableDelta);
+            if(window.headless() && !framesSeen) log(LogLevel::info,std::format("[SurveyDraw] lens=street layout={}",site->surveyLayout));
+            if(walker.inside()) {
+                frame.lights.clear();
+                frame.volumes.clear();
+            }
+            Material surface;
+            surface.roughness=.81f;
+            surface.ao=.06f+.94f*glm::smoothstep(-.15f,.22f,sun.z);
+            for(std::size_t i=0;i<tiles.size();++i) {
+                const auto& tile=tiles[i];
+                const auto model=anchor->planetTileModel(tile->origin);
+                auto terrain=draw({tile,&tile->mesh},surface,model);
+                terrain.climate=light->climate[i];
+                terrain.coverage={1.f,1.f,Coverage::Region::Exterior};
+                terrain.castsShadow=false;
+                frame.draws.push_back(std::move(terrain));
+            }
+        }
         if(!creator) frame.draws.insert(frame.draws.end(),publicSpace.begin(),publicSpace.end());
         else {
             frame.clear={.024f,.026f,.030f};
@@ -1040,12 +1198,12 @@ struct View::State {
         };
         const auto owner=street||overview||corner||driving?std::nullopt:walker.owner();
         const bool indoors=owner && walker.inside();
-        if(!creator && owner) emit(parcel(*owner),indoors,true);
+        if(!creator && owner) emit(parcel(*owner),indoors,flightBlend<.25f);
         for(const auto &p:district.parcels) {
             if(creator||owner==p.id) continue;
-            if(overview || (inFrustum(p,frame.viewProjection) && Stream::distanceSquared({p.id,p.origin.x,p.origin.y,
+            if(overview || (inFrustum(p,frame.viewProjection) && (anchor || Stream::distanceSquared({p.id,p.origin.x,p.origin.y,
                 (p.footprint.x1-p.footprint.x0)*.5,(p.footprint.y1-p.footprint.y0)*.5,p.yaw},
-                eye.x,eye.y)<145.*145.)) {
+                eye.x,eye.y)<145.*145.))) {
                 bool showInterior=!indoors && !overview;
                 if(site) {
                     const bool shop=p.kind==Kind::Cafe||p.kind==Kind::Store;
@@ -1053,7 +1211,7 @@ struct View::State {
                     // Payloads can be resident up to 50m away, but their
                     // furniture and interior shadow geometry needn't enter
                     // every exterior frame, especially while driving.
-                    showInterior=showInterior && (shop?distance<=15.:!driving && distance<=8.);
+                    showInterior=showInterior && flightBlend<.25f && (shop?distance<=15.:!driving && distance<=8.);
                 }
                 emit(p,false,showInterior);
             }
@@ -1081,7 +1239,7 @@ struct View::State {
             const auto d=[&](const Draw &v){auto delta=glm::vec3(v.model[3])-eye;return glm::dot(delta,delta);};
             return d(a)>d(b);
         });
-        if(config.cityView=="walk" && !peeking && !config.hideHud && !overview && !street && !corner) {
+        if((anchor || config.cityView=="walk") && !peeking && !config.hideHud && !overview && !street && !corner) {
             const auto [w,h]=window.pixels();
             if(w>=8 && h>=8) {
                 auto mark=std::make_shared<Overlay>();
@@ -1092,6 +1250,10 @@ struct View::State {
         }
         if(site&&!config.hideHud&&!overview&&!peeking) earlyHud(frame,window);
         if(window.headless() && framesSeen<=index) {
+            if(const auto* zone=visiting()?cityView->room():air?&*air:nullptr)
+                log(LogLevel::info,std::format("[PlanetIndoor] building={} outside_K={} indoor_K={} RH={} CO2_ppm={} hud={}",
+                    visiting()?cityView->homes().nearby():walker.owner().value(),outside.kelvin,zone->kelvin,
+                    zone->humidity(),zone->co2Ppm(),!config.hideHud));
             const auto &m=stream.metrics();
             const auto n=models.metrics();
             log(LogLevel::info,std::format("Walkable stream frame={} loads={} unloads={} active={} peak={} models={} scratch_bytes={} peak_build_ms={:.2f}",
@@ -1100,7 +1262,166 @@ struct View::State {
         }
     }
 };
-View::View(const RuntimeConfig &c):state_(std::make_unique<State>(c)){}
+View::View(const RuntimeConfig &c)
+    :state_(std::make_unique<State>(c,c.xiangzhouPlay?std::optional{xiangzhouSite(c.seed)}:std::nullopt,std::nullopt)){}
+View::View(const RuntimeConfig &c,XiangzhouSite site,PlanetAnchor anchor,city::Lease survey,city::Id place)
+    :state_(std::make_unique<State>(c,std::move(site),anchor,std::move(survey),place)){}
 View::~View()=default;
 void View::update(Frame &f,const Window &w,const FrameTiming &t,float aspect,unsigned n){state_->tick(f,w,t,aspect,n);}
+void View::updateInPlanet(Frame& frame,const Window& window,const FrameTiming& timing,float aspect,unsigned index,
+                          const PlanetLight& light,std::span<const planet::Lease> tiles,const planet::Definition& world) {
+    // Allow a view beyond the geometric horizon even from the upper floors.
+    const auto farPlane=float(std::sqrt(2.*world.radius*50.));
+    if(state_->flightBlend>0.f) {
+        auto p=playerPlanetPosition();
+        state_->flightHeight=float(world.radius+planet::sample(world,glm::normalize(p)).height+65.-glm::length(p));
+    }
+    state_->tick(frame,window,timing,aspect,index,&light,tiles,farPlane);
+}
+glm::dvec3 View::playerPlanetPosition() const {
+    return state_->anchor.value().toPlanet(state_->here());
+}
+double View::playerPlanetHeading() const {
+    const auto& s=*state_;
+    const auto f=s.facing();
+    const double yaw=s.driving?s.cars[*s.driving].yaw:std::atan2(f.y,f.x);
+    const auto direction=s.anchor.value().localToPlanetBasis()*glm::dvec3(std::cos(yaw),std::sin(yaw),0.);
+    const auto axes=planet::Tangent::at(playerPlanetPosition()).axes;
+    return std::atan2(glm::dot(direction,axes[0]),glm::dot(direction,axes[1]));
+}
+void View::landFromPlanet(glm::dvec3 position,double heading) {
+    auto& s=*state_;
+    const auto& anchor=s.anchor.value();
+    const auto p=anchor.toLocal(position);
+    const auto axes=planet::Tangent::at(position).axes;
+    const auto facing=axes[0]*std::sin(heading)+axes[1]*std::cos(heading);
+    const auto local=glm::transpose(anchor.localToPlanetBasis())*facing;
+    const auto yaw=std::atan2(local.y,local.x);
+    // Consume the flight-mode action once, even if the survey was resident.
+    s.arriving=true;
+    s.input={};
+    // Preserve a room controller on a vertical round trip to the same point.
+    if(s.visiting() && glm::length(glm::cross(axes[2],playerPlanetPosition()))<.001) return;
+    if(s.walker.owner() && glm::length(glm::cross(axes[2],playerPlanetPosition()))<.001) {
+        const auto eye=s.walker.eye();
+        s.walker.lookAt({eye.x+local.x,eye.y+local.y,eye.z});
+        return;
+    }
+    s.cityView->depart();
+    s.air.reset();
+    if(!s.walker.adoptOutside(p,yaw)) {
+        // The flight ray may hit a roof, water, a parked car or lie beyond
+        // the survey. Use the district's designated pedestrian arrival.
+        if(!s.walker.adoptOutside(s.district.spawn,yaw))
+            throw std::logic_error("blocked district arrival");
+        log(LogLevel::info,"[PlanetUnified] landing=street-arrival");
+    }
+    s.frameFeet=s.walker.feet();
+}
+bool View::wantsTakeoff() {return std::exchange(state_->takeoff,false);}
+void View::setFlightBlend(float amount) {state_->flightBlend=amount;}
+bool View::inCreator() const {return state_->creator;}
+void View::setCreator(bool enabled) {state_->setCreator(enabled);}
+void View::capture(planet::WorldSave& save) const {
+    auto& s=*state_;
+    save.profile=s.avatarProfile;
+    save.thirdPerson=s.thirdPerson;
+    save.quests=s.quests.snapshot();
+    auto& d=save.district.emplace();
+    d.place=s.cityView->place;
+    d.surveyUp=s.anchor->localToPlanetBasis()[2];
+    d.layout=s.site->surveyLayout;
+    d.cars=s.cars;
+    d.driving=s.driving;
+    d.carThird=s.carThird;
+    if(s.visiting()) s.cityView->capture(d);
+    else if(s.driving) {
+        const auto& car=s.cars[*s.driving];
+        d.feet={car.x,car.y,car.z};
+        d.facing={std::cos(double(car.yaw)),std::sin(double(car.yaw)),0.};
+    } else {
+        s.walker.capture(d);
+        d.air=s.air;
+    }
+}
+void View::restore(const planet::WorldSave& save,env::Outdoor outside) {
+    auto& s=*state_;
+    s.avatarProfile=s.draft=save.profile;
+    s.thirdPerson=save.thirdPerson;
+    if(!s.quests.restore(save.quests)) throw std::logic_error("invalid verified quests");
+    if(!save.district) return;
+    const auto& d=*save.district;
+    if(d.layout!=s.site->surveyLayout || glm::distance(d.surveyUp,s.anchor->localToPlanetBasis()[2])>1.e-10)
+        throw std::invalid_argument("world slot does not match surveyed layout");
+    s.cars=d.cars;
+    for(unsigned i=0;i<s.cars.size();++i) {
+        auto car=s.cars[i];
+        if(!vehicles::support(car,[&](float x,float y){return s.driveSurface(x,y);}) ||
+           s.trafficBlocked(vehicles::bounds(car),i) || std::abs(car.z-s.cars[i].z)>.001f ||
+           std::abs(car.pitch-s.cars[i].pitch)>.001f || std::abs(car.roll-s.cars[i].roll)>.001f)
+            throw std::invalid_argument("invalid vehicle position in world slot");
+    }
+    s.carThird=d.carThird;
+    s.driving=d.driving;
+    if(d.driving) {
+        const auto& car=d.cars[*d.driving];
+        if(d.feet!=glm::dvec3(car.x,car.y,car.z) ||
+           glm::distance(d.facing,glm::dvec3(std::cos(double(car.yaw)),std::sin(double(car.yaw)),0.))>1.e-6)
+            throw std::invalid_argument("driver and vehicle poses disagree");
+    } else if(!d.rooms.empty()) {
+        s.cityView->restore(d,outside);
+    } else {
+        if(d.building) {
+            const auto& b=s.parcel(*d.building);
+            s.updateStream(true,b.origin,b.id);
+        } else {
+            s.updateStream(true,Point{d.feet.x,d.feet.y,d.feet.z});
+        }
+        s.walker.restore(d);
+        if(s.walker.inside()!=d.air.has_value()) throw std::invalid_argument("saved indoor air mismatch");
+        s.air=d.air;
+    }
+    s.frameFeet=s.here();
+    s.arriving=true;
+}
+void View::drawFlight(Frame& f,glm::dvec3 eye) {
+    auto& s=*state_;
+    const auto& a=*s.anchor;
+    const auto p=a.toLocal(eye);
+    glm::mat4 model{glm::mat3(a.localToPlanetBasis())};
+    model[3]=glm::vec4(a.originPlanet()-eye,1.);
+    const auto sphere=s.cityView->coverage();
+    f.blendSphere={glm::vec3(model*glm::vec4(glm::vec3(sphere),1)),sphere.w};
+    for(auto& d:f.draws) d.coverage={1.f,1.f,Coverage::Region::Exterior};
+    const auto first=f.draws.size();
+    const auto vp=f.viewProjection,shadow=f.light.shadowViewProjection;
+    f.viewProjection=vp*model;
+    f.light.shadowViewProjection=shadow*model;
+    f.eyeWorld=vector(p);
+    s.cityView->draw(f,0.);
+    if(s.config.headless && !std::exchange(s.flightLogged,true))
+        log(LogLevel::info,std::format("[SurveyDraw] lens=flight layout={}",s.site->surveyLayout));
+    f.lights.clear();
+    f.volumes.clear();
+    f.draws.insert(f.draws.end(),s.publicSpace.begin(),s.publicSpace.end());
+    for(const auto& [id,shell]:s.shells) f.draws.insert(f.draws.end(),shell.begin(),shell.end());
+    s.emitEarly(f,false);
+    // The reverse-depth flight pass shades exterior meshes with the planet
+    // shader, including opaque distant glazing. Keep their geometry and tint.
+    for(auto i=first;i<f.draws.size();++i) {
+        auto& d=f.draws[i];
+        d.model=model*d.model;
+        d.material.model=Material::Model::Standard;
+    }
+    f.eyeWorld={};
+    f.viewProjection=vp;
+    f.light.shadowViewProjection=shadow;
+}
+void View::finish() {
+    if(state_->generation.valid()) {
+        state_->generation.get();
+        state_->queued.reset();
+    }
+    if(state_->config.xiangzhouView!="audit" && state_->config.xiangzhouView!="drive") state_->save();
+}
 }

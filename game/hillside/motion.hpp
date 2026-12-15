@@ -6,6 +6,8 @@
 #include <memory>
 #include <string_view>
 
+namespace omg::planet { struct SavedDoor; }
+
 namespace omg::hillside {
 struct TravelStats {
   unsigned ticks{}, climbed{}, descended{}, opened{}, blockedClosures{};
@@ -23,6 +25,11 @@ public:
   Motion(Motion &&) noexcept;
   Motion &operator=(Motion &&) noexcept;
   void step(city::home::Intent, double dt);
+  std::vector<planet::SavedDoor> saveDoors() const;
+  void restoreDoors(std::span<const planet::SavedDoor>);
+  std::span<const city::home::DoorEvent> events() const;
+  double opening() const;
+  int floor() const;
   Point feet() const;
   Point streetAnchor() const;
   double streetSurface(Point point) const;

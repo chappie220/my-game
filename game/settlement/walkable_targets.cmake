@@ -68,6 +68,10 @@ if(BUILD_TESTING)
     game/settlement/xiangzhou_site.cpp game/settlement/walkable_plan.cpp)
   target_link_libraries(omg_xiangzhou_site_tests PRIVATE omg_settlement)
   add_test(NAME xiangzhou.survey_anchor COMMAND omg_xiangzhou_site_tests)
+  add_executable(omg_planet_anchor_tests tests/planet_anchor.cpp
+    game/settlement/xiangzhou_site.cpp game/settlement/walkable_plan.cpp)
+  target_link_libraries(omg_planet_anchor_tests PRIVATE omg_settlement GTest::gtest_main)
+  add_test(NAME planet.unified_anchor COMMAND omg_planet_anchor_tests)
 endif()
 if(BUILD_TESTING)
   add_executable(omg_xiangzhou_profile_tests tests/xiangzhou_profile.cpp
@@ -76,9 +80,36 @@ if(BUILD_TESTING)
   add_test(NAME xiangzhou.profile COMMAND omg_xiangzhou_profile_tests)
 endif()
 if(BUILD_TESTING AND OMG_GRAPHICS_TESTS)
+  add_test(NAME runtime.planet_unified COMMAND "${Python3_EXECUTABLE}"
+    "${PROJECT_SOURCE_DIR}/tests/planet_unified.py" $<TARGET_FILE:omg_runtime>)
+  set_tests_properties(runtime.planet_unified PROPERTIES TIMEOUT 360 LABELS gpu RUN_SERIAL ON)
   add_test(NAME runtime.xiangzhou COMMAND "${Python3_EXECUTABLE}"
     "${PROJECT_SOURCE_DIR}/tests/xiangzhou_graphics.py" $<TARGET_FILE:omg_runtime>
     "${CMAKE_BINARY_DIR}/xiangzhou-captures")
   set_tests_properties(runtime.xiangzhou PROPERTIES TIMEOUT 900 LABELS gpu RUN_SERIAL ON
     ENVIRONMENT_MODIFICATION "DISPLAY=unset:;WAYLAND_DISPLAY=unset:;WAYLAND_SOCKET=unset:;XAUTHORITY=unset:;SDL_VIDEO_DRIVER=set:dummy")
+endif()
+
+add_library(omg_world_save engine/persistence/world_save.cpp)
+target_link_libraries(omg_world_save PUBLIC omg_character omg_environment_core)
+target_link_libraries(omg_runtime PRIVATE omg_world_save)
+target_sources(omg_runtime PRIVATE game/runtime/planet_city.cpp game/settlement/planet_roam.cpp)
+if(BUILD_TESTING)
+  add_executable(omg_world_save_tests tests/world_save.cpp)
+  target_link_libraries(omg_world_save_tests PRIVATE omg_world_save)
+  add_test(NAME planet.world_save COMMAND omg_world_save_tests)
+  target_sources(omg_planet_anchor_tests PRIVATE game/runtime/environment_view.cpp game/runtime/foliage.cpp)
+  target_link_libraries(omg_planet_anchor_tests PRIVATE omg_platform)
+endif()
+if(BUILD_TESTING)
+  add_executable(omg_planet_roam_tests tests/planet_roam.cpp game/settlement/planet_roam.cpp
+    game/settlement/xiangzhou_site.cpp game/settlement/walkable_plan.cpp game/settlement/walkable_walk.cpp)
+  target_link_libraries(omg_planet_roam_tests PRIVATE omg_highrise_play omg_settlement GTest::gtest_main)
+  add_test(NAME planet.roam COMMAND omg_planet_roam_tests)
+endif()
+if(BUILD_TESTING AND OMG_GRAPHICS_TESTS)
+  add_test(NAME runtime.planet_unified_m2 COMMAND "${Python3_EXECUTABLE}"
+    "${PROJECT_SOURCE_DIR}/tests/planet_unified_m2.py" $<TARGET_FILE:omg_runtime>
+    "${CMAKE_BINARY_DIR}/unified-planet-m2")
+  set_tests_properties(runtime.planet_unified_m2 PROPERTIES TIMEOUT 1200 LABELS gpu RUN_SERIAL ON)
 endif()

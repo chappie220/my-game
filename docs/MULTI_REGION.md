@@ -72,3 +72,21 @@ build/release/omg_civilization summary --region-level 6
 - 全覆盖指选定分辨率下全部格及探针都参与。小于探针间距的岛屿、海峡和微地形仍会漏检。水系和气候没有升到街道精度。区域多边形是面积分配，局部还需 2 m 网格复核。每格最多一个区域中心。
 - 道路连续性按区域图、端口与局部路段验证。海域、陡坡和保护区可能分割网络。没有跨洋公路，也没有将每条战略走廊全长铺设为可驾驶网格。桥隧是[游戏级勘测](HIGHWAY_TUNNEL.md)。
 - 进入主城市时，统一规划核算全域容量，近景只细化附近街坊。传统城镇和乡村落地仍展示代表测区。相机自动查询的精确场址缓存在本次会话内。不同区域的规划不会复制玩家改动，旧模型配方和旧地块键没有自动迁移。
+
+## 行星可玩街区
+
+统一可玩入口为 `--planet --play`。不指定场景时仍打开参考场景，便于图形回归。以下命令从仓库根目录运行。
+
+```bash
+build/release/omg_runtime --planet --play --world-save build/my-world
+build/release/omg_runtime --planet --play --character-creator --ai-effort low
+build/release/omg_runtime --planet --play --ai-effort low --world-state build/expedition --home-state build/resident
+build/release/omg_runtime --planet --play --headless --route unified-handoff --frames 3 --validation --ai-effort low --capture-sequence build/flight-street-flight
+build/release/omg_runtime --planet --play --headless --xiangzhou-view roam --frames 1 --validation --capture build/road.ppm
+build/release/omg_runtime --planet --play --headless --xiangzhou-view survey-home --frames 2 --validation --capture build/indoor.ppm
+```
+
+- 新世界中，普通 `--planet` 从飞行开始，按 G 请求街区，也可在有合适街道的常驻测区降至 45 米以下。`--planet --play` 默认落到人口最多的聚落。启用单槽存档后重新运行同一命令会恢复上次退出时的飞行、步行、驾驶或室内状态。
+- WASD 步行或驾驶，Shift 跑步，空格刹车，V 切换视角，E 交互或上下车，F 操作门锁，J 切换任务，C 编辑角色，O 从当前位置起飞至 65 米。驾驶或编辑角色期间无法起飞。沿道路驶出街区后可继续沿实测路网行驶。在可进入的实测建筑内，瞄准可开启的窗户按 E 切换通风，`--no-hud` 隐藏读数。
+- `--world-save` 要求父目录已存在，正常退出写入主文件并保留上一代 `.prev`。不要与 `--world-state`、`--home-state`、`--environment-log`、`--center` 或纯地形模式合用。首次启动可以用 `--environment` 指定起始小时，用 `--weather-speed` 设置每秒推进的气象小时数。读取旧世界时应使用相同的种子和规划配置。
+- 无头回放需使用新槽或省略存档选项。`unified-handoff` 至少三帧，依次回读整球、街区和 65 米起飞。序列目录必须尚不存在。新增 `roam` 与 `survey-home` 在默认世界验证驶过路口及进入实测住宅。原有 `street`、`drive`、`quest`、`audit`、`aerial` 和创建器机位继续可用。更多操作见[香洲玩法](XIANGZHOU_PLAYABLE.md)。

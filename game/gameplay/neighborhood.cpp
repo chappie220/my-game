@@ -13,12 +13,25 @@ constexpr auto turn = 2. * std::numbers::pi;
 Point horizontal(double yaw) { return {std::cos(yaw), std::sin(yaw)}; }
 } // namespace
 
+Neighborhood::Neighborhood(const Snapshot &snapshot, const Mesh &paths,
+                           std::function<bool(Vec)> streetClear)
+    : s_(snapshot), ground_(snapshot, paths), streetClear_(std::move(streetClear)) {
+  for (auto &b : s_.buildings) {
+    auto &f = b.footprint;
+    auto u = f[1] - f[0], v = f[3] - f[0];
+    lots_.emplace(b.id, Address{&b, glm::normalize(u), glm::normalize(v),
+                                glm::length(u), glm::length(v)});
+  }
+}
+
 Neighborhood::Neighborhood(const Snapshot &snapshot, const Config &cfg,
                            const Mesh &paths, std::string key,
                            std::optional<Id> start, std::filesystem::path slot,
                            double hour)
-    : s_(snapshot), key_(std::format("home/1/{}/{}", key, hour)),
-      ground_(snapshot, paths), slot_(std::move(slot)), startHour_(hour) {
+    : Neighborhood(snapshot, paths, {}) {
+  key_ = std::format("home/1/{}/{}", key, hour);
+  slot_ = std::move(slot);
+  startHour_ = hour;
   if (!(hour >= 0. && hour < 24.))
     throw std::invalid_argument("invalid local hour");
   auto &selection = s_.site.candidates.at(s_.site.chosen.value());
@@ -35,12 +48,6 @@ Neighborhood::Neighborhood(const Snapshot &snapshot, const Config &cfg,
                       std::clamp(sample.humidity, 0., 1.), 0.};
 
   climate();
-  for (auto &b : s_.buildings) {
-    auto &f = b.footprint;
-    auto u = f[1] - f[0], v = f[3] - f[0];
-    lots_.emplace(b.id, Address{&b, glm::normalize(u), glm::normalize(v),
-                                glm::length(u), glm::length(v)});
-  }
   choose(start);
   if (!slot_.empty())
     if (auto stored = loadHome(slot_, key_, resolver())) {
@@ -224,7 +231,47 @@ void Neighborhood::environment(double dt) {
     ventilate(p, state, weather_.outside, dt, id == nearby_ ? room_ : 0);
   }
 }
-void Neighborhood::step(Intent in, double dt) {
+bool Neighborhood::approach(Vec feet, Vec facing, env::Outdoor outside) {
+  const auto id = nearest(Point(feet));
+  if (!id || lots_.at(id).distance(Point(feet)) > 2.85)
+    return false;
+  auto &house = residence(id);
+  if (house.plan.levels.empty())
+    return false;
+  weather_.outside = outside;
+  session_.feet = feet;
+  session_.feet.z = ground_.height(Point(feet));
+  session_.yaw = std::atan2(facing.y, facing.x);
+  session_.pitch = std::asin(std::clamp(facing.z, -1., 1.));
+  locate();
+  eyeHeight_ = session_.feet.z + 1.62;
+  return canStand(collision(house), house.plan.local(session_.feet));
+}
+
+void Neighborhood::resume(Id id, Vec feet, Vec facing, State state, env::Outdoor outside) {
+  if (!lots_.contains(id) || nearest(Point(feet)) != id)
+    throw std::invalid_argument("saved pose outside surveyed address");
+  auto &house = residence(id);
+  ventilate(house.plan, state, outside, 0., 0);
+  session_.homes.insert_or_assign(id, std::move(state));
+  weather_.outside = outside;
+  session_.feet = feet;
+  session_.yaw = std::atan2(facing.y, facing.x);
+  session_.pitch = std::asin(std::clamp(facing.z, -1., 1.));
+  locate();
+  eyeHeight_ = feet.z + 1.62;
+  if (!canStand(collision(house), house.plan.local(feet)))
+    throw std::invalid_argument("blocked surveyed home pose");
+}
+
+void Neighborhood::stepPlanet(Intent in, double dt, env::Outdoor outside, double airSeconds) {
+  weather_.outside = outside;
+  move(in, dt);
+  if (nearby_ && session_.homes.contains(nearby_))
+    ventilate(residents_.at(nearby_).plan, session_.homes.at(nearby_), outside, airSeconds, room_);
+}
+
+void Neighborhood::move(Intent in, double dt) {
   if (!(dt > 0 && dt <= .1) || !std::isfinite(glm::length(in.move)) ||
       !std::isfinite(in.turn) || !std::isfinite(in.tilt))
     throw std::invalid_argument("invalid walk input");
@@ -257,8 +304,14 @@ void Neighborhood::step(Intent in, double dt) {
   if (glm::length(offset) > 1.e-10) {
     Point move{glm::dot(offset, p.x), glm::dot(offset, p.y)};
     auto next = walk(collision(r), local, move);
-    session_.feet = p.world(next);
-    locate();
+    const auto target = p.world(next);
+    // The house owns the threshold and slab. On the rest of the apron
+    // the street still owns cars, neighboring footprints and dry ground.
+    if (!streetClear_ || lots_.at(nearby_).distance(Point(target)) <= .45 ||
+        streetClear_(target)) {
+      session_.feet = target;
+      locate();
+    }
   }
   eyeHeight_ +=
       (session_.feet.z + 1.62 - eyeHeight_) * (-std::expm1(-dt * 14.));
@@ -266,6 +319,10 @@ void Neighborhood::step(Intent in, double dt) {
   if (peering_ > 0. && !viewer())
     stopPeering();
   session_.seconds += dt;
+}
+
+void Neighborhood::step(Intent in, double dt) {
+  move(in, dt);
   // Sun position is continuous at every pose, including fractional seconds
   // restored from disk. The air solver can still run at its slower cadence.
   climate();

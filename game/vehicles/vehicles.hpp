@@ -3,6 +3,7 @@
 #include <array>
 #include <cmath>
 #include <optional>
+#include <stdexcept>
 
 namespace omg::vehicles {
 enum class Model { electric, trail };
@@ -23,9 +24,10 @@ inline Obb bounds(const Vehicle& v) {
     const float extra=(std::abs(std::sin(v.pitch))*p.length+std::abs(std::sin(v.roll))*p.width)*.5f;
     return {v.x,v.y,v.z+p.height*.5f,v.yaw,p.length*.5f,p.width*.5f,p.height*.5f+extra};
 }
-inline bool overlaps(const Obb& a,const Obb& b) {
-    if(std::abs(a.z-b.z)>=a.hz+b.hz) return false;
+inline bool footprintOverlap(const Obb& a,const Obb& b) {
     float dx=b.x-a.x,dy=b.y-a.y;
+    const float reach=a.hx+a.hy+b.hx+b.hy;
+    if(std::abs(dx)>reach||std::abs(dy)>reach) return false;
     for(float t:{a.yaw,a.yaw+1.57079632679f,b.yaw,b.yaw+1.57079632679f}) {
         const auto radius=[t](const Obb& o) {
             return o.hx*std::abs(std::cos(t-o.yaw))+o.hy*std::abs(std::sin(t-o.yaw));
@@ -33,6 +35,9 @@ inline bool overlaps(const Obb& a,const Obb& b) {
         if(std::abs(dx*std::cos(t)+dy*std::sin(t))>=radius(a)+radius(b)) return false;
     }
     return true;
+}
+inline bool overlaps(const Obb& a,const Obb& b) {
+    return std::abs(a.z-b.z)<a.hz+b.hz && footprintOverlap(a,b);
 }
 template<class Ground>
 bool support(Vehicle& v,Ground&& ground) {
@@ -43,7 +48,8 @@ bool support(Vehicle& v,Ground&& ground) {
         const float x=(i<2 ? 1.f:-1.f)*p.base*.5f;
         const float y=(i%2==0 ? 1.f:-1.f)*p.track*.5f;
         auto g=ground(v.x+x*c-y*s,v.y+x*s+y*c);
-        if(!g||!std::isfinite(*g)) return false;
+        if(!g) return false;
+        if(!std::isfinite(*g)) throw std::logic_error("non-finite vehicle support");
         h[i]=*g;
     }
     float front=(h[0]+h[1])*.5f,rear=(h[2]+h[3])*.5f;
@@ -59,9 +65,8 @@ bool support(Vehicle& v,Ground&& ground) {
 // Ground must return an empty optional outside the public drivable surface.
 template<class Ground,class Occupied>
 bool tick(Vehicle& v,Input in,float dt,Ground&& ground,Occupied&& occupied) {
-    if(!std::isfinite(dt)||dt<=0) return true;
-    if(!std::isfinite(in.throttle)||!std::isfinite(in.turn)) return false;
-    dt=std::min(dt,.10f);
+    if(!(dt>0.f&&dt<=.10f)||!std::isfinite(in.throttle)||!std::isfinite(in.turn))
+        throw std::invalid_argument("invalid vehicle step");
     auto p=spec(v.model);
     int n=std::max(1,static_cast<int>(std::ceil(dt*200.f)));
     float h=dt/static_cast<float>(n);

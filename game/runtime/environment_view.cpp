@@ -3,12 +3,18 @@
 #include <glm/packing.hpp>
 #include <iostream>
 namespace omg::env {
-EnvironmentView::EnvironmentView(TaskSystem &jobs, planet::Definition d, const RuntimeConfig &c)
+EnvironmentView::EnvironmentView(TaskSystem &jobs, planet::Definition d, const RuntimeConfig &c, std::optional<double> restoredHour)
     : jobs_(jobs), current_(d) {
-    if (!c.environmentLog.empty() && std::filesystem::exists(c.environmentLog))
+    if (restoredHour)
+        current_.tick(*restoredHour, 1.);
+    else if (!c.environmentLog.empty() && std::filesystem::exists(c.environmentLog))
         current_ = World::restore(c.environmentLog, d);
     else
         current_.advance(c.weatherHours);
+}
+Outdoor EnvironmentView::outdoorAt(glm::dvec3 up, double height) const {
+    const auto local = current_.local(up, height);
+    return {local.temperature, local.pressure, local.humidity, local.irradiance};
 }
 void EnvironmentView::publish() {
     update_->get();
@@ -48,9 +54,7 @@ D EnvironmentView::light(Frame &f, D up) {
                                  glm::smoothstep(5000.f, 150000.f, f.altitude));
     return sun.direction;
 }
-void EnvironmentView::terrain(Frame &f, size_t first, const planet::Terrain &t) {
-    if (first == f.draws.size())
-        return;
+glm::uvec4 EnvironmentView::climate(const planet::Terrain &t) {
     auto [it, inserted] = corners_.try_emplace(t.patch.tile);
     if (inserted) {
         for (unsigned j = 0; j < 4; ++j) {
@@ -59,9 +63,15 @@ void EnvironmentView::terrain(Frame &f, size_t first, const planet::Terrain &t) 
             it->second[j] = glm::packUnorm4x8(glm::vec4(x.wet, x.snow, x.vegetation, x.autumn));
         }
     }
+    return it->second;
+}
+void EnvironmentView::terrain(Frame &f, size_t first, const planet::Terrain &t) {
+    if (first == f.draws.size())
+        return;
+    const auto field=climate(t);
     for (auto i = first; i < f.draws.size(); ++i) {
         auto &d = f.draws[i];
-        d.climate = it->second;
+        d.climate = field;
         d.material.ao =
             .06f + .94f * glm::smoothstep(-.15f, .22f,
                                           float(glm::dot(glm::normalize(t.origin), D(f.light.direction))));
@@ -81,6 +91,7 @@ void EnvironmentView::finish(const RuntimeConfig &c) {
     if (update_)
         publish();
     current_.tick(pending_, 1.);
+    pending_ = 0.;
     if (!c.environmentLog.empty())
         current_.save(c.environmentLog);
     std::clog << "[Environment] hour=" << current_.time() << " cells=" << current_.grid().size()

@@ -181,7 +181,7 @@ public:
       planet_->update(s.frame, scene, s.window, timing, frames_);
       // A bounded settlement tour captures its final requested destination.
       // Other scenes keep their first ready frame capture convention.
-      const auto captureFrame = config_.route == "settlements" && config_.frames
+      const auto captureFrame = (config_.route == "settlements" || config_.route == "unified-handoff") && config_.frames
                                     ? config_.frames - 1
                                     : 0u;
       if (planet_->ready() && frames_ == captureFrame && !config_.capture.empty())
@@ -290,7 +290,7 @@ private:
 
 void runRuntime(const RuntimeConfig &config) {
   dit::EffortScope effort(config.aiEffort);
-  if (config.hillsideHouse || config.highrise || config.shop || config.mixedUse || config.settlement=="walkable" || config.xiangzhouPlay) {
+  if (config.hillsideHouse || config.highrise || config.shop || config.mixedUse || config.settlement=="walkable" || config.xiangzhouPlay || config.planetPlay) {
     const auto tier=dit::profile(config.aiEffort);
     log(LogLevel::info, std::format("Layout effort={} steps={} integrator={} candidates={}",
         dit::effort_names[static_cast<std::size_t>(config.aiEffort)],tier.steps,

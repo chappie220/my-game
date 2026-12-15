@@ -1,6 +1,7 @@
 #pragma once
 
-#include "game/settlement/walkable_plan.hpp"
+#include "game/settlement/planet_anchor.hpp"
+#include <optional>
 #include <array>
 
 namespace omg::city { struct Snapshot; }
@@ -18,9 +19,12 @@ struct XiangzhouSite {
     std::array<float,nx*ny> water{};
     Point surveyPoint(Point local) const noexcept;
     double coastHeight(double x,double y) const noexcept;
+    static double grade(double x,double y,double localHeight) noexcept;
     double outsideHeight(double x,double y) const noexcept;
     float surveyedWater(double x,double y) const noexcept;
 };
+PlanetAnchor makeAnchor(const planet::Definition&,const city::Snapshot&,const XiangzhouSite&);
+std::optional<XiangzhouSite> trySelectPlayableSite(const city::Snapshot&,std::uint64_t seed);
 XiangzhouSite selectXiangzhouSite(const city::Snapshot&,std::uint64_t seed);
 XiangzhouSite xiangzhouSite(std::uint64_t seed);
 }

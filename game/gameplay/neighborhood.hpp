@@ -63,6 +63,7 @@ class Neighborhood {
   const Snapshot &s_;
   std::string key_;
   GroundMap ground_;
+  std::function<bool(Vec)> streetClear_;
   std::map<Id, Address> lots_;
   std::map<Id, Residence> residents_;
   std::filesystem::path slot_;
@@ -82,6 +83,7 @@ class Neighborhood {
   Id rattled_{};
   Id lastBell_{};
   void doors(double dt);
+  void move(Intent, double dt);
   void climate();
   void choose(std::optional<Id>);
   void locate();
@@ -90,6 +92,12 @@ class Neighborhood {
   void environment(double);
 
 public:
+  // A planet district supplies the weather, position and clock at handoff.
+  Neighborhood(const Snapshot &, const Mesh &paths, std::function<bool(Vec)> streetClear);
+  const Plan &activePlan() const { return residents_.at(nearby_).plan; }
+  bool approach(Vec feet, Vec facing, env::Outdoor);
+  void resume(Id, Vec feet, Vec facing, State, env::Outdoor);
+  void stepPlanet(Intent, double dt, env::Outdoor, double airSeconds);
   Neighborhood(const Snapshot &, const Config &, const Mesh &paths,
                std::string key, std::optional<Id> start = {},
                std::filesystem::path slot = {}, double hour = 15.75);
