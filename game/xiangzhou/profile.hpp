@@ -1,13 +1,15 @@
 #pragma once
+#include "game/character/creator.hpp"
 #include "game/quests/quest_manager.hpp"
 #include <array>
 #include <cstdint>
 #include <filesystem>
+#include <optional>
 #include <string>
 
 namespace omg::xiangzhou {
 struct Profile {
-    std::array<int,12> appearance{};
+    std::array<int, static_cast<unsigned>(character::Field::count)> appearance{};
     quests::Snapshot quests{};
     bool thirdPerson{};
     bool operator==(const Profile&) const=default;
@@ -23,5 +25,6 @@ private:
     std::filesystem::path path_;
     std::uint64_t key_;
     std::string revision_;
+    std::optional<Profile> cached_;
 };
 }

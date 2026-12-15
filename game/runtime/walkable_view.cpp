@@ -17,6 +17,7 @@
 #include "game/xiangzhou/profile.hpp"
 
 #include <algorithm>
+#include <array>
 #include <chrono>
 #include <cmath>
 #include <cstring>
@@ -35,6 +36,8 @@ using Clock=std::chrono::steady_clock;
 using Batches=std::vector<Draw>;
 constexpr glm::vec3 up{0,0,1};
 using Intent=city::home::Intent;
+constexpr glm::vec3 studioOrigin{.37f,0,0};
+constexpr std::array studioViews{"Face Close-Up","Bust","Full Body"};
 glm::vec3 vector(Point p) { return {p.x,p.y,p.z}; }
 glm::mat4 placement(const Parcel &p) {
     return glm::rotate(glm::translate(glm::mat4(1.f),vector(p.origin)),float(p.yaw),up);
@@ -207,7 +210,10 @@ struct View::State {
         {vehicles::Model::electric,-31.0f,-2.95f,-.056f,0.f},
         {vehicles::Model::trail,12.f,3.02f,-.056f,0.f}}};
     std::array<xiangzhou::CarMeshes,2> carMeshes{};
-    std::shared_ptr<const Mesh> avatarMesh;
+    xiangzhou::AvatarMeshes avatarMeshes{};
+    city::home::hud::Font hudFont;
+    unsigned studioView{};
+    float zoom{1.f}, targetZoom{1.f}, verticalOffset{};
     std::optional<unsigned> driving;
     bool creator{}, thirdPerson{}, carThird{true}, help{};
     unsigned slider{}, rolls{};
@@ -244,7 +250,7 @@ struct View::State {
             profileSlot.emplace(c.homeState,c.seed);
             const auto profile=profileSlot->load({character::randomize(c.seed).values});
             avatarProfile.values=profile.appearance;
-            (void)quests.restore(profile.quests);
+            if(!quests.restore(profile.quests)) throw std::logic_error("invalid saved quest state");
             thirdPerson=profile.thirdPerson;
             creator=c.characterCreator||c.xiangzhouView=="creator";
             draft=avatarProfile;
@@ -630,21 +636,39 @@ struct View::State {
         const auto& keys=window.input();
         const auto pressed=[&](auto key){return keys.button(key).pressed;};
         if(!keys.focused()) return creator||driving.has_value();
-        if(pressed(Key::c)&&!driving) {creator=!creator;draft=avatarProfile;avatarMesh.reset();}
+        if(pressed(Key::c)&&!driving) {creator=!creator;draft=avatarProfile;avatarMeshes={};}
         if(creator){
             const auto n=static_cast<unsigned>(character::Field::count);
-            if(pressed(Key::w)) slider=(slider+n-1)%n;
-            if(pressed(Key::s)) slider=(slider+1)%n;
+            const auto active=character::category(static_cast<character::Field>(slider));
+            if(pressed(Key::tab)||pressed(Key::rightBracket)||pressed(Key::leftBracket)){
+                const auto count=unsigned(character::Category::count);
+                const auto next=(unsigned(active)+(pressed(Key::leftBracket)?count-1:1))%count;
+                slider=0;
+                while(unsigned(character::category(static_cast<character::Field>(slider)))!=next) ++slider;
+            } else if(pressed(Key::w)||pressed(Key::s)){
+                const auto step=pressed(Key::w)?n-1:1;
+                do { slider=(slider+step)%n; }
+                while(character::category(static_cast<character::Field>(slider))!=active);
+            }
             if(pressed(Key::a)||pressed(Key::d)){
                 character::adjust(draft,static_cast<character::Field>(slider),pressed(Key::d)?1:-1);
-                avatarMesh.reset();
+                avatarMeshes={};
             }
-            if(pressed(Key::r)) {draft=character::randomize(config.seed+ ++rolls);avatarMesh.reset();}
-            if(pressed(Key::backspace)) {draft={};avatarMesh.reset();}
+            if(pressed(Key::r)) {draft=character::randomize(config.seed+ ++rolls);avatarMeshes={};}
+            if(pressed(Key::backspace)) {draft={};avatarMeshes={};}
             if(pressed(Key::enter)) {
-                avatarProfile=draft;save();creator=config.characterCreator;avatarMesh.reset();
+                avatarProfile=draft;save();creator=config.characterCreator;avatarMeshes={};
             }
-            if(keys.button(MouseButton::left).down) angle+=keys.mouseMotion().x*.01;
+            if(pressed(Key::v)){
+                studioView=(studioView+1)%studioViews.size();
+                targetZoom=zoom=1.f;
+                verticalOffset=0;
+            }
+            const float dt=static_cast<float>(timing.variableDelta);
+            targetZoom=std::clamp(targetZoom*std::exp(-keys.mouseWheel().y*.11f),.50f,2.1f);
+            zoom=std::lerp(zoom,targetZoom,1.f-std::exp(-14.f*dt));
+            verticalOffset+=(keys.button(Key::up).down-keys.button(Key::down).down)*dt*.55f;
+            angle+=keys.dragX()*.01;
             angle+=(keys.button(Key::right).down-keys.button(Key::left).down)*timing.variableDelta*1.8;
             return true;
         }
@@ -796,14 +820,17 @@ struct View::State {
         for(const auto& p:furniture) hit(vector(p.center),vector(p.half),0.);
         return cap;
     }
+    static glm::mat4 carPose(const vehicles::Vehicle& car){
+        auto transform=glm::translate(glm::mat4(1),{car.x,car.y,car.z});
+        transform=glm::rotate(transform,car.yaw,up);
+        transform=glm::rotate(transform,-car.pitch,{0,1,0});
+        return glm::rotate(transform,car.roll,{1,0,0});
+    }
     void emitEarly(Frame& frame,bool showAvatar) {
         if(!site) return;
         if(!creator) for(unsigned i=0;i<cars.size();++i){
             const auto& c=cars[i];
-            auto pose=glm::translate(glm::mat4(1),{c.x,c.y,c.z});
-            pose=glm::rotate(pose,c.yaw,up);
-            pose=glm::rotate(pose,-c.pitch,{0,1,0});
-            pose=glm::rotate(pose,c.roll,{1,0,0});
+            const auto pose=carPose(c);
             auto paint=coat({1,1,1},.52f);
             paint.model=Material::Model::Standard;
             frame.draws.push_back(draw(carMeshes[i].body,paint,pose));
@@ -813,59 +840,66 @@ struct View::State {
         }
         if(!showAvatar&&!creator) return;
         if(creator){
-            if(!avatarMesh) avatarMesh=xiangzhou::avatar(draft);
-            auto platform=coat({.20f,.25f,.24f});
-            frame.draws.push_back(draw(cube,platform,box({.28,0,-.08},{1.65,1.45,.08})));
+            auto platform=coat({.041f,.044f,.049f});
+            frame.draws.push_back(draw(cube,platform,box({.28,0,-.08},{8,5,.08})));
         } else {
             const auto phase=static_cast<int>(32.*gait/6.2831853072);
             const auto weight=static_cast<int>(6.*walkWeight+.5);
             const auto key=driving?4096:weight*64+(weight?phase:0);
-            if(!avatarMesh||key!=poseKey){
-                avatarMesh=xiangzhou::avatar(avatarProfile,{static_cast<float>(phase*6.2831853072/32.),
+            if(!avatarMeshes.skin||key!=poseKey){
+                avatarMeshes=xiangzhou::avatar(avatarProfile,{static_cast<float>(phase*6.2831853072/32.),
                     static_cast<float>(weight/6.),driving.has_value()});
                 poseKey=key;
             }
         }
-        auto feet=creator?glm::vec3{.37f,0,0}:vector(here());
-        const auto forward=walker.facing();
-        double yaw=creator?angle:driving?cars[*driving].yaw-1.570796326795:std::atan2(forward.y,forward.x)-1.570796326795;
-        if(driving) {
-            const auto& v=cars[*driving];
-            feet+=glm::vec3(-.33f*std::sin(v.yaw),.33f*std::cos(v.yaw),-.48f);
+        glm::mat4 pose;
+        if(driving){
+            // Place the soles on the cabin floor and follow the vehicle on slopes.
+            const float seat=.235f-avatarMeshes.leather->bounds.minimum.z;
+            const auto cabin=glm::translate(carPose(cars[*driving]),{0,.33f,seat});
+            pose=glm::rotate(cabin,-1.57079633f,up);
+        } else {
+            const auto forward=walker.facing();
+            const float yaw=creator?float(angle):float(std::atan2(forward.y,forward.x)-1.570796326795);
+            pose=glm::rotate(glm::translate(glm::mat4(1),creator?studioOrigin:vector(here())),yaw,up);
         }
-        auto pose=glm::rotate(glm::translate(glm::mat4(1),feet),float(yaw),up);
-        // At minimum arm's length the first-person fallback must not clip the mesh.
-        auto clothAndSkin=coat({1,1,1},.73f);
-        clothAndSkin.model=Material::Model::Standard;
-        frame.draws.push_back(draw(avatarMesh,clothAndSkin,pose));
+        auto submit=[&](const std::shared_ptr<const Mesh>& part,float roughness){
+            if(!part) return;
+            Material material;
+            material.model=Material::Model::Standard;
+            material.roughness=roughness;
+            frame.draws.push_back(draw(part,material,pose));
+        };
+        submit(avatarMeshes.skin,.58f);
+        submit(avatarMeshes.eyes,.035f);
+        submit(avatarMeshes.hair,.54f);
+        submit(avatarMeshes.cloth,.88f);
+        submit(avatarMeshes.leather,.44f);
     }
     void earlyHud(Frame& frame,const Window& window) {
         const auto [w,h]=window.pixels();
         if(w<=0||h<=0) return;
-        std::vector<std::string> lines, hints;
-        if(creator) {
-            lines={"CHARACTER CREATOR","APPEARANCE AND BODY"};
-            for(unsigned i=0;i<draft.values.size();++i){
-                const auto field=static_cast<character::Field>(i);
-                lines.push_back(std::format("{}{}  {}",i==slider?"[] ":"   ",character::label(field),draft.values[i]));
-            }
-            hints={"W/S SELECT   A/D ADJUST", "ARROWS / DRAG ROTATE", "R RANDOM   BACKSPACE RESET", "ENTER SAVE   C RETURN"};
-        } else {
-            lines={"XIANGZHOU COAST",std::string(quests.name())};
-            if(const auto objective=quests.objective()){
-                const auto g=goal(objective->target);
-                const auto p=here();
-                lines.emplace_back(objective->label);
-                lines.push_back(std::format("{:.0f} M  {}",std::hypot(std::hypot(p.x-g.point.x,p.y-g.point.y),p.z-g.point.z),
-                    g.exact?"":"TO BUILDING"));
-            }else lines.emplace_back("MISSION COMPLETE");
-            if(feedback>0.) lines.push_back(notice);
-            if(driving) lines.push_back(std::format("{:.0f} KM/H",std::abs(cars[*driving].speed)*3.6));
-            hints=help?std::vector<std::string>{"WASD MOVE / DRIVE   SHIFT RUN   SPACE BRAKE",
-                "ARROWS / MOUSE DRAG LOOK   V VIEW   C CREATOR","E USE / ENTER / EXIT   F LOCK   RMB PEEPHOLE","J MISSION   H HELP"}:
-                std::vector<std::string>{"J MISSION   H HELP   V VIEW"};
+        hudFont.begin();
+        if(creator){
+            frame.overlay=xiangzhou::creatorPanel(hudFont,unsigned(w),unsigned(h),draft,
+                static_cast<character::Field>(slider),studioViews[studioView]);
+            return;
         }
-        frame.overlay=xiangzhou::panel(unsigned(w),unsigned(h),lines,hints,creator);
+        std::vector<std::string> lines,hints;
+        lines={"XIANGZHOU COAST",std::string(quests.name())};
+        if(const auto objective=quests.objective()){
+            const auto g=goal(objective->target);
+            const auto p=here();
+            lines.emplace_back(objective->label);
+            lines.push_back(std::format("{:.0f} M  {}",std::hypot(std::hypot(p.x-g.point.x,p.y-g.point.y),p.z-g.point.z),
+                g.exact?"":"TO BUILDING"));
+        }else lines.emplace_back("MISSION COMPLETE");
+        if(feedback>0.) lines.push_back(notice);
+        if(driving) lines.push_back(std::format("{:.0f} KM/H",std::abs(cars[*driving].speed)*3.6));
+        hints=help?std::vector<std::string>{"WASD MOVE / DRIVE   SHIFT RUN   SPACE BRAKE",
+            "ARROWS / MOUSE DRAG LOOK   V VIEW   C CREATOR","E USE / ENTER / EXIT   F LOCK   RMB PEEPHOLE","J MISSION   H HELP"}:
+            std::vector<std::string>{"J MISSION   H HELP   V VIEW"};
+        frame.overlay=xiangzhou::panel(hudFont,unsigned(w),unsigned(h),lines,hints);
     }
     void prepare(unsigned index) {
         if(config.walkableView!="tour" || prepared>index) return;
@@ -912,7 +946,25 @@ struct View::State {
         auto eye=overview?glm::vec3{15,-34,91}:street?glm::vec3{-33,-5.9f,1.60f}:corner?glm::vec3{-5.5f,-1.95f,6.4f}:vector(walker.eye());
         auto aim=overview?glm::vec3{14,-2,2.2}:street?glm::vec3{4,1,3.8}:corner?glm::vec3{14.8f,-13.4f,1.45f}:eye+vector(walker.facing());
         bool showAvatar=false;
-        if(creator){eye={.77f,1.45f,1.57f};aim={.12f,0,1.46f};}
+        if(creator){
+            if(!avatarMeshes.skin) avatarMeshes=xiangzhou::avatar(draft);
+            const auto& eyes=avatarMeshes.eyes->bounds;
+            const float eyeZ=(eyes.minimum.z+eyes.maximum.z)*.5f;
+            const float crown=avatarMeshes.hair->bounds.maximum.z;
+            const std::array centers{eyeZ+.012f,eyeZ-.16f,crown*.5f};
+            const std::array distances{.79f,1.55f,crown*2.32f};
+            const float centerZ=centers[studioView];
+            verticalOffset=std::clamp(verticalOffset,.04f-centerZ,crown-centerZ);
+            aim=studioOrigin+up*(centerZ+verticalOffset);
+            eye=aim+glm::vec3{0,distances[studioView]*zoom,0};
+            const auto lightCenter=studioOrigin+up*eyeZ;
+            auto lamp=[&](glm::vec3 offset,glm::vec3 color,float power){
+                frame.lights.push_back({{lightCenter+offset,4.5f},{color,power},{0,0,0,-2.f},{}});
+            };
+            lamp({-.94f,1.21f,.42f},{1.f,.96f,.91f},5.3f);
+            lamp({1.08f,1.07f,.035f},{1.f,.91f,.84f},1.62f);
+            lamp({.86f,-.81f,.51f},{.76f,.87f,1.f},7.2f);
+        }
         if(site&&!creator&&!overview&&!street&&!corner&&!walker.peeking()){
             const auto pp=here();
             const auto step=std::hypot(pp.x-frameFeet.x,pp.y-frameFeet.y);
@@ -931,19 +983,31 @@ struct View::State {
             showAvatar=amount>.26f;
         }
         frame.eyeWorld=eye;
-        auto projection=glm::perspectiveRH_ZO(overview?.93f:street?1.13f:corner?.96f:1.14f,aspect,.052f,215.f);
+        auto projection=glm::perspectiveRH_ZO(creator?.50f:overview?.93f:street?1.13f:corner?.96f:1.14f,aspect,.052f,215.f);
         projection[1][1]*=-1.f;
+        // Off-axis framing leaves the turntable square to the lens beside the editor.
+        if(creator&&!config.hideHud) projection[2][0]=-.32f;
         frame.viewProjection=projection*glm::lookAtRH(eye,aim,up);
-        const bool peeking=!overview&&!street&&!corner&&walker.peeking();
+        const bool peeking=!creator&&!overview&&!street&&!corner&&walker.peeking();
         frame.equidistantHalfAngle=peeking?.97f:0.f;
         frame.sky={up,-1};frame.fog={.59f,.70f,.80f,0.f};frame.clear={.47f,.65f,.83f};
         frame.exposure=overview||street||corner?1.10f:1.19f;
-        const auto sun=glm::normalize(creator?glm::vec3{2.6f,4.4f,5.1f}:glm::vec3{-4.2f,-5.2f,7.4f});
-        auto shadow=glm::orthoRH_ZO(-55.f,55.f,-55.f,55.f,.3f,168.f);shadow[1][1]*=-1.f;
-        const glm::vec3 center=overview?glm::vec3{0,3,7}:glm::vec3(eye.x,eye.y,4);
-        frame.light={sun,shadow*glm::lookAtRH(center+sun*85.f,center,up),{1.f,.93f,.84f},3.6f};
+        const auto sun=glm::normalize(creator?glm::vec3{-.92f,1.08f,.92f}:glm::vec3{-4.2f,-5.2f,7.4f});
+        // Fit the shadow texels to the subject at the current focal distance.
+        const float extent=creator?.45f*glm::distance(eye,aim):55.f;
+        auto shadow=glm::orthoRH_ZO(-extent,extent,-extent,extent,.3f,creator?5.f:168.f);
+        shadow[1][1]*=-1.f;
+        const glm::vec3 center=creator?aim:overview?glm::vec3{0,3,7}:glm::vec3(eye.x,eye.y,4);
+        const auto lightView=glm::lookAtRH(center+sun*(creator?2.5f:85.f),center,up);
+        frame.light={sun,shadow*lightView,{1.f,.93f,.84f},3.6f};
         if(!creator) frame.draws.insert(frame.draws.end(),publicSpace.begin(),publicSpace.end());
-        else frame.clear={.078f,.135f,.15f};
+        else {
+            frame.clear={.024f,.026f,.030f};
+            frame.fog={.013f,.0145f,.0175f,0.f};
+            frame.light.intensity=1.56f;
+            frame.light.color={1.f,.97f,.95f};
+            frame.exposure=1.08f;
+        }
         emitEarly(frame,showAvatar);
         if(site&&!creator&&quests.active()==quests::Quest::Drive) {
             if(const auto q=quests.objective()) {

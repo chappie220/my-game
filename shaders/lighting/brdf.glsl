@@ -64,3 +64,45 @@ vec3 walkIndirect(vec3 indirect, vec3 albedo, vec3 haze, float sunHeight) {
     float daylight = smoothstep(-.13,.34,sunHeight);
     return mix(indirect*vec3(.18,.27,.48)+haze*albedo*.22,indirect,daylight);
 }
+
+// The avatar uses the standard mesh pipeline. Other surfaces, including the
+// interior shader, retain their original metallic-roughness response.
+float hairLobe(vec3 T,vec3 N,vec3 H,float shift,float exponent) {
+    float h=dot(unitVector(T+shift*N),H);
+    return pow(max(0.,1.-h*h),exponent*.5);
+}
+vec3 characterScatter(Surface s,vec3 N,vec3 V,vec3 L,vec3 T,int tag,float param) {
+    float cosine=dot(N,L), nl=max(cosine,0.);
+    if (tag==4) {
+        // Spectral diffusion approximation: red light travels farther through
+        // tissue. Normalize each wrapped cosine over the sphere.
+        float lip=max(param,0.);
+        vec3 w=vec3(.34,.16,.095)+lip*vec3(.12,.045,.02);
+        vec3 wrap=max(vec3(0.),cosine+w)/((1.+w)*(1.+w));
+        vec3 diffuse=s.albedo*(1.-s.f0)*wrap/pi;
+        vec3 transmission=s.albedo*vec3(.12,.025,.009)*pow(max(-cosine,0.),2.);
+        Surface oil=Surface(vec3(0),s.f0,0.,.27);
+        s.albedo=vec3(0);
+        return diffuse+transmission+mix(scatter(s,N,V,L),scatter(oil,N,V,L),.055+.13*lip);
+    }
+    if (tag==6) {
+        vec3 H=unitVector(L+V);
+        float glint=hairLobe(T,N,H,.075,108.);
+        float scatterBand=hairLobe(T,N,H,-.16,32.);
+        float facing=smoothstep(-.05,.45,cosine);
+        vec3 spec=vec3(.013)*glint+.033*sqrt(s.albedo)*scatterBand;
+        return .85*s.albedo*(.08+nl)/pi+spec*facing*mix(.65,1.,param);
+    }
+    vec3 radiance=scatter(s,N,V,L);
+    if (tag==5) {
+        // Integrate the narrow reflection of a finite emitter over the
+        // cornea. Even a subpixel GGX peak should leave a stable catchlight.
+        float angle2=2.*max(0.,1.-dot(reflect(-V,N),L));
+        radiance+=s.f0*nl*(86.*exp(-angle2*126.)+1.8*exp(-angle2*20.));
+    }
+    if (tag==7) {
+        float fuzz=pow(1.-clamp(dot(N,V),0.,1.),4.);
+        radiance+=sqrt(s.albedo)*(.17*fuzz*nl);
+    }
+    return radiance;
+}

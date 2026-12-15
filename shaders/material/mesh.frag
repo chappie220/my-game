@@ -22,7 +22,14 @@ layout(set = 0, binding = 1) uniform sampler2D albedoMap;
 layout(set = 0, binding = 3) uniform sampler2D normalMap;
 layout(location = 0) out vec4 outColor;
 
-vec3 localContribution(LocalLight lamp, Surface s, vec3 N, vec3 V) {
+// Tag zero is the existing scene path. The avatar draws have constant
+// material tags, so the additional BRDF work is local to those fragments.
+vec3 response(Surface s,vec3 N,vec3 V,vec3 L,vec3 T,int tag,float param) {
+    if (tag==0) return scatter(s,N,V,L);
+    return characterScatter(s,N,V,L,T,tag,param);
+}
+
+vec3 localContribution(LocalLight lamp, Surface s, vec3 N, vec3 V,vec3 T,int tag,float param) {
     // A bounded room source only illuminates its fitted interior.
     if (lamp.directionOuter.w < -2.5)
         return vec3(0.);
@@ -38,7 +45,7 @@ vec3 localContribution(LocalLight lamp, Surface s, vec3 N, vec3 V) {
         float cone = dot(-L, unitVector(lamp.directionOuter.xyz));
         attenuation *= smoothstep(outer, max(outer + .0001, lamp.params.x), cone);
     }
-    return lamp.colorIntensity.rgb * (lamp.colorIntensity.w * attenuation) * scatter(s, N, V, L);
+    return lamp.colorIntensity.rgb * (lamp.colorIntensity.w * attenuation) * response(s,N,V,L,T,tag,param);
 }
 
 layout(location = 6) in vec2 surfaceData;
@@ -113,6 +120,109 @@ vec3 windowTint(int material) {
     return palette[material & 7];
 }
 
+// All procedural detail is locked to the mesh. Measure derivatives before
+// branching, then attenuate each octave as its period approaches a pixel.
+float resolved(float cycles) { return 1.-smoothstep(.28,.80,cycles); }
+float cellHash(vec2 p) {
+    vec3 v=fract(p.xyx*vec3(.1031,.1030,.0973));
+    v+=dot(v,v.yzx+33.33);
+    return fract((v.x+v.y)*v.z);
+}
+float field2(vec2 p) {
+    vec2 g=floor(p),f=fract(p);
+    f=f*f*(3.-2.*f);
+    return mix(mix(cellHash(g),cellHash(g+vec2(1,0)),f.x),
+               mix(cellHash(g+vec2(0,1)),cellHash(g+1.),f.x),f.y)-.5;
+}
+float octave(vec2 uv,float freq,float pixel) {
+    return field2(uv*freq)*resolved(freq*pixel);
+}
+vec2 poreSlope(vec2 uv,float pixel,float freq) {
+    vec2 p=uv*freq,g=floor(p);
+    vec2 d=fract(p)-.5-.48*vec2(cellHash(g),cellHash(g+37.));
+    d+=.24;
+    // Derivative of a localized depression, with jittered centres.
+    return d*exp(-dot(d,d)*26.)*resolved(pixel*freq);
+}
+vec3 opticalColor(vec3 tone,vec2 uv,float pixel,float shade) {
+    float r=length(uv);
+    vec2 radial=uv/max(r,.001);
+    float angularPixel=pixel/max(r,.001);
+    float aa=clamp(.55*pixel,.006,.35);
+    float ripple=octave(radial,6.,angularPixel);
+    float crypt=field2(radial*9.+r*5.)*resolved(9.*angularPixel+5.*pixel);
+    float fibers=octave(radial+.024*ripple,7.,angularPixel)+.48*octave(radial,15.,angularPixel);
+    float collar=.54+.065*ripple+.04*crypt;
+    float ridge=exp(-pow(abs(r-collar)/(.025+aa),2.));
+    vec3 iris=mix(tone*vec3(1.28,.92,.53),tone,smoothstep(.36,.69,r));
+    iris*=max(.08,.76+1.12*fibers+.76*crypt+.36*ridge+.36*ripple);
+    iris*=1.-.78*smoothstep(.85-aa,.97+aa,r);
+    iris=mix(vec3(.0016,.0013,.0012),iris,smoothstep(.35-aa,.35+aa,r));
+    float corner=smoothstep(1.1,2.25,abs(uv.x));
+    vec3 sclera=mix(vec3(.56,.542,.49),vec3(.43,.273,.23),corner);
+    sclera+=vec3(.018,-.012,-.014)*octave(uv*vec2(.25,1.),6.,pixel);
+    float upper=1.-.57*smoothstep(.12,.75,uv.y);
+    return mix(iris,sclera,smoothstep(1.015-aa,1.045+aa,r))*upper*shade;
+}
+void detailSurface(inout Surface s,inout vec3 N,vec3 T,vec3 B,int tag,
+                   float param,vec2 uv,vec2 footprint) {
+    float pixel=max(footprint.x,footprint.y);
+    vec2 slope=vec2(0);
+    if (tag==4) {
+        float lip=max(param,0.), beard=max(-param,0.);
+        float blood=octave(uv,101.,pixel)+.6*octave(uv,291.,pixel);
+        float melanin=octave(uv,54.,pixel)+octave(uv,454.,pixel);
+        float fine=octave(uv,970.,pixel);
+        vec2 spot=uv*237.,tile=floor(spot);
+        float freckles=smoothstep(.82,.99,cellHash(tile+117.))*
+            (1.-smoothstep(.035,.18,length(fract(spot)-.5)))*resolved(pixel*237.);
+        float cheeks=exp(-pow(abs(uv.y-1.549)/.023,2.))*smoothstep(.005,.03,abs(uv.x));
+        s.albedo*=1.-vec3(.24,.37,.41)*freckles*cheeks;
+        s.albedo*=1.+blood*vec3(.084,-.056,-.061)+melanin*vec3(.06,.086,.093)+.13*fine;
+        slope=.96*poreSlope(uv,pixel,770.)+.74*poreSlope(uv.yx+.003,pixel,1310.).yx;
+        slope+=.060*vec2(fine,octave(uv+.117,853.,pixel));
+        float crease=octave(uv*vec2(1.,.17),1220.,pixel);
+        slope.x+=lip*.22*crease;
+        s.albedo*=1.+lip*.23*crease;
+        vec2 follicle=uv*548.,base=floor(follicle);
+        vec2 delta=fract(follicle)-.24-.52*vec2(cellHash(base),cellHash(base+51.));
+        float dotMask=1.-smoothstep(.065,.15+min(.19,pixel*240.),length(delta));
+        float stubble=mix(.095,dotMask,resolved(pixel*548.))*beard;
+        s.albedo*=1.-.85*stubble;
+        float nose=exp(-pow(abs(uv.x)/.014,2.)-pow(abs(uv.y-1.556)/.028,2.));
+        s.rough=clamp(s.rough+.048*melanin-.102*lip-.081*nose-.042*cheeks,.38,.68);
+        s.f0=vec3(.029);
+    } else if (tag==5) {
+        s.albedo=opticalColor(s.albedo,uv,pixel,param);
+        s.rough=.035;
+        s.f0=vec3(.025);
+    } else if (tag==6) {
+        // U measures arc length across the bundle. V follows the strand.
+        float across=uv.x+.00034*sin(uv.y*12.+param*3.);
+        float strandPixel=footprint.x+.0071*footprint.y;
+        float strand=octave(vec2(across,uv.y*.002),1220.,strandPixel);
+        float bundle=octave(vec2(across,uv.y*.003),437.,strandPixel);
+        float filament=octave(vec2(across,uv.y*.001),2360.,strandPixel);
+        float fiber=1.05*strand+.77*bundle+.75*filament;
+        float thread=sin(uv.x*2.*pi*860.+bundle)*resolved(860.*footprint.x);
+        slope.y=.46*fiber+.073*thread;
+        s.albedo*=mix(.66,1.13,smoothstep(.0,.72,uv.y))*max(.12,1.+fiber+.115*thread);
+        s.f0=vec3(.016);
+    } else if (tag==7) {
+        vec2 phase=uv*(2.*pi*940.);
+        vec2 yarn=sin(phase)*vec2(resolved(1320.*footprint.x),resolved(1320.*footprint.y));
+        float twill=sin((phase.x+phase.y)*.33)*resolved(740.*pixel);
+        slope=.10*yarn+.028*twill;
+        s.albedo*=1.+.065*(yarn.x-yarn.y)+.043*twill+.13*octave(uv,275.,pixel);
+    } else if (tag==8) {
+        float grain=octave(uv,530.,pixel)+.4*octave(uv,1140.,pixel);
+        slope=.91*poreSlope(uv,pixel,615.)+.08*vec2(grain,octave(uv+.058,570.,pixel));
+        s.rough=clamp(.49+.14*grain,.42,.56);
+        s.albedo*=1.+.18*grain;
+    }
+    N=unitVector(N+T*slope.x+B*slope.y);
+}
+
 void main() {
     vec3 geom = unitVector(n);
     vec3 T = unitVector(t.xyz - geom * dot(t.xyz, geom));
@@ -128,11 +238,22 @@ void main() {
     vec3 albedo = clamp(drawData.baseMetal.rgb * vertexColor * tint, 0., 1.);
     // SurveySurface uses its own weight and metric coordinates, including in
     // orthographic views. Planet terrain reserves 1 for climate interpolation.
-    bool site = surfaceData.y > 2.5;
-    bool survey = surfaceData.y > 1.5 && !site;
+    bool site = surfaceData.y > 2.5 && surfaceData.y < 3.5;
+    int tag=surfaceData.y>3.5 ? int(round(surfaceData.y)) : 0;
+    vec2 dx=dFdx(texCoord),dy=dFdy(texCoord);
+    vec2 uvPixel=max(abs(dx),abs(dy));
+    vec3 wx=dFdx(world),wy=dFdy(world);
+    if (tag==4 || tag==7 || tag==8) {
+        // Respect the orientation of mirrored and cylindrical charts.
+        float determinant=dx.x*dy.y-dx.y*dy.x;
+        vec3 du=wx*dy.y-wy*dx.y, dv=wy*dx.x-wx*dy.x;
+        T=unitVector(du-geom*dot(du,geom))*sign(determinant);
+        B=cross(geom,T)*sign(dot(cross(geom,T),dv)*determinant);
+    }
+    bool survey = surfaceData.y > 1.5 && surfaceData.y < 2.5;
     float water = 0.;
     // Evaluate derivatives before diverging into wet and dry footprints.
-    float footprint = max(length(dFdx(world)),length(dFdy(world)));
+    float footprint = max(length(wx),length(wy));
     float width = min(.24,.012 + .55*fwidth(surfaceData.x));
     if (site) {
         vec3 p = world;
@@ -168,7 +289,7 @@ void main() {
             N = unitVector(N + water*(T*slope.x + B*slope.y));
         }
     }
-    if (scene.settings.w > 0. && surfaceData.y >= 0. && water < 1.) {
+    if (tag==0 && scene.settings.w > 0. && surfaceData.y >= 0. && water < 1.) {
         vec3 p = world + scene.eye.xyz;
         float detail = grain(p,16.,footprint)*.55 + grain(p,2.,footprint)*.34
                      + grain(p,.125,footprint)*.3 + grain(p,.015625,footprint)*.32
@@ -183,7 +304,7 @@ void main() {
     // Bilinear corner weights from the same spherical field on both sides of an edge.
     bool climate = scene.fog.w > 0.;
     float wet = 0.;
-    if (climate && surfaceData.y > .99 && !survey) {
+    if (tag==0 && climate && surfaceData.y > .99 && !survey) {
         uvec4 c = drawData.climate;
         vec4 field = mix(mix(unpackUnorm4x8(c.x), unpackUnorm4x8(c.y), texCoord.x),
                          mix(unpackUnorm4x8(c.z), unpackUnorm4x8(c.w), texCoord.x), texCoord.y);
@@ -231,17 +352,34 @@ void main() {
     }
     float metal = clamp(drawData.baseMetal.w, 0., 1.);
     Surface s = Surface(albedo, mix(vec3(.04), albedo, metal), metal, clamp(drawData.emissiveRough.w, .05, 1.));
-    if (surfaceData.y < 0.) s.rough = mix(.69,.225,glazing);
+    if (tag!=0) detailSurface(s,N,T,B,tag,surfaceData.x,texCoord,uvPixel);
+    else if (surfaceData.y < 0.) s.rough = mix(.69,.225,glazing);
     else if (survey) {
         s.rough = mix(.78, .19, water);
         s.f0 = mix(s.f0, vec3(.0204), water);
     } else if (scene.settings.w > 0.)
         s.rough = mix(s.rough, .24, max(wet,surfaceData.x));
     vec3 sun = scene.sunColor.rgb * scene.lightDirection.w;
-    vec3 direct = sun * scatter(s, N, V, L) * visibility(lightSpace, max(dot(geom, L), 0.));
+    float cosine=max(dot(geom,L),0.);
+    float shadow=visibility(lightSpace,cosine);
+    // Blur incident shadowing across a millimetre of tissue only where
+    // the directional map resolves it. Local lights retain their full contrast.
+    if (tag==4 && scene.eye.w>0.) {
+        float radius=.0015*length(transpose(mat3(scene.lightVP))[0]);
+        if (radius*textureSize(shadowMap,0).x>2.) {
+            float sum=0.;
+            for(int i=0;i<6;++i) {
+                float angle=float(i)*pi/3.;
+                vec2 offset=radius*vec2(cos(angle),sin(angle));
+                sum+=visibility(lightSpace+vec4(offset,0.,0.),cosine);
+            }
+            shadow=mix(shadow,sum/6.,.62);
+        }
+    }
+    vec3 direct = sun * response(s,N,V,L,T,tag,surfaceData.x) * shadow;
     int count = clamp(int(scene.settings.y), 0, 16);
     for (int i = 0; i < count; ++i)
-        direct += localContribution(scene.lights[i], s, N, V);
+        direct += localContribution(scene.lights[i],s,N,V,T,tag,surfaceData.x);
     vec3 indirect;
     if (survey) {
         // Use the actual radial surface, independent of which face of the

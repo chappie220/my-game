@@ -1,5 +1,4 @@
 #include "game/xiangzhou/profile.hpp"
-#include "game/character/creator.hpp"
 #include <array>
 #include <cerrno>
 #include <fstream>
@@ -40,13 +39,10 @@ std::uint64_t hash(std::string_view bytes) {
 std::string encode(const Profile& p,std::uint64_t key) {
     quests::QuestManager test;
     if(!test.restore(p.quests)) problem("invalid quest progression");
-    std::string body=std::format("OMG-XIANGZHOU-1 {} {} {}",key,p.thirdPerson,unsigned(p.quests.active));
+    std::string body=std::format("OMG-XIANGZHOU-2 {} {} {}",key,p.thirdPerson,unsigned(p.quests.active));
     for(auto n:p.quests.steps) body+=std::format(" {}",unsigned(n));
     if(!character::valid(character::Profile{p.appearance})) problem("invalid character profile");
-    for(auto n:p.appearance) {
-        if(n< -100 || n>100) problem("invalid character slider");
-        body+=std::format(" {}",n);
-    }
+    for(auto n:p.appearance) body+=std::format(" {}",n);
     return std::format("{}\n{}\n",body,hash(body));
 }
 Profile decode(const std::string& bytes,std::uint64_t key) {
@@ -56,7 +52,7 @@ Profile decode(const std::string& bytes,std::uint64_t key) {
     std::string magic,mode;
     std::uint64_t seed;
     unsigned active;
-    if(!(in>>magic>>seed>>mode>>active) || magic!="OMG-XIANGZHOU-1" || seed!=key
+    if(!(in>>magic>>seed>>mode>>active) || magic!="OMG-XIANGZHOU-2" || seed!=key
        || (mode!="true" && mode!="false") || active>2)
         problem("incompatible Xiangzhou profile");
     p.thirdPerson=mode=="true";
@@ -73,9 +69,9 @@ Profile decode(const std::string& bytes,std::uint64_t key) {
 }
 ProfileSlot::ProfileSlot(std::filesystem::path path,std::uint64_t seed):path_(std::move(path)),key_(seed) {
     if(!path_.empty()) revision_=read(path_);
-    if(!revision_.empty()) (void)decode(revision_,key_);
+    if(!revision_.empty()) cached_=decode(revision_,key_);
 }
-Profile ProfileSlot::load(Profile fallback) const {return revision_.empty()?fallback:decode(revision_,key_);}
+Profile ProfileSlot::load(Profile fallback) const {return cached_.value_or(fallback);}
 void ProfileSlot::save(const Profile& p) {
     if(path_.empty()) return;
     auto bytes=encode(p,key_);
@@ -97,6 +93,7 @@ void ProfileSlot::save(const Profile& p) {
         }
         if(fsync(temp.fd) || rename(name.c_str(),path_.c_str())) problem("cannot publish Xiangzhou profile");
         revision_=std::move(bytes);
+        cached_=p;
         if(fsync(directory.fd)) problem("cannot sync Xiangzhou profile directory");
     } catch(...) { unlink(name.c_str()); throw; }
 }

@@ -23,7 +23,7 @@ struct Glyph {
 // for missing fonts, headless machines and builds without a font stack.
 inline Glyph bitmap(char32_t c, int size) {
   constexpr std::u32string_view chars =
-      U"0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZ.:%-/[] ";
+      U"0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZ.:%-/[]+ ";
   static constexpr unsigned char columns[][5] = {
       {62, 65, 65, 65, 62},  {0, 66, 127, 64, 0},
       {98, 81, 73, 73, 70},  {34, 65, 73, 73, 54},
@@ -46,7 +46,7 @@ inline Glyph bitmap(char32_t c, int size) {
       {0, 0, 96, 96, 0},     {0, 0, 54, 54, 0},
       {67, 35, 8, 100, 98},  {8, 8, 8, 8, 8},
       {64, 32, 8, 2, 1},     {0, 127, 65, 65, 0},
-      {0, 65, 65, 127, 0},   {}};
+      {0, 65, 65, 127, 0},   {8, 8, 62, 8, 8}, {}};
   static_assert(std::size(columns) == chars.size());
   auto index = std::min(chars.find(c), chars.size() - 1);
   const int d = std::max(1, (size + 3) / 8);
@@ -71,33 +71,29 @@ class Font {
     std::unique_ptr<FcConfig, decltype(&FcConfigDestroy)> config(
         FcInitLoadConfigAndFonts(), FcConfigDestroy);
     using Pattern = std::unique_ptr<FcPattern, decltype(&FcPatternDestroy)>;
-    Pattern request(FcNameParse(reinterpret_cast<const FcChar8 *>(
-                        "Noto Sans CJK SC:lang=zh-cn:weight=medium")),
-                    FcPatternDestroy);
-    if (!config || !request ||
-        !FcConfigSubstitute(config.get(), request.get(), FcMatchPattern))
-      return;
-    FcDefaultSubstitute(request.get());
-    FcResult result{};
-    Pattern match(FcFontMatch(config.get(), request.get(), &result),
-                  FcPatternDestroy);
-    FcChar8 *path{};
-    int index{};
-    if (!match ||
-        FcPatternGetString(match.get(), FC_FILE, 0, &path) != FcResultMatch ||
-        FcPatternGetInteger(match.get(), FC_INDEX, 0, &index) != FcResultMatch)
-      return;
+    if (!config) return;
     FT_Library library{};
-    if (FT_Init_FreeType(&library))
-      return;
+    if (FT_Init_FreeType(&library)) return;
     library_.reset(library);
-    FT_Face face{};
-    if (FT_New_Face(library, reinterpret_cast<const char *>(path), index,
-                    &face))
-      return;
-    face_.reset(face);
-    if (!FT_Get_Char_Index(face, U'厅') || !FT_Get_Char_Index(face, U'楼'))
-      face_.reset();
+    for (const char* name : {"Noto Sans CJK SC:lang=zh-cn:weight=medium", "sans-serif:lang=en"}) {
+      Pattern request(FcNameParse(reinterpret_cast<const FcChar8 *>(name)), FcPatternDestroy);
+      if (!request || !FcConfigSubstitute(config.get(), request.get(), FcMatchPattern))
+        continue;
+      FcDefaultSubstitute(request.get());
+      FcResult result{};
+      Pattern match(FcFontMatch(config.get(), request.get(), &result), FcPatternDestroy);
+      FcChar8 *path{};
+      int index{};
+      if (!match ||
+          FcPatternGetString(match.get(), FC_FILE, 0, &path) != FcResultMatch ||
+          FcPatternGetInteger(match.get(), FC_INDEX, 0, &index) != FcResultMatch)
+        continue;
+      FT_Face face{};
+      if (FT_New_Face(library, reinterpret_cast<const char *>(path), index, &face))
+        continue;
+      face_.reset(face);
+      if (chinese()) break;
+    }
   }
 #endif
 
@@ -131,6 +127,7 @@ class Font {
       }
     }
 #endif
+    if (c >= U'a' && c <= U'z') c -= U'a' - U'A';
     return bitmap(c, size);
   }
 
@@ -142,7 +139,7 @@ public:
   }
   bool chinese() const {
 #ifdef OMG_HUD_FONTS
-    return bool(face_);
+    return face_ && FT_Get_Char_Index(face_.get(), U'厅') && FT_Get_Char_Index(face_.get(), U'楼');
 #else
     return false;
 #endif

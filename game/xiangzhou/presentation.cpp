@@ -1,6 +1,10 @@
 #include "game/xiangzhou/presentation.hpp"
 #include "game/runtime/home_hud_font.hpp"
-#include <cctype>
+#include <algorithm>
+#include <array>
+#include <cassert>
+#include <cmath>
+#include <cstdint>
 
 namespace omg::xiangzhou {
 namespace {
@@ -17,14 +21,38 @@ void tri(Mesh& m,glm::vec3 a,glm::vec3 b,glm::vec3 c,glm::vec3 color){
     }
 }
 }
-std::shared_ptr<const Mesh> avatar(const character::Profile& p,character::Pose pose){
+AvatarMeshes avatar(const character::Profile& p,character::Pose pose){
     const auto source=character::mesh(p,pose);
-    auto mesh=std::make_shared<Mesh>();
-    mesh->vertices.reserve(source.vertices.size());
-    mesh->indices=source.indices;
-    for(const auto& v:source.vertices) vertex(*mesh,vec(v.position),vec(v.normal),vec(v.color));
-    mesh->finalize();
-    return mesh;
+    std::array<std::shared_ptr<Mesh>,5> parts;
+    std::array<std::size_t,5> counts{};
+    for(const auto& v:source.vertices) ++counts[unsigned(v.material)];
+    for(unsigned i=0;i<parts.size();++i) if(counts[i]){
+        parts[i]=std::make_shared<Mesh>();
+        parts[i]->vertices.reserve(counts[i]);
+        parts[i]->indices.reserve(6*counts[i]);
+    }
+    std::vector<std::uint32_t> local;
+    local.reserve(source.vertices.size());
+    for(const auto& v:source.vertices){
+        auto& part=*parts[unsigned(v.material)];
+        local.push_back(static_cast<std::uint32_t>(part.vertices.size()));
+        // Tags 4..8 are local to the standard mesh shader. Keep the GPU layout unchanged.
+        const auto n=vec(v.normal), t=vec(v.tangent);
+        const auto tangent=glm::normalize(t-n*glm::dot(n,t));
+        part.vertices.push_back({vec(v.position),n,vec(v.color),
+            {v.surface_param,4.f+unsigned(v.material)},{v.uv[0],v.uv[1]},{tangent,1.f}});
+    }
+    for(std::size_t i=0;i<source.indices.size();i+=3){
+        const auto group=source.vertices[source.indices[i]].material;
+        auto& indices=parts[unsigned(group)]->indices;
+        for(unsigned j=0;j<3;++j){
+            const auto index=source.indices[i+j];
+            assert(source.vertices[index].material==group);
+            indices.push_back(local[index]);
+        }
+    }
+    for(auto& part:parts) if(part) part->finalize();
+    return {parts[0],parts[1],parts[2],parts[3],parts[4]};
 }
 CarMeshes car(vehicles::Model model){
     auto body=std::make_shared<Mesh>(),glass=std::make_shared<Mesh>();
@@ -60,37 +88,132 @@ std::shared_ptr<const Mesh> coast(const settlement::walkable::XiangzhouSite& s){
     mesh->finalize();
     return mesh;
 }
-std::shared_ptr<Overlay> panel(unsigned width,unsigned height,std::span<const std::string> lines,
-                               std::span<const std::string> secondary,bool menu){
+namespace {
+using Font=city::home::hud::Font;
+using Color=std::uint32_t;
+// Overlay patches hold straight-alpha sRGB with red in the low byte.
+constexpr Color graphite=0xed191614, ink=0xfff4f3f1, muted=0xffb9b3ac;
+constexpr Color accent=0xff98cdf5, track=0xff524c47;
+struct Canvas {
+    Font& font;
+    Overlay::Patch patch;
+    Canvas(Font& f,int x,int y,int w,int h)
+        :font(f),patch{unsigned(x),unsigned(y),unsigned(w),unsigned(h),
+                       std::vector<Color>(std::size_t(w)*h,graphite)} {}
+    void pixel(int x,int y,Color color,unsigned alpha){
+        if(unsigned(x)>=patch.width || unsigned(y)>=patch.height || !alpha) return;
+        auto& dst=patch.pixels[std::size_t(y)*patch.width+x];
+        const unsigned behind=((dst>>24)*(255-alpha)+127)/255;
+        const unsigned total=alpha+behind;
+        auto channel=[&](int shift){
+            return ((((color>>shift)&255)*alpha+((dst>>shift)&255)*behind+total/2)/total)<<shift;
+        };
+        dst=channel(0)|channel(8)|channel(16)|(total<<24);
+    }
+    void line(int x,int end,int y,Color color,int thickness=1){
+        for(int j=0;j<thickness;++j) for(int i=x;i<end;++i) pixel(i,y+j,color,255);
+    }
+    void disc(int x,int y,int radius,Color color){
+        for(int j=-radius;j<=radius;++j) for(int i=-radius;i<=radius;++i){
+            float a=std::clamp(radius+.5f-std::hypot(float(i),float(j)),0.f,1.f);
+            pixel(x+i,y+j,color,unsigned(a*255+.5f));
+        }
+    }
+    int measure(std::string_view value,int size){
+        int w=0;
+        for(unsigned char c:value) w+=font.get(c,size).advance;
+        return w;
+    }
+    void text(int x,int y,std::string_view value,int size,Color color,bool right=false){
+        if(right) x-=measure(value,size);
+        for(unsigned char c:value){
+            const auto& g=font.get(c,size);
+            for(int j=0;j<g.height;++j) for(int i=0;i<g.width;++i)
+                pixel(x+g.left+i,y-g.top+j,color,g.coverage[j*g.width+i]);
+            x+=g.advance;
+        }
+    }
+};
+}
+std::shared_ptr<Overlay> panel(Font& font,unsigned width,unsigned height,std::span<const std::string> lines,
+                               std::span<const std::string> secondary){
     auto overlay=std::make_shared<Overlay>();
     if(width<150 || height<64) return overlay;
-    const unsigned scale=width>=1000 && height>=580 ? 2u:1u;
-    auto emit=[&](unsigned y,std::span<const std::string> content){
-        if(content.empty()||height<=y+12) return;
-        const unsigned w=std::min(width-28,std::max(menu?255u:155u,
-            26u+6u*scale*static_cast<unsigned>(std::ranges::max(content,{},&std::string::size).size())));
-        const unsigned h=std::min(height-y-8,static_cast<unsigned>(content.size())*(7*scale+8)+14);
-        Overlay::Patch patch{14,y,w,h,std::vector<std::uint32_t>(std::size_t(w)*h,0xe31b1811)};
-        for(unsigned j=0;j<h;++j) for(unsigned i=0;i<2;++i) patch.pixels[j*w+i]=0xffa3ca59;
-        for(std::size_t row=0;row<content.size();++row){
-            unsigned x=12, yy=8+unsigned(row)*(7*scale+8);
-            if(yy+7*scale>h) break;
-            const auto color=row==0?0xffbdf0ae:0xffefe9d8;
-            for(unsigned char ch:content[row]){
-                if(x+5*scale>w) break;
-                const auto g=city::home::hud::bitmap(static_cast<char32_t>(std::toupper(ch)),static_cast<int>(7*scale));
-                for(int j=0;j<g.height;++j) for(int i=0;i<g.width;++i)
-                    if(g.coverage[j*g.width+i]) patch.pixels[(yy+j)*w+x+i]=color;
-                x+=g.advance;
-            }
-        }
-        overlay->patches.push_back(std::move(patch));
+    const int size=std::clamp(int(height)/46,11,20), step=size+8;
+    auto emit=[&](std::span<const std::string> content,bool bottom){
+        if(content.empty()) return;
+        int w=155;
+        for(const auto& row:content) w=std::max(w,32+font.width(std::u32string(row.begin(),row.end()),size));
+        const int h=std::min(int(height)-28,int(content.size())*step+16);
+        Canvas c(font,14,bottom?int(height)-14-h:14,std::min(int(width)-28,w),h);
+        for(unsigned i=0;i<content.size();++i)
+            c.text(16,8+step/2+int(i)*step,content[i],size,i==0?accent:ink);
+        overlay->patches.push_back(std::move(c.patch));
     };
-    emit(14,lines);
-    if(!secondary.empty()){
-        const auto h=static_cast<unsigned>(secondary.size())*(7*scale+8)+32;
-        emit(height>h?height-h:14,secondary);
+    emit(lines,false);
+    emit(secondary,true);
+    return overlay;
+}
+std::shared_ptr<Overlay> creatorPanel(Font& font,unsigned width,unsigned height,
+                                      const character::Profile& draft,character::Field selected,
+                                      std::string_view camera){
+    auto overlay=std::make_shared<Overlay>();
+    if(width<240 || height<200) return overlay;
+    const float scale=std::min({height/720.f,width/890.f,1.65f});
+    const auto px=[&](int n){return int(std::lround(n*scale));};
+    const int margin=px(24),w=px(358),h=int(height)-2*margin;
+    Canvas c(font,margin,margin,w,h);
+    const int l=px(24), r=w-l, normal=px(17);
+    // Bitmap glyphs scale in whole steps. Fit the actual advances of the
+    // selected face, including the longest shortcut and tab.
+    int small=px(14);
+    while(small>7 && (c.measure("Enter  Save   C  Exit",small)>r-l-px(156) ||
+                      c.measure("Features",small)>px(94))) --small;
+    c.line(l,l+px(25),px(29),accent,px(2));
+    c.text(l+px(36),px(29),"CHARACTER",small,accent);
+    c.text(r,px(29),camera,small,muted,true);
+    const auto active=character::category(selected);
+    c.text(l,px(71),character::category_label(active),px(30),ink);
+    constexpr std::array tabs{"Face","Features","Hair","Body"};
+    c.line(l,r,px(128),track);
+    for(unsigned i=0;i<tabs.size();++i){
+        const int x=l+px(std::array{0,73,181,255}[i]);
+        const bool on=i==unsigned(active);
+        c.text(x,px(108),tabs[i],small,on?accent:muted);
+        if(on) c.line(x,x+px(i==1?65:42),px(127),accent,px(3));
     }
+    int y=px(161);
+    for(unsigned i=0;i<draft.values.size();++i){
+        const auto field=static_cast<character::Field>(i);
+        if(character::category(field)!=active) continue;
+        const bool on=field==selected;
+        const int value=draft.values[i],lo=character::minimum(field),hi=character::maximum(field);
+        if(on) c.disc(l-px(12),y,px(3),accent);
+        const auto label=character::label(field);
+        const auto readout=character::value_label(field,value);
+        int size=normal;
+        while(size>7 && c.measure(label,size)+c.measure(readout,size)>r-l-px(12)) --size;
+        c.text(l,y,label,size,on?accent:ink);
+        c.text(r,y,readout,size,on?accent:muted,true);
+        const int rail=y+px(21),x=l+(r-l)*(value-lo)/(hi-lo);
+        c.line(l,r,rail,track,px(2));
+        c.line(l,x,rail,on?accent:muted,px(2));
+        if(lo<0) c.line((l+r)/2,(l+r)/2+1,rail-px(3),muted,px(8));
+        c.disc(x,rail+1,px(on?6:4),on?accent:ink);
+        if(on) c.disc(x,rail+1,px(2),graphite);
+        y+=px(49);
+    }
+    c.line(l,r,h-px(124),track);
+    constexpr std::array shortcuts{"Tab  Category","V  Camera","W/S  Select","A/D  Adjust",
+        "Drag  Rotate","Wheel  Zoom","Up/Down  Pan","R  Randomize","Backspace  Reset","Enter  Save   C  Exit"};
+    constexpr std::array shortHints{"Tab Category","V Camera","W/S Select","A/D Adjust",
+        "Drag Rotate","Wheel Zoom","Arrows Pan","R Random","Bksp Reset","Enter Save"};
+    const bool compact=c.measure(shortcuts.back(),small)>r-l-px(156);
+    for(unsigned i=0;i<shortcuts.size();++i){
+        const auto hint=compact?shortHints[i]:shortcuts[i];
+        c.text(l+px(156*int(i%2)),h-px(102-21*int(i/2)),hint,small,i>=8?ink:muted);
+    }
+    overlay->patches.push_back(std::move(c.patch));
     return overlay;
 }
 }
