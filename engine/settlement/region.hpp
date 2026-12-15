@@ -52,7 +52,7 @@ struct Features {
   env::Soil soil{};
   double nutrients{}, vegetation{};
   Cover cover{};
-  double resources{}, protection{}, flood{}, coast{}, area{}; // m²
+  double resources{}, protection{}, flood{}, coast{}, area{}, macroSuitability{-1.}; // m²
 };
 struct Farming {
   double share{},
