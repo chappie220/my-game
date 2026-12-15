@@ -804,7 +804,9 @@ struct View::State {
             pose=glm::rotate(pose,c.yaw,up);
             pose=glm::rotate(pose,-c.pitch,{0,1,0});
             pose=glm::rotate(pose,c.roll,{1,0,0});
-            frame.draws.push_back(draw(carMeshes[i].body,coat({1,1,1},.54f),pose));
+            auto paint=coat({1,1,1},.52f);
+            paint.model=Material::Model::Standard;
+            frame.draws.push_back(draw(carMeshes[i].body,paint,pose));
             auto glazing=coat({.78f,.87f,.91f},.17f);
             glazing.model=Material::Model::Glass;
             frame.draws.push_back(draw(carMeshes[i].glass,glazing,pose));
@@ -833,7 +835,9 @@ struct View::State {
         }
         auto pose=glm::rotate(glm::translate(glm::mat4(1),feet),float(yaw),up);
         // At minimum arm's length the first-person fallback must not clip the mesh.
-        frame.draws.push_back(draw(avatarMesh,coat({1,1,1}),pose));
+        auto clothAndSkin=coat({1,1,1},.73f);
+        clothAndSkin.model=Material::Model::Standard;
+        frame.draws.push_back(draw(avatarMesh,clothAndSkin,pose));
     }
     void earlyHud(Frame& frame,const Window& window) {
         const auto [w,h]=window.pixels();
@@ -934,7 +938,7 @@ struct View::State {
         frame.equidistantHalfAngle=peeking?.97f:0.f;
         frame.sky={up,-1};frame.fog={.59f,.70f,.80f,0.f};frame.clear={.47f,.65f,.83f};
         frame.exposure=overview||street||corner?1.10f:1.19f;
-        const auto sun=glm::normalize(glm::vec3{-4.2f,-5.2f,7.4f});
+        const auto sun=glm::normalize(creator?glm::vec3{2.6f,4.4f,5.1f}:glm::vec3{-4.2f,-5.2f,7.4f});
         auto shadow=glm::orthoRH_ZO(-55.f,55.f,-55.f,55.f,.3f,168.f);shadow[1][1]*=-1.f;
         const glm::vec3 center=overview?glm::vec3{0,3,7}:glm::vec3(eye.x,eye.y,4);
         frame.light={sun,shadow*glm::lookAtRH(center+sun*85.f,center,up),{1.f,.93f,.84f},3.6f};
@@ -975,7 +979,18 @@ struct View::State {
             if(creator||owner==p.id) continue;
             if(overview || (inFrustum(p,frame.viewProjection) && Stream::distanceSquared({p.id,p.origin.x,p.origin.y,
                 (p.footprint.x1-p.footprint.x0)*.5,(p.footprint.y1-p.footprint.y0)*.5,p.yaw},
-                eye.x,eye.y)<145.*145.)) emit(p,false,!indoors);
+                eye.x,eye.y)<145.*145.)) {
+                bool showInterior=!indoors && !overview;
+                if(site) {
+                    const bool shop=p.kind==Kind::Cafe||p.kind==Kind::Store;
+                    const double distance=std::hypot(eye.x-p.approach.x,eye.y-p.approach.y);
+                    // Payloads can be resident up to 50m away, but their
+                    // furniture and interior shadow geometry needn't enter
+                    // every exterior frame, especially while driving.
+                    showInterior=showInterior && (shop?distance<=15.:!driving && distance<=8.);
+                }
+                emit(p,false,showInterior);
+            }
         }
         // Keep off-camera shadow casters only when they actually intersect
         // the light volume. Test instance transforms, not the prototype box.
