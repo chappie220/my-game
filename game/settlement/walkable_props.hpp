@@ -1,11 +1,23 @@
 #pragma once
 #include "walkable_plan.hpp"
+#include <functional>
 
 namespace omg::settlement::walkable {
-enum class PropMesh { Box, Post, Taper, Crown };
-enum class PropMaterial { Metal, LampGlow, Bark, Leaves, Planter, Seat };
-struct StreetPart { Point center,half; PropMesh mesh; PropMaterial material; };
-struct StreetProp { Point center,half; std::vector<StreetPart> parts; };
-std::vector<StreetProp> streetProps(const Plan&,std::uint64_t seed);
+enum class PropMesh { Tree, Lamp };
+// Only the standing hardware occupies the walking and driving envelopes.
+// The grate is walkable. The crown and outreach are overhead reservations.
+inline constexpr double sidewalkZ=-.011, pitHalfLength=.72, pitHalfWidth=.39;
+inline constexpr double lampHeight=6.88, armReach=1.48, pedestrianLane=1.5;
+struct TreeForm { double height, radiusX, radiusY, yaw; };
+TreeForm treeForm(std::uint64_t variation);
+struct StreetProp {
+    Point center,half;
+    PropMesh mesh;
+    std::uint64_t variation{};
+};
+Rect streetFootprint(const StreetProp&);
+// The survey supplies the flat, unobstructed pavement constraint at placement time.
+using StreetSupport=std::function<bool(Rect ground,Rect overhead)>;
+std::vector<StreetProp> streetProps(const Plan&,std::uint64_t seed,const StreetSupport &support={});
 bool streetPropValid(const Plan&,const std::vector<StreetProp>&);
 }

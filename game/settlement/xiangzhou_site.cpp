@@ -1,5 +1,6 @@
 #include "game/settlement/xiangzhou_site.hpp"
 #include "engine/settlement/scenarios.hpp"
+#include "engine/settlement/paving_surface.hpp"
 #include "engine/settlement/stream.hpp"
 
 #include <algorithm>
@@ -76,76 +77,85 @@ std::optional<XiangzhouSite> chooseSite(const city::Snapshot& survey,std::uint64
     for(const auto& edge:survey.graph.edges) {
         if(edge.road!=city::Road::Arterial && edge.road!=city::Road::Collector &&
            edge.road!=city::Road::Local) continue;
+        if(preference==Frontage::Connected && edge.width!=city::frontageWidth) continue;
         for(std::size_t i=1;i<edge.line.size();++i) {
-            auto d=edge.line[i]-edge.line[i-1];
-            const double len=glm::length(d);
+            const auto delta=edge.line[i]-edge.line[i-1];
+            const double len=glm::length(delta);
             if(len<9.) continue;
-            d/=len;
-            auto o=(edge.line[i]+edge.line[i-1])*.5;
-            double deficit=0.,alignment=0.;
-            if(preference==Frontage::Connected) {
-                const auto station=std::min(len*.5,buffer-begin);
-                // A short frontage may span a junction. Accept a continuation
-                // only at its actual endpoint, with space for the full vehicle
-                // through the end cut and one car length beyond it.
-                const double extra=end+buffer-(len-station);
-                const auto onward=[&](V junction,V axis) {
-                    std::optional<double> bestDot;
-                    const auto consider=[&](V delta,double width) {
-                        const double forward=glm::dot(delta,axis);
-                        if(forward<=0. || forward<extra) return;
-                        const double cosine=forward/glm::length(delta);
-                        const double lateral=std::abs(delta.x*axis.y-delta.y*axis.x)/glm::length(delta);
-                        const double lane=width*.5-std::min(width*.145,1.52);
-                        if(extra>0. && extra*lateral+1.1>lane) return;
-                        if(!bestDot||cosine>*bestDot) bestDot=cosine;
-                    };
+            // Each orientation has different parcel and junction clearances.
+            const auto evaluate=[&](bool reverse) {
+                const auto d=delta*(reverse?-1./len:1./len);
+                auto o=(edge.line[i]+edge.line[i-1])*.5;
+                double deficit=0.,alignment=0.;
+                if(preference==Frontage::Connected) {
+                    const auto cutA=i==1 ? city::approachCut(survey.graph,edge.a,edge.width*.5) : 0.;
+                    const auto cutB=i+1==edge.line.size() ? city::approachCut(survey.graph,edge.b,edge.width*.5) : 0.;
+                    const auto entrance=reverse?cutB:cutA,exit=reverse?cutA:cutB;
+                    const double clearance=city::Crossings::stopEnd+bayHalfLength;
+                    const double station=std::max(buffer-begin,entrance+clearance-parkingBays.front().x);
+                    const double junctionX=len-station;
+                    if(junctionX-exit<clearance+parkingBays.back().x) return;
+                    const auto junction=reverse?edge.line[i-1]:edge.line[i];
+                    for(const auto &hub:survey.graph.intersections)
+                        if(hub.kind==city::Junction::Roundabout && survey.graph.nodes[hub.node].p==junction)
+                            return;
+                    // A short block can serve the last shop only on the closed
+                    // side of a T. The open arm must clear the entire forecourt.
+                    const auto &last=district.parcels.back().footprint;
+                    const V left{-d.y,d.x};
                     for(const auto& e:survey.graph.edges) {
-                        if(e.road==city::Road::Path) continue;
-                        for(size_t k=1;k<e.line.size();++k) {
-                            if(e.line[k-1]==junction) consider(e.line[k]-junction,e.width);
-                            if(e.line[k]==junction) consider(e.line[k-1]-junction,e.width);
-                        }
+                        if(e.id==edge.id) continue;
+                        if(e.line.front()!=junction && e.line.back()!=junction) continue;
+                        const auto arm=(e.line.front()==junction?e.line[1]:e.line[e.line.size()-2])-junction;
+                        const double forward=glm::dot(arm,d),across=glm::dot(arm,left);
+                        if(across< -1.e-6 && junctionX+std::min(0.,forward)-.5*e.width<last.x1)
+                            return;
+                        if(e.road==city::Road::Path || junctionX+forward<replayEnd+cruiseAhead) continue;
+                        const auto cosine=forward/glm::length(arm);
+                        if(cosine<.7) continue;
+                        const auto extra=end+buffer-junctionX;
+                        const auto lane=city::RoadSection::surveyed(e.width*.5).lane;
+                        if(extra>0. && extra*std::abs(across)/forward+1.1>lane) continue;
+                        alignment=std::max(alignment,std::abs(across)<1.e-6?1.:cosine);
                     }
-                    return bestDot;
-                };
-                const auto forward=onward(edge.line[i],d),back=onward(edge.line[i-1],-d);
-                if(!forward&&!back) continue;
-                if(back>forward) d=-d;
-                o-=d*(len*.5-station);
-                deficit=std::max(0.,needed-len);
-                alignment=std::max(forward,back).value();
-            }
-            const V left{-d.y,d.x};
-            // The rotated survey apron must fit as well as the street itself.
-            const auto center=o+d*(S::minX+(S::nx-1)*S::step*.5)+left*(S::minY+(S::ny-1)*S::step*.5);
-            const auto reach=glm::abs(center)+(glm::abs(d)*double(S::nx-1)+glm::abs(left)*double(S::ny-1))*(S::step*.5);
-            if(std::max(reach.x,reach.y)>grid.extent()) continue;
-            const auto ground=[&](double x,double y){return grid(o+d*x+left*y);};
-            const auto datum=ground(0,0).height;
-            int wet=0,coast=0;
-            double rough=0,southGrade=0;
-            for(double x=-40.;x<=75.;x+=5.) {
-                for(double y:{-26.,-14.,0.,14.,26.}) {
-                    const auto g=ground(x,y);
-                    wet+=g.water>.1;
-                    rough+=std::abs(g.height-datum)*(y==0.?3.:1.);
-                    if(y<0.) southGrade+=std::max(0.,g.height-datum);
+                    if(alignment==0.) return;
+                    o-=d*(len*.5-station);
+                    deficit=std::max(0.,needed-len);
                 }
-                coast+=ground(x,-55.).water>.1;
-                coast+=ground(x,55.).water>.1;
-            }
-            if(wet) continue;
-            Candidate c{{deficit,-alignment,-coast,rough-southGrade*.15,
-                          glm::length(o)+(edge.road==city::Road::Local?30.:0.),
-                          edge.id,i},o,d,datum,edge.id};
-            if(!best||c.score<best->score) best=c;
+                const V left{-d.y,d.x};
+                // The rotated survey apron must fit as well as the street itself.
+                const auto center=o+d*(S::minX+(S::nx-1)*S::step*.5)+left*(S::minY+(S::ny-1)*S::step*.5);
+                const auto reach=glm::abs(center)+(glm::abs(d)*double(S::nx-1)+glm::abs(left)*double(S::ny-1))*(S::step*.5);
+                if(std::max(reach.x,reach.y)>grid.extent()) return;
+                const auto ground=[&](double x,double y){return grid(o+d*x+left*y);};
+                const auto datum=ground(0,0).height;
+                int wet=0,coast=0;
+                double rough=0,southGrade=0;
+                for(double x=-40.;x<=75.;x+=5.) {
+                    for(double y:{-26.,-14.,0.,14.,26.}) {
+                        const auto g=ground(x,y);
+                        wet+=g.water>.1;
+                        rough+=std::abs(g.height-datum)*(y==0.?3.:1.);
+                        if(y<0.) southGrade+=std::max(0.,g.height-datum);
+                    }
+                    coast+=ground(x,-55.).water>.1;
+                    coast+=ground(x,55.).water>.1;
+                }
+                if(wet) return;
+                Candidate c{{-alignment,deficit,-coast,rough-southGrade*.15,
+                              glm::length(o)+(edge.road==city::Road::Local?30.:0.),
+                              edge.id,i},o,d,datum,edge.id};
+                if(!best||c.score<best->score) best=c;
+            };
+            evaluate(false);
+            if(preference==Frontage::Connected) evaluate(true);
         }
     }
     if(!best) return std::nullopt;
     XiangzhouSite site;
     site.district=district;
     site.surveyRoad=best->road;
+    site.surveySegment=std::get<6>(best->score);
     site.surveyLayout=survey.site.layout.id;
     site.surveyEast={best->east.x,best->east.y,0.};
     site.surveyOrigin={best->origin.x,best->origin.y,best->height};

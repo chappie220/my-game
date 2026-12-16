@@ -1003,3 +1003,290 @@ evidence = ".agent-team/reports/unified-planet-m2.md，复核起降视角、访�
 [task.gate.performance]
 result = "passed"
 evidence = ".agent-team/reports/unified-planet-m2.md，三帧起降与 74 帧巡览复测，记录软件 Vulkan 环境和局限"
+
+[[task]]
+id = "OMG-DIFF-001"
+title = "行星地形与生态条件流匹配"
+team = "Engine"
+owner = "studio-cto"
+input = "af5a681，地形工作树 codex/omg-diff-terrain，生态工作树 codex/omg-diff-nature"
+output = "共享推理与训练、实训权重、投影和统一运行时"
+paths = ["engine/diffusion", "engine/hillside/model", "engine/planet", "engine/terrain", "engine/environment", "game/hillside/targets.cmake", "game/runtime", "CMakeLists.txt", "tools/terrain_train.cpp", "tools/nature_train.cpp", "tools/flow_train.cpp", "tools/flow_train.hpp", "assets/terrain", "assets/nature", "assets/highrise/commercial/README.md", "engine/streaming/tiles.cpp", "docs", "tests", "shaders/material/mesh.frag", ".agent-team"]
+depends = ["OMG-UNIFIED-002"]
+acceptance = ["离线收敛与轨迹", "无缝碰撞、生态落地与确定性", "旧模型和行星回归、离屏实测"]
+branch = "main"
+status = "Completed"
+candidate = "3834717dfd9bfa6b24b0aae3778fb7acb9631b234bf274e683a27efb78674c11"
+implementer = "studio-cto"
+
+[task.gate.build]
+result = "passed"
+evidence = ".agent-team/reports/diffusion-world.md，Alpine Release、独立 O3 训练和着色器校验"
+
+[task.gate.static]
+result = "passed"
+evidence = ".agent-team/reports/diffusion-world.md，警告转错误、Git 空白检查、Studio 校验和二进制摘要"
+
+[task.gate.interface]
+result = "passed"
+evidence = ".agent-team/reports/diffusion-world.md，8 份历史轨迹、第三版模型边界、测区重启与复训"
+
+[task.gate.review]
+result = "passed"
+by = "independent-code-reviewer"
+evidence = ".agent-team/reports/diffusion-world.md，独立复审确认地表投影、线程使用、旧接口、材质标识和缓存修复"
+
+[task.gate.test]
+result = "passed"
+by = "test-engineer"
+evidence = ".agent-team/reports/diffusion-world.md，独立运行 47 项 CPU CTest，主会话另执行四项 Vulkan CTest 和四张离屏回读"
+
+[task.gate.performance]
+result = "passed"
+evidence = ".agent-team/reports/diffusion-world.md，固定山地机位新旧生成与发布对照、林地首次和后续帧计时"
+
+[[task]]
+id = "OMG-NATURE-001"
+title = "扩散生态植被、岩石和枯木 PBR"
+team = "Engine"
+owner = "studio-cto"
+input = "af5a681 加当前扩散工作区，独立工作树 codex/nature-textures 和 codex/nature-meshes"
+output = "七类双层细节模型、十一种材质、统一街景、透光和投影"
+paths = ["game/runtime", "game/settlement/walkable_props.cpp", "game/settlement/walkable_props.hpp", "game/settlement/walkable_targets.cmake", "shaders/lighting/brdf.glsl", "shaders/material/mesh.frag", "shaders/shadow/filter.glsl", "tests/diffusion_nature.cpp", "CMakeLists.txt", "docs/DIFFUSION_WORLD.md", ".agent-team"]
+candidate = "d5b436b9dd9d9d2241812af2b58ab827297b4b175c935df6ba38b33ff32838a6"
+depends = ["OMG-DIFF-001"]
+acceptance = ["材质和网格契约", "行星回归、验证层和四张回读", "固定场景实测"]
+branch = "main"
+status = "Completed"
+implementer = "studio-cto"
+
+[task.gate.build]
+result = "passed"
+evidence = ".agent-team/reports/nature-pbr.md，Release 构建、ABI 12 和 17 份 SPIR-V 校验"
+
+[task.gate.static]
+result = "passed"
+evidence = ".agent-team/reports/nature-pbr.md，警告转错误、Git 空白诊断和核心与同步验证"
+
+[task.gate.interface]
+result = "passed"
+evidence = ".agent-team/reports/nature-pbr.md，材质子集、统一行星起降与存档重载、实例投影和纹理集合上限"
+
+[task.gate.review]
+result = "passed"
+by = "independent-code-reviewer"
+evidence = ".agent-team/reports/nature-pbr.md，透射环境项、阴影渐隐、草簇剔除与阔叶树分叉复核"
+
+[task.gate.test]
+result = "passed"
+by = "test-engineer"
+evidence = ".agent-team/reports/nature-pbr.md，43 项 CPU 注册用例和接地探针，主会话另执行六项 Vulkan 回归与四份高清回读"
+
+[task.gate.performance]
+result = "passed"
+evidence = ".agent-team/reports/nature-pbr.md，固定林地双轮软光栅对照，记录帧时回归和驻留成本"
+
+[[task]]
+id = "OMG-NATURE-002"
+title = "细叶树冠、车辆和道路地表材质"
+team = "Rendering"
+owner = "studio-cto"
+input = "OMG-NATURE-001 未提交候选，分工到独立 detail 工作树"
+output = "林地与街道五视角、车辆建模和回归证据"
+paths = ["game/runtime", "game/settlement", "game/vehicles", "game/xiangzhou", "engine/settlement/pavement.cpp", "engine/settlement/paving_surface.hpp", "CMakeLists.txt", "tests", "shaders", "docs", ".agent-team"]
+depends = ["OMG-NATURE-001"]
+acceptance = ["树冠边缘与背光", "两款车辆与轮轴接地", "道路、路缘、草地与街区回读", "回归及性能记录"]
+branch = "main"
+candidate = "a8f0c8be9034bee19cb18e8bfcd2c09af3379ce00d26716b7b7b5f283b525ade"
+status = "Completed"
+implementer = "studio-cto"
+
+[task.gate.build]
+result = "passed"
+evidence = ".agent-team/reports/nature-detail.md，Release 构建、ABI 12 与 17 份模块校验"
+
+[task.gate.static]
+result = "passed"
+evidence = ".agent-team/reports/nature-detail.md，编译诊断、Git 空白检查和 Vulkan 核心与同步验证"
+
+[task.gate.interface]
+result = "passed"
+evidence = ".agent-team/reports/nature-detail.md，车辆包围盒、视点、路面截面、材质描述符与统一世界重载"
+
+[task.gate.review]
+result = "passed"
+by = "independent-code-reviewer"
+evidence = ".agent-team/reports/nature-detail.md，复核车内可见性、农田色差与地表气候混合"
+
+[task.gate.test]
+result = "passed"
+by = "test-engineer"
+evidence = ".agent-team/reports/nature-detail.md，独立执行 52 项 CPU CTest，主会话另执行 6 项 Vulkan CTest 和五张高清回读"
+
+[task.gate.performance]
+result = "passed"
+evidence = ".agent-team/reports/nature-detail.md，林地与街区双轮帧时、绘制次数和设备内存对照"
+
+[[task]]
+id = "OMG-CAR-001"
+title = "电动车及越野车前舱与保险杠连续曲面"
+team = "Rendering"
+owner = "studio-cto"
+input = "OMG-NATURE-002 工作区回读与车辆模型"
+output = "分离前脸与尾门曲面、驾驶回读和侧面视角"
+paths = ["game/xiangzhou/car.cpp","game/runtime/main.cpp","game/runtime/walkable_view.cpp","tests/xiangzhou_vehicles.cpp","docs/DIFFUSION_WORLD.md",".agent-team"]
+depends = ["OMG-NATURE-002"]
+acceptance = ["双车型外廓接地视线", "前舱弧度和灯组接缝", "三个机位与运行时回归"]
+branch = "main"
+candidate = "6b18d10bef4da6c573131cf18ca7d039c05b2d7dc58dbc8dab81c094115d3a2e"
+status = "Completed"
+implementer = "studio-cto"
+
+[task.gate.build]
+result = "passed"
+evidence = ".agent-team/reports/vehicle-nose.md，Release 增量构建运行时与车辆测试"
+
+[task.gate.static]
+result = "passed"
+evidence = ".agent-team/reports/vehicle-nose.md，Git 空白检查和 Vulkan 核心与同步验证"
+
+[task.gate.interface]
+result = "passed"
+evidence = ".agent-team/reports/vehicle-nose.md，车辆规格、接地、视线和存档回归"
+
+[task.gate.review]
+result = "passed"
+by = "independent-code-reviewer"
+evidence = ".agent-team/reports/vehicle-nose.md，车头曲线、灯带、尾门与命名视角静态审查"
+
+[task.gate.test]
+result = "passed"
+by = "test-engineer"
+evidence = ".agent-team/reports/vehicle-nose.md，车辆测试和双车型水平截面探针，主会话另执行三项运行时回归和五张回读"
+
+[task.gate.performance]
+result = "passed"
+evidence = ".agent-team/reports/vehicle-nose.md，前后网格生成时间与顶点索引字节数"
+
+[[task]]
+id = "OMG-STREET-001"
+title = "街道建筑外观与平交口连续铺装"
+team = "Rendering"
+owner = "studio-cto"
+input = "OMG-CAR-001 工作区、道路勘测和地块外壳"
+output = "两类街面建筑、路口、回读和验收"
+paths = ["game/runtime","game/highrise/mixed_upper.cpp","game/settlement","engine/settlement","shaders/material","tests","docs/DIFFUSION_WORLD.md",".agent-team"]
+depends = ["OMG-CAR-001"]
+acceptance = ["建筑窗墙细节", "路口及两端接缝", "三机位和回归量测"]
+branch = "main"
+candidate = "db83f667023f6c6c522a7692bef65f7ac0b5b7ba4262ad191e7129b702898a25"
+status = "Completed"
+implementer = "studio-cto"
+
+[task.gate.build]
+result = "passed"
+evidence = ".agent-team/reports/street.md，单任务 Release 增量构建和 17 个 Vulkan 1.3 着色器模块验证"
+
+[task.gate.static]
+result = "passed"
+evidence = ".agent-team/reports/street.md，Git 空白检查、核心与同步验证、Studio 校验和 12 项单元测试"
+
+[task.gate.interface]
+result = "passed"
+evidence = ".agent-team/reports/street.md，ABI 12、近远景开口、两端路面接缝、统一街区交接和当前布局的重启回归"
+
+[task.gate.test]
+result = "passed"
+by = "test-engineer"
+evidence = ".agent-team/reports/street.md，独立复测最终候选 42 项 CPU CTest，另有三项运行时测试、混合楼检查与三机位回读"
+
+[task.gate.review]
+result = "passed"
+by = "independent-code-reviewer"
+evidence = ".agent-team/reports/street.md，复核 30 项候选清单、门窗和护栏、远景轮廓修订及路网契约"
+
+[task.gate.performance]
+result = "passed"
+evidence = ".agent-team/reports/street.md，五层与十八层公寓的生成耗时、网格字节数和原有索引预算"
+
+[[task]]
+id = "OMG-STREET-002"
+title = "直行街道的统一断面与过街标线"
+team = "Rendering"
+owner = "studio-cto"
+implementer = "studio-cto"
+input = "OMG-STREET-001 工作区与 05、07、08、09 原图"
+output = "连续路缘、双向标线、触觉提示与实测记录"
+paths = ["engine/settlement","game/settlement","game/runtime","shaders/material","tests","docs",".agent-team"]
+depends = ["OMG-STREET-001"]
+acceptance = ["直行与丁字口等宽", "停车线与黄白标线相接", "车辆和行人回归与四个机位回读"]
+branch = "main"
+candidate = "ff304d2a7145d7a3d6b23d09831d8d5515c4ea51ce71f9aed782675c70f8bdac"
+status = "Completed"
+
+[task.gate.build]
+result = "passed"
+evidence = ".agent-team/reports/straight-streets.md，Colab GCC 14.2 Release 与 17 个 SPIR-V"
+
+[task.gate.test]
+result = "passed"
+by = "test-engineer"
+evidence = ".agent-team/reports/straight-streets.md，独立数值检查 12,000 个标线接点，主会话另跑 14 项 CPU CTest、28 项聚落测试及 4 项运行时 CTest"
+
+[task.gate.review]
+result = "passed"
+by = "independent-code-reviewer"
+evidence = ".agent-team/reports/straight-streets.md，复核共线宽度、选址、标线端面、切点误差及反向勘测边"
+
+[task.gate.static]
+result = "passed"
+evidence = ".agent-team/reports/straight-streets.md，Git 空白检查及四份 Vulkan 验证回读日志"
+
+[task.gate.interface]
+result = "passed"
+evidence = ".agent-team/reports/straight-streets.md，原材质字段、路口铺装、地块与行驶接触检查"
+
+[task.gate.performance]
+result = "passed"
+evidence = ".agent-team/reports/straight-streets.md，2,160 个丁字口几何与顶点索引字节量测"
+
+[[task]]
+id = "OMG-GLASS-001"
+title = "店铺、办公与住宅日间玻璃"
+team = "Rendering"
+owner = "studio-cto"
+implementer = "studio-cto"
+input = "OMG-STREET-002 工作区与四个街景回读"
+output = "立面用途编码、室内视差、反射与回读"
+paths = ["engine/settlement/buildings.cpp","engine/settlement/glazing.hpp","game/settlement/walkable_facade.cpp","game/settlement/walkable_facade.hpp","game/settlement/walkable_targets.cmake","game/runtime/walkable_view.cpp","game/runtime/home_mesh.hpp","game/runtime/home_mesh.cpp","game/runtime/home_street.cpp","shaders/material","tests","docs",".agent-team"]
+depends = ["OMG-STREET-002"]
+acceptance = ["店面与办公玻璃无百叶", "住宅内凹空间与窗框", "着色器及四个街景实测"]
+branch = "main"
+candidate = "7f3e5309b70caadce75a9587337f04cc60c162512b69b6671accfc0f5af98f8e"
+status = "Completed"
+
+[task.gate.build]
+result = "passed"
+evidence = ".agent-team/reports/glazing.md，GCC 14.2 Release 与 17 个 Vulkan 1.3 着色器模块"
+
+[task.gate.test]
+result = "passed"
+by = "test-engineer"
+evidence = ".agent-team/reports/glazing.md，独立复算标签、首交面、陈列柜及反射，主会话另执行 15 项 CTest、27 项聚落与门窗测试"
+
+[task.gate.review]
+result = "passed"
+by = "independent-code-reviewer"
+evidence = ".agent-team/reports/glazing.md，复核入口归一化、实体窗框与最终着色器"
+
+[task.gate.static]
+result = "passed"
+evidence = ".agent-team/reports/glazing.md，Git 空白检查及四份核心与同步验证日志"
+
+[task.gate.interface]
+result = "passed"
+evidence = ".agent-team/reports/glazing.md，实窗与代理材质、阳台开间、商铺与住宅用途、ABI 12"
+
+[task.gate.performance]
+result = "passed"
+evidence = ".agent-team/reports/glazing.md，同机位软件渲染单帧计时与适用限制"

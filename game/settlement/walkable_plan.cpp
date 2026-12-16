@@ -25,10 +25,17 @@ constexpr std::array lots{
 };
 constexpr std::array<std::string_view,3> styles{"coastal_villa","urban_modern","rural_cabin"};
 }
+Rect forecourt(const Plan &district,const Parcel &lot) {
+    const auto &road=lot.approach.x<district.roads.front().b.x ? district.roads.front() : district.roads.back();
+    const double half=lot.kind==Kind::HillsideHouse ? 1.32 : (lot.footprint.x1-lot.footprint.x0)*.5;
+    const double outer=road.halfWidth+road.sidewalkWidth;
+    const double y=lot.approach.y>0 ? outer : -outer-2.1;
+    return {lot.origin.x-half,y,lot.origin.x+half,y+2.1};
+}
 Plan plan(U64 seed) {
     Plan result;
-    result.roads.push_back({{-43.,0.,0.},{40.,0.,0.},4.3,2.65});
-    result.roads.push_back({{40.,0.,0.},{74.,0.,0.},3.35,2.5});
+    result.roads.push_back({{-43.,0.,0.},{40.,0.,0.},city::frontageLane,city::frontageWalk});
+    result.roads.push_back({{40.,0.,0.},{74.,0.,0.},city::frontageLane,city::frontageWalk});
     result.spawn={-24.,-result.roads.front().halfWidth-1.25,0.};
     // Stratify paired districts to keep the complete showcase available at
     // every seed. The seed chooses which member receives each program.

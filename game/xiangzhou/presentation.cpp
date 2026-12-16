@@ -34,15 +34,6 @@ AvatarMeshes avatar(const character::Model& model,const character::Profile& p,ch
     result.eyeZ=eyes.value_or(.925f*result.crown);
     return result;
 }
-CarMeshes car(vehicles::Model model){
-    auto body=std::make_shared<Mesh>(),glass=std::make_shared<Mesh>();
-    vehicles::mesh(model,[&](auto a,auto b,auto c,auto rgb){
-        tri(rgb.glazing?*glass:*body,{a.x,a.y,a.z},{b.x,b.y,b.z},{c.x,c.y,c.z},{rgb.r,rgb.g,rgb.b});
-    });
-    body->finalize();
-    glass->finalize();
-    return {body,glass};
-}
 std::shared_ptr<const Mesh> coast(const settlement::walkable::XiangzhouSite& s){
     auto mesh=std::make_shared<Mesh>();
     // Boundaries align with the playable base fill. Do not double-cover

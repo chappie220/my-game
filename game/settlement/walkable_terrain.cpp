@@ -1,6 +1,6 @@
 #include "game/settlement/walkable_terrain.hpp"
 #include "engine/hillside/building.hpp"
-#include "engine/renderer/mesh.hpp"
+#include "engine/settlement/paving_surface.hpp"
 #include <algorithm>
 #include <cmath>
 #include <stdexcept>
@@ -91,10 +91,10 @@ std::shared_ptr<const Mesh> districtTerrain(const Plan &p) {
         const auto n=glm::normalize(glm::cross(u,v));
         const float fade=static_cast<float>(field.alpha(x,y));
         const float tint=.022f*std::sin(.52*x+.33*y)+.025f*std::cos(y*.73-x*.28);
-        const auto meadow=glm::vec3(.12f+tint,.24f+tint,.073f+tint*.4f);
-        const auto color=glm::mix(glm::vec3(.30f,.40f,.24f),meadow,
+        const auto meadow=glm::vec3(.79f+tint,.93f+tint,.68f+tint*.4f);
+        const auto color=glm::mix(glm::vec3(1.f),meadow,
                                   fade*float(smooth(std::abs(z-grade)/.48)));
-        m->vertices.push_back({{x,y,z},n,color,{0,.89f},{x,y},{glm::normalize(u),1}});
+        m->vertices.push_back({{x,y,z},n,color,{y1-y,float(city::Paving::meadow)},{x,y},{glm::normalize(u),1}});
         if(i+1<nx && j+1<ny) {
             const auto a=static_cast<std::uint32_t>(j*nx+i);
             m->indices.insert(m->indices.end(),{a,a+1,a+nx+1,a,a+nx+1,a+nx});

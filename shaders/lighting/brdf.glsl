@@ -30,6 +30,37 @@ vec3 scatter(Surface s, vec3 N, vec3 V, vec3 L) {
     return (diffuse + spec) * nl;
 }
 
+// Thin plant tissue. Normalize the wrapped incident cosine and reserve a
+// fraction of the diffuse response for forward scattering through the leaf.
+vec3 leafScatter(Surface s, vec3 N, vec3 V, vec3 L, bool underside) {
+    float nl = dot(N,L);
+    const float wrap = .36;
+    float diffuse = max(nl + wrap, 0.) / ((1.+wrap)*(1.+wrap));
+    float forward = pow(clamp(dot(V, -L + N*.35), 0., 1.), 3.);
+    float back = max(-nl, 0.);
+    vec3 transmission = vec3(1.32,1.03,.43) * (.22*back + .65*forward*(.36+.64*back));
+    vec3 tissue = s.albedo * (1.-s.f0) * (.88*diffuse + transmission) / pi;
+    s.albedo = vec3(0.);
+    // Unresolved leaf normals scatter the grazing lobe. The less waxy
+    // lower epidermis has a broad, low-amplitude highlight.
+    float lobe = mix(.09, underside ? .15 : .52, smoothstep(.08,.62,dot(N,V)));
+    return tissue + lobe*scatter(s,N,V,L);
+}
+
+// Approximate a prefiltered sky for narrow dielectric and clearcoat
+// lobes. Its outline is tied to the local horizon, including on slopes.
+vec3 automotiveSky(vec3 N, vec3 V, vec3 up, vec3 haze, vec3 sun, float rough) {
+    vec3 R = reflect(-V,N);
+    float elevation = dot(R,up);
+    float blur = rough*rough;
+    float sky = smoothstep(-blur,blur+.04,elevation);
+    float sunSide = pow(max(dot(R,sun),0.),6.);
+    vec3 radiance = mix(haze*vec3(.23,.35,.61), haze*1.76, exp(-3.4*max(0.,elevation)));
+    radiance += haze*sunSide*.59;
+    vec3 ground = vec3(.042,.048,.037)*smoothstep(-.85,.02,elevation);
+    return mix(ground,radiance,sky);
+}
+
 // Analytic studio illumination for evaluating the HDR and roughness response.
 vec3 environment(Surface s, vec3 N, vec3 V) {
     vec3 R = reflect(-V, N);

@@ -27,7 +27,6 @@ class SettlementView {
   Planting planting_;
   double distance_{}, yaw_{-.47}, pitch_{.88};
   Point center_{};
-  env::Foliage plants_;
   std::vector<glm::mat4> trees_;
   std::shared_ptr<Mesh> terrain_, horizon_, backdrop_, overlay_;
   std::shared_ptr<Mesh> crossing_;

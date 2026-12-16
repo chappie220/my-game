@@ -22,7 +22,8 @@ class EnvironmentView {
     D light(Frame &, D up);
     glm::uvec4 climate(const planet::Terrain &);
     void terrain(Frame &, size_t first, const planet::Terrain &);
-    void plants(Frame &, const planet::Definition &, std::span<const planet::Lease>, D);
+    NatureCounts plants(Frame &, const planet::Definition &, std::span<const planet::Lease>, D,
+                glm::mat4 planetToScene, std::span<const glm::dvec4> reserves);
     void finish(const RuntimeConfig &);
 };
 } // namespace omg::env

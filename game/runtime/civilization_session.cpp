@@ -98,6 +98,23 @@ CivilizationSession::CivilizationSession(const RuntimeConfig &c,
             << " corridors=" << plan_->transport.corridors.size()
             << " layer=" << layer_ << " tour_stops=" << tour_.size() << '\n';
 }
+std::vector<glm::dvec4> CivilizationSession::surveyReserves() const {
+  std::vector<glm::dvec4> reserves;
+  const auto reserve = [&](const Snapshot &survey) {
+    const auto up = survey.site.candidates.at(survey.site.chosen.value()).up;
+    // Reserve the circumcircle of the complete square, including graded lots.
+    reserves.emplace_back(up, std::sqrt(2.) * survey.grid->extent());
+  };
+  // A new survey can already own the street while the previous one fades.
+  const auto current = activeSurvey();
+  if (current)
+    reserve(*current);
+  for (const auto &[region, resident] : residents_)
+    if (resident.local != current)
+      reserve(*resident.local);
+  return reserves;
+}
+
 Lease CivilizationSession::activeSurvey() const {
   if (!request_ || !focus_ || !focus_->place)
     return {};
@@ -405,9 +422,7 @@ bool CivilizationSession::draw(Frame &frame, D eye, double altitude,
     std::array<Material, 8> materials{};
     submitInstance(frame, {r.ground, {}}, glm::mat4(1), materials, false);
     ready &= r.pages.draw(frame, r.local, true);
-    for (auto &tree : r.planting.trees)
-      submitInstance(frame, tree.palm ? r.planting.palm : r.planting.crown,
-                     tree.transform, materials);
+    r.planting.draw(frame);
     if (r.farm) {
       submitInstance(frame, {r.farm, {}}, glm::mat4(1), materials);
     }

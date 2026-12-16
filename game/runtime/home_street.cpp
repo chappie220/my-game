@@ -1,4 +1,5 @@
 #include "engine/settlement/home_state.hpp"
+#include "engine/settlement/glazing.hpp"
 #include "game/runtime/home_joinery.hpp"
 #include "game/runtime/home_mesh.hpp"
 #include "game/runtime/home_primitives.hpp"
@@ -8,6 +9,15 @@ namespace {
 using namespace joinery;
 constexpr Paint pane{{.31, .54, .62}, Finish::Glass, .075f};
 constexpr Paint stone{{.478, .448, .39}, Finish::Stone, .72f};
+
+// Each entry light has its own aperture, including narrow sidelights
+// and the two faces of a moving leaf. Maker panels otherwise use metres.
+void entryPane(const Maker &m, Vec center, double width, double height) {
+  const auto first = m.start();
+  m.panel(center, X * width, Z * height, pane);
+  for (auto i = first; i < m.start(); ++i)
+    m.fit.mesh.vertices[i].uv /= glm::vec2(std::abs(width), height);
+}
 
 // The handle and keyway are subpixel across the road. Keep the real pivot,
 // opening and kick rails, including the gap to the latch when the door moves.
@@ -59,8 +69,7 @@ void leaf(const Maker &m, const Joinery &j, const Building &b) {
     } else if (b.use == Use::Office)
       rail(.975, 1.074);
     for (double side : {-1., 1.})
-      m.panel({0., 0., (top + low) * .5}, X * span * side, Z * (top - low),
-              pane);
+      entryPane(m, {0., 0., (top + low) * .5}, span * side, top - low);
     m.panel({0., -j.half - .002, .098}, X * (span - .034), Z * .112, bronze);
   }
   m.panel({j.lock + .049 * j.hand, -j.half - .046, 1.025}, X * .128, Z * .035,
@@ -81,8 +90,7 @@ void entry(const Maker &base, const Plan &p, const Building &b,
   for (double s : {-1., 1.}) {
     m.box({s * (width + .141) * .5, outside - .024, height * .5},
           {.141, .048, height}, trim);
-    m.panel({s * (width - side) * .5, 0., height * .5}, X * side, Z * height,
-            pane);
+    entryPane(m, {s * (width - side) * .5, 0., height * .5}, side, height);
     m.box({s * (width - .055) * .5, 0., height * .5}, {.055, .09, height},
           trim);
     m.box({s * (passage.size().x + .041) * .5, 0., height * .5},
@@ -92,8 +100,7 @@ void entry(const Maker &base, const Plan &p, const Building &b,
   m.box({0., outside - .42, height + .206}, {width + 1.38, .92, .122},
         graphite);
   double lintel = passage.size().z;
-  m.panel({0., 0., (height + lintel) * .5}, X * passage.size().x,
-          Z * (height - lintel), pane);
+  entryPane(m, {0., 0., (height + lintel) * .5}, passage.size().x, height - lintel);
   m.box({0., 0., lintel + .024}, {width, .09, .048}, trim);
   // Leave the opening clear and bound the shaded hall behind the full swing.
   double back = j.width + .36;
@@ -146,7 +153,7 @@ bool StreetState::lit(const Plan &p, Id room) const {
   return lights.at(it - p.rooms.begin());
 }
 
-void detail::streetWindow(Mesh &mesh, const Plan &p, size_t index,
+void detail::streetWindow(Mesh &mesh, const Plan &p, Use use, size_t index,
                           const StreetState &state) {
   auto &w = p.windows.at(index);
   unsigned u = w.wall % 2, v = 1 - u;
@@ -159,6 +166,7 @@ void detail::streetWindow(Mesh &mesh, const Plan &p, size_t index,
   auto room = std::ranges::find(p.rooms, w.room, &Room::id);
   if (room == p.rooms.end() || w.wall >= 4)
     throw std::invalid_argument("invalid street window");
+  const bool patio = box.lo.z < room->clear.lo.z + .001;
   double reach = std::abs(room->clear.center()[v] - depth);
   double light = state.lit(p, w.room) ? .14 / (3. + reach * reach) : 0.;
   Builder m{mesh};
@@ -171,9 +179,11 @@ void detail::streetWindow(Mesh &mesh, const Plan &p, size_t index,
       // Integrate the unresolved room into the pane, with more return
       // near the ceiling. Preserve a dark recess behind an open sash.
       float glow = float(light * (.18 + .82 * z * z));
-      if (reflective)
-        vertex.metalRough = {-1.f - glow, -3.f};
-      else
+      if (reflective) {
+        const double along = (vertex.position[u]-area.lo[u])/area.size()[u];
+        vertex.uv = {w.wall < 2 ? along : 1.-along, z};
+        vertex.metalRough = {-1.f - glow, glassTag(use,2,modeledFrame | (patio ? patioGlass : 0))};
+      } else
         vertex.metalRough = {-1.f - glow * 6.f, 1.4f};
     }
   };
@@ -189,6 +199,14 @@ void detail::streetWindow(Mesh &mesh, const Plan &p, size_t index,
   bar.hi[u] = middle + .034;
   bar.hi[v] = bar.lo[v] = depth + (high ? .03 : -.03);
   m.face(bar, v, high, {iron, Finish::Steel, .43f});
+  if (patio) {
+    const double pull = open ? box.hi[u] - .06 : middle - .06;
+    bar.lo[u] = pull - .02;
+    bar.hi[u] = pull + .02;
+    bar.lo.z = box.lo.z + .84;
+    bar.hi.z = box.lo.z + 1.46;
+    m.face(bar, v, high, {copper, Finish::Brass, .36f});
+  }
 }
 
 Mesh streetShell(const Plan &p, const Building &b, const StreetState &state) {
@@ -226,7 +244,7 @@ Mesh streetShell(const Plan &p, const Building &b, const StreetState &state) {
     // Lit opaque surfaces use projected distance in the standard pass.
     if (v.metalRough.y >= 0. && v.metalRough.x <= -2.f) {
       if (v.metalRough.x == finish(Finish::Glass, 1.f).x)
-        v.metalRough = {hall ? -1.039f : -1.f, -3.f};
+        v.metalRough = {hall ? -1.039f : -1.f, glassTag(b.use,2,modeledFrame)};
       else if (!p.powered)
         v.metalRough = {-1.f, .72f};
       else if (v.metalRough.x == finish(Finish::Luminous, 1.f).x)

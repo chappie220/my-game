@@ -7,7 +7,7 @@ cd "$root"
 out=build/hillside-cross
 mkdir -p "$out"
 args=(-std=c++23 -O3 -ffp-contract=off -fno-fast-math -I.
-      engine/hillside/model/dit.cpp tests/hillside_core_cross.cpp)
+      engine/diffusion/dit.cpp tests/hillside_core_cross.cpp)
 "${CXX:-g++}" "${args[@]}" -o "$out/host"
 extra=()
 if [[ -n "${CROSS_SYSROOT:-}" ]]; then extra+=(--sysroot="$CROSS_SYSROOT"); fi

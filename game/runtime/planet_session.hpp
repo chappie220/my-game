@@ -27,7 +27,6 @@ class Session {
         std::optional<FlightPose> arrival;
     };
     const RuntimeConfig &config_;
-    TaskSystem &workers_;
     Mode mode_{Mode::OrbitFlight};
     double lift_{};
     bool departing_{};
@@ -59,6 +58,7 @@ class Session {
     double walked_{}, pitch_{}, speed_{};
     uint64_t loggedEpoch_{};
     unsigned terrainVisible_{};
+    env::NatureCounts natureVisible_{};
     glm::dvec3 east_;
     void navigate(const Window &, const FrameTiming &, unsigned);
     void draw(Frame &, glm::dvec3 eye, glm::dvec3 forward);

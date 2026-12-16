@@ -14,7 +14,15 @@ This file applies to Antigravity / Gemini sessions in this repository and takes 
 - **All code iteration in this repository MUST be delegated to headless Codex** via the `codex-subagent` MCP tools (`codex_spawn` / `codex_message` / `codex_review`) — including feature implementation, architecture refactoring, bug fixes, shaders, tests, and asset/build scripts.
 - Antigravity acts as the **orchestrator, architect, independent diff/test/visual verifier, and rule/documentation maintainer**. Do **NOT** directly edit engine/game source code (`engine/`, `game/`, `shaders/`, `tests/`, `CMakeLists.txt`, `tools/`) yourself unless the user explicitly overrides this rule for a specific edit.
 - Always pass clear scope, target files, verification commands, and the **Codex Anti-Over-Defensive Counter-Prompt** below to Codex, and inspect Codex's final output, diff, tests, and rendered images before reporting completion.
-- Use the `codex-subagent` zero-polling reactive completion flow (`wait_seconds=0` + running the returned FIFO `wait_command` once via `run_command(WaitMsBeforeAsync=500)` and ending the turn to wait until Codex finishes). Never poll `codex_wait` on short intervals.
+- Use the `codex-subagent` zero-polling reactive completion flow (`wait_seconds=0` + running the returned FIFO `wait_command` once via `run_command(WaitMsBeforeAsync=500)` with **no** short `NotificationTimeoutSeconds`, and ending the turn to wait until Codex finishes). Never poll `codex_wait` or interrupt Codex mid-run.
+
+## Remote Build & Test Offload (Colab CPU High-RAM)
+
+- The local container has only **1.9 GiB RAM**; heavy parallel compilation, full CTest suites, ASan/TSan, and Vulkan `llvmpipe` captures risk OOM/restarts locally.
+- Prefer offloading heavy builds and tests via `/root/.local/bin/colab ssh -s omg-build` (**CPU High-RAM**: 8 vCPU, 50 GiB RAM, Ubuntu 24.04 x86_64, ~0.26 units/hr). Reserve Colab GPU runtimes (`T4`/`L4`) strictly for large-scale workloads or neural/diffusion training.
+- **Direct Codex access to Colab**: Spawn Codex implementation tasks with `sandbox="danger-full-access"` so Codex itself can directly run self-stopping Colab build/test/render bursts (e.g., `bash /root/code/my-game/build/colab-cache/run_street_fixtures_burst.sh` or custom burst scripts using `restore_omg_colab.sh` + `trap '/root/.local/bin/colab stop -s omg-build || true' EXIT`) and visually inspect its own freshly rendered PNGs before finishing.
+- **Strict on-demand lifecycle & daily cap (≤ 5 hours/day)**: **NEVER leave `omg-build` running idle** while Codex is thinking/editing. Always wrap every Colab run in a self-stopping burst (`restore_omg_colab.sh` right when ready to build/test, and `trap ... colab stop -s omg-build` immediately on exit). Always verify `colab ls` shows no active sessions afterward. Keep total usage **≤ 5 hours/day** (~1.30 units/day).
+- If a quick local build/test is unavoidable on this 1.9 GiB host, strictly limit parallelism to `-j 1` and build only affected targets.
 
 ## What Still Applies
 

@@ -41,8 +41,7 @@ int main(int argc,char **argv) try {
     if(!w::streetPropValid(p,props)) throw std::runtime_error("invalid street furniture geometry");
     // A synthetic street obstruction tests the same collision resolver as
     // the authored props, independently of a building controller.
-    auto barrier=w::StreetProp{{p.spawn.x+1.,p.spawn.y,.5},{.24,.26,.5},
-        {{{p.spawn.x+1.,p.spawn.y,.5},{.24,.26,.5},w::PropMesh::Box,w::PropMaterial::Metal}}};
+    auto barrier=w::StreetProp{{p.spawn.x+1.,p.spawn.y,.5},{.24,.26,.5},w::PropMesh::Lamp};
     w::Walker blocked(p,[](auto){return w::Controllers{};},std::span(&barrier,1));
     if(blocked.moveTo({p.spawn.x+2.,p.spawn.y,0}) ||
        blocked.feet().x>=p.spawn.x+.51)

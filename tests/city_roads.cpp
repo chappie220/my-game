@@ -1,4 +1,5 @@
 #include "engine/settlement/roads.hpp"
+#include "engine/settlement/paving_surface.hpp"
 #include <algorithm>
 #include <gtest/gtest.h>
 #include <map>
@@ -16,7 +17,7 @@ TEST(CityRoads, HierarchyAndReplay) {
   std::set<Road> types;
   ASSERT_EQ(g.edges.size(), again.edges.size());
   ASSERT_EQ(g.nodes.size(), 9u);
-  EXPECT_GT(g.expanded, 0u);
+  EXPECT_EQ(g.expanded, 0u); // All reservations fit directly on this plane.
   for (unsigned i = 0; i < g.nodes.size(); ++i) {
     EXPECT_TRUE(ids.insert(g.nodes[i].id).second);
     EXPECT_TRUE(std::isfinite(navigate(g, 0, i, Mode::Pedestrian).seconds));
@@ -73,6 +74,179 @@ TEST(CityRoads, DeniedGroundAndMode) {
   isolated.edges.front().road = Road::Highway;
   EXPECT_TRUE(std::isinf(navigate(isolated, 0, 1, Mode::Pedestrian).seconds));
 }
+TEST(CityRoads, RoadMaterialsAndChamfers) {
+  Graph g;
+  g.nodes = {{1, {}}, {2, {35, 0}}};
+  g.edges = {{3, 0, 1, Road::Local, 8, .09, {{}, {35, 0}}}};
+  const auto m = pave(g, plane);
+  std::set<float> finishes, rises;
+  for (auto mesh : {&m.streets, &m.sidewalks}) {
+    for (auto &v : mesh->vertices) {
+      EXPECT_NEAR(v.uv.x, v.position.x, .0001);
+      EXPECT_NEAR(v.uv.y, v.position.y, .0001);
+      EXPECT_NEAR(glm::length(glm::vec3(v.tangent)), 1., .0001);
+      finishes.insert(v.metalRough.y);
+      if (v.metalRough.y == float(Paving::kerb))
+        rises.insert(v.metalRough.x);
+    }
+  }
+  for (const auto &v : m.streets.vertices)
+    if (v.metalRough.y == float(Paving::stripe)) { EXPECT_EQ(v.albedo, yellowPaint); }
+  for (auto surface : {Paving::asphalt, Paving::stripe, Paving::slab, Paving::kerb})
+    EXPECT_TRUE(finishes.contains(float(surface)));
+  for (auto station : kerbProfile)
+    EXPECT_TRUE(rises.contains(station.rise));
+}
+TEST(CityRoads, CrossingSetbacksFitOnShortEdges) {
+  EXPECT_FALSE(Crossings(Road::Local, 14.69, 5., 5.).marked);
+  EXPECT_TRUE(Crossings(Road::Local, 14.71, 5., 5.).marked);
+  EXPECT_FALSE(Crossings(Road::Local, 7.34, 0., 5.).marked);
+  EXPECT_TRUE(Crossings(Road::Local, 7.36, 0., 5.).marked);
+}
+TEST(CityRoads, RoundedCornersAndBothApproachMarkings) {
+  // The length deliberately isn't a multiple of the dash pitch.
+  constexpr double span = 58.73;
+  Graph g;
+  g.nodes = {{1, {}}, {2, {span, 0}}};
+  g.edges = {{3, 0, 1, Road::Local, 8, .09, {{}, {span, 0}}}};
+  for (unsigned i = 0; i < 2; ++i) {
+    for (Point d : {Point{i ? 40. : -40., 0}, Point{0, 40}, Point{0, -40}}) {
+      auto p = g.nodes[i].p;
+      unsigned n = g.nodes.size();
+      g.nodes.push_back({2 * n, p + d});
+      g.edges.push_back({2 * n + 1, i, n, Road::Local, 8, .09, {p, p + d}});
+    }
+  }
+  auto m = pave(g, plane);
+  ASSERT_EQ(g.intersections.size(), 2u);
+  auto &hub = g.intersections.front();
+  double cut = std::sqrt(hub.radius * hub.radius - 16.);
+  unsigned arc = 0;
+  for (auto p : hub.boundary)
+    if (p.x > 4 && p.y > 4) {
+      EXPECT_NEAR(glm::distance(p, Point(cut)), cut - 4., .001);
+      ++arc;
+    }
+  EXPECT_GE(arc, 12u);
+
+  const auto profile = RoadSection::surveyed(4.);
+  for (double sign : {1., -1.}) {
+    SCOPED_TRACE(sign);
+    std::map<std::pair<float, float>, double> bars;
+    double stopArea = 0., stopStart = span, lastWhite = 0.;
+    std::set<std::pair<bool,int>> lowered;
+    auto distance = [&](glm::vec3 p) {
+      return (sign > 0 ? p.x : span - p.x) - cut;
+    };
+    // Integrate actual painted triangles by transverse interval. A missing
+    // slice, a transverse rumble strip or a dash in the gap changes the area.
+    const auto &street = m.streets;
+    double solidArea = 0.;
+    std::set<bool> edges;
+    for (size_t i = 0; i < street.indices.size(); i += 3) {
+      const auto &v = street.vertices[street.indices[i]];
+      const auto a = v.position, b = street.vertices[street.indices[i+1]].position,
+                 c = street.vertices[street.indices[i+2]].position;
+      const auto [lo, hi] = std::minmax({distance(a), distance(b), distance(c)});
+      if (hi < 0 || lo >= 18.15 - .0001) continue;
+      const auto area = .5 * glm::cross(b-a, c-a).z;
+      if (v.metalRough.y == float(Paving::asphalt)) {
+        const bool marked = lo >= 6.1499;
+        for (size_t j = i; j < i+3; ++j) {
+          const auto &u = street.vertices[street.indices[j]];
+          EXPECT_EQ(u.albedo.g > .09f, marked);
+          if (marked && std::abs(distance(u.position)-6.15) < .0001 &&
+              std::abs(std::abs(u.metalRough.x)-.927) < .0001)
+            edges.insert(u.position.y > 0);
+        }
+        continue;
+      }
+      ASSERT_EQ(v.metalRough.y, float(Paving::stripe));
+      if (v.albedo == yellowPaint) {
+        EXPECT_GE(lo, 6.1499);
+        EXPECT_LE(hi, 18.1501);
+        for (auto p : {a,b,c}) EXPECT_LE(std::abs(p.y), .0751);
+        solidArea += area;
+        continue;
+      }
+      EXPECT_EQ(v.albedo, whitePaint);
+      EXPECT_GT(area, 0.);
+      for (auto p : {a,b,c}) {
+        EXPECT_NEAR(p.z - plane(Point(p)).height, profile.roadHeight(std::abs(p.y)), .0001);
+        EXPECT_LE(std::abs(p.y), profile.lane * .927 + .0001);
+      }
+      if (lo >= 5.7999 && hi <= 6.1501) {
+        for (auto p : {a,b,c}) EXPECT_GE(sign * p.y, -.0751);
+        stopStart = std::min(stopStart, lo);
+        stopArea += area;
+      } else {
+        EXPECT_GE(lo, .5999);
+        EXPECT_LE(hi, 4.2001);
+        lastWhite = std::max(lastWhite, hi);
+        auto interval = std::minmax({a.y,b.y,c.y});
+        // The crown splits the central bar into two equal sloping halves.
+        if (interval.first == 0 || interval.second == 0) {
+          const float half = interval.second - interval.first;
+          interval = {-half,half};
+        }
+        bars[interval] += area;
+      }
+    }
+    ASSERT_EQ(bars.size(), 6u);
+    EXPECT_EQ(edges.size(), 2u);
+    EXPECT_NEAR(solidArea, .15 * 12., .0001);
+    EXPECT_NEAR(stopStart - lastWhite, 1.6, .0001);
+    const double end = bars.rbegin()->first.second;
+    EXPECT_NEAR(bars.begin()->first.first, -end, .0001);
+    EXPECT_NEAR(profile.lane - end, .4, .05);
+    EXPECT_NEAR(stopArea, .35 * (profile.lane * .927 + .075), .0001);
+    double previous = -end;
+    for (const auto &[interval, area] : bars) {
+      const auto [left, right] = interval;
+      if (left > -end) {
+        EXPECT_NEAR(left - previous, .50, .05);
+      }
+      EXPECT_NEAR(right - left, .40, .03);
+      EXPECT_NEAR(area, 3.6 * (right - left), .0001);
+      previous = right;
+    }
+    std::set<bool> warnings;
+    for (auto &v : m.sidewalks.vertices) {
+      auto d = distance(v.position);
+      if (d < .59 || d > 4.21)
+        continue;
+      EXPECT_NEAR(v.position.z - plane(Point(v.position)).height, .09, .0001);
+      if (v.metalRough.y == float(Paving::slab) && v.metalRough.x == 1.f)
+        warnings.insert(v.position.y > 0);
+      lowered.emplace(v.position.y > 0, int(std::round(d * 100)));
+    }
+    EXPECT_EQ(warnings.size(), 2u);
+    for (bool side : {false,true}) {
+      EXPECT_TRUE(lowered.contains({side,60}));
+      EXPECT_TRUE(lowered.contains({side,420}));
+    }
+  }
+}
+TEST(CityRoads, ThroughKerbAndSlabStayStraightAcrossTee) {
+  Graph g;
+  g.nodes = {{1,{}}, {2,{-50,0}}, {3,{50,0}}, {4,{0,50}}};
+  for (unsigned i=1; i<=3; ++i)
+    g.edges.push_back({10+i,0,i,Road::Local,i==3 ? 8. : frontageWidth,.12,{{},g.nodes[i].p}});
+  const auto m=pave(g,plane);
+  const double cut=approachCut(g,0,frontageWidth*.5);
+  unsigned points=0;
+  for (const auto &v : m.sidewalks.vertices) {
+    if (std::abs(v.position.x)>cut+1.e-4 || v.position.y>=0.) continue;
+    const double y=-v.position.y;
+    if (v.metalRough.y==float(Paving::slab))
+      EXPECT_NEAR(std::min(std::abs(y-4.48),std::abs(y-6.95)),0.,.0001);
+    else if (v.metalRough.x==0.f) {
+      EXPECT_NEAR(y,4.3,.0001);
+      ++points;
+    }
+  }
+  EXPECT_GT(points,8u);
+}
 TEST(CityRoads, ManifoldClippedJunctions) {
   for (auto kind :
        {Junction::Cross, Junction::Tee, Junction::Multi, Junction::Roundabout,
@@ -113,6 +287,7 @@ TEST(CityRoads, ManifoldClippedJunctions) {
     }
     using Key = std::array<int, 3>;
     std::map<std::pair<Key, Key>, unsigned> incidence;
+    std::set<Key> approachInterior;
     auto key = [](glm::vec3 v) {
       return Key{int(std::round(v.x * 1000)), int(std::round(v.y * 1000)),
                  int(std::round(v.z * 1000))};
@@ -126,17 +301,33 @@ TEST(CityRoads, ManifoldClippedJunctions) {
         auto a = key(v.position),
              b = key(mesh->vertices[mesh->indices[k - k % 3 + (k + 1) % 3]]
                          .position);
+        if (mesh == &m.streets && v.uv.x > 0 && v.uv.x <= 7.35f &&
+            std::abs(v.metalRough.x) < .999f)
+          approachInterior.insert(a);
         if (b < a)
           std::swap(a, b);
         ++incidence[{a, b}];
       }
     }
-    // Every internal edge of the common hub is shared by exactly two triangles.
+    // Check the entire hub against its actual outer edge. At a tee the
+    // sidewalk opposite the branch can continue straight through the disc.
+    std::set<std::pair<Key, Key>> perimeter;
+    for (size_t i = 0; i < hub.boundary.size(); ++i) {
+      auto endpoint = [&](size_t j) {
+        auto p = hub.boundary[j % hub.boundary.size()];
+        return key(glm::vec3(p, plane(p).height + .18));
+      };
+      auto a = endpoint(i), b = endpoint(i + 1);
+      perimeter.insert(std::minmax(a, b));
+    }
     for (auto &[pair, n] : incidence) {
       EXPECT_LE(n, 2u);
-      auto a = pair.first;
-      if (std::hypot(a[0], a[1]) < 5000) {
-        EXPECT_EQ(n, 2u);
+      auto inside = [&](Key p) {
+        return std::hypot(p[0], p[1]) < hub.radius * 1000. - 1.;
+      };
+      if (inside(pair.first) || inside(pair.second) ||
+          approachInterior.contains(pair.first) || approachInterior.contains(pair.second)) {
+        EXPECT_EQ(n, perimeter.contains(pair) ? 1u : 2u);
       }
     }
     auto id = g.intersections[0].id;
@@ -166,6 +357,16 @@ TEST(CityRoads, UrbanHierarchyAndInfill) {
     types.insert(e.road);
     EXPECT_TRUE(ids.insert(e.id).second);
     EXPECT_EQ(e.line, copy.edges[i].line);
+    EXPECT_EQ(e.line.size(),2u);
+    if (e.road==Road::Arterial) {
+      for (auto point:e.line) EXPECT_NEAR(point.y,0.,1.e-8);
+    }
+    if (e.road!=Road::Path) for (const auto &other:g.edges) {
+      if (other.road==Road::Path || e.b!=other.a) continue;
+      const auto u=glm::normalize(e.line.back()-e.line.front());
+      const auto v=glm::normalize(other.line.back()-other.line.front());
+      if (glm::dot(u,v)>.999999) { EXPECT_EQ(e.width,other.width); }
+    }
     EXPECT_EQ(e.id, copy.edges[i].id);
   }
   for (auto kind :

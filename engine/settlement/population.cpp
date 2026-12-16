@@ -180,7 +180,7 @@ void populate(GlobalPlan &plan, GenerationQueue &queue) {
     center.capacity -= c.population - count;
   });
   for (auto &c : plan.centers)
-    plan.places.append_range(results[c.region]);
+    plan.places.insert(plan.places.end(), results[c.region].begin(), results[c.region].end());
 }
 Farming GlobalPlan::allocation(unsigned i, bool independent) const {
   auto &p = regions.at(i);

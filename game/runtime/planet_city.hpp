@@ -1,8 +1,9 @@
 #pragma once
 #include "engine/persistence/world_save.hpp"
 #include "game/runtime/home_scene.hpp"
-#include "game/runtime/settlement_landscape.hpp"
+#include "game/runtime/verge.hpp"
 #include "game/settlement/planet_roam.hpp"
+#include "game/settlement/walkable_props.hpp"
 
 namespace omg::settlement::walkable {
 // One survey lease and one graded presentation shared by both lenses.
@@ -13,6 +14,7 @@ class PlanetCity {
     std::shared_ptr<city::Snapshot> graded_;
     std::shared_ptr<Mesh> ground_, paths_, farms_;
     city::Planting plants_;
+    std::optional<city::Verge> verge_;
     std::map<city::Id,Geometry> buildings_;
     std::optional<city::home::Neighborhood> homes_;
     city::home::HomeScene scene_;
@@ -21,9 +23,11 @@ class PlanetCity {
     bool visiting_{};
     unsigned floor() const;
 public:
-    const PlanetRoam roam;
+    PlanetRoam roam;
     const city::Id place;
-    PlanetCity(const XiangzhouSite&,city::Lease,city::Id,std::function<bool(Point)> streetClear);
+    PlanetCity(const XiangzhouSite&,city::Lease,city::Id,std::uint64_t seed,
+               std::vector<StreetProp> &props,
+               std::function<bool(Point)> streetClear);
     glm::vec4 coverage() const;
     void draw(Frame&,double seconds);
     void visitHome(env::Outdoor);

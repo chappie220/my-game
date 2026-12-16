@@ -167,6 +167,7 @@ void TileStream::update(std::span<const Request> requests, bool teleport) {
     if (!entry.data) {
       if (!entry.job && inFlight < parallel_) {
         const auto name = "terrain/" + definition_.key() + "/" +
+                          std::string(dit::effort_names[std::size_t(definition_.effort)]) + "/" +
                           key.tile.key() + "/" + std::to_string(key.stitch);
         entry.job = catalog_.request<Terrain>(
             ResourceType::mesh, name,

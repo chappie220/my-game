@@ -1,3 +1,4 @@
+#include "engine/settlement/balcony.hpp"
 #include "game/runtime/home_door.hpp"
 #include "game/runtime/home_primitives.hpp"
 #include <algorithm>
@@ -138,7 +139,7 @@ void floors(Shell &part, const Plan &p, unsigned k) {
   }
 }
 
-void aperture(Shell &part, const Window &w) {
+void aperture(Shell &part, const Window &w, bool patio) {
   unsigned u = w.wall % 2, v = 1 - u;
   auto box = w.opening;
   auto c = box.center();
@@ -155,16 +156,21 @@ void aperture(Shell &part, const Window &w) {
     return q;
   };
   Builder frame{part.fittings};
+  const auto stock = patio ? black : wood;
   for (double side : {-1., 1.}) {
     frame.trim(c + along * (side * (d[u] - .075) * .5),
-               size(.075, d[v] + .034, d.z), wood);
-    frame.trim(c + Z * (side * (d.z - .07) * .5), size(d[u], d[v] + .04, .07),
-               wood);
+               size(.075, d[v] + .034, d.z), stock);
+    const double rail = patio && side < 0 ? .026 : .07;
+    frame.trim(c + Z * (side * (d.z - rail) * .5), size(d[u], d[v] + .04, rail),
+               stock);
   }
-  frame.trim(c - Z * (d.z * .5 + .032), size(d[u] + .11, d[v] + .144, .071),
-             {limestone, Finish::Stone, .47f});
+  if (!patio)
+    frame.trim(c - Z * (d.z * .5 + .032), size(d[u] + .11, d[v] + .144, .071),
+               {limestone, Finish::Stone, .47f});
   auto width = std::max(.01, d[u] - .14);
-  auto height = d.z - .14;
+  auto height = d.z - (patio ? .096 : .14);
+  if (patio)
+    c -= Z * .022;
   auto sash = [&](Builder &bar, Builder &pane, double side) {
     auto center = c + along * (width * .25 * side) + outside * (side * .025);
     for (double edge : {-1., 1.}) {
@@ -172,6 +178,12 @@ void aperture(Shell &part, const Window &w) {
                size(.036, .039, height), black);
       bar.trim(center + Z * (edge * (height * .5 - .017)),
                size(width * .5, .039, .034), black);
+    }
+    if (patio && side < 0.) {
+      const auto pull = center + along * (width * .25 - .024);
+      bar.trim(pull + outside * .085, size(.032, .034, .56), black);
+      for (double z : {-.24, .24})
+        bar.trim(pull + outside * .044 + z * Z, size(.032, .05, .032), black);
     }
     Vec du = along * (width * .25 - .012), dv = up * (height * .5 - .015);
     pane.quad(center - du - dv, center + du - dv, center + du + dv,
@@ -219,13 +231,21 @@ void detail::exteriorWalls(Shell &part, const Plan &plan,
       box.hi.z = z1;
       return box;
     };
-    double left = a[u] - (u ? 0 : t), right = b[u] + (u ? 0 : t);
+    // All four outer faces must reach their common outside corner. Room
+    // linings below still stop at the inside limits of the two returns.
+    const double left = a[u] - t, right = b[u] + t;
     auto wall = [&](double x0, double x1, double z0, double z1) {
       auto l = bounds(x0, x1, 0., t, z0, z1);
       Paint paint{building.facade, Finish::Plaster, .75f};
+      const auto first = part.structure.vertices.size();
       skin.face(l, v, high, paint);
-      if (reduced)
+      if (reduced) {
+        // Keep the porch receiver on the entrance wall at street level.
+        if (side || k)
+          for (auto i = first; i < part.structure.vertices.size(); ++i)
+            part.structure.vertices[i].metalRough = {0, 17};
         return;
+      }
       // Room-side limewash and skirting share all the jamb cutouts.
       l.lo[u] = std::max(l.lo[u], a[u]);
       l.hi[u] = std::min(l.hi[u], b[u]);
@@ -242,10 +262,27 @@ void detail::exteriorWalls(Shell &part, const Plan &plan,
       if (w.wall == side && w.opening.lo.z >= a.z - .001 &&
           w.opening.hi.z <= b.z + .001) {
         cuts.push_back(w.opening);
+        const bool patio = w.opening.lo.z < a.z + .001;
+        if (patio) {
+          // The fitted shell clips openings to room jambs. Keep each deck
+          // aligned to that cut through the street/interior transition.
+          const double l = w.opening.lo[u] - .10, r = w.opening.hi[u] + .10;
+          auto slab = [&](double back, double front, double low, double top) {
+            joinery.box(bounds(l, r, t + back, t + front, a.z + low, a.z + top),
+                        {limestone, Finish::Stone, .73f});
+          };
+          const double depth = balconyDepth(building);
+          slab(0., depth, -.18, 0.);
+          slab(depth - .07, depth - .02, -.20, -.18);
+          balconyGuard(l, r, depth, [&](const GuardMember &m) {
+            joinery.box(bounds(m.left, m.right, t + m.back, t + m.front,
+                               a.z + m.base, a.z + m.top), black);
+          });
+        }
         if (reduced)
-          streetWindow(part.structure, plan, i, *reduced);
+          streetWindow(part.structure, plan, building.use, i, *reduced);
         else
-          aperture(part, w);
+          aperture(part, w, patio);
       }
     }
     if (!side && !k)

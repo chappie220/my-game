@@ -1,4 +1,5 @@
 #include "game/runtime/environment_view.hpp"
+#include "game/runtime/surface_maps.hpp"
 #include <algorithm>
 #include <glm/packing.hpp>
 #include <iostream>
@@ -72,20 +73,24 @@ void EnvironmentView::terrain(Frame &f, size_t first, const planet::Terrain &t) 
     for (auto i = first; i < f.draws.size(); ++i) {
         auto &d = f.draws[i];
         d.climate = field;
+        if (t.patch.tile.level>=15)
+            d.material = meadow();
         d.material.ao =
             .06f + .94f * glm::smoothstep(-.15f, .22f,
                                           float(glm::dot(glm::normalize(t.origin), D(f.light.direction))));
     }
 }
-void EnvironmentView::plants(Frame &f, const planet::Definition &d, std::span<const planet::Lease> cover,
-                             D eye) {
+NatureCounts EnvironmentView::plants(Frame &f, const planet::Definition &d, std::span<const planet::Lease> cover,
+                             D eye, glm::mat4 planetToScene, std::span<const glm::dvec4> reserves) {
     if (corners_.size() > 2048)
         corners_.clear();
     auto first = f.draws.size();
-    foliage_.draw(f, current_, d, cover, eye);
-    float day = glm::smoothstep(-.15f, .22f, float(glm::dot(glm::normalize(eye), D(f.light.direction))));
+    const auto counts = foliage_.draw(f, current_, d, cover, eye, jobs_, planetToScene, reserves);
+    const auto up = glm::mat3(planetToScene) * glm::vec3(glm::normalize(eye));
+    float day = glm::smoothstep(-.15f, .22f, glm::dot(up, f.light.direction));
     for (auto i = first; i < f.draws.size(); ++i)
         f.draws[i].material.ao = .06f + .94f * day;
+    return counts;
 }
 void EnvironmentView::finish(const RuntimeConfig &c) {
     if (update_)

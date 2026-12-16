@@ -5,7 +5,7 @@ cd "$(dirname "$0")/.."
 out=build/commercial-cross
 mkdir -p "$out"
 args=(-std=c++23 -O3 -ffp-contract=off -fno-fast-math -I.
-      engine/hillside/model/dit.cpp tests/highrise_commercial.cpp)
+      engine/diffusion/dit.cpp tests/highrise_commercial.cpp)
 "${CXX:-g++}" "${args[@]}" -o "$out/host"
 extra=()
 if [[ -n "${CROSS_SYSROOT:-}" ]]; then extra+=(--sysroot="$CROSS_SYSROOT"); fi

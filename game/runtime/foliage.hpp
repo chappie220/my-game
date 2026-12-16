@@ -1,14 +1,22 @@
 #pragma once
-#include "engine/environment/world.hpp"
+#include "engine/environment/diffusion_nature.hpp"
 #include "engine/renderer/render_world.hpp"
+#include <map>
 
 namespace omg::env {
+using NatureCounts = std::array<unsigned, 7>;
 class Foliage {
-    std::array<Geometry, species.size()> geometry_;
+    // Scoped to one planet session; each entry represents one ecological cell.
+    struct Cached;
+    std::map<planet::Tile, std::shared_ptr<const Cached>> cache_;
+    uint64_t hour_{};
 
   public:
-    Foliage();
-    const Geometry &tree() const { return geometry_[0]; }
-    void draw(Frame &, const World &, const planet::Definition &, std::span<const planet::Lease>, D eye);
+    static const Geometry &geometry(Element);
+    static void batch(std::vector<Draw> &, const std::shared_ptr<const Mesh> &,
+                      std::vector<glm::mat4>, bool seen, bool shadow, Stage = Stage::mature);
+    static void grove(Frame &, const Geometry &, std::span<const glm::mat4>);
+    NatureCounts draw(Frame &, const World &, const planet::Definition &, std::span<const planet::Lease>, D eye,
+              TaskSystem &, glm::mat4 planetToScene, std::span<const glm::dvec4> reserves);
 };
 } // namespace omg::env

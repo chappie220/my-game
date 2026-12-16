@@ -1,4 +1,5 @@
 #include "engine/settlement/roads.hpp"
+#include "engine/settlement/road_design.hpp"
 
 #include <algorithm>
 #include <array>
@@ -60,9 +61,9 @@ double cost(Point a, Point b, Rule r, const Survey &sample) {
 
 // A* on transverse gates. A route advances through each gate exactly once;
 // lateral motion is bounded to keep the road within its own corridor.
-Polygon trace(Point a, Point b, Road kind, Rule r, const Survey &sample,
+Polygon trace(Point a, Point b, bool preferDirect, Rule r, const Survey &sample,
               unsigned &expanded) {
-  if (kind > Road::Collector && std::isfinite(cost(a, b, r, sample)))
+  if (preferDirect && std::isfinite(cost(a, b, r, sample)))
     return {a, b};
   // Reserve room for the shared intersection chord and outer miter before
   // the first bend. Short streets have fewer opportunities to deviate.
@@ -190,7 +191,47 @@ bool conflict(const Graph &g, unsigned a, unsigned b, const Polygon &line,
 struct Link {
   unsigned a, b;
   Road kind;
+  double width{};
 };
+
+// Reserve the whole straight run before terrain and parcel checks. A
+// long shopping block needs room for parking and a clear pedestrian lane
+// on both sides, including the opposite arm of every through junction.
+void reserveRuns(std::vector<Link> &plan, const Graph &g, bool urban) {
+  std::vector<std::vector<size_t>> incident(g.nodes.size());
+  for (size_t i = 0; i < plan.size(); ++i) {
+    auto &link = plan[i];
+    if (link.kind == Road::Path) {
+      link.width = rule(link.kind).width;
+      continue;
+    }
+    incident[link.a].push_back(i);
+    incident[link.b].push_back(i);
+  }
+  for (size_t i = 0; i < plan.size(); ++i) {
+    if (plan[i].width) continue;
+    std::vector<size_t> run{i};
+    double width = 0.;
+    plan[i].width = rule(plan[i].kind, urban).width;
+    for (size_t k = 0; k < run.size(); ++k) {
+      const auto &link = plan[run[k]];
+      const auto delta = g.nodes[link.b].p - g.nodes[link.a].p;
+      width = std::max(width, link.width);
+      if (urban && link.kind <= Road::Local && glm::length(delta) >= 100.)
+        width = std::max(width, frontageWidth);
+      for (unsigned node : {link.a, link.b})
+        for (auto j : incident[node]) {
+          auto &next = plan[j];
+          if (next.width) continue;
+          auto other = g.nodes[next.b].p - g.nodes[next.a].p;
+          if (std::abs(glm::dot(left(delta), other)) > 1.e-7) continue;
+          next.width = rule(next.kind, urban).width;
+          run.push_back(j);
+        }
+    }
+    for (auto j : run) plan[j].width = width;
+  }
+}
 
 // Grow a small number of collector-bounded districts. Each district chooses
 // its own infill depth, orientation and split positions. Split lines stop at
@@ -354,32 +395,17 @@ static Graph grow(const Layout &layout, const Survey &sample, bool adapt) {
       double x = i * (ny * layout.aspect / nx), y = j;
       Point p = axis * x + side * y;
       if (urban) {
-        // Bend the arterial towards the drier flank; fan out its cross streets
-        // and contract the outer ends. All incident streets share one anchor.
-        double u = double(i) / nx, v = double(j) / ny;
-        double scale = std::min(ny * .25, 1.);
-        double bend = inland * std::sin(3.6 * u);
-        double drift = -.88 * inland;
-        double dx =
-            drift * (.56 * std::sin(3.4 * v) + .23 * v) * (1. - .65 * u * u) -
-            .36 * u * v * v;
-        double dy = .57 * bend * (1. - .65 * v * v) +
-                    .18 * std::sin(4.8 * v) * u - .36 * v * u * u;
-        p += scale * (axis * (dx + .20 * (1. - std::cos(u * 3.))) + side * dy);
-        for (auto &district : layout.districts) {
-          if (district.zone != Zone::Mixed || district.radius < 1.)
-            continue;
-          // The older quarter grows around a compact market nucleus.
-          auto delta = district.center / layout.spacing - p;
-          double r = glm::length(delta) * layout.spacing / district.radius;
-          p += delta *
-               (.24 * std::exp(-r * r) * std::min(1., glm::length(p) * .65));
-        }
-      } else if (i || j) {
-        if (winding)
-          p += side * (.16 * std::sin(x * 1.7)) +
-               axis * (.09 * std::sin(y * 1.9));
-        p += (winding ? .077 : .042) * (axis * jitter(0) + side * jitter(1));
+        // Vary block spacing once per grid line. All nodes on that line
+        // retain the same lateral coordinate, including infill T junctions.
+        auto spacing = [&](int line, int count, Id domain) {
+          if (!line || std::abs(line) == count) return 0.;
+          return .14 * (double(derive(layout.id, domain, line + 32) >> 11) * 0x1p-52 - 1.);
+        };
+        p += axis * spacing(i, nx, 106) + side * spacing(j, ny, 107);
+      } else if (winding && (i || j)) {
+        p += side * (.16 * std::sin(x * 1.7)) +
+             axis * (.09 * std::sin(y * 1.9));
+        p += .077 * (axis * jitter(0) + side * jitter(1));
       }
       if (adapt && layout.kind == Kind::Coastal) {
         double fraction = double(i) / nx;
@@ -389,7 +415,7 @@ static Graph grow(const Layout &layout, const Survey &sample, bool adapt) {
       p *= layout.spacing;
       Point chosen = p;
       double best = inf;
-      if (i || j)
+      if ((i || j) && (winding || !allowed(sample(p))))
         for (Point direction : {Point{}, axis, side, -axis, -side}) {
           Point q = p + .063 * layout.spacing * direction;
           auto t = sample(q);
@@ -414,7 +440,7 @@ static Graph grow(const Layout &layout, const Survey &sample, bool adapt) {
     }
     return true;
   };
-  auto connect = [&](unsigned a, unsigned b, Road kind) {
+  auto connect = [&](unsigned a, unsigned b, Road kind, double width) {
     if (std::ranges::any_of(g.edges, [&](auto &e) {
           return (e.a == a && e.b == b) || (e.a == b && e.b == a);
         }))
@@ -422,7 +448,9 @@ static Graph grow(const Layout &layout, const Survey &sample, bool adapt) {
     if (glm::distance(g.nodes[a].p, g.nodes[b].p) < 29)
       return;
     Rule r = rule(kind, urban);
-    auto line = trace(g.nodes[a].p, g.nodes[b].p, kind, r, sample, g.expanded);
+    r.width = width;
+    auto line = trace(g.nodes[a].p, g.nodes[b].p, !winding || kind > Road::Collector,
+                      r, sample, g.expanded);
     if (line.empty())
       return;
     auto start = glm::normalize(line[1] - line.front());
@@ -444,13 +472,15 @@ static Graph grow(const Layout &layout, const Survey &sample, bool adapt) {
                        r.width, r.grade, std::move(line)});
   };
   if (urban) {
-    for (auto &link : urbanPlan(layout, g, nx, ny)) {
+    auto plan = urbanPlan(layout, g, nx, ny);
+    reserveRuns(plan, g, true);
+    for (auto &link : plan) {
       // Paths may shorten a walk, but cannot become the sole connection
       // for emergency vehicles. All motor streets are already committed.
       if (link.kind == Road::Path &&
           !std::isfinite(navigate(g, link.a, link.b, Mode::Vehicle).seconds))
         continue;
-      connect(link.a, link.b, link.kind);
+      connect(link.a, link.b, link.kind, link.width);
     }
     // The street fan can leave an oversized superblock when an approach
     // was rejected. Connect existing boundary nodes across the interior
@@ -494,7 +524,13 @@ static Graph grow(const Layout &layout, const Survey &sample, bool adapt) {
       chords.erase(end.begin(), end.end());
       for (auto [score, a, b] : chords) {
         auto before = g.edges.size();
-        connect(a, b, Road::Service);
+        double width = rule(Road::Service).width;
+        const auto dir = glm::normalize(g.nodes[b].p - g.nodes[a].p);
+        for (auto node : {a, b})
+          for (auto [other, w] : entries[node])
+            if (std::abs(glm::dot(left(dir), other)) < 1.e-8)
+              width = std::max(width, w);
+        connect(a, b, Road::Service, width);
         if (g.edges.size() != before)
           break;
       }
@@ -518,8 +554,9 @@ static Graph grow(const Layout &layout, const Survey &sample, bool adapt) {
     retainCore(g, root);
     return g;
   }
+  std::vector<Link> plan;
   for (int i = -nx; i < nx; ++i)
-    connect(index(i, 0), index(i + 1, 0), Road::Arterial);
+    plan.push_back({index(i, 0), index(i + 1, 0), Road::Arterial});
   for (int i = -nx; i <= nx; ++i)
     for (int j = -ny; j < ny; ++j) {
       if (adapt && layout.kind == Kind::Farm && i == 0 && j == field)
@@ -530,7 +567,7 @@ static Graph grow(const Layout &layout, const Survey &sample, bool adapt) {
       Road kind = i == 0                 ? Road::Collector
                   : i == -nx && j == -ny ? Road::Service
                                          : Road::Local;
-      connect(index(i, j), index(i, j + 1), kind);
+      plan.push_back({index(i, j), index(i, j + 1), kind});
     }
   for (int j = -ny; j <= ny; ++j)
     if (j)
@@ -548,8 +585,10 @@ static Graph grow(const Layout &layout, const Survey &sample, bool adapt) {
           if (kind == Road::Local && d.zone == Zone::Industrial &&
               glm::distance(d.center, g.nodes[index(i, j)].p) < d.radius)
             kind = Road::Service;
-        connect(index(i, j), index(i + 1, j), kind);
+        plan.push_back({index(i, j), index(i + 1, j), kind});
       }
+  reserveRuns(plan, g, false);
+  for (auto &link : plan) connect(link.a, link.b, link.kind, link.width);
   retainCore(g, index(0, 0));
   return g;
 }

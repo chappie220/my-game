@@ -1,5 +1,6 @@
 #pragma once
 #include "engine/renderer/mesh.hpp"
+#include "engine/diffusion/dit.hpp"
 #include <compare>
 #include <cstdint>
 #include <glm/glm.hpp>
@@ -12,6 +13,7 @@ struct Definition {
     uint64_t id{1}, seed{74821};
     unsigned generator{1}, topology{1};
     double radius{6371000.};
+    dit::Effort effort{dit::Effort::High};
     void validate() const;
     std::string key() const;
 };

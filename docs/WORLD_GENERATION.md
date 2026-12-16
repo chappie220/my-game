@@ -19,10 +19,14 @@ build/release/omg_runtime --headless --planet --route walk --frames 150 --planet
 
 | 参数 | 可选值 |
 |---|---|
-| --site | globe、equator、high、north、south、edge、corner、mountain、canyon、plateau、plain、coast、walk |
+| --site | globe、equator、high、north、south、edge、corner、mountain、canyon、plateau、plain、coast、walk、ridge、gorge、forest |
 | --route | fixed 为自由控制，walk、fast、turn、down、up、cross、churn 为固定测试轨迹 |
 
 ![跨面地形](images/planet-edge.png)
+
+## 近地生成
+
+[地形与生态条件流匹配](DIFFUSION_WORLD.md)描述了共享推理、训练复现与实例数统计。11 级及更细的陆地瓦片叠加模型预测的微地貌，所有边缘保留物理骨架。自然物按 19 级地址推理，再投射到当前不同层级的拼接三角形。普通行星入口与街区步行入口使用同一个任务池和世界定义。
 
 ## 从采样到接触
 
@@ -42,7 +46,7 @@ build/release/omg_runtime --headless --planet --route walk --frames 150 --planet
 
 ## 动态环境
 
-[Phase 5 环境模拟](ENVIRONMENT.md)在固定分辨率上读取本页的可再生地表，耦合天气、流域、土壤、植物和室内。--planet 可继续运行静态地表对照，--environment 30 启用模拟。--environment-log 保存环境时钟和外部事件，与探测位置检查点分离。
+[Phase 5 环境模拟](ENVIRONMENT.md)在固定分辨率上读取本页的可再生地表，耦合天气、流域、土壤、植物和室内。--planet 默认采用固定光照，近景自然物读取模拟气候。--environment 30 让光照和地表材质也使用推进 30 小时的环境。--environment-log 保存环境时钟和外部事件，与探测位置检查点分离。
 
 ## 地表聚落
 
