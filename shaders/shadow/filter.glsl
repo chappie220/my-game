@@ -36,8 +36,8 @@ float visibility(vec4 lightSpace, float cosine) {
     float value = float(receiver <= textureLod(shadowMap, uv, 0.).r);
 #endif
     float strength = scene.eye.w;
-    if (scene.sky.w < -.5 && scene.settings.z <= 0.) {
-        // The walking shadow map follows the eye. Fade its border in
+    if ((scene.sky.w < -.5 || scene.settings.w > 0.) && scene.settings.z <= 0.) {
+        // The local shadow map follows the eye. Fade its border in
         // light space before a receiver leaves the finite projection.
         float edge = max(abs(ndc.x), abs(ndc.y));
         strength *= 1. - smoothstep(.74, 1., edge);

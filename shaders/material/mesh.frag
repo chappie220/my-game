@@ -29,7 +29,7 @@ layout(location = 0) out vec4 outColor;
 // Tag zero is the existing scene path. The avatar draws have constant
 // material tags, so the additional BRDF work is local to those fragments.
 vec3 response(Surface s,vec3 N,vec3 V,vec3 L,vec3 T,int tag,float param,float sss) {
-    if (tag==0) return scatter(s,N,V,L);
+    if (tag==0 || tag>8) return scatter(s,N,V,L);
     return characterScatter(s,N,V,L,T,tag,param,sss);
 }
 
@@ -234,6 +234,8 @@ void detailSurface(inout Surface s,inout vec3 N,vec3 T,vec3 B,int tag,
     N=unitVector(N+T*slope.x+B*slope.y);
 }
 
+#include "material/facade.glsl"
+
 void main() {
     vec3 geom = unitVector(n);
     vec3 T = unitVector(t.xyz - geom * dot(t.xyz, geom));
@@ -246,14 +248,73 @@ void main() {
     uint code = uint(max(0., -drawData.factors.z));
     uint maps = code >> 21u;
     float weight = code == 0u ? drawData.factors.z : float((code >> 13u) & 255u) / 255.;
-    vec4 albedoSample = texture(albedoMap, texCoord);
-    vec4 orm = (maps & 4u) != 0u ? texture(ormMap,texCoord) : vec4(1.);
-    vec3 tint = mix(vec3(1.), albedoSample.rgb, weight);
-    vec3 albedo = clamp(drawData.baseMetal.rgb * vertexColor * tint, 0., 1.);
-    // SurveySurface uses its own weight and metric coordinates, including in
-    // orthographic views. Planet terrain reserves 1 for climate interpolation.
     bool site = surfaceData.y > 2.5 && surfaceData.y < 3.5;
-    int tag=surfaceData.y>3.5 ? int(round(surfaceData.y)) : 0;
+    int tag = surfaceData.y>3.5 ? int(round(surfaceData.y)) : 0;
+    // Flat steel pickets and rail caps receive light on both faces.
+    if (tag==19 && dot(geom,V)<0.) {
+        geom=-geom;
+        B=-B;
+    }
+    // Paving finishes use metric UVs, forest terrain retains tile UVs
+    // for the climate grid and projects the soil in the planet frame.
+    bool paved = maps!=0u && tag>=11 && tag<=16;
+    bool meadow = paved && tag==15;
+    bool concrete = tag==13 || tag==14;
+    bool planetTerrain = surfaceData.x >= 0. && surfaceData.y >= 1. && surfaceData.y < 1.5;
+    bool forest = planetTerrain && maps!=0u;
+    float soilCoverage = 0.;
+    vec2 uv = texCoord;
+    if (paved) uv /= concrete ? 2. : 3.;
+    bool window=surfaceData.y<0.;
+    bool mineral=tag==17 || tag==18 || tag==20;
+    bool proxy=window && surfaceData.x>=0.;
+    // In flight, both the survey anchor and the geometry are relative
+    // to the viewer. Subtract the anchor to recover stable metre offsets.
+    vec3 facadePosition=scene.settings.w>0. ? world-scene.blendSphere.xyz : world;
+    vec2 wall=vec2(0.);
+    if (mineral || proxy) {
+        vec3 up=scene.sky.xyz;
+        if(abs(dot(geom,up))<.94) {
+            T=unitVector(cross(up,geom));
+            B=cross(geom,T);
+        }
+        wall=vec2(dot(facadePosition,T),dot(facadePosition,B));
+        uv=wall*.5;
+    }
+    if (forest) {
+        vec3 p = scene.settings.w > 0. ? world + scene.eye.xyz : world;
+        // Dominant-axis projection keeps sampling density near both poles.
+        vec3 axis = abs(scene.sky.xyz);
+        vec3 U = axis.z >= max(axis.x,axis.y) ? vec3(1,0,0) :
+                 axis.x > axis.y ? vec3(0,1,0) : vec3(0,0,1);
+        vec3 W = U.zxy;
+        uv = vec2(dot(p,U),dot(p,W))*.25;
+        T = unitVector(U-geom*dot(geom,U));
+        B = cross(geom,T)*sign(dot(cross(geom,T),W));
+    }
+    vec4 albedoSample = texture(albedoMap, uv);
+    vec4 orm = (maps & 4u) != 0u ? texture(ormMap,uv) : vec4(1.);
+    vec3 mapped = texture(normalMap,uv).xyz * 2. - 1.;
+    if (meadow || forest) {
+        // A second, rotated chart interrupts repetitions in the litter.
+        // Transform the horizontal normal components back to the first chart.
+        const mat2 rotation = mat2(.6,.8,-.8,.6);
+        vec2 other = rotation*uv*1.875 + .37;
+        float mixWeight = .47+.66*field2(uv*1.3);
+        albedoSample.rgb = mix(albedoSample.rgb,texture(albedoMap,other).rgb,mixWeight);
+        vec3 relief = texture(normalMap,other).xyz*2.-1.;
+        relief.xy = transpose(rotation)*relief.xy;
+        mapped = mix(mapped,relief,mixWeight);
+        orm = mix(orm,texture(ormMap,other),mixWeight);
+    }
+    if ((window && !proxy) || tag==19 || (surfaceData.x<=-1. && tag==0)) {
+        // The single surveyed shell also contains untextured frames and panes.
+        orm=vec4(1.);
+        albedoSample.rgb=vec3(1.);
+        mapped=vec3(0.,0.,1.);
+    }
+    vec3 tint = mix(vec3(1.), albedoSample.rgb, weight);
+    vec3 albedo = forest ? vertexColor : clamp(drawData.baseMetal.rgb * vertexColor * tint, 0., 1.);
     vec2 dx=dFdx(texCoord),dy=dFdy(texCoord);
     vec2 uvPixel=max(abs(dx),abs(dy));
     vec3 wx=dFdx(world),wy=dFdy(world);
@@ -264,13 +325,101 @@ void main() {
         T=unitVector(du-geom*dot(du,geom))*sign(determinant);
         B=cross(geom,T)*sign(dot(cross(geom,T),dv)*determinant);
     }
-    vec3 mapped = texture(normalMap, texCoord).xyz * 2. - 1.;
     vec3 N = unitVector(geom * max(mapped.z, .001) + (T * mapped.x + B * mapped.y) * drawData.factors.y);
+#ifdef OMG_ALPHA_CUTOUT
+    // Vertex normals already include the radial crown transfer. The .875
+    // channel distinguishes botanical cards from avatar hair and fabric.
+    cutout(albedoSample.a, world);
+    bool botanical = abs(surfaceData.y - .875) < .0001;
+    bool underside = dot(geom,V)<0.;
+    if (botanical && dot(N,V) < 0.)
+        N = -N;
+#endif
     bool survey = surfaceData.y > 1.5 && surfaceData.y < 2.5;
     float water = 0.;
     // Evaluate derivatives before diverging into wet and dry footprints.
     float footprint = max(length(wx),length(wy));
-    float width = min(.24,.012 + .55*fwidth(surfaceData.x));
+    float acrossPixel = fwidth(surfaceData.x);
+    if(mineral || proxy)
+        cladding(albedo,N,T,B,wall,footprint,tag);
+    if (paved) {
+        float mottle = octave(texCoord,.42,footprint);
+        float speck = octave(texCoord,39.,footprint);
+        albedo = albedoSample.rgb*(1.+.32*mottle);
+        if (meadow) {
+            // Surface data is distance to hardscape in metres.
+            float verge = 1.-smoothstep(.16,1.15,surfaceData.x+.35*mottle+.19*speck);
+            vec3 soil = vec3(.106,.070,.035)*(.91+speck+.83*mottle);
+            albedo *= .87 + .58*field2(texCoord*.159);
+            albedo = surfaceData.x < 0. ? vertexColor : mix(albedo,soil,.68*verge)*vertexColor;
+        } else if (concrete) {
+            bool kerb = tag==13;
+            vec2 slab = texCoord/(kerb ? vec2(1.,1.) : vec2(1.6,.82));
+            vec2 pos = fract(slab);
+            vec2 edge = min(pos,1.-pos);
+            float aa = min(.15,footprint*.52);
+            float seam = kerb ? edge.x : min(edge.x,edge.y);
+            float gap = 1.-smoothstep(.002,.009+aa,seam);
+            float bevel = (1.-smoothstep(.009,.024+aa,seam))*resolved(footprint*9.);
+            float stone = cellHash(floor(kerb ? vec2(slab.x,0.) : slab));
+            albedo *= (1.-.74*gap*resolved(footprint*8.))*(.88+.26*stone);
+            if (kerb) albedo *= mix(.28,1.13,surfaceData.x);
+            vec3 across = kerb || edge.x<edge.y ? T*sign(pos.x-.5) : B*sign(pos.y-.5);
+            N = unitVector(N+.46*bevel*across);
+            // Landing slabs carry 1 + metric distance from the kerb rim.
+            if (!kerb && surfaceData.x>=1.) {
+                float rim=surfaceData.x-1.;
+                float band=1.-smoothstep(.29,.31+aa,abs(rim-.38));
+                vec2 cell=fract(texCoord/.06)-.5;
+                float dome=(1.-smoothstep(.14,.29,length(cell)))*resolved(footprint/.06);
+                // Keep the tile joints readable when individual studs
+                // are smaller than a pixel in an oblique street view.
+                vec2 tile=texCoord/.30;
+                vec2 joint=abs(fract(tile+.5)-.5)*.30;
+                float grout=(1.-smoothstep(.003,.012+aa,min(joint.x,joint.y)))
+                            *resolved(footprint/.30);
+                float batch=cellHash(floor(tile));
+                vec3 ochre=vec3(.57,.298,.054)*(.83+.14*batch+.22*mottle+.14*speck+.17*dome);
+                albedo=mix(albedo,ochre*(1.-.26*grout),band*.9);
+                N=unitVector(N+band*dome*2.6*(cell.x*T+cell.y*B));
+            }
+        } else {
+            albedo *= vec3(.56,.59,.61);
+            float track = abs(surfaceData.x);
+            float tire = 1.-smoothstep(.025,.126,abs(abs(track-.49)-.22));
+            float edge = smoothstep(.85,1.,track);
+            float grain = dot(albedo,vec3(.299,.587,.114));
+            float scuff = octave(texCoord*vec2(.23,4.),.7,footprint);
+            float paint = 0.;
+            vec3 pigment = vec3(.88,.87,.81);
+            if (tag==11) {
+                float wear=min(1.,vertexColor.b/(vertexColor.r>.12 ? .17 : .105));
+                albedo *= mix(1.,(1.+.35*tire+.18*scuff)*(1.-.53*edge),wear);
+                orm.g = clamp(orm.g-.055*wear*tire,.58,.88);
+                // A constant per-face mask ends both edge lines at the stop.
+                float aa = clamp(.5*acrossPixel,.001,.017);
+                paint = step(.04,vertexColor.g)*(1.-smoothstep(.017-aa,.017+aa,abs(track-.91)));
+            }
+            if (tag==12) {
+                pigment = vertexColor;
+                paint = 1.;
+            }
+            if (paint>0.) {
+                // The thermoplastic follows the aggregate. Tyres polish its
+                // ridges and expose asphalt in narrow longitudinal streaks.
+                float streak=field2(vec2(surfaceData.x*54.,texCoord.x*.82))*resolved(footprint*8.);
+                float rubbed=tire*clamp(.28+.34*streak+.16*scuff,.06,.51);
+                float bond=smoothstep(.003,.043,grain+.027*speck+.009*mottle);
+                float coverage=paint*(.71+.26*bond-rubbed);
+                float fleck=clamp((grain-.08)*1.9+.16*speck+.12*mottle,-.24,.11);
+                albedo=mix(albedo,pigment*(.91+fleck),coverage);
+                orm.g=mix(orm.g,.62+.09*speck-.22*rubbed,coverage);
+                N=unitVector(mix(N,geom,.32*coverage));
+            }
+            if (tag==16 && vertexColor.g>vertexColor.r*1.5)
+                albedo = vertexColor;
+        }
+    }
     if (site) {
         vec3 p = world;
         vec3 weight = pow(abs(geom), vec3(5.));
@@ -287,6 +436,7 @@ void main() {
     }
     if (survey && surfaceData.x > 0.) {
         float shore = surfaceData.x;
+        float width = min(.24,.012 + .55*acrossPixel);
         water = smoothstep(.5-width, .5+width, shore);
         float current = grain(vec3(texCoord,0.),.015625,footprint);
         // Low plants give way to exposed riparian sediment. Vary only the
@@ -305,7 +455,7 @@ void main() {
             N = unitVector(N + water*(T*slope.x + B*slope.y));
         }
     }
-    if (tag==0 && scene.settings.w > 0. && surfaceData.y >= 0. && water < 1.) {
+    if (maps==0u && tag==0 && scene.settings.w > 0. && surfaceData.y >= 0. && water < 1.) {
         vec3 p = world + scene.eye.xyz;
         float detail = grain(p,16.,footprint)*.55 + grain(p,2.,footprint)*.34
                      + grain(p,.125,footprint)*.3 + grain(p,.015625,footprint)*.32
@@ -319,34 +469,83 @@ void main() {
     }
     // Bilinear corner weights from the same spherical field on both sides of an edge.
     bool climate = scene.fog.w > 0.;
+    float elevation = (surfaceData.y - 1.) * 65536.;
+    vec2 dz = vec2(dFdx(elevation), dFdy(elevation));
+    // Reconstruct the downhill slope from the projected elevation on the
+    // same triangles as the collision mesh, in either scene coordinate frame.
+    float slope = 0.;
+    // Negative X in this band belongs to the walkable porch-light encoding.
+    if (planetTerrain && surfaceData.y > 1.) {
+        float faceSlope = length(dz.x*wy - dz.y*wx) / max(1.e-9, length(cross(wx,wy)));
+        // Sub-centimetre fragments do not resolve the packed height increment.
+        // At that scale use the normal of the projected field in the local sky frame.
+        float localSlope = length(cross(geom, scene.sky.xyz));
+        slope = mix(localSlope, min(faceSlope, 1.), smoothstep(.04, .25, footprint));
+        vec3 p = scene.settings.w > 0. ? world + scene.eye.xyz : world;
+        float fracture = grain(p, .03125, footprint) + .48*grain(p, .125, footprint);
+        float rock = smoothstep(.18, .62, slope+.16*fracture);
+        float period = elevation * .041 + .38*fracture + .53*sin(elevation*.026);
+        float beds = .45*sin(6.2831853*period) + .3*sin(15.7*period) + .4*sin(2.1*period);
+        float ledge = smoothstep(.14, .85, beds)*(1.-smoothstep(3., 16., length(dz)));
+        float exposed = rock * (1.-smoothstep(.42,.83,vertexColor.b));
+        albedo *= 1. + .27*fracture + exposed*(.51*fracture - .29*ledge);
+        albedo *= mix(vec3(1.), vec3(1.12,.88,.69), exposed*ledge);
+    }
     float wet = 0.;
-    if (tag==0 && climate && surfaceData.y > .99 && !survey) {
+    if (planetTerrain && climate) {
         uvec4 c = drawData.climate;
         vec4 field = mix(mix(unpackUnorm4x8(c.x), unpackUnorm4x8(c.y), texCoord.x),
                          mix(unpackUnorm4x8(c.z), unpackUnorm4x8(c.w), texCoord.x), texCoord.y);
         float land = 1. - smoothstep(.08,.6,surfaceData.x);
         wet = field.x * land;
         vec3 leaves = mix(vec3(.062,.175,.038), vec3(.44,.169,.037),field.w);
-        vec3 substrate = mix(vec3(.32,.215,.114),leaves,field.z);
+        vec3 substrate = mix(vec3(.32,.215,.114), leaves, smoothstep(.02,.53,field.z));
         float relief = clamp(dot(vertexColor,vec3(.7,1.,.3))+.5,.63,1.22);
-        albedo = mix(albedo,substrate*relief,land*.75)*(1.-.34*wet);
+        float soil = 1.-smoothstep(.12,.46,slope);
+        albedo = mix(albedo,substrate*relief,land*soil*.4)*(1.-.34*wet);
+        if (forest) {
+            // Fade by range. Screen-space derivatives change abruptly along
+            // shallow terrain, even between neighbouring fragment quads.
+            float terrainSlope = length(cross(geom,scene.sky.xyz));
+            float cover = smoothstep(.018,.17,field.z)*land*(1.-smoothstep(.12,.46,terrainSlope))
+                        * (1.-smoothstep(54.,145.,length(world)));
+            float damp = .89-.31*wet;
+            vec3 litter = albedoSample.rgb * mix(vec3(1.),vec3(1.32,.71,.5),field.w);
+            albedo = mix(albedo,litter*damp*(1.+.43*field2(uv*.74)),.97*cover);
+            soilCoverage = cover*(1.-field.y);
+            N = unitVector(mix(geom,N,soilCoverage));
+            orm = mix(vec4(1.),orm,soilCoverage);
+        }
         albedo = mix(albedo,vec3(.81,.88,.96),field.y*land);
     }
     // WindowBand::proxy encodes the actual opening schedule in the two
     // material channels. Physical glass keeps the same tint and roughness.
     float glazing = 0.;
-    if (surfaceData.y < 0.) {
+    vec2 paneUV=texCoord, panePixel=uvPixel, opening=vec2(1.);
+    int glassType=0;
+    bool patio=false;
+    if (window) {
         if (surfaceData.x < 0.) {
             glazing = 1.;
-            albedo = windowTint(int(round(-surfaceData.y))-1);
+            glassType=int(round(-surfaceData.y))-1;
+            patio=(glassType & 8)!=0;
+            albedo = windowTint(glassType);
         } else {
             vec2 code = vec2(256.*surfaceData.x,-surfaceData.y);
             int flags = int(floor(code.y))-1;
-            float sill = fract(code.x);
-            vec2 opening = vec2(floor(code.x)/255.,fract(code.y)-sill);
+            int bays=flags>>6;
+            int bay=int(floor(texCoord.x));
+            int floorIndex=int(floor(texCoord.y));
+            patio=bays>0 && floorIndex>0 && (bay==0 || bay==bays-1) &&
+                  ((flags & 8)==0 || (floorIndex & 1)==int(bay!=0));
+            float sill = patio ? 0. : fract(code.x);
+            opening = vec2(patio ? .76 : floor(code.x)/255.,fract(code.y)-sill);
             vec2 offset = vec2(.5-.5*opening.x,sill);
             vec2 pos = fract(texCoord-offset);
-            vec2 size = clamp(fwidth(texCoord),vec2(.001),vec2(4.));
+            glassType=flags;
+            paneUV=pos/opening;
+            panePixel=uvPixel/opening;
+            vec2 size = clamp(abs(dx)+abs(dy),vec2(.001),vec2(4.));
             vec2 pane = (paneIntegral(pos+.5*size,opening)
                        - paneIntegral(pos-.5*size,opening))/size;
             float plinth = smoothstep(-.5*size.y,.5*size.y,texCoord.y);
@@ -357,7 +556,7 @@ void main() {
             tint *= 1.+(room-.5)*.31*resolved;
             if ((flags & 16) != 0)
                 albedo = mix(albedo,vec3(.154,.133,.107),.39*(1.-pane.y));
-            if ((flags & 8) != 0) {
+            if (patio) {
                 float floorBand = 1.-smoothstep(.025,.059+.1*size.y,
                                                abs(fract(texCoord.y+.5)-.5));
                 albedo = mix(albedo,vec3(.88,.81,.65),floorBand*.85*resolved);
@@ -368,14 +567,26 @@ void main() {
     }
     float metal = drawData.baseMetal.w * orm.b;
     Surface s = Surface(albedo, mix(vec3(.04), albedo, metal), metal, clamp(drawData.emissiveRough.w, .05, 1.));
-    if (tag!=0) detailSurface(s,N,T,B,tag,surfaceData.x,texCoord,uvPixel,maps!=0u);
+    if (tag>=4 && tag<=8) detailSurface(s,N,T,B,tag,surfaceData.x,texCoord,uvPixel,maps!=0u);
     else if (surfaceData.y < 0.) s.rough = mix(.69,.225,glazing);
     else if (survey) {
         s.rough = mix(.78, .19, water);
         s.f0 = mix(s.f0, vec3(.0204), water);
-    } else if (scene.settings.w > 0.)
+    } else if (!paved && scene.settings.w > 0.)
         s.rough = mix(s.rough, .24, max(wet,surfaceData.x));
     if ((maps & 4u) != 0u) s.rough = clamp(s.rough * orm.g, .05, 1.);
+    if (mineral) s.rough=clamp(s.rough,.72,.92);
+    if (tag==19) {
+        s.rough=.33;
+        s.metal=.69;
+        s.f0=mix(vec3(.04),s.albedo,s.metal);
+    }
+#ifdef OMG_ALPHA_CUTOUT
+    if (botanical) {
+        s.f0 = vec3(.032);
+        s.rough = underside ? .72+.10*clamp((orm.g-.50)/.15,0.,1.) : clamp(orm.g,.50,.65);
+    }
+#endif
     vec3 sun = scene.sunColor.rgb * scene.lightDirection.w;
     float cosine=max(dot(geom,L),0.);
     float shadow=visibility(lightSpace,cosine);
@@ -403,7 +614,14 @@ void main() {
             T=unitVector(B+.40*slope.x*T+.14*slope.y*N);
         }
     }
-    vec3 direct = sun * response(s,N,V,L,T,tag,surfaceData.x,orm.a) * shadow;
+    vec3 sunlight;
+#ifdef OMG_ALPHA_CUTOUT
+    if (botanical)
+        sunlight = leafScatter(s,N,V,L,underside);
+    else
+#endif
+        sunlight = response(s,N,V,L,T,tag,surfaceData.x,orm.a);
+    vec3 direct = sun * sunlight * shadow;
     int count = clamp(int(scene.settings.y), 0, 16);
     for (int i = 0; i < count; ++i)
         direct += localContribution(scene.lights[i],s,N,V,T,tag,surfaceData.x,orm.a);
@@ -411,9 +629,9 @@ void main() {
     if (survey) {
         // Use the actual radial surface, independent of which face of the
         // planet the survey occupies. The wind perturbs only the light.
-        float elevation = clamp(dot(reflect(-V, N), geom), 0., 1.);
+        float skyElevation = clamp(dot(reflect(-V, N), geom), 0., 1.);
         vec3 haze = climate ? scene.fog.rgb : vec3(.65,.82,1.03);
-        vec3 sky = mix(haze * vec3(.12,.27,.62), haze, exp(-4.6*elevation));
+        vec3 sky = mix(haze * vec3(.12,.27,.62), haze, exp(-4.6*skyElevation));
         vec3 F = fresnel(s.f0, dot(N,V));
         indirect = haze*.24*s.albedo*(1.-F) + sky*F*mix(.115,1.,water);
     } else if (dot(scene.sky.xyz,scene.sky.xyz) > .5) {
@@ -425,11 +643,57 @@ void main() {
     } else {
         indirect = environment(s, N, V);
     }
+#ifdef OMG_ALPHA_CUTOUT
+    // Transmitted skylight comes from the opposite hemisphere. Keep the
+    // high-frequency vein relief in the direct response.
+    if (botanical)
+        indirect = (underside ? .018 : .065)*smoothstep(.0,.4,dot(N,V))*indirect + s.albedo * (.22 + .32*max(dot(N,scene.sky.xyz),0.))
+                   * (vec3(.57,.54,.42)*smoothstep(-.15,.22,dot(scene.sky.xyz,L)) + .34*scene.fog.rgb);
+#endif
+    // Rough, porous surfaces have weak, highly diffuse sky reflections.
+    if (paved || forest) {
+        float daylight = smoothstep(-.14,.32,dot(scene.sky.xyz,L));
+        indirect = mix(indirect,s.albedo*(vec3(.075,.065,.05)*daylight+scene.fog.rgb*.31),.93*(paved ? 1. : soilCoverage));
+    }
+    if (tag==9 || tag==10) {
+        vec3 reflection = automotiveSky(N,V,scene.sky.xyz,scene.fog.rgb,L,s.rough);
+        float daylight = smoothstep(-.14,.32,dot(scene.sky.xyz,L));
+        vec3 F = fresnel(s.f0,dot(N,V));
+        if (tag==10) {
+            // Denser tint and the recessed seal reduce reflected skylight
+            // at the edges of each curved pane.
+            float seal = smoothstep(0.,.085,min(texCoord.x,1.-texCoord.x));
+            reflection *= mix(.54,1.,seal)*(.72+.24*texCoord.y);
+        }
+        if (tag==9) {
+            // Dielectric clearcoat on the metallic base layer.
+            vec3 coat = fresnel(vec3(.043),dot(N,V));
+            F = coat + (1.-coat)*(1.-coat)*F;
+        }
+        indirect = s.albedo * .13 + daylight * F * reflection * 1.7;
+    }
     vec3 hdr = direct + indirect * (drawData.factors.x * orm.r) + drawData.emissiveRough.rgb;
+    if(window && glazing>0.) {
+        // Reconstruct each room's centre from the chart derivatives so that
+        // adjacent rooms vary without a camera-relative random pattern.
+        float det=dx.x*dy.y-dx.y*dy.x;
+        vec3 du=wx*dy.y-wy*dx.y, dv=wy*dx.x-wx*dy.x;
+        vec3 center=facadePosition;
+        if (abs(det)>1.e-12) {
+            vec2 offset=.5-fract(texCoord);
+            center+=(du*offset.x+dv*offset.y)/det;
+        }
+        // The inverse chart's common determinant cancels in the aspect ratio.
+        float aspect=length(du)*opening.x/max(length(dv)*opening.y,1.e-12);
+        float seed=hash3(ivec3(floor(center*1.83+.31)));
+        Pane pane=glazingResponse(paneUV,panePixel,aspect,geom,V,L,scene.sky.xyz,
+                                  scene.fog.rgb,glassType,seed,shadow,patio,proxy);
+        hdr=mix(hdr,pane.radiance+direct*.045*(1.-pane.frame),glazing);
+    }
     // Reduced walk facades use the local distance to the porch light
     // (two tangent components plus normal distance) in place of texture
     // coordinates. Glass and small emitters have a constant return.
-    if (scene.sky.w<-.5 && surfaceData.x< -1.) {
+    if (scene.sky.w<-.5 && !paved && surfaceData.x< -1.) {
         float dusk = 1.-smoothstep(-.08,.21,L.z);
         float energy = -1.-surfaceData.x;
         if (surfaceData.y>=0. && surfaceData.y<1.3) {
@@ -454,7 +718,6 @@ void main() {
     }
     float alpha = scene.sky.w<-.5 ? detailTag : 1.;
 #ifdef OMG_ALPHA_CUTOUT
-    cutout(albedoSample.a, world);
     if (tag==6 && scene.sky.w<-.5) alpha = strandTag;
 #elif defined(OMG_TRANSITION)
     if (!covered(world)) terminateInvocation;

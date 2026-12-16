@@ -1,6 +1,6 @@
 # 高层与沿街商铺：六类商业布局权重
 
-同一个 `commercial.bin` 服务六类空间，游戏复用 `engine/hillside/model/dit.cpp`
+同一个 `commercial.bin` 服务六类空间，游戏复用 `engine/diffusion/dit.cpp`
 及 `OMGMIC02`，不依赖 Python、PyTorch、ONNX 或外部矩阵库。公寓套内仍读取
 `assets/hillside/{a,b}/dit_fp32.bin`，没有调整住宅权重。
 

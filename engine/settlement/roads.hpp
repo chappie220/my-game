@@ -11,6 +11,6 @@ struct Route {
 Route navigate(const Graph &, unsigned from, unsigned to, Mode);
 // Reconstruct the pre-setback reservation from a paved junction (CCW).
 Polygon exclusionZone(const Graph &, const Intersection &);
-enum class Marking { None, CenterDash, Crosswalk };
-Marking marking(const Edge &, double metres, bool nearCrossing);
+enum class Marking { None, CenterDash, CenterSolid, Crosswalk, StopLine };
+Marking marking(const Edge &, double station, double stopDistance);
 } // namespace omg::city

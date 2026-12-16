@@ -1,3 +1,4 @@
+#include "engine/settlement/balcony.hpp"
 #include "builder.hpp"
 #include "engine/hillside/housing_plan.hpp"
 
@@ -53,7 +54,7 @@ void Builder::mixedUpperShell() {
                 if(i>=first) {
                     auto &o=openings[i];
                     o.balcony=true;
-                    if(i==preferred) o.sill=.52;
+                    o.sill=0.;
                 }
             }
         }
@@ -75,42 +76,42 @@ void Builder::mixedUpperShell() {
         for(const Opening &o:openings) {
             if(o.lo-last < eps) throw std::logic_error("overlapping mixed-use facade openings");
             panel("shop_masonry",last,o.lo,0,h);
-            panel("shop_masonry",o.lo,o.hi,0,o.sill-.075);
-            panel("shop_sill",o.lo,o.hi,o.sill-.075,o.sill);
+            if(!o.balcony) {
+                panel("shop_masonry",o.lo,o.hi,0,o.sill-.075);
+                panel("shop_sill",o.lo,o.hi,o.sill-.075,o.sill);
+            }
             panel("shop_masonry",o.lo,o.hi,o.head,h);
             constexpr double frame=.05;
-            panel("shop_trim",o.lo,o.lo+frame,o.sill,o.head);
-            panel("shop_trim",o.hi-frame,o.hi,o.sill,o.head);
-            panel("shop_trim",o.lo+frame,o.hi-frame,o.sill,o.sill+frame);
-            panel("shop_trim",o.lo+frame,o.hi-frame,o.head-frame,o.head);
+            const double base=o.sill+(o.balcony?.026:frame);
+            const char *metal=o.balcony?"balcony_metal":"shop_trim";
+            const char *glass=o.balcony?"balcony_pane":"shop_pane";
+            panel(metal,o.lo,o.lo+frame,o.sill,o.head);
+            panel(metal,o.hi-frame,o.hi,o.sill,o.head);
+            panel(metal,o.lo+frame,o.hi-frame,o.sill,base);
+            panel(metal,o.lo+frame,o.hi-frame,o.head-frame,o.head);
             const double mid=(o.lo+o.hi)*.5;
-            panel("shop_trim",mid-frame*.5,mid+frame*.5,o.sill+frame,o.head-frame);
-            panel("shop_pane",o.lo+frame,mid-frame*.5,o.sill+frame,o.head-frame,.022);
-            panel("shop_pane",mid+frame*.5,o.hi-frame,o.sill+frame,o.head-frame,.022);
+            panel(metal,mid-frame*.5,mid+frame*.5,base,o.head-frame);
+            panel(glass,o.lo+frame,mid-frame*.5,base,o.head-frame,.022);
+            panel(glass,mid+frame*.5,o.hi-frame,base,o.head-frame,.022);
             last=o.hi;
             if(!o.balcony) continue;
 
-            // Guarded exterior ledge: the inset window remains a solid pane.
-            // Deck and slab meet at the facade plane with no overlapping volume.
             const double l=o.lo-.18,r=o.hi+.18;
             const auto extent=[&](double lo,double hi,double inner,double outer) {
                 return Rect{lo,std::min(sign*inner,sign*outer),hi,std::max(sign*inner,sign*outer)};
             };
             const double outside=edge+1.22;
             add("shop_sill",extent(l,r,edge,outside),z-.20,z,true);
-            add("shop_trim",extent(l,r,outside-.066,outside),z+1.01,z+1.07,true);
-            for(double x:{l,r-.044}) {
-                add("shop_trim",extent(x,x+.044,edge,outside-.066),z+1.01,z+1.07,true);
-                for(int j=0;j<6;++j) {
-                    const auto p=edge+.08+j*.19;
-                    add("shop_trim",extent(x,x+.044,p,p+.03),z,z+1.01,true);
-                }
-            }
-            const int count=static_cast<int>(std::ceil((r-l)/.16));
-            for(int j=0;j<count;++j) {
-                const auto x=l+(j+.5)*(r-l)/count;
-                add("shop_trim",extent(x-.016,x+.016,outside-.055,outside-.011),z,z+1.01,true);
-            }
+            add("shop_sill",extent(l,r,outside-.075,outside-.02),z-.22,z-.20,true);
+            auto bar=[&](double x0,double x1,double near,double far,double low,double high) {
+                add(metal,extent(x0,x1,edge+near,edge+far),z+low,z+high,true);
+            };
+            bar(mid+.09,mid+.128,.01,.048,.84,1.46);
+            for(double at:{.88,1.38})
+                bar(mid+.09,mid+.128,-.089,.01,at,at+.038);
+            city::balconyGuard(l,r,outside-edge,[&](const city::GuardMember &m) {
+                bar(m.left,m.right,m.back,m.front,m.base,m.top);
+            });
         }
         panel("shop_masonry",last,span,0,h);
     }

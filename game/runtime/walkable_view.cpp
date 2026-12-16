@@ -3,12 +3,19 @@
 #include "engine/logging/log.hpp"
 #include "engine/renderer/reference_mesh.hpp"
 #include "engine/renderer/visibility.hpp"
+#include "engine/settlement/glazing.hpp"
 #include "game/runtime/foliage.hpp"
+#include "game/runtime/core_street.hpp"
+#include "game/runtime/street_furniture.hpp"
+#include "game/runtime/street_views.hpp"
+#include "game/runtime/surface_maps.hpp"
+
 #include "game/runtime/door_audio.hpp"
 #include "game/runtime/planet_city.hpp"
 #include "game/runtime/highrise_view.hpp"
 #include "game/runtime/hillside_view.hpp"
 #include "game/runtime/home_hud_font.hpp"
+#include "game/settlement/street_crossing.hpp"
 #include "game/settlement/walkable_facade.hpp"
 #include "game/settlement/walkable_props.hpp"
 #include "game/settlement/walkable_terrain.hpp"
@@ -58,24 +65,48 @@ Material coat(glm::vec3 c,float rough=.85f) {
     m.model=Material::Model::Interior;
     return m;
 }
-Material paint(Finish f) {
+// Reuse a unit box per surface. The wall shader projects mineral detail
+// in metres after instancing, while panes retain the local room chart.
+struct FacadeFinish {
+    Material material;
+    glm::vec2 surface;
+};
+FacadeFinish paint(Finish f,Kind kind) {
+    auto stone=[](glm::vec3 color,float tag) {
+        Material m=env::cladding();
+        m.baseColor=color;
+        return FacadeFinish{m,{0,tag}};
+    };
     switch(f) {
-        case Finish::Window: {
-            auto m=coat({.29f,.43f,.47f},.19f);
-            m.model=Material::Model::Glass; return m;
+        case Finish::Storefront:
+            return {Material{}, {-1,city::glassTag(city::Use::Shop,2,city::modeledFrame)}};
+        case Finish::Patio:
+            return {Material{}, {-1,city::glassTag(city::Use::Apartment,1,city::modeledFrame|city::patioGlass)}};
+        case Finish::Window:
+        case Finish::Door: {
+            const bool office=kind==Kind::HighRise;
+            const auto use=office?city::Use::Office:city::Use::Apartment;
+            return {Material{}, {-1,city::glassTag(use,office?0:1,city::modeledFrame)}};
         }
-        case Finish::Masonry: return coat({.73f,.68f,.56f});
-        case Finish::Wood: return coat({.43f,.25f,.13f});
-        case Finish::Stone: return coat({.36f,.35f,.31f});
-        case Finish::Roof: return coat({.24f,.26f,.28f});
-        case Finish::CafeSign: return coat({.045f,.20f,.15f});
-        case Finish::StoreSign: return coat({.034f,.20f,.28f});
-        case Finish::ResidenceSign: return coat({.34f,.24f,.16f});
-        case Finish::OfficeSign: return coat({.15f,.19f,.22f});
-        case Finish::Door: return coat({.22f,.30f,.32f},.48f);
-        case Finish::Trim: return coat({.16f,.18f,.18f},.56f);
+        case Finish::Masonry:
+            if(kind==Kind::Cafe || kind==Kind::MixedUse) return stone({.72f,.45f,.32f},20);
+            return stone({.84f,.83f,.80f},17);
+        case Finish::Stone: return stone({.48f,.47f,.44f},18);
+        case Finish::Trim: {
+            Material m;
+            m.baseColor={.064f,.073f,.079f};
+            m.metallic=.66f;
+            m.roughness=.34f;
+            return {m,{0,19}};
+        }
+        case Finish::Wood: return {coat({.43f,.25f,.13f}),{}};
+        case Finish::Roof: return {coat({.24f,.26f,.28f}),{}};
+        case Finish::CafeSign: return {coat({.045f,.20f,.15f}),{}};
+        case Finish::StoreSign: return {coat({.034f,.20f,.28f}),{}};
+        case Finish::ResidenceSign: return {coat({.34f,.24f,.16f}),{}};
+        case Finish::OfficeSign: return {coat({.15f,.19f,.22f}),{}};
     }
-    throw std::logic_error("unknown facade material");
+    std::unreachable();
 }
 std::u32string_view words(Finish f) {
     switch(f) {
@@ -99,66 +130,6 @@ std::shared_ptr<const Mesh> sign(const FacadePart &p,std::u32string_view label) 
     }
     m.finalize();
     return std::make_shared<Mesh>(std::move(m));
-}
-// Canonical, normalized prototypes. Each finish/mesh pair is one
-// instanced submission for all street furniture in the district.
-std::shared_ptr<const Mesh> streetMesh(PropMesh kind) {
-    constexpr unsigned sides=10;
-    constexpr float tau=6.28318530718f;
-    using Ring=std::pair<float,float>;
-    std::vector<Ring> profile;
-    switch(kind) {
-        case PropMesh::Post: profile={{-.5f,.5f},{-.46f,.5f},{.42f,.47f},{.5f,.44f}};break;
-        case PropMesh::Taper: profile={{-.5f,.34f},{-.46f,.35f},{.40f,.5f},{.5f,.48f}};break;
-        case PropMesh::Crown: profile={{-.5f,.12f},{-.40f,.34f},{-.21f,.47f},{.05f,.49f},
-                                         {.28f,.41f},{.42f,.26f},{.5f,.09f}};break;
-        case PropMesh::Box: return std::make_shared<Mesh>(cubeMesh());
-    }
-    auto m=std::make_shared<Mesh>();
-    const auto vertex=[&](unsigned row,unsigned side) {
-        auto [z,r]=profile[row];
-        const float a=tau*float(side%sides)/sides;
-        if(kind==PropMesh::Crown) {
-            r*=.945f+.054f*std::sin(3*a+.72f*row);
-            z+=.035f*std::cos(3*a+.4f*row)*(1.f-2.f*std::abs(z));
-        }
-        return glm::vec3(r*std::cos(a),r*std::sin(a),z);
-    };
-    const auto tri=[&](glm::vec3 a,glm::vec3 b,glm::vec3 c,float light) {
-        const auto n=glm::normalize(glm::cross(b-a,c-a));
-        const auto t=glm::normalize(b-a);
-        for(auto q:{a,b,c}) {
-            m->indices.push_back(static_cast<std::uint32_t>(m->vertices.size()));
-            m->vertices.push_back({q,n,glm::vec3(light),{},{q.x,q.z},{t,1.f}});
-        }
-    };
-    for(unsigned row=0;row+1<profile.size();++row) for(unsigned side=0;side<sides;++side) {
-        const auto a=vertex(row,side),b=vertex(row,side+1),c=vertex(row+1,side+1),d=vertex(row+1,side);
-        const auto light=kind==PropMesh::Crown?.82f+.17f*float((row*17+side*7)%11)/10.f:1.f;
-        tri(a,b,c,light);tri(a,c,d,light);
-    }
-    for(unsigned i=0;i<sides;++i) {
-        const auto last=static_cast<unsigned>(profile.size()-1);
-        tri({0,0,-.5f},vertex(0,i+1),vertex(0,i),.82f);
-        tri({0,0,.5f},vertex(last,i),vertex(last,i+1),1.f);
-    }
-    m->finalize();
-    return m;
-}
-Material streetPaint(PropMaterial m) {
-    switch(m) {
-        case PropMaterial::Metal:return coat({.089f,.102f,.104f},.48f);
-        case PropMaterial::LampGlow: {
-            auto color=coat({.80f,.55f,.27f},.33f);
-            color.emissive={.24f,.119f,.039f};
-            return color;
-        }
-        case PropMaterial::Bark:return coat({.20f,.108f,.055f});
-        case PropMaterial::Leaves:return coat({.095f,.29f,.117f});
-        case PropMaterial::Planter:return coat({.35f,.335f,.302f});
-        case PropMaterial::Seat:return coat({.35f,.187f,.083f},.57f);
-    }
-    throw std::logic_error("unknown street finish");
 }
 bool inFrustum(const Parcel &p,const glm::mat4 &vp) {
     unsigned mask=63;
@@ -207,6 +178,8 @@ struct View::State {
     dit::ResidentModels models;
     std::shared_ptr<const Mesh> cube=std::make_shared<Mesh>(cubeMesh());
     Batches publicSpace;
+    std::size_t lampLens{};
+    std::optional<StreetShot> streetShot;
     std::vector<StreetProp> furniture;
     std::map<std::uint64_t,Batches> shells;
     std::map<std::uint64_t,Payload> live;
@@ -217,8 +190,8 @@ struct View::State {
     character::Profile avatarProfile{}, draft{};
     quests::QuestManager quests;
     std::array<vehicles::Vehicle,2> cars{{
-        {vehicles::Model::electric,-31.0f,-2.95f,-.056f,0.f},
-        {vehicles::Model::trail,12.f,3.02f,-.056f,0.f}}};
+        {vehicles::Model::electric,float(parkingBays[0].x),float(parkingBays[0].y),-.056f,0.f},
+        {vehicles::Model::trail,float(parkingBays[1].x),float(parkingBays[1].y),-.056f,0.f}}};
     std::array<xiangzhou::CarMeshes,2> carMeshes{};
     std::optional<character::Model> avatarModel;
     xiangzhou::AvatarMeshes avatarMeshes{};
@@ -240,24 +213,32 @@ struct View::State {
     unsigned prepared{};
     unsigned framesSeen{};
 
+    // Finish placement and pit cutting before Walker borrows the immutable
+    // array. The neighborhood calls streetClear later, on outdoor transitions.
+    std::vector<StreetProp> buildFurniture(city::Lease survey,city::Id place) {
+        if(!anchor) return streetProps(district,config.seed);
+        std::vector<StreetProp> result;
+        cityView.emplace(*site,std::move(survey),place,config.seed,result,[this](Point p) {
+            return outdoorSupport(p.x,p.y).has_value() && walker.streetClear(p);
+        });
+        return result;
+    }
+
     State(const RuntimeConfig &c,std::optional<XiangzhouSite> selected,std::optional<PlanetAnchor> chart,city::Lease survey={},city::Id place={})
         : config(c),site(std::move(selected)),anchor(chart),
-          district(site?site->district:plan(c.seed)),stream(bounds(district)),furniture(streetProps(district,c.seed)),
+          district(site?site->district:plan(c.seed)),stream(bounds(district)),
+          furniture(buildFurniture(std::move(survey),place)),
           walker(district,[this](std::uint64_t id){
               if(auto i=live.find(id);i!=live.end()) return i->second.controls();
               return Controllers{};
           },furniture) {
-        if(anchor) {
-            cityView.emplace(*site,std::move(survey),place,[this](Point p) {
-                return outdoorSupport(p.x,p.y).has_value() && walker.streetClear(p);
-            });
-            if(!c.headless) audio.emplace();
-        }
+        if(anchor && !c.headless) audio.emplace();
         for(const auto &p:district.parcels) shell(p);
         streets();
-        auto ground=districtTerrain(district);
-        if(ground) publicSpace.push_back(draw(ground,coat({1,1,1})));
+        publicSpace.push_back(draw(districtTerrain(district),env::meadow()));
         streetFurniture();
+        if(c.xiangzhouView=="facades") streetShot=facadeShot(district,cityView->roam);
+        if(c.xiangzhouView=="street-fixtures") streetShot=fixtureShot(furniture,cityView->roam);
         log(LogLevel::info,std::format("Walkable startup parcels={} active=0 model_requests=0",district.parcels.size()));
         if(site) {
             log(LogLevel::info,std::format("Xiangzhou survey road={} layout={} datum={:.3f}",site->surveyRoad,
@@ -318,107 +299,53 @@ struct View::State {
             }
         }
         for(auto &[f,group]:groups) {
-            auto mat=paint(f);
-            if(f==Finish::Window) mat=coat({.25f,.36f,.42f},.27f);
-            auto d=draw(cube,mat,transform);
+            const auto [mat,surface]=paint(f,p.kind);
+            auto shape=cube;
+            if(surface.y!=0) {
+                auto prototype=std::make_shared<Mesh>(*cube);
+                for(auto& v:prototype->vertices) {
+                    v.metalRough=surface;
+                    if(surface.y<0) {
+                        if(v.normal.z!=0) {
+                            v.metalRough={0,19}; // Edge of the sealed unit.
+                        } else {
+                            const auto along=glm::cross(up,v.normal);
+                            v.uv={glm::dot(along,v.position)+.5f,v.position.z+.5f};
+                            v.tangent={along,1};
+                        }
+                    }
+                }
+                shape=prototype;
+            }
+            auto d=draw(shape,mat,transform);
             d.instances=group;
             out.push_back(std::move(d));
         }
     }
     void streetFurniture() {
-        using BatchKey=std::pair<PropMesh,PropMaterial>;
-        std::map<BatchKey,std::shared_ptr<std::vector<glm::mat4>>> transforms;
-        std::map<PropMesh,std::shared_ptr<const Mesh>> meshes;
-        for(const auto &asset:furniture) for(const auto &part:asset.parts) {
-            auto &group=transforms[{part.mesh,part.material}];
-            if(!group) group=std::make_shared<std::vector<glm::mat4>>();
-            group->push_back(box(part.center,part.half));
-        }
-        for(const auto &[key,group]:transforms) {
-            const auto &[model,finish]=key;
-            auto &mesh=meshes[model];
-            if(!mesh) mesh=streetMesh(model);
-            auto d=draw(mesh,streetPaint(finish));
-            d.instances=group;
-            if(finish==PropMaterial::LampGlow) d.castsShadow=false;
-            publicSpace.push_back(std::move(d));
-        }
-        log(LogLevel::info,std::format("Walkable street_props={} batches={}",furniture.size(),transforms.size()));
+        const auto first=publicSpace.size();
+        lampLens=appendStreetFixtures(publicSpace,furniture);
+        log(LogLevel::info,std::format("Walkable street_props={} batches={}",furniture.size(),publicSpace.size()-first));
+    }
+    void emitPublicSpace(Frame &frame,float sunHeight) const {
+        const auto first=frame.draws.size();
+        frame.draws.insert(frame.draws.end(),publicSpace.begin(),publicSpace.end());
+        const float dusk=1.f-glm::smoothstep(-.075f,.16f,sunHeight);
+        frame.draws[first+lampLens].material.emissive=glm::vec3{1.f,.77f,.49f}*(.23f+3.8f*dusk);
     }
     void streets() {
-        auto make=[&](glm::vec3 color,std::initializer_list<std::pair<Point,Point>> pieces) {
-            auto v=std::make_shared<std::vector<glm::mat4>>();
-            for(const auto &[p,h]:pieces) v->push_back(box(p,h));
-            auto d=draw(cube,coat(color));d.instances=v;publicSpace.push_back(std::move(d));
-        };
-        // Do not lay a nearly coplanar grass plane under the entire
-        // asphalt ribbon; high aerial shots can quantize both to one depth.
-        const auto fill=[&](double lo,double hi,double a,double b){
-            if(lo<hi && a<b) make({.30f,.40f,.24f},{{{(lo+hi)/2,(a+b)/2,-.51},
-              {(hi-lo)/2,(b-a)/2,.42}}});
-        };
-        const auto cut=districtTerrainBounds(district);
-        const auto land=[&](double lo,double hi,double a,double b){
-            const auto x0=std::max(lo,cut.x0),x1=std::min(hi,cut.x1);
-            const auto y0=std::max(a,cut.y0),y1=std::min(b,cut.y1);
-            if(x0>=x1 || y0>=y1) {fill(lo,hi,a,b);return;}
-            fill(lo,x0,a,b); fill(x1,hi,a,b);
-            fill(x0,x1,a,y0); fill(x0,x1,y1,b);
-        };
-        land(-66,district.roads.front().a.x,-47,47);
-        land(district.roads.back().b.x,85,-47,47);
-        for(const auto &r:district.roads) {
-            const double edge=r.halfWidth+r.sidewalkWidth;
-            land(r.a.x,r.b.x,-47,-edge);
-            land(r.a.x,r.b.x,edge,47);
-        }
-        const env::Foliage foliage;
-        auto trees=std::make_shared<std::vector<glm::mat4>>();
+        appendCoreStreet(publicSpace,district,site.has_value(),cityView.has_value(),furniture);
+        std::vector<glm::mat4> trees;
         constexpr std::array<Point,12> positions{{{-40,15,-.088},{-38,31,-.088},{-3,36,-.088},
             {34,18,-.088},{46,22,-.088},{61,17,-.088},{72,33,-.088},{-35,-21,-.088},
             {-25,-25,-.088},{-8,-25,-.088},{43,-34,-.088},{75,-31,-.088}}};
         for(std::size_t i=0;i<positions.size();++i) {
             auto m=glm::rotate(glm::translate(glm::mat4(1.f),vector(positions[i])),1.5707963f,glm::vec3{1,0,0});
             m=glm::rotate(m,.77f*i,glm::vec3{0,1,0});
-            trees->push_back(glm::scale(m,glm::vec3(.67f+.077f*(i%6))));
+            trees.push_back(glm::scale(m,glm::vec3(.67f+.077f*(i%6))));
         }
-        auto treeDraw=draw(foliage.tree().mesh,coat({1,1,1}));
-        treeDraw.instances=trees;
-        publicSpace.push_back(std::move(treeDraw));
-        for(const auto &r:district.roads) {
-            const auto cx=(r.a.x+r.b.x)*.5, span=(r.b.x-r.a.x)*.5, w=r.halfWidth, s=r.sidewalkWidth;
-            make({.067f,.075f,.082f},{{{cx,0,-.112},{span,w,.055}}});
-            make({.52f,.50f,.46f},{{{cx,w+s*.5,-.083},{span,s*.5,.072}},
-                                  {{cx,-w-s*.5,-.083},{span,s*.5,.072}}});
-            make({.69f,.67f,.60f},{{{cx,w+.09,-.052},{span,.09,.045}},
-                                  {{cx,-w-.09,-.052},{span,.09,.045}}});
-            auto marks=std::make_shared<std::vector<glm::mat4>>();
-            for(double x=r.a.x+3.;x<r.b.x-2.;x+=6.) marks->push_back(box({x,0,-.055},{1,.06,.001}));
-            if(r.a.x<0) for(double x=-4.8;x<=-2.6;x+=.52) marks->push_back(box({x,0,-.053},{.145,3.75,.001}));
-            if(site&&r.a.x<0.) {
-                for(const Point parking:std::array<Point,3>{{{-31.,-2.95,0},{12.,3.02,0},{26.,-2.85,0}}}) {
-                    for(double x:{parking.x-2.45,parking.x+2.45})
-                        marks->push_back(box({x,parking.y,-.054},{.025,1.10,.001}));
-                    const double lane=parking.y+(parking.y<0?1.10:-1.10);
-                    marks->push_back(box({parking.x,lane,-.054},{2.45,.025,.001}));
-                }
-            }
-            auto d=draw(cube,coat({.80f,.76f,.64f}));
-            d.instances=marks; publicSpace.push_back(std::move(d));
-            for(const auto &p:district.parcels) {
-                if(p.approach.x<r.a.x || p.approach.x>r.b.x) continue;
-                const auto side=p.approach.y>0?1.:-1.;
-                const auto top=side*(w+s),facade=top+side*2.1;
-                if(p.kind!=Kind::HillsideHouse) {
-                    const auto h=std::min(15.,(p.footprint.x1-p.footprint.x0)*.49);
-                    make({.45f,.44f,.42f},{{{p.origin.x,(top+facade)*.5,-.08},
-                         {h,std::abs(facade-top)*.5,.07}}});
-                } else {
-                    make({.43f,.41f,.37f},{{{p.origin.x,(top+facade)*.5,-.08},
-                         {1.32,std::abs(facade-top)*.5,.07}}});
-                }
-            }
-        }
+        env::Foliage::batch(publicSpace,env::Foliage::geometry(env::Element::canopy).mesh,
+                            std::move(trees),true,true);
     }
     Payload build(const Parcel &p) {
         const auto start=Clock::now();
@@ -527,7 +454,8 @@ struct View::State {
         for(const auto &r:district.roads) if(x>=r.a.x&&x<=r.b.x) {
             const auto dy=std::abs(y-r.a.y);
             if(dy<r.halfWidth) return -.057;
-            if(dy<r.halfWidth+r.sidewalkWidth) return -.011;
+            if(dy<r.halfWidth+r.sidewalkWidth)
+                return -.09+frontageSection(x,r.halfWidth,r.sidewalkWidth).footwayHeight(dy);
         }
         if(x< -66.||x>85.||y< -47.||y>47.) {
             if(x<site->minX||y<site->minY||x>site->minX+site->step*(site->nx-1)||
@@ -866,17 +794,18 @@ struct View::State {
             cityView->visitHome(outside);
             frameFeet=here();
         }
-        if(config.xiangzhouView=="drive" || config.xiangzhouView=="roam"){
+        if(config.xiangzhouView=="drive" || config.xiangzhouView=="roam" ||
+           config.xiangzhouView=="vehicle" || config.xiangzhouView=="vehicle-side"){
             const auto& car=cars[0];
             if(!walker.moveTo({car.x,car.y-1.5,car.z})||!useCar()||!driving)
                 throw std::runtime_error("Xiangzhou vehicle entry replay blocked");
             if(!quests.select(quests::Quest::Drive)) throw std::logic_error("missing Drive quest");
-            if(config.xiangzhouView=="roam") {
-                for(int i=0;i<2400 && here().x<115.;++i) {
+            if(config.xiangzhouView!="drive") {
+                for(int i=0;i<2400 && here().x<replayEnd;++i) {
                     const auto cmd=cityView->roam.cruise(car);
                     driveStep(cmd.throttle,cmd.turn,cmd.handbrake,1./60.);
                 }
-                if(here().x<115.) throw std::runtime_error(std::format("survey drive blocked at {},{}",here().x,here().y));
+                if(here().x<replayEnd) throw std::runtime_error(std::format("survey drive blocked at {},{}",here().x,here().y));
                 log(LogLevel::info,std::format("[SurveyDrive] x={} y={} z={} speed={}",car.x,car.y,car.z,car.speed));
                 frameFeet=here();
                 return;
@@ -886,7 +815,7 @@ struct View::State {
             log(LogLevel::info,std::format("Xiangzhou driving replay x={:.2f} speed={:.2f}",here().x,cars[0].speed));
         }
     }
-    static constexpr double carSpawn=-31.;
+    static constexpr double carSpawn=parkingBays.front().x;
     float clearance(glm::vec3 from,glm::vec3 to) const {
         float cap=1.f;
         auto hit=[&](glm::vec3 center,glm::vec3 half,double yaw,double pitch=0.){
@@ -937,17 +866,18 @@ struct View::State {
         transform=glm::rotate(transform,-car.pitch,{0,1,0});
         return glm::rotate(transform,car.roll,{1,0,0});
     }
-    void emitEarly(Frame& frame,bool showAvatar) {
+    void emitEarly(Frame& frame,bool showAvatar,bool cockpit) {
         if(!site) return;
         if(!creator) for(unsigned i=0;i<cars.size();++i){
             const auto& c=cars[i];
             const auto pose=carPose(c);
-            auto paint=coat({1,1,1},.52f);
-            paint.model=Material::Model::Standard;
-            frame.draws.push_back(draw(carMeshes[i].body,paint,pose));
-            auto glazing=coat({.78f,.87f,.91f},.17f);
-            glazing.model=Material::Model::Glass;
-            frame.draws.push_back(draw(carMeshes[i].glass,glazing,pose));
+            for (const auto &part : carMeshes[i].parts) {
+                auto d=draw(part.mesh,part.material,pose);
+                // Tinted reflections are exterior-only. Keep the glass in
+                // the shadow pass when looking out through the windshield.
+                d.visible=!(cockpit && driving==i && part.glazing);
+                frame.draws.push_back(std::move(d));
+            }
         }
         if(!showAvatar&&!creator) return;
         if(creator){
@@ -1101,6 +1031,12 @@ struct View::State {
             if(amount>.09f){eye=glm::mix(eye,desired,amount);aim=glm::mix(aim,look,amount);}
             showAvatar=amount>.26f;
         }
+        const bool cockpit=driving && !creator && !showAvatar;
+        if (cockpit) {
+            const auto pose=carPose(cars[*driving]);
+            eye=glm::vec3(pose*glm::vec4(carMeshes[*driving].driverEye,1));
+            aim=eye+glm::vec3(pose[0]);
+        }
         if(flightBlend>0.f) {
             // Ease the same local camera between the pedestrian lens and
             // the 65 m departure pose without moving the player capsule.
@@ -1113,8 +1049,31 @@ struct View::State {
             eye=glm::mix(eye,feet+flightHeight*up,flightBlend);
             aim=eye+gaze;
         }
+        const bool intersection=config.xiangzhouView=="intersection";
+        const bool fixtures=config.xiangzhouView=="street-fixtures";
+        if(streetShot) {
+            eye=vector(streetShot->eye);
+            aim=vector(streetShot->aim);
+        } else if(intersection) {
+            // Keep both stop lines in frame when the selected block changes.
+            const auto x=float(cityView->roam.forwardJunction());
+            eye={x+30.f,3.8f,9.f};
+            aim={x+13.f,.1f,.10f};
+        }
+        const bool sideView = config.xiangzhouView=="vehicle-side" || config.xiangzhouView=="trail-side";
+        const bool trail = config.xiangzhouView=="trail" || config.xiangzhouView=="trail-side";
+        const bool vehicle = config.xiangzhouView=="vehicle" || sideView || trail;
+        if (vehicle) {
+            // Inspect the electric on the roam replay or the SUV in its parking bay.
+            const auto &subject=cars[trail ? 1 : 0];
+            const auto pose=carPose(subject);
+            const float scale=vehicles::spec(subject.model).length/vehicles::spec(vehicles::Model::electric).length;
+            const auto offset=sideView ? glm::vec3(1.25f,-4.54f,1.03f) : glm::vec3(3.72f,-3.02f,1.34f);
+            eye=glm::vec3(pose*glm::vec4(scale*offset,1));
+            aim=glm::vec3(pose*glm::vec4(.05f,0,.67f*scale,1));
+        }
         frame.eyeWorld=eye;
-        const float fov=creator?.50f:overview?.93f:street?1.13f:corner?.96f:1.14f;
+        const float fov=streetShot?streetShot->fov:intersection?.98f:vehicle?.625f:creator?.50f:overview?.93f:street?1.13f:corner?.96f:1.14f;
         auto projection=glm::perspectiveRH_ZO(std::lerp(fov,glm::radians(52.f),flightBlend),aspect,.052f,creator?215.f:farPlane);
         projection[1][1]*=-1.f;
         // Off-axis framing leaves the turntable square to the lens beside the editor.
@@ -1127,10 +1086,10 @@ struct View::State {
         const bool planetary=light&&!creator;
         const auto sun=planetary?light->sunDirection:glm::normalize(creator?glm::vec3{-.92f,1.08f,.92f}:glm::vec3{-4.2f,-5.2f,7.4f});
         // Fit the shadow texels to the subject at the current focal distance.
-        const float extent=creator?.45f*glm::distance(eye,aim):55.f;
+        const float extent=creator?.45f*glm::distance(eye,aim):vehicle?8.f:fixtures?12.f:intersection?26.f:streetShot?32.f:driving?23.f:55.f;
         auto shadow=glm::orthoRH_ZO(-extent,extent,-extent,extent,.3f,creator?5.f:168.f);
         shadow[1][1]*=-1.f;
-        const glm::vec3 center=creator?aim:overview?glm::vec3{0,3,7}:glm::vec3(eye.x,eye.y,4);
+        const glm::vec3 center=(creator || intersection || streetShot)?aim:overview?glm::vec3{0,3,7}:glm::vec3(eye.x,eye.y,4);
         const auto shadowUp=std::abs(sun.z)>.99f?glm::vec3{0,1,0}:up;
         const auto lightView=glm::lookAtRH(center+sun*(creator?2.5f:85.f),center,shadowUp);
         frame.light={sun,shadow*lightView,{1.f,.93f,.84f},3.6f};
@@ -1160,7 +1119,7 @@ struct View::State {
                 frame.draws.push_back(std::move(terrain));
             }
         }
-        if(!creator) frame.draws.insert(frame.draws.end(),publicSpace.begin(),publicSpace.end());
+        if(!creator) emitPublicSpace(frame,sun.z);
         else {
             frame.clear={.024f,.026f,.030f};
             frame.fog={.013f,.0145f,.0175f,0.f};
@@ -1168,7 +1127,7 @@ struct View::State {
             frame.light.color={1.f,.97f,.95f};
             frame.exposure=1.04f;
         }
-        emitEarly(frame,showAvatar);
+        emitEarly(frame,showAvatar,cockpit);
         if(site&&!creator&&quests.active()==quests::Quest::Drive) {
             if(const auto q=quests.objective()) {
                 const auto marker=goal(q->target).point;
@@ -1403,9 +1362,9 @@ void View::drawFlight(Frame& f,glm::dvec3 eye) {
         log(LogLevel::info,std::format("[SurveyDraw] lens=flight layout={}",s.site->surveyLayout));
     f.lights.clear();
     f.volumes.clear();
-    f.draws.insert(f.draws.end(),s.publicSpace.begin(),s.publicSpace.end());
+    s.emitPublicSpace(f,glm::dot(f.light.direction,glm::vec3(model[2])));
     for(const auto& [id,shell]:s.shells) f.draws.insert(f.draws.end(),shell.begin(),shell.end());
-    s.emitEarly(f,false);
+    s.emitEarly(f,false,false);
     // The reverse-depth flight pass shades exterior meshes with the planet
     // shader, including opaque distant glazing. Keep their geometry and tint.
     for(auto i=first;i<f.draws.size();++i) {

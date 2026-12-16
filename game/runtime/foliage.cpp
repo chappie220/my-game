@@ -1,177 +1,281 @@
 #include "game/runtime/foliage.hpp"
+#include "game/runtime/nature_assets.hpp"
 #include "engine/planet/coordinates.hpp"
 #include <algorithm>
 #include <cmath>
+#include <glm/gtc/matrix_transform.hpp>
 
 namespace omg::env {
-namespace {
 using V = glm::vec3;
-constexpr V up{0, 1, 0};
-V radial(float angle) { return {std::cos(angle), 0, std::sin(angle)}; }
-void face(Mesh &mesh, V a, V b, V c, V color) {
-    V tangent = glm::normalize(b - a);
-    V normal = glm::normalize(glm::cross(tangent, c - a));
-    for (auto point : {a, b, c}) {
-        mesh.indices.push_back(static_cast<uint32_t>(mesh.vertices.size()));
-        mesh.vertices.push_back({point, normal, color, {0, 0}, {0, 0}, {tangent, 1}});
-    }
-}
-// A tapered ring with a separate underside, shared by stems and crown tiers.
-void tier(Mesh &m, V center, float radius, float height, unsigned sides, V color, float phase) {
-    auto corner = [&](unsigned k) {
-        float t = phase + 6.2831853f * (k % sides) / sides;
-        return center +
-               radius * (radial(t) * (1.f + .14f * std::sin(t * 3.f)) + up * (.08f * std::sin(t * 5.f)));
-    };
-    for (unsigned i = 0; i < sides; ++i) {
-        auto a = corner(i), b = corner(i + 1);
-        face(m, b, a, center + height * up, color * (.88f + .12f * std::sin(phase + 2 * i)));
-        face(m, a, b, center - .16f * radius * up, .5f * color);
-    }
-}
-std::shared_ptr<Mesh> shape(unsigned kind, bool fine) {
-    auto result = std::make_shared<Mesh>();
-    auto &m = *result;
-    if (kind == 0) {
-        tier(m, -.07f * up, .21f, 6.5f, fine ? 8 : 5, {.24f, .144f, .07f}, 0);
-        unsigned layers = fine ? 7 : 4;
-        for (unsigned i = 0; i < layers; ++i) {
-            float t = float(i) / (layers - 1);
-            V color = glm::mix(V{.027, .112, .061}, V{.14, .33, .076}, t);
-            const V center = (1.15f + 4.8f * t) * up;
-            tier(m, center, 1.28f - t, 2.3f - .95f * t, fine ? 13 : 7, color, 1.79f * i);
-            // Stagger whorls and droop branch tips toward the outside of the crown.
-            unsigned count = fine ? 11 : 5;
-            for (unsigned j = 0; j < count; ++j) {
-                float angle = j * 6.2831853f / count + i * 2.39996f;
-                V branch = radial(angle);
-                float length = (1.8f - 1.3f * t) * (.88f + .22f * std::sin(31.f * angle));
-                V tip = center + branch * length + up * (.14f * std::sin(17.f * angle) - .26f);
-                V side = glm::cross(up, branch) * (.52f - .31f * t);
-                V root = center + up * (1.31f - .63f * t);
-                V split = center + branch * (length * .41f);
-                face(m, root, tip, split + side, color * .84f);
-                face(m, root, split - side, tip, color);
-                if (fine)
-                    tier(m, tip * .59f + center * .41f, .42f - .23f * t, 1.05f - .32f * t, 5, color * .78f,
-                         angle);
-            }
+
+namespace {
+// At the finest terrain LOD, populate the spaces between diffusion clumps.
+// Barycentric roots use the actual stitched collision surface. The three
+// sample addresses seed each triangle independently of the upload order.
+struct Tuft {
+    D position;
+    V normal;
+    float yaw, size;
+};
+
+std::vector<Tuft> groundCover(const planet::Definition &def, const planet::Terrain &terrain,
+                              const Stand &stand, const Local &climate) {
+    const auto cell = terrain.patch.tile;
+    if (cell.level != 19 || !std::ranges::any_of(stand, [](const auto &s) {
+            return s.kind == Element::shrub || s.kind == Element::fern;
+        }))
+        return {};
+    const auto &mesh = terrain.mesh;
+    std::vector<Tuft> tufts;
+    const float vigor = float(std::min(1., climate.vegetation * 2. + climate.humidity * .38));
+    const auto seed = (def.seed ^ (uint64_t(cell.face)<<48) ^ (uint64_t(cell.x)<<24) ^ cell.y);
+    for (size_t i = 0; i < mesh.indices.size(); i += 3) {
+        auto a = mesh.indices[i], b = mesh.indices[i+1], c = mesh.indices[i+2];
+        const auto &v = mesh.vertices;
+        if (std::max({v[a].metalRough.x, v[b].metalRough.x, v[c].metalRough.x}) > .01f)
+            continue;
+        const D origin = terrain.collision[a], u = terrain.collision[b]-origin, w = terrain.collision[c]-origin;
+        const D normal = glm::normalize(glm::cross(u,w));
+        if (glm::dot(normal,glm::normalize(origin)) < .79)
+            continue;
+        auto state = seed ^ (a + 317ull*b + 104729ull*c);
+        auto random = [&] {
+            auto bits = (state += 0x9e3779b97f4a7c15ULL);
+            bits = (bits ^ (bits >> 30)) * 0xbf58476d1ce4e5b9ULL;
+            bits = (bits ^ (bits >> 27)) * 0x94d049bb133111ebULL;
+            return float((bits ^ (bits >> 31)) >> 40) * 0x1p-24f;
+        };
+        // Mottled light and soil near the parent stand support clumps of sedge.
+        double nearest = 16.;
+        for (const auto &s : stand) {
+            const auto delta = s.position-origin;
+            nearest = std::min(nearest, glm::dot(delta,delta));
         }
-    } else if (kind == 1 || kind == 5) {
-        unsigned clusters = fine ? 11 : 4;
-        for (unsigned i = 0; i < clusters; ++i) {
-            float angle = i * 2.4f;
-            V offset = radial(angle) * (.56f * i / clusters);
-            V color = glm::mix(V{.06, .22, .048}, V{.34, .45, .07}, .5f + .5f * std::sin(angle));
-            if (kind == 1) {
-                tier(m, offset + .18f * up, .41f, .98f - .5f * i / clusters, fine ? 7 : 5, color, angle);
-                tier(m, .6f * offset - .025f * up, .085f, .6f, 4, {.22, .14, .07}, angle);
-            } else
-                tier(m, .5f * offset, .22f, .125f - .06f * i / clusters, 5, color * .6f, angle);
-        }
-    } else {
-        unsigned blades = fine ? 32 : 9;
-        for (unsigned i = 0; i < blades; ++i) {
-            float angle = i * 2.4f;
-            float t = float(i) / blades;
-            V r = radial(angle);
-            float height = (kind == 6 ? .16f : .64f) * (.95f - .53f * t + .14f * std::sin(i * 8.f));
-            V side = glm::cross(up, r) * (kind == 2 ? .026f : .048f);
-            V root = .27f * t * r - .04f * up;
-            V tip = root + height * up + (.12f + .25f * t) * r;
-            V color = glm::mix(V{.06, .25, .048}, V{.56, .59, .12}, t);
-            face(m, root - side, root + side, tip, color);
-            if (kind == 3 && i % 3 == 0)
-                tier(m, tip, .065f, .036f, 5, i % 2 ? V{.94, .55, .026} : V{.91, .84, .67}, angle);
-            if (kind == 4 && fine) {
-                for (float u : {.3f, .5f, .7f}) {
-                    V node = glm::mix(root, tip, u);
-                    for (float sign : {-1.f, 1.f})
-                        face(m, node, node + sign * side * 2.4f + .03f * up, node + .065f * up,
-                             color * .69f);
-                }
-            }
+        const float growth = vigor * (.28f + random()) * (1.46f - .88f*glm::smoothstep(1.f,16.f,float(nearest)));
+        for (int k = 0; k < 5; ++k) {
+            if (random() > growth)
+                continue;
+            const double t = std::sqrt(random()), s = random();
+            const auto point = origin + t*((1.-s)*u + s*w);
+            if (glm::dot(point,point) > def.radius*def.radius)
+                tufts.push_back({point, V(normal), 6.2831853f*random(), .32f+.63f*growth*random()});
         }
     }
-    m.finalize();
-    return result;
+    return tufts;
 }
-uint64_t hash(uint64_t x) {
-    x = (x ^ (x >> 30)) * 0xbf58476d1ce4e5b9ULL;
-    x = (x ^ (x >> 27)) * 0x94d049bb133111ebULL;
-    return x ^ (x >> 31);
-}
-float fraction(uint64_t k) { return float(hash(k) >> 40) / 16777216.f; }
 } // namespace
-Foliage::Foliage() {
-    for (unsigned i = 0; i < species.size(); ++i)
-        geometry_[i] = {shape(i, true), shape(i, false), i == 0 ? 29.f : 11.f};
+
+struct Foliage::Cached {
+    uint64_t surface;
+    Stand stand;
+    std::vector<Tuft> grass;
+};
+
+const Geometry &Foliage::geometry(Element kind) {
+    // Share the immutable prototypes between the survey, street and planet.
+    static const auto library = [] {
+        std::array<Geometry, 7> result;
+        for (unsigned i = 0; i < result.size(); ++i) {
+            const auto element = Element(i);
+            const bool tree = element == Element::canopy || element == Element::secondary;
+            result[i] = {natureMesh(element, true), natureMesh(element, false), tree ? 32.f : 14.f};
+        }
+        return result;
+    }();
+    return library[unsigned(kind)];
 }
-void Foliage::draw(Frame &frame, const World &world, const planet::Definition &def,
-                   std::span<const planet::Lease> cover, D eye) {
-    const auto start = frame.draws.size();
-    for (const auto &lease : cover) {
-        const auto &tile = *lease;
-        const auto t = tile.patch.tile;
-        if (t.level < 18 || t.level > 19 || glm::length(tile.origin - eye) > 110.)
-            continue;
-        auto region = world.index(tile.origin);
-        const auto &climate = world.grid()[region];
-        if (climate.ocean || climate.vegetation <= 0)
-            continue;
-        auto &community = world.communities()[region];
-        // Trunks use identical level-19 lattice coordinates on either side of an LOD change.
-        // Only interior nodes can host understory; stitched edges may omit odd vertices.
-        for (unsigned y = 0; y < planet::cells; ++y)
-            for (unsigned x = 0; x < planet::cells; ++x) {
-                if (frame.draws.size() - start >= 384)
-                    return;
-                unsigned gx = (t.x * planet::cells + x) << (19 - t.level);
-                unsigned gy = (t.y * planet::cells + y) << (19 - t.level);
-                const bool woody = (gx % 4 == 0 && gy % 4 == 0);
-                if (!woody && (t.level < 19 || !x || !y))
-                    continue;
-                auto index = y * (planet::cells + 1) + x;
-                auto pos = tile.collision[index];
-                double distance = glm::length(pos - eye);
-                if (distance > (woody ? 62. : 17.))
-                    continue;
-                auto &v = tile.mesh.vertices[index];
-                if (v.metalRough.x > .01f)
-                    continue;
-                D vertical = glm::normalize(pos);
-                double slope = glm::dot(D(v.normal), vertical);
-                if (slope < .82)
-                    continue;
-                auto seed = hash(def.seed ^ (uint64_t(t.face) << 52) ^ (uint64_t(gx) << 26) ^ gy);
-                unsigned kind = woody ? (fraction(seed) < .39f ? 0 : 1) : 2 + hash(seed + 1) % 5;
-                const auto &plant = community.plants[kind];
-                if (plant.stage == Stage::dead || plant.biomass <= 0 ||
-                    glm::length(pos) - def.radius > species[kind].altitude)
-                    continue;
-                double coverWeight = std::clamp(plant.biomass * 3., 0., 1.) + .21;
-                double fit = community.days ? .27 + .73 * plant.suitability : .55;
-                double chance = (woody ? 1. : 2.8) * std::sqrt(climate.vegetation) * fit * coverWeight *
-                                (slope - .82) / .18;
-                if (fraction(seed + 2) > chance || distance > (kind == 1 ? 31. : 62.))
-                    continue;
-                V axis(vertical);
-                V side(planet::Tangent::at(pos).axes[0]);
-                float theta = fraction(seed + 3) * 6.2831853f;
-                side = side * std::cos(theta) + glm::cross(axis, side) * std::sin(theta);
-                float scale =
-                    (.78f + .55f * fraction(seed + 4)) * (.51f + .6f * std::sqrt(float(plant.biomass)));
-                glm::mat4 model({side * scale, 0}, {axis * scale, 0}, {glm::cross(side, axis) * scale, 0},
-                                {planet::relativeFloat(pos, eye), 1});
-                Material m;
-                m.roughness = .87f;
-                m.baseColor = V(.72f + .28f * fraction(seed + 5));
-                if (plant.stage == Stage::wilting || plant.stage == Stage::autumn)
-                    m.baseColor *= V(1, .46f, .16f);
-                if (plant.stage == Stage::dormant)
-                    m.baseColor *= V(.62f, .46f, .36f);
-                submitInstance(frame, geometry_[kind], model, {&m, 1}, woody);
-            }
+
+void Foliage::batch(std::vector<Draw> &draws, const std::shared_ptr<const Mesh> &mesh,
+                    std::vector<glm::mat4> transforms, bool seen, bool shadow, Stage stage) {
+    static const auto materials = [] {
+        std::array<Material, unsigned(Surface::count)> result;
+        for (unsigned i = 0; i < result.size(); ++i)
+            result[i] = natureMaterial(Surface(i));
+        return result;
+    }();
+    auto instances = std::make_shared<const std::vector<glm::mat4>>(std::move(transforms));
+    for (const auto &part : mesh->subsets) {
+        auto m = materials[part.materialSlot];
+        if (m.alphaCutoff > 0) {
+            if (stage == Stage::wilting || stage == Stage::autumn)
+                m.baseColor = V(1, .46f, .16f);
+            if (stage == Stage::dormant)
+                m.baseColor = V(.62f, .46f, .36f);
+        }
+        Draw draw{mesh, part.first, part.count, seen, shadow, glm::mat4(1.f), m};
+        draw.instances = instances;
+        draws.push_back(std::move(draw));
     }
+}
+
+void Foliage::grove(Frame &frame, const Geometry &trees, std::span<const glm::mat4> models) {
+    std::map<std::tuple<bool, bool, bool>, std::vector<glm::mat4>> batches;
+    for (const auto &model : models) {
+        const auto &mesh = trees.select(glm::distance(V(model[3]), frame.eyeWorld));
+        const bool seen = intersectsFrustum(mesh->bounds, frame.viewProjection * model);
+        const bool shadow = frame.shadows &&
+                            intersectsFrustum(mesh->bounds, frame.light.shadowViewProjection * model);
+        if (seen)
+            ++frame.visible;
+        else
+            ++frame.culled;
+        if (seen || shadow)
+            batches[{mesh == trees.distant, seen, shadow}].push_back(model);
+    }
+    for (auto &[key, modelsInView] : batches) {
+        auto [far, seen, shadow] = key;
+        batch(frame.draws, far ? trees.distant : trees.mesh, std::move(modelsInView), seen, shadow);
+    }
+}
+
+NatureCounts Foliage::draw(Frame &frame, const World &world, const planet::Definition &def,
+                   std::span<const planet::Lease> cover, D eye, TaskSystem &jobs, glm::mat4 planetToScene,
+                   std::span<const glm::dvec4> reserves) {
+    if (world.hour() != hour_) {
+        cache_.clear();
+        hour_ = world.hour();
+    }
+    std::vector<planet::Tile> visible;
+    std::vector<Task> tasks;
+    std::map<planet::Tile, std::shared_ptr<Cached>> pending;
+    const D camera = glm::normalize(eye);
+    const double span = def.radius * std::numbers::pi / (2u << 19);
+    for (const auto &lease : cover) {
+        const auto t = lease->patch.tile;
+        if (t.level < 13 || t.level > 19)
+            continue;
+        const unsigned side = 1u << (19 - t.level);
+        const double nearest = glm::distance(planet::direction(t), camera) * def.radius - span * side;
+        if (nearest > 1200.)
+            continue;
+        // Beyond the understory, retain a nested subset of complete stands.
+        // Never re-seed or rescale an ecological patch for a coarser triangle.
+        if (nearest > 185. &&
+            !intersectsFrustum(lease->mesh.bounds, frame.viewProjection * planetToScene *
+                               glm::translate(glm::mat4(1.f), planet::relativeFloat(lease->origin, eye))))
+            continue;
+        for (unsigned i = 0; i < side * side; ++i) {
+            const planet::Tile patch{t.face, 19, t.x * side + i % side, t.y * side + i / side};
+            const unsigned phase = (patch.x | patch.y) & 7u;
+            if (nearest > 185. && phase)
+                continue;
+            const D d = planet::direction(patch);
+            const double distance = glm::distance(d, camera) * def.radius;
+            if (distance > 1200. || (distance > 185. && phase))
+                continue;
+            if (std::ranges::any_of(reserves, [&](glm::dvec4 r) {
+                    return glm::distance(d, D(r)) * def.radius <= r.w + span;
+                }))
+                continue;
+            visible.push_back(patch);
+            auto it = cache_.find(patch);
+            if (it != cache_.end() && it->second->surface == lease->checksum)
+                continue;
+            const Local climate = world.local(d, planet::sample(def, d).height);
+            auto entry = std::make_shared<Cached>();
+            pending.emplace(patch, entry);
+            // A failed submission never leaves an in-flight borrow of frame, cache or world.
+            tasks.push_back(jobs.submit([def, lease, patch, climate, entry] {
+                entry->surface = lease->checksum;
+                entry->stand = diffusionNature(def, *lease, patch, climate);
+                entry->grass = groundCover(def, *lease, entry->stand, climate);
+            }));
+        }
+    }
+    if (!tasks.empty()) {
+        jobs.submitAfter(tasks, [] {}).get();
+        for (auto &[patch, result] : pending)
+            cache_.insert_or_assign(patch, std::move(result));
+    }
+    std::ranges::sort(visible);
+    if (cache_.size() > 768) {
+        std::erase_if(cache_, [&](const auto &entry) {
+            return !std::ranges::binary_search(visible, entry.first);
+        });
+    }
+    using BatchKey = std::tuple<Element, bool, Stage, bool, bool>;
+    std::map<BatchKey, std::vector<glm::mat4>> batches;
+    static const auto sedge = sedgeMesh();
+    std::map<std::tuple<Stage, bool, bool>, std::vector<glm::mat4>> grass;
+    for (const auto &cell : visible) {
+        const auto &entry = *cache_.at(cell);
+        const auto &plants = world.communities()[world.index(planet::direction(cell))].plants;
+        const auto &herbs = plants[2];
+        if (herbs.stage != Stage::dead && !entry.grass.empty()) {
+            const float biomass = .56f + .44f * std::sqrt(float(herbs.biomass));
+            for (const auto &tuft : entry.grass) {
+                const auto rel = planet::relativeFloat(tuft.position, eye);
+                const float distance = glm::length(rel);
+                if (distance >= 19.f)
+                    continue;
+                const V n = tuft.normal;
+                const auto basis = planet::Tangent::at(n).axes;
+                const auto side = V(basis[0])*std::cos(tuft.yaw) + V(basis[1])*std::sin(tuft.yaw);
+                const auto h = tuft.size * biomass * (1.f - .98f*glm::smoothstep(12.f,19.f,distance));
+                const glm::mat4 model({side*tuft.size,0},{n*h,0},{glm::cross(side,n)*tuft.size,0},{rel,1});
+                const auto transform = planetToScene * model;
+                const bool seen = intersectsFrustum(sedge->bounds, frame.viewProjection * transform);
+                const bool shadow = frame.shadows &&
+                    intersectsFrustum(sedge->bounds, frame.light.shadowViewProjection * transform);
+                if (seen)
+                    ++frame.visible;
+                else
+                    ++frame.culled;
+                if (seen || shadow)
+                    grass[{herbs.stage, seen, shadow}].push_back(transform);
+            }
+        }
+        for (const auto &s : entry.stand) {
+            const bool tree = s.kind == Element::canopy || s.kind == Element::secondary;
+            const bool herb = s.kind == Element::fern || s.kind == Element::shrub;
+            const auto range = glm::distance(s.position, eye);
+            if (range > (tree ? 1200. : herb ? 24. : 42.))
+                continue;
+            Stage stage = Stage::mature;
+            float scale = s.scale;
+            if (tree || herb) {
+                const auto &plant = plants[tree ? 0 : s.kind == Element::shrub ? 1 : 2];
+                if (plant.stage == Stage::dead)
+                    continue;
+                scale *= .77f + .23f * std::sqrt(float(plant.biomass));
+                stage = plant.stage;
+            }
+            V axis(tree ? glm::normalize(s.position) : s.normal);
+            auto basis = planet::Tangent::at(axis).axes;
+            V side = V(basis[0]) * std::cos(s.yaw) + V(basis[1]) * std::sin(s.yaw);
+            if (tree) {
+                axis = glm::normalize(axis + side * s.lean);
+                side = glm::normalize(side - axis * glm::dot(axis, side));
+            }
+            const glm::mat4 model({side * (scale * s.spread), 0}, {axis * scale, 0},
+                                  {glm::cross(side, axis) * (scale * s.spread), 0},
+                                  {planet::relativeFloat(s.position, eye), 1});
+            const auto &prototype = geometry(s.kind);
+            const auto &mesh = prototype.select(float(range));
+            const auto transform = planetToScene * model;
+            const bool seen = intersectsFrustum(mesh->bounds, frame.viewProjection * transform);
+            const bool shadow = frame.shadows &&
+                                intersectsFrustum(mesh->bounds, frame.light.shadowViewProjection * transform);
+            if (seen)
+                ++frame.visible;
+            else
+                ++frame.culled;
+            if (seen || shadow)
+                batches[{s.kind, mesh == prototype.distant, stage, seen, shadow}].push_back(transform);
+        }
+    }
+    NatureCounts counts{};
+    for (auto &[key, transforms] : batches) {
+        auto [kind, far, stage, seen, shadow] = key;
+        const auto &prototype = geometry(kind);
+        if (seen)
+            counts[unsigned(kind)] += unsigned(transforms.size());
+        batch(frame.draws, far ? prototype.distant : prototype.mesh, std::move(transforms), seen, shadow, stage);
+    }
+    for (auto &[key, clumps] : grass) {
+        auto [stage, seen, shadow] = key;
+        batch(frame.draws, sedge, std::move(clumps), seen, shadow, stage);
+    }
+    return counts;
 }
 } // namespace omg::env

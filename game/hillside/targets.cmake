@@ -1,9 +1,9 @@
 # The R2 mesher, 12-step DiT forward kernel and house projection use only C++23.
 add_library(omg_hillside_core STATIC
-    engine/hillside/r2/sdf_dc.cpp engine/hillside/model/dit.cpp
+    engine/hillside/r2/sdf_dc.cpp
     engine/hillside/housing_plan.cpp engine/hillside/building.cpp
     engine/hillside/furnish/layout.cpp game/hillside/generate.cpp)
-target_link_libraries(omg_hillside_core PUBLIC omg_options)
+target_link_libraries(omg_hillside_core PUBLIC omg_diffusion)
 target_compile_options(omg_hillside_core PRIVATE -ffp-contract=off -fno-fast-math $<$<CONFIG:Debug>:-O2>)
 
 add_library(omg_hillside_play STATIC

@@ -168,16 +168,10 @@ bool Walker::propBlocks(Point target) const {
     if(obstacle_&&obstacle_(target)) return true;
     for(const auto &prop:street_) {
         if(target.z+playerHeight<=prop.center.z-prop.half.z ||
-           target.z>=prop.center.z+prop.half.z ||
-           std::abs(target.x-prop.center.x)>radius+prop.half.x ||
-           std::abs(target.y-prop.center.y)>radius+prop.half.y) continue;
-        for(const auto &part:prop.parts) {
-            if(target.z+playerHeight<=part.center.z-part.half.z ||
-               target.z>=part.center.z+part.half.z) continue;
-            const auto dx=std::max(0.,std::abs(target.x-part.center.x)-part.half.x);
-            const auto dy=std::max(0.,std::abs(target.y-part.center.y)-part.half.y);
-            if(dx*dx+dy*dy<radius*radius) return true;
-        }
+           target.z>=prop.center.z+prop.half.z) continue;
+        const auto dx=std::max(0.,std::abs(target.x-prop.center.x)-prop.half.x);
+        const auto dy=std::max(0.,std::abs(target.y-prop.center.y)-prop.half.y);
+        if(dx*dx+dy*dy<radius*radius) return true;
     }
     return false;
 }
@@ -289,10 +283,9 @@ bool Walker::go(const Parcel& lot) {
     const auto onNorth=p.y>=road.a.y, goalNorth=lot.approach.y>=road.a.y;
     const double sy=(onNorth?1.:-1.)*(road.halfWidth+road.sidewalkWidth*.5);
     if(!moveTo({p.x,road.a.y+sy,0})) return false;
-    // Cross at the actual protected zebra instead of cutting through the
-    // curb strip beside a bench or planter at the destination's X.
+    // Route across both dropped landings at the centre of the zebra.
     if(onNorth!=goalNorth) {
-        constexpr double crossing=-3.72;
+        constexpr double crossing=(crossingWest+crossingEast)*.5;
         if(!moveTo({crossing,road.a.y+sy,0}) ||
            !moveTo({crossing,road.a.y-sy,0})) return false;
     }

@@ -18,9 +18,21 @@ inline void validateMixed(const Scene &s) {
         for(std::size_t i=0;i<s.shell.size();++i) {
             if(s.shellLevel[i]!=f || !s.facade[i]) continue;
             const auto &b=s.shell[i];
-            if(b.material=="shop_pane" && b.solid && b.center.y < -10.72) ++facades[0];
-            if(b.material=="shop_sill" && b.solid && b.center.y < -10.95 &&
-               b.center.z < altitude(s,f)) ++facades[1];
+            if((b.material=="shop_pane" || b.material=="balcony_pane") &&
+               b.solid && b.center.y < -10.72) ++facades[0];
+            if(b.material!="shop_sill" || b.half.y<.5 || std::abs(b.center.y)<10.95) continue;
+            const double deck=b.center.z+b.half.z;
+            check(std::abs(deck-altitude(s,f))<1e-6,"balcony step at floor");
+            if(b.center.y<0 && b.solid) ++facades[1];
+            int leaves=0,posts=0;
+            for(const auto &q:s.shell) {
+                if(q.center.y*b.center.y<0 || std::abs(q.center.x-b.center.x)>=b.half.x ||
+                   std::abs(q.center.z-q.half.z-deck)>.03) continue;
+                if(q.material=="balcony_pane" && q.half.z>1.) ++leaves;
+                if(q.material=="balcony_metal" && q.half.z>.49 &&
+                   std::abs(q.center.y)>std::abs(b.center.y)) ++posts;
+            }
+            check(leaves==2 && posts>=3,"missing full-height patio doors or anchored guard posts");
         }
         check(facades[0]>=6 && facades[1]>=2,"missing punched frontage windows or balconies");
     }

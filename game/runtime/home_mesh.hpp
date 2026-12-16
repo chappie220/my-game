@@ -47,7 +47,7 @@ Mesh streetShell(const Plan &, const Building &, const StreetState &);
 namespace detail {
 void exteriorWalls(Shell &, const Plan &, const Building &, unsigned floor,
                    const StreetState *reduced);
-void streetWindow(Mesh &, const Plan &, size_t window, const StreetState &);
+void streetWindow(Mesh &, const Plan &, Use, size_t window, const StreetState &);
 // Append the address and both piers before the fittings are finalized.
 // The returned emitter exists only when the sconce could be mounted.
 std::optional<Vec> appendEntrance(Mesh &fittings, const Plan &,

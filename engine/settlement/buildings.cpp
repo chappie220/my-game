@@ -1,11 +1,17 @@
+#include "engine/settlement/balcony.hpp"
 #include "engine/settlement/building_profile.hpp"
 #include "engine/settlement/envelope.hpp"
+#include "engine/settlement/glazing.hpp"
 #include <algorithm>
 #include <array>
 #include <cmath>
 #include <tuple>
 
 namespace omg::city {
+double balconyDepth(const Building &b) {
+  return b.style ? 1.04 + .22 * b.style->balcony - .12 * b.style->coastal : 1.16;
+}
+
 namespace {
 using D = glm::dvec3;
 using V = glm::vec3;
@@ -553,11 +559,30 @@ struct Shell {
            {t, 1}});
     }
   }
-  void quad(D a, D b, D c, D d, V color, glm::vec2 surface = {0, .65f}) {
-    face(a, b, c, color, surface);
-    face(c, d, a, color, surface);
+  void quad(D a, D b, D c, D d, V color, glm::vec2 surface = {0, .65f},
+            unsigned panes = 1) {
+    if (capture)
+      return;
+    // A common chart keeps the room and frame coordinates continuous across
+    // both triangles. Only glazing uses normalized, per-bay coordinates.
+    const auto base = unsigned(m.vertices.size());
+    const V normal(glm::normalize(glm::cross(b - a, c - a)));
+    const V tangent(glm::normalize(b - a)), bitangent = glm::cross(normal, tangent);
+    for (auto point : {a, b, c, d}) {
+      const V delta(point - a);
+      glm::vec2 uv{glm::dot(delta, tangent), glm::dot(delta, bitangent)};
+      if (surface.y < 0)
+        uv = {point == b || point == c ? float(panes) : 0.f,
+              point == c || point == d ? 1.f : 0.f};
+      m.vertices.push_back({V(point), normal, color, surface, uv, {tangent, 1}});
+    }
+    m.indices.insert(m.indices.end(), {base, base + 1, base + 2,
+                                       base + 2, base + 3, base});
   }
 };
+// The architectural finish IDs share the standard mesh.frag vertex channel.
+constexpr glm::vec2 cladding{0, 17}, stoneFinish{0, 18}, metal{0, 19}, brick{0, 20};
+constexpr V iron{.041, .052, .063};
 constexpr D up{0, 0, 1};
 constexpr V stone{.21, .19, .17}, trim{.88, .81, .65}, glass{.052, .115, .16},
     slate{.075, .092, .11}, wood{.31, .105, .04};
@@ -606,11 +631,12 @@ struct WindowBand {
   bool masonry, fins;
   int count;
   double pier, sill, spandrel, opening;
-  glm::vec2 proxy(double storey, glm::vec2 finish, bool balcony) const {
+  glm::vec2 proxy(double storey, glm::vec2 finish, bool balcony, bool stagger) const {
     // mesh.frag: the integer parts carry the opening width and glass flags.
     // Both fractional parts are tier coordinates, in units of one storey.
     float width = float(std::round(255. * opening));
-    int flags = (balcony ? 8 : 0) | (fins ? 16 : 0);
+    // The two end bays can alternate on successive floors.
+    int flags = (fins ? 16 : 0) | (balcony ? (count << 6) | (stagger ? 8 : 0) : 0);
     return {(width + float(sill / storey)) / 256.f,
             finish.y - float(flags) - float(1. - spandrel / storey)};
   }
@@ -637,8 +663,7 @@ WindowBand windowBand(const Building &b, double length, double north, Id seed) {
 }
 glm::vec2 glassFinish(const Building &b, Id seed) {
   // A negative first channel denotes actual glazing geometry.
-  unsigned tint = (b.use == Use::Office ? 4 : 0) + unsigned((seed >> 17) & 3);
-  return {-1.f, -float(1 + tint)};
+  return {-1.f, glassTag(b.use, unsigned((seed >> 17) & 3))};
 }
 struct Wall {
   Shell &shell;
@@ -658,28 +683,88 @@ struct Wall {
     else
       env->windows.push_back(object);
   }
-  void glazing(const Building &b, unsigned k, unsigned bayIndex, double x,
-               double y, double width, double height, glm::vec2 finish, double z) {
-    Deck corners{point(x, y, z), point(x + width, y, z),
-                 point(x + width, y + height, z), point(x, y + height, z)};
-    opening(b, k, bayIndex, corners);
-    shell.quad(corners[0], corners[1], corners[2], corners[3], glass, finish);
-  }
   D point(double x, double h, double z = 0) const {
     return origin + x * u + h * up + z * out;
   }
-  void panel(double x, double y, double w, double h, V color, double z = 0) {
+  void panel(double x, double y, double w, double h, V color, double z = 0,
+             glm::vec2 surface = cladding) {
     shell.quad(point(x, y, z), point(x + w, y, z), point(x + w, y + h, z),
-               point(x, y + h, z), color);
+               point(x, y + h, z), color, surface);
   }
-  void relief(double x, double y, double w, double h, V color, double z) {
-    panel(x, y, w, h, color, z);
+  void relief(double x, double y, double w, double h, V color, double z,
+              glm::vec2 surface = cladding) {
+    panel(x, y, w, h, color, z, surface);
     auto a = point(x, y), b = a + u * w, c = b + up * h, d = c - u * w;
     D t = out * z;
-    shell.quad(d + t, c + t, c, d, color);
-    shell.quad(a, b, b + t, a + t, color);
-    shell.quad(a + t, d + t, d, a, color);
-    shell.quad(b, c, c + t, b + t, color);
+    shell.quad(d + t, c + t, c, d, color, surface);
+    shell.quad(a, b, b + t, a + t, color, surface);
+    shell.quad(a + t, d + t, d, a, color, surface);
+    shell.quad(b, c, c + t, b + t, color, surface);
+  }
+  // The four returns join the exterior opening directly to the captured
+  // pane. The sill catches sky light while the lintel stays in shadow.
+  void recess(const Deck &pane, double depth) {
+    const D t = out * depth;
+    const auto &[a, b, c, d] = pane;
+    shell.quad(a + t, b + t, b, a, trim * .65f, stoneFinish);
+    shell.quad(b + t, c + t, c, b, slate, metal);
+    shell.quad(c + t, d + t, d, c, iron, metal);
+    shell.quad(d + t, a + t, a, d, slate, metal);
+  }
+  void glazing(const Building &b, unsigned k, unsigned bayIndex, double x,
+               double y, double width, double height, glm::vec2 finish,
+               double depth, unsigned panes) {
+    Deck corners{point(x, y, -depth), point(x + width, y, -depth),
+                 point(x + width, y + height, -depth), point(x, y + height, -depth)};
+    opening(b, k, bayIndex, corners);
+    shell.quad(corners[0], corners[1], corners[2], corners[3], glass, finish, panes);
+    if (depth > 0)
+      recess(corners, depth);
+  }
+  void deck(double x, double y, double width, double depth, double head, bool detailed, bool glazed) {
+    const double left = x - .16, right = x + width + .16;
+    relief(left, y - .18, right - left, .18, trim, depth, stoneFinish);
+    if (!detailed) {
+      // Beyond street range keep the three-sided silhouette of the guard.
+      const double front = depth - .09;
+      panel(left + .09, y, right - left - .18, 1.095, glass, front, metal);
+      for (double end : {left + .09, right - .09}) {
+        auto a = point(end, y), b = point(end, y, front);
+        shell.quad(a, b, b + 1.095 * up, a + 1.095 * up, glass, metal);
+      }
+      return;
+    }
+    panel(left, y - .16, right - left, .028, stone, depth + .005, stoneFinish);
+    // The survey shell is two-sided. Model flat steel pickets at their
+    // stock width, with returns on the load-bearing posts and rail caps.
+    balconyGuard(left, right, depth, [&](const GuardMember &m) {
+      const auto [kind, across, l, r, a, b, z, top] = m;
+      const V color = kind == GuardMember::Glass ? glass : iron;
+      if (kind == GuardMember::Post || across)
+        panel(l, y + z, r - l, top - z, color, b, metal);
+      if (kind == GuardMember::Post || !across) {
+        const double at = l < x + width * .5 ? l : r;
+        auto p = point(at, y + z, a), q = point(at, y + z, b);
+        shell.quad(p, q, q + up * (top - z), p + up * (top - z), color, metal);
+      }
+      if (kind == GuardMember::Rail) {
+        auto p = point(l, y + top, b);
+        auto w = (r - l) * u, d = (a - b) * out;
+        shell.quad(p, p + w, p + w + d, p + d, iron, metal);
+      }
+    }, glazed);
+    // Anodized jambs, head and shallow sliding track meet the reveal.
+    for (double jamb : {x, x + width - .065})
+      panel(jamb, y, .065, head, iron, -.095, metal);
+    panel(x + .065, y + head - .064, width - .13, .064, iron, -.095, metal);
+    panel(x + .065, y, width - .13, .026, iron, -.095, metal);
+    const double mid = x + width * .5;
+    panel(mid - .04, y, .08, head, iron, -.065, metal);
+    panel(mid + .10, y + .83, .046, .63, trim, -.015, metal);
+    for (double at : {.86, 1.39}) {
+      auto p = point(mid + .12, y + at, -.145), q = p + .13 * out;
+      shell.quad(p, q, q + .04 * up, p + .04 * up, trim, metal);
+    }
   }
   // Full-height piers span the glazed floor bands. Repeating these strips
   // keeps the cost of upper stories independent of the bay count.
@@ -696,53 +781,85 @@ struct Wall {
       double y = k * storey;
       double sill = shops ? .28 : sillHeight;
       double spandrel = shops ? .85 : lintel;
-      if (masonry && !shops) {
+      if (balconies && (!ground || k)) {
+        // Decide the opening before emitting masonry. Both end bays follow
+        // their tier's pitch, including the first floor after a setback.
+        const bool stagger = (seed & 8) || b.floors >= 7;
+        const bool leftDoor = !stagger || (level + k) % 2 == 0;
+        const bool rightDoor = !stagger || (level + k) % 2 == 1;
+        const double pitch = length / count;
+        const double head = storey - spandrel;
+        const auto finish = masonry ? brick : cladding;
+        panel(0, y + head, length, spandrel, b.facade, 0, finish);
+        double last = 0.;
+        for (int j = 0; j < count; ++j) {
+          const bool patio = (j == 0 && leftDoor) || (j == count - 1 && rightDoor);
+          // Curtain-wall buildings keep one recessed ribbon for the adjacent
+          // ordinary bays. The patio has its own chart and floor-level cut.
+          const int panes = patio || masonry ? 1 :
+              count - j - int(rightDoor);
+          const double width = patio ? pitch * .76 : pitch * (panes - 1 + openingShare);
+          const double x = (j + .5 * panes) * pitch - width * .5;
+          const double base = patio ? 0. : sill;
+          panel(last, y, x - last, head, b.facade, 0, finish);
+          if (patio) {
+            if (!shell.capture)
+              deck(x, y, width, balconyDepth(b), head, detailed, b.floors >= 7);
+          } else {
+            panel(x, y, width, sill, b.facade, 0, finish);
+            if (detailed)
+              relief(x - .08, y + sill - .09, width + .16, .09, accent, .13, stoneFinish);
+          }
+          auto pane = glazing;
+          if (patio)
+            pane.y -= patioGlass;
+          this->glazing(b, k, unsigned(j), x, y + base, width, head - base,
+                        pane, detailed ? .145 : 0., unsigned(panes));
+          for (int i = 1; detailed && i < panes; ++i) {
+            const double center = x + width * i / panes;
+            panel(center - .09, y + sill, .18, head - sill, b.facade, 0, finish);
+          }
+          j += panes - 1;
+          last = x + width;
+        }
+        panel(last, y, length - last, head, b.facade, 0, finish);
+      } else if (masonry && !shops) {
         double pitch = length / count;
         double opening = pitch * openingShare;
-        panel(0, y, length, storey, b.facade);
+        const double height = storey - sill - spandrel;
+        const double pier = pitch - opening;
+        panel(0, y, length, sill, b.facade, 0, brick);
+        panel(0, y + storey - spandrel, length, spandrel, b.facade, 0, brick);
+        panel(0, y + sill, .5 * pier, height, b.facade, 0, brick);
         for (int j = 0; j < count; ++j) {
-          double x = (j + .5) * pitch - opening * .5;
-          this->glazing(b, k, unsigned(j), x, y + sill, opening,
-                        storey - sill - spandrel, glazing, .025);
+          double x = j * pitch + .5 * pier;
+          panel(x + opening, y + sill, j + 1 == count ? .5 * pier : pier,
+                height, b.facade, 0, brick);
+          this->glazing(b, k, unsigned(j), x, y + sill, opening, height,
+                        glazing, detailed ? .145 : 0., 1);
           if (detailed)
-            relief(x - .08, y + sill - .12, opening + .16, .12, accent, .24);
+            relief(x - .08, y + sill - .09, opening + .16, .09, accent,
+                   .13, stoneFinish);
         }
       } else {
         V band = fins && !shops ? accent : b.facade;
         panel(0, y, length, sill, band);
         this->glazing(b, k, 0, 0, y + sill, length, storey - sill - spandrel,
-                      glazing, 0);
+                      glazing, detailed ? .115 : 0., unsigned(count));
         panel(0, y + storey - spandrel, length, spandrel, band);
       }
       if (b.style && b.style->shade > .3 && !balconies && detailed)
         relief(.02, y + storey - spandrel, length - .04, .11, trim,
                .55 * b.style->shade);
-      if (balconies && (!ground || k)) {
-        double offset = .05 * length;
-        double span = (.26 + .033 * double((seed >> 7) % 4)) * length;
-        for (double x : {offset, length - offset - span}) {
-          if ((seed & 8) && ((k + unsigned(x > length * .5)) % 2))
-            continue;
-          if (detailed) {
-            const double ledge =
-                b.style ? .63 + .38 * b.style->balcony - .12 * b.style->coastal
-                        : .86;
-            relief(x, y, span, .18, trim, ledge);
-            panel(x, y + .18, span, .85, {.12, .27, .28},
-                  b.style ? ledge - .03 : .83);
-            relief(x, y + 1.03, span, .07, slate, ledge);
-          } else {
-            panel(x, y + .04, span, .24, trim, .24);
-          }
-        }
-      }
     }
+    if (balconies)
+      return;
     if (b.floors >= 12 && levels > unsigned(ground)) {
       double x = (.435 + .01 * double((seed >> 2) % 3)) * length;
       double width = length - 2 * x;
       double base = ground ? storey : 0.;
       double h = storey * levels - base;
-      relief(x, base, width, h, {.032, .071, .096}, .16);
+      relief(x, base, width, h, iron, .16, metal);
       if (detailed)
         relief(.5 * length - .06, base, .12, h, trim, .195);
     }
@@ -754,7 +871,7 @@ struct Wall {
       for (int j = 0; j < count; ++j) {
         double x = (j + .5) * length / count;
         panel(x - .047, first * storey, .094, (levels - first) * storey,
-              office ? trim : slate, .025);
+              iron, -.058, metal);
       }
     }
     for (int j = 0; j <= count; ++j) {
@@ -768,11 +885,12 @@ struct Wall {
         panel(x, first * storey, width, height, finish, pier ? .24 : .055);
     }
   }
+  static constexpr double doorWidth = 1.42;
   void bay(double x, double y, double span, double h, bool door, V facade,
            Id seed, bool shop, const Building &building, unsigned k,
            unsigned index) {
     const auto &style = building.style;
-    double w = door ? 1.42 : span * (shop ? .79 : .52);
+    double w = door ? doorWidth : span * (shop ? .79 : .52);
     double sill = door ? 0. : shop ? .4 : 1.;
     double head = door ? 2.37 : h - .57;
     if (style && !door && !shop) {
@@ -791,21 +909,23 @@ struct Wall {
          d = c - u * w;
     D t = out * (style ? .15 + .12 * style->insulation : .15);
     opening(building, k, index, {a - t, b - t, c - t, d - t}, door);
+    auto framed = glassFinish(building, seed);
+    framed.y -= modeledFrame;
     shell.quad(a - t, b - t, c - t, d - t, door ? wood : glass,
-               door ? glm::vec2(0, .65f) : glassFinish(building, seed));
-    shell.quad(a, b, b - t, a - t, trim);
-    shell.quad(b, c, c - t, b - t, trim);
-    shell.quad(c, d, d - t, c - t, trim);
-    shell.quad(d, a, a - t, d - t, trim);
+               door ? glm::vec2(0, .65f) : framed);
+    recess({a - t, b - t, c - t, d - t}, glm::length(t));
     relief(x - .09, y + head, w + .18, .095, door ? slate : trim,
            door ? .72 : .09 + (style ? .55 * style->shade : 0.));
     if (!door) {
-      panel(x + w * .5 - .034, y + sill, .068, head - sill, trim, -.10);
-      relief(x - .08, y + sill - .09, w + .16, .09, trim, .12);
+      panel(x + w * .5 - .034, y + sill, .068, head - sill, iron, -.10, metal);
+      panel(x, y + head - .35, w, .045, iron, -.092, metal);
+      relief(x - .08, y + sill - .09, w + .16, .09, trim, .12, stoneFinish);
     } else {
-      panel(x + .17, y + 1.1, w - .34, .92, glass, -.12);
+      panel(x + .17, y + 1.1, w - .34, .92, glass, -.12,
+            framed);
       for (int j = 0; j < 4; ++j)
-        relief(x - .3, y - (j + 1) * .16, w + .6, .16, stone, .36 * (j + 1));
+        relief(x - .3, y - (j + 1) * .16, w + .6, .16, stone, .36 * (j + 1),
+               stoneFinish);
     }
   }
   // At street level, shopfront widths follow the actual frontage,
@@ -836,7 +956,7 @@ struct Wall {
       auto &m = shell.m;
       unsigned first = m.vertices.size();
       double plinth = ground ? b.foundation : 0.;
-      auto material = layout.proxy(storey, glassFinish(b, seed), balcony);
+      auto material = layout.proxy(storey, glassFinish(b, seed), balcony, seed & 8 || b.floors >= 7);
       for (auto xy :
            {Point{0, -plinth}, Point{length, -plinth},
             Point{length, storey * levels}, Point{0, storey * levels}}) {
@@ -854,6 +974,16 @@ struct Wall {
       return;
     }
     double span = length / count;
+    if (ground && detailed) {
+      // Align the plinth returns with the jambs of the central entry.
+      if (front) {
+        const double run = (length - doorWidth) * .5;
+        relief(0, 0, run, .29, stone, .045, stoneFinish);
+        relief(length - run, 0, run, .29, stone, .045, stoneFinish);
+      } else {
+        relief(0, 0, length, .29, stone, .045, stoneFinish);
+      }
+    }
     if (front && retail && ground) {
       constexpr V canvas[] = {{.59, .09, .04},
                               {.06, .28, .27},
@@ -909,7 +1039,7 @@ struct Wall {
       for (int j = 0; j < count; ++j)
         bay(span * j, k * storey, span, storey, front && !k && j == count / 2,
             b.facade, seed, retail && !k, b, k, unsigned(j));
-      relief(0, (k + 1) * storey - .19, length, .19,
+      relief(0, (k + 1) * storey - .23, length, .12,
              k + 1 == b.floors ? slate : trim, .115);
     }
   }
@@ -968,7 +1098,12 @@ void emit(const Building &b,bool detailed,Envelope *capture,Mesh &mesh,bool prox
       auto u = glm::normalize(edge);
       Wall wall{shell, p[i], u, glm::cross(u, up), start, i};
       if (!part && !proxy)
-        wall.panel(0, -b.foundation, glm::length(edge), b.foundation, stone);
+        wall.panel(0, -b.foundation, glm::length(edge), b.foundation, stone, 0,
+                   cap ? glm::vec2(0, .65f) : stoneFinish);
+      if (!proxy && !cap && detailed && b.roof == Roof::Flat && b.floors > 1) {
+        const double top = storey * (end - start);
+        wall.relief(0, top - .105, glm::length(edge), .105, slate, .15, metal);
+      }
       if (!cap)
         wall.facade(b, glm::length(edge), storey, end - start, i, !part, detailed,
                     profile.seed);

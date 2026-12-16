@@ -15,6 +15,8 @@ public:
   CivilizationSession(const RuntimeConfig &, ResourceManager &);
   const planet::Definition &world() const { return plan_->config.world; }
   Lease activeSurvey() const;
+  // Survey tangent origin (unit direction) and reserved radius in metres.
+  std::vector<glm::dvec4> surveyReserves() const;
   Id districtPlace() const { return request_.value().config.settlement; }
   void resumeDistrict(Id place, bool grounded);
   const Place &primaryPlace() const;

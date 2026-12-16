@@ -23,10 +23,9 @@ using U32 = std::uint32_t;
 using U64 = std::uint64_t;
 static_assert(sizeof(float) == 4 && sizeof(double) == 8 && std::numeric_limits<float>::is_iec559 &&
               std::numeric_limits<double>::is_iec559 && FLT_EVAL_METHOD == 0);
-constexpr Index header = 48, entry = 24, table_end = header + tensors * entry;
+constexpr Index base_header = 48, entry = 24;
 constexpr Index max_file = 8 * 1024 * 1024;
-constexpr Index head = D / H;
-static_assert(D % H == 0 && head == 32 && max_slots % 2 == 0);
+static_assert(D / H == 32 && tensors == 8 + 12 * L);
 
 void require(bool ok, const char *msg) {
     if (!ok)
@@ -69,16 +68,16 @@ struct Shape {
     Index rows, cols;
 }; // matrices [out,in] on disk; vectors [1,length]
 Shape shape(Index id, const Model &m) {
-    const Index f = m.features();
-    const Shape first[] = {{D, f}, {1, D}, {m.slots(), D}, {D, m.conditions() + 16}, {1, D}};
-    const Shape block[] = {{1, D}, {4 * D, D}, {1, 4 * D}, {3 * D, D}, {1, 3 * D}, {D, D},
-                           {1, D}, {1, D},     {2 * D, D}, {1, 2 * D}, {D, 2 * D}, {1, D}};
-    const Shape last[] = {{1, D}, {f, D}, {1, f}};
+    const Index f = m.features(), d = m.width(), last_id = 5 + 12 * m.layers();
+    const Shape first[] = {{d, f}, {1, d}, {m.slots(), d}, {d, m.conditions() + 16}, {1, d}};
+    const Shape block[] = {{1, d}, {4 * d, d}, {1, 4 * d}, {3 * d, d}, {1, 3 * d}, {d, d},
+                           {1, d}, {1, d},     {2 * d, d}, {1, 2 * d}, {d, 2 * d}, {1, d}};
+    const Shape last[] = {{1, d}, {f, d}, {1, f}};
     if (id < 5)
         return first[id];
-    if (id < 53)
+    if (id < last_id)
         return block[(id - 5) % 12];
-    return last[id - 53];
+    return last[id - last_id];
 }
 
 // All nonalgebraic functions except IEEE sqrt have explicit fixed operation order.
@@ -189,29 +188,31 @@ void linear(const float *x, const float *w, const float *bias, float *out, Index
         }
     }
 }
-void rms(Index M, const float *x, const float *gamma, float *y, const float *mod = nullptr) {
-    for (Index i = 0; i < M; i += D) {
+void rms(Index d, Index M, const float *x, const float *gamma, float *y, const float *mod = nullptr) {
+    for (Index i = 0; i < M; i += d) {
         double squares = 0;
-        for (Index j = 0; j < D; ++j)
+        for (Index j = 0; j < d; ++j)
             squares += double(x[i + j]) * x[i + j];
-        const double inv = 1 / std::sqrt(squares / D + 1e-5);
-        for (Index j = 0; j < D; ++j) {
+        const double inv = 1 / std::sqrt(squares / d + 1e-5);
+        for (Index j = 0; j < d; ++j) {
             double v = x[i + j] * inv * gamma[j];
             if (mod)
-                v = v * (1.0 + mod[D + j]) + mod[j];
+                v = v * (1.0 + mod[d + j]) + mod[j];
             y[i + j] = static_cast<float>(v);
         }
     }
 }
-void attention(Index N, const float *qkv, float *out) {
-    constexpr double scale = 0.1767766952966368811; // 1/sqrt(32)
-    for (Index h = 0; h < H; ++h) {
+void attention(Index d, Index heads, Index N, const float *qkv, float *out) {
+    const Index head = d / heads;
+    // The legacy scale is rounded directly, not via the rounded square root.
+    const double scale = head == 32 ? 0.1767766952966368811 : 1. / std::sqrt(double(head));
+    for (Index h = 0; h < heads; ++h) {
         const Index off = h * head;
         for (Index i = 0; i < N; ++i) {
-            const float *q = qkv + i * 3 * D + off;
+            const float *q = qkv + i * 3 * d + off;
             double score[max_slots], peak = -std::numeric_limits<double>::infinity();
             for (Index j = 0; j < N; ++j) {
-                const float *key = qkv + j * 3 * D + D + off;
+                const float *key = qkv + j * 3 * d + d + off;
                 double dot = 0;
                 for (Index z = 0; z < head; ++z)
                     dot += double(q[z]) * key[z];
@@ -223,15 +224,16 @@ void attention(Index N, const float *qkv, float *out) {
                 s = exp_neg(s - peak);
                 sum += s;
             }
-            double value[head] = {};
+            double value[dit::D];
+            std::fill_n(value, head, 0.);
             for (Index j = 0; j < N; ++j) {
-                const float *v = qkv + j * 3 * D + 2 * D + off;
+                const float *v = qkv + j * 3 * d + 2 * d + off;
                 const double p = score[j] / sum;
                 for (Index z = 0; z < head; ++z)
                     value[z] += v[z] * p;
             }
             for (Index z = 0; z < head; ++z)
-                out[i * D + off + z] = static_cast<float>(value[z]);
+                out[i * d + off + z] = static_cast<float>(value[z]);
         }
     }
 }
@@ -242,7 +244,7 @@ Model Model::load(const std::filesystem::path &path) {
     if (!in)
         throw std::runtime_error("could not open weights");
     const auto n = static_cast<std::streamoff>(in.tellg());
-    require(n >= static_cast<std::streamoff>(table_end) && n <= static_cast<std::streamoff>(max_file),
+    require(n >= static_cast<std::streamoff>(base_header) && n <= static_cast<std::streamoff>(max_file),
             "weight file size out of range");
     std::vector<std::byte> b(static_cast<Index>(n));
     in.seekg(0);
@@ -252,16 +254,33 @@ Model Model::load(const std::filesystem::path &path) {
 }
 
 Model Model::from_bytes(Bytes b) {
-    require(b.size() >= table_end && b.size() <= max_file, "invalid file size");
+    require(b.size() >= base_header && b.size() <= max_file, "invalid file size");
     const bool legacy = std::memcmp(b.data(), "OMGMIC01", 8) == 0 && u32(b, 8) == 1;
     const bool house = std::memcmp(b.data(), "OMGMIC02", 8) == 0 && u32(b, 8) == 2;
-    require((legacy || house) && u32(b, 12) == 0x01020304, "invalid magic/version/endian");
+    const bool general = std::memcmp(b.data(), "OMGMIC03", 8) == 0 && u32(b, 8) == 3;
+    require((legacy || house || general) && u32(b, 12) == 0x01020304, "invalid magic/version/endian");
     const Index slots = u32(b, 16), categories = u32(b, 32);
-    require(u32(b, 20) == D && u32(b, 24) == L && u32(b, 28) == H, "invalid architecture");
-    require(u32(b, 36) == tensors, "wrong tensor count");
     Model m;
     m.n_ = slots;
     m.c_ = categories;
+    m.house_ = house;
+    m.d_ = u32(b, 20);
+    m.l_ = u32(b, 24);
+    m.h_ = u32(b, 28);
+    const Index header = general ? 56 : base_header;
+    if (general) {
+        require(b.size() >= header, "truncated model header");
+        m.k_ = u32(b, 48);
+        m.f_ = u32(b, 52);
+        require(slots && slots <= max_slots && m.d_ && m.d_ <= D && m.l_ && m.l_ <= L &&
+                    m.h_ && m.d_ % m.h_ == 0 && m.k_ && m.k_ <= 256 &&
+                    m.f_ && m.f_ <= 512 && categories <= m.f_, "invalid patch architecture");
+    } else {
+        require(m.d_ == D && m.l_ == L && m.h_ == H, "invalid architecture");
+    }
+    const Index count_tensors = 8 + 12 * m.l_;
+    const Index table_end = header + count_tensors * entry;
+    require(u32(b, 36) == count_tensors && b.size() >= table_end, "invalid tensor table");
     if (house && slots == 8 && categories == 5) {
         m.f_ = 10;
         m.k_ = 7;
@@ -277,18 +296,18 @@ Model Model::from_bytes(Bytes b) {
     } else if (legacy && slots == 24 && categories > 0 && categories <= 256) {
         m.f_ = categories + 9;
         m.k_ = 14;
-    } else
-        require(false, "unsupported stage metadata");
+    } else if (!general)
+        throw std::invalid_argument("unsupported stage metadata");
     require(u64(b, 40) == b.size(), "wrong model file length");
     struct Extent {
         Index begin = 0, end = 0, width = 0;
     };
     std::array<Extent, tensors> extents{};
     Index total = 0;
-    for (Index i = 0; i < tensors; ++i) {
+    for (Index i = 0; i < count_tensors; ++i) {
         const Index p = header + entry * i;
         const Index id = u32(b, p), dtype = u32(b, p + 4), count = u32(b, p + 8);
-        require(id < tensors && !extents[id].width, "invalid or duplicate tensor id");
+        require(id < count_tensors && !extents[id].width, "invalid or duplicate tensor id");
         const Shape s = shape(id, m);
         require((dtype == 1 || dtype == 2) && u32(b, p + 12) == 0 && count == s.rows * s.cols,
                 "bad tensor dtype, reserved bits or shape");
@@ -303,7 +322,7 @@ Model Model::from_bytes(Bytes b) {
         total += count;
     }
     m.weights_.resize(total);
-    for (Index id = 0; id < tensors; ++id) {
+    for (Index id = 0; id < count_tensors; ++id) {
         const auto &region = extents[id];
         const Shape s = shape(id, m);
         auto *dst = m.weights_.data() + m.offsets_[id];
@@ -323,63 +342,75 @@ Model Model::from_bytes(Bytes b) {
 
 Arena::Arena(const Model &m, Effort effort)
     : pool_(m.scratch() + m.elements() * (profile(effort).heun ? 4 : 1)),
-      projection_(profile(effort).heun && m.conditions() == 35 ? 16 * 1024 * 1024 : 0) {}
+      projection_(profile(effort).heun && m.house_ && m.conditions() == 35 ? 16 * 1024 * 1024 : 0) {}
 
-void Model::forward(Arena &a, Condition cond, double t, std::span<const float> input,
-                    std::span<float> velocity, std::span<float> trace) const {
-    check_fp();
-    const Index N = slots(), M = N * D, K = conditions();
-    require(cond.size() == K, "wrong condition size");
-    require(!weights_.empty() && a.pool_.size() >= scratch() + elements(), "incompatible model/arena");
-    require(input.size() == elements() && velocity.size() == elements(), "invalid input/velocity size");
-    require(trace.empty() || trace.size() == (L + 1) * M, "invalid hidden trace size");
-    require(t >= 0 && t <= 1, "time out of range");
-    finite(cond);
-    finite(input);
+namespace {
+// The checked public entry points and every ODE stage share this kernel.
+// An integration validates the condition, time grid and buffers once.
+void evaluate(const Model &m, const float *weights, const std::array<Index, tensors> &offsets,
+              float *c, Condition cond, double t, std::span<const float> input,
+              std::span<float> velocity, std::span<float> trace = {}) {
+    const auto w = [&](Index id) { return weights + offsets[id]; };
+    const auto width = m.width(), heads = m.heads(), layers = m.layers();
+    const Index N = m.slots(), M = N * width, K = m.conditions();
     // Arena layout: condition + time, cond_hidden, modulation, hidden, norm, branch, QKV, FF1, velocity.
-    float *c = a.pool_.data();
     float *emb = c + K + 16;
-    float *mod = emb + D;
-    float *hidden = mod + 4 * D;
+    float *mod = emb + width;
+    float *hidden = mod + 4 * width;
     float *norm = hidden + M;
     float *branch = norm + M;
     float *qkv = branch + M;
     float *ff = qkv + 3 * M;
-    a.peak_ = std::max(a.peak_, scratch());
     std::copy(cond.begin(), cond.end(), c);
     for (Index i = 0; i < 8; ++i) {
         const auto sc = turns(t * static_cast<double>(1u << i));
         c[K + i * 2] = static_cast<float>(sc.s);
         c[K + 1 + i * 2] = static_cast<float>(sc.c);
     }
-    linear(c, w(3), w(4), emb, 1, K + 16, D);
-    gelu(emb, D);
-    linear(input.data(), w(0), w(1), hidden, N, features(), D);
+    linear(c, w(3), w(4), emb, 1, K + 16, width);
+    gelu(emb, width);
+    linear(input.data(), w(0), w(1), hidden, N, m.features(), width);
     for (Index i = 0; i < M; ++i)
         hidden[i] += w(2)[i];
     if (!trace.empty())
         std::copy_n(hidden, M, trace.data());
-    for (Index l = 0; l < L; ++l) {
+    for (Index l = 0; l < layers; ++l) {
         const Index b = 5 + 12 * l;
-        linear(emb, w(b + 1), w(b + 2), mod, 1, D, 4 * D);
-        rms(M, hidden, w(b), norm, mod);
-        linear(norm, w(b + 3), w(b + 4), qkv, N, D, 3 * D);
-        attention(N, qkv, norm);
-        linear(norm, w(b + 5), w(b + 6), branch, N, D, D);
+        linear(emb, w(b + 1), w(b + 2), mod, 1, width, 4 * width);
+        rms(width, M, hidden, w(b), norm, mod);
+        linear(norm, w(b + 3), w(b + 4), qkv, N, width, 3 * width);
+        attention(width, heads, N, qkv, norm);
+        linear(norm, w(b + 5), w(b + 6), branch, N, width, width);
         for (Index i = 0; i < M; ++i)
             hidden[i] += branch[i];
-        rms(M, hidden, w(b + 7), norm, mod + 2 * D);
-        linear(norm, w(b + 8), w(b + 9), ff, N, D, 2 * D);
+        rms(width, M, hidden, w(b + 7), norm, mod + 2 * width);
+        linear(norm, w(b + 8), w(b + 9), ff, N, width, 2 * width);
         gelu(ff, 2 * M);
-        linear(ff, w(b + 10), w(b + 11), branch, N, 2 * D, D);
+        linear(ff, w(b + 10), w(b + 11), branch, N, 2 * width, width);
         for (Index i = 0; i < M; ++i)
             hidden[i] += branch[i];
         if (!trace.empty())
             std::copy_n(hidden, M, trace.data() + (l + 1) * M);
     }
-    rms(M, hidden, w(53), norm);
-    linear(norm, w(54), w(55), velocity.data(), N, D, features());
+    const Index final = 5 + 12 * layers;
+    rms(width, M, hidden, w(final), norm);
+    linear(norm, w(final + 1), w(final + 2), velocity.data(), N, width, m.features());
     finite(velocity);
+}
+} // namespace
+
+void Model::forward(Arena &a, Condition cond, double t, std::span<const float> input,
+                    std::span<float> velocity, std::span<float> trace) const {
+    check_fp();
+    require(cond.size() == conditions(), "wrong condition size");
+    require(!weights_.empty() && a.pool_.size() >= scratch() + elements(), "incompatible model/arena");
+    require(input.size() == elements() && velocity.size() == elements(), "invalid input/velocity size");
+    require(trace.empty() || trace.size() == (l_ + 1) * slots() * d_, "invalid hidden trace size");
+    require(t >= 0 && t <= 1, "time out of range");
+    finite(cond);
+    finite(input);
+    a.peak_ = std::max(a.peak_, scratch());
+    evaluate(*this, weights_.data(), offsets_, a.pool_.data(), cond, t, input, velocity, trace);
 }
 void Model::noise(U64 seed, std::span<float> state) const {
     check_fp();
@@ -389,7 +420,8 @@ void Model::noise(U64 seed, std::span<float> state) const {
         const double radius = std::sqrt(-2 * log_unit(rng.uniform()));
         const auto sc = turns(rng.uniform());
         state[i] = static_cast<float>(radius * sc.c);
-        state[i + 1] = static_cast<float>(radius * sc.s);
+        if (i + 1 < state.size())
+            state[i + 1] = static_cast<float>(radius * sc.s);
     }
 }
 void Model::integrate(Arena &a, Condition cond, std::span<float> state, std::span<float> trace) const {
@@ -399,10 +431,13 @@ void Model::integrate_effort(Arena &a, Condition cond, std::span<float> state, s
                              EffortProfile tier) const {
     const auto n = elements();
     const auto used = scratch() + n * (tier.heun ? 3 : 1);
-    require(a.pool_.size() >= used && state.size() == n, "invalid integration buffers");
+    require(!weights_.empty() && a.pool_.size() >= used && state.size() == n, "invalid integration buffers");
     require(trace.empty() || trace.size() == (tier.steps + 1) * n, "invalid trajectory shape");
     require(cond.size() == conditions(), "wrong condition size");
-    const bool paired = categories() == 9 && conditions() == 16;
+    check_fp();
+    finite(cond);
+    finite(state);
+    const bool paired = house_ && categories() == 9 && conditions() == 16;
     if (paired)
         require(cond[7] == 0 || cond[7] == 1, "invalid floor_index");
     const bool upper = paired && cond[7] == 1;
@@ -425,8 +460,12 @@ void Model::integrate_effort(Arena &a, Condition cond, std::span<float> state, s
     };
     if (!trace.empty())
         std::copy_n(state.data(), n, trace.data());
+    auto stage = [&](Index i, std::span<const float> x, std::span<float> v) {
+        evaluate(*this, weights_.data(), offsets_, a.pool_.data(), cond,
+                 static_cast<double>(i) / tier.steps, x, v);
+    };
     for (Index i = 0; i < tier.steps; ++i) {
-        forward(a, cond, static_cast<double>(i) / tier.steps, state, velocity);
+        stage(i, state, velocity);
         if (!tier.heun) {
             for (Index j = 0; j < n; ++j)
                 state[j] += velocity[j] * dt;
@@ -435,7 +474,7 @@ void Model::integrate_effort(Arena &a, Condition cond, std::span<float> state, s
             for (Index j = 0; j < n; ++j)
                 predicted[j] = state[j] + velocity[j] * dt;
             lock_core(predicted);
-            forward(a, cond, static_cast<double>(i + 1) / tier.steps, predicted, second);
+            stage(i + 1, predicted, second);
             for (Index j = 0; j < n; ++j)
                 state[j] += (velocity[j] + second[j]) * (0.5f * dt);
         }
@@ -475,8 +514,9 @@ void Model::sample_effort(Arena &a, Condition cond, U64 seed, std::span<float> s
         noise(i == 0 ? seed : key ^ (key >> 31), candidate);
         integrate_effort(a, cond, candidate, {}, tier);
         const double value = scorer.score(scorer.context, candidate);
+        require(!std::isnan(value), "NaN candidate score");
         if (i == 0 || value > best) {
-            best = std::isnan(value) ? -std::numeric_limits<double>::infinity() : value;
+            best = value;
             std::copy(candidate.begin(), candidate.end(), state.begin());
         }
     }

@@ -1,4 +1,5 @@
 #include "game/runtime/highrise_view.hpp"
+#include "game/runtime/surface_maps.hpp"
 #include "engine/logging/log.hpp"
 #include "engine/platform/filesystem.hpp"
 #include "engine/renderer/reference_mesh.hpp"
@@ -43,6 +44,8 @@ hillside::Surface finish(Mode mode,std::string_view tag) {
     if (tag=="curtain" || tag=="glazing") return f({.36,.64,.73},Finish::Glass,.16f);
     if (tag=="mixed_entry_sign") return f({.18,.115,.066},Finish::Lacquer,.49f);
     if (tag=="mixed_mail") return f({.25,.30,.28},Finish::Brushed,.48f);
+    if (tag=="balcony_metal") return f({.045,.055,.065},Finish::Brushed,.32f);
+    if (tag=="balcony_pane") return f({.30,.48,.56},Finish::Glass,.11f);
     if (tag=="shop_pane") return f({.79,.88,.89},Finish::Glass,.09f);
     if (tag=="shop_ink" || tag=="shop_cafe_sign") return f({.057,.184,.146},Finish::Lacquer,.43f);
     if (tag=="shop_sage" || tag=="shop_store_sign") return f({.062,.18,.232},Finish::Lacquer,.39f);
@@ -173,6 +176,14 @@ View::View(const RuntimeConfig &config, bool assembled)
     : scene_(makeScene(config)),
       motion_(scene_,!config.mixedGuest), residentAccess_(!config.mixedGuest), cube_(shellMesh(finish(scene_.mode,"entry_chrome"))),
       visibleRooms_(scene_.rooms.size()) {
+    // Keep transparent fitted shop panes and real interiors, but use the
+    // same exterior map and metric courses as the streamed street shells.
+    const auto wallTag=[assembled](std::string_view name) {
+        if(!assembled) return 0;
+        if(name=="extwall" || name=="shop_masonry") return 17;
+        if(name=="shop_sill" || name=="shop_canopy") return 18;
+        return 0;
+    };
     using Key=std::tuple<std::string,int,bool,bool>;
     using Transforms=std::vector<glm::mat4>;
     std::map<Key,std::shared_ptr<Transforms>> groups;
@@ -205,8 +216,13 @@ View::View(const RuntimeConfig &config, bool assembled)
         const bool white=(b.material=="floor" && f>=2) ||
             (b.material=="roof" && std::abs(b.center.z-b.half.z-(altitude(scene_,scene_.floors)-.20))<1e-6);
         auto &mesh=prototypes[{b.material,white}];
-        if(!mesh) mesh=shellMesh(s,white);
-        if(b.material=="glazing" || b.material=="curtain" || b.material=="glass" || b.material=="shop_pane") {
+        if(!mesh) {
+            auto surface=s;
+            if(auto tag=wallTag(b.material)) surface.metalRough={0,tag};
+            mesh=shellMesh(surface,white);
+        }
+        if(b.material=="glazing" || b.material=="curtain" || b.material=="glass" ||
+           b.material=="shop_pane" || b.material=="balcony_pane") {
             glass_.push_back({draw(mesh,material(s,true),transform(b)),f,-1,facade});
         } else {
             auto &group=groups[{b.material,f,facade,white}];
@@ -217,6 +233,11 @@ View::View(const RuntimeConfig &config, bool assembled)
     for(const auto &[key,group]:groups) {
         const auto &[tag,f,facade,white]=key;
         auto paint=material(finish(scene_.mode,tag));
+        if(wallTag(tag)) {
+            auto color=paint.baseColor;
+            paint=env::cladding();
+            paint.baseColor=color;
+        }
         if(white) paint.baseColor=glm::vec3{1.f};
         auto item=draw(prototypes.at({tag,white}),paint);
         item.instances=group;

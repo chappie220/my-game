@@ -1,4 +1,4 @@
-#include "engine/planet/types.hpp"
+#include "engine/terrain/diffusion_terrain.hpp"
 #include <algorithm>
 #include <array>
 #include <bit>
@@ -35,6 +35,16 @@ double ramp(double a, double b, double x) {
 struct Land {
     double bed, uplift, incision, plateau, grain;
 };
+
+Landform regime(Land land) {
+    if (land.bed < 90.)
+        return Landform::Coast;
+    if (land.incision > .35)
+        return land.plateau + land.uplift > .35 ? Landform::Canyon : Landform::Fan;
+    if (land.uplift > .16)
+        return Landform::Ridge;
+    return land.plateau > .35 ? Landform::Plateau : Landform::Fan;
+}
 
 // Kinematic plate snapshot. Centres start on the vertices of an icosahedron.
 // Speeds are dimensionless, normalized to one reference angular velocity.
@@ -201,6 +211,11 @@ Terrain generate(const Definition &world, Patch patch) {
         values[i] = evaluate(world, d, plates);
         positions[i] = d * (world.radius + values[i].height);
     }
+    if (patch.tile.level >= 11 &&
+        std::ranges::any_of(values, [](const Surface &s) { return s.water == 0.f; })) {
+        const auto land = relief(world, direction(patch.tile), plates);
+        diffuseTerrain(world, patch.tile, regime(land), values, positions);
+    }
     auto sampled = Clock::now();
     result.origin = positions[count / 2];
     auto &mesh = result.mesh;
@@ -214,7 +229,9 @@ Terrain generate(const Definition &world, Patch patch) {
         mesh.vertices.push_back({glm::vec3(positions[i] - result.origin),
                                  glm::vec3(s.normal),
                                  s.color,
-                                 {s.water, 1.f},
+                                 // The planet material band [1,1.5) carries the actual
+                                 // projected elevation for continuous bedding across tiles.
+                                 {s.water, 1.f + float(s.height) / 65536.f},
                                  uv,
                                  {glm::vec3(east(s.normal)), 1.f}});
         for (int k = 0; k < 3; ++k) {

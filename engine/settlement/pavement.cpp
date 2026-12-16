@@ -1,4 +1,5 @@
 #include "engine/settlement/roads.hpp"
+#include "engine/settlement/paving_surface.hpp"
 #include <algorithm>
 #include <array>
 #include <numbers>
@@ -7,17 +8,22 @@
 namespace omg::city {
 namespace {
 using Color = glm::vec3;
-constexpr Color asphalt{.083, .093, .105}, sidewalk{.44, .41, .34},
-    shoulder{.15, .16, .17}, curb{.62, .59, .54}, paint{.93, .91, .79};
+constexpr Color asphalt{.083, .093, .105}, sidewalk=slabTint,
+    shoulder{.15, .16, .17}, curb{.62, .59, .54};
 constexpr double tau = 2 * std::numbers::pi;
 Point left(Point p) { return {-p.y, p.x}; }
 Point unit(double angle) { return {std::cos(angle), std::sin(angle)}; }
 struct Sample {
   Point p;
   double lift;
+  glm::vec2 uv{p};
+  float lane{};
+  float wear{1};
+  float edgePaint{1};
 };
 struct Builder {
   const Survey &survey;
+  const ForecourtAt &forecourt;
   Pavement meshes;
   bool enabled{true};
   glm::vec3 world(Sample a) const {
@@ -31,11 +37,21 @@ struct Builder {
     if (!(n.z > 0))
       throw std::domain_error("inverted pavement triangle");
     n = glm::normalize(n);
-    auto t = glm::vec4(glm::normalize(q - p), 1);
-    for (auto v : {p, q, r}) {
+    const bool radial = &m == &meshes.junctions;
+    const auto finish = radial ? Paving::junction : tint == curb ? Paving::kerb :
+        tint == sidewalk ? Paving::slab : (tint == whitePaint || tint == yellowPaint) ? Paving::stripe : Paving::asphalt;
+    const auto du = b.uv-a.uv, dv = c.uv-a.uv;
+    const auto t = glm::vec4(glm::normalize((q-p)*dv.y - (r-p)*du.y), 1);
+    auto add = [&](glm::vec3 v, const Sample &s) {
       m.indices.push_back(unsigned(m.vertices.size()));
-      m.vertices.push_back({v, n, tint, {0, .87}, {}, t});
-    }
+      auto color=tint;
+      if (finish==Paving::asphalt) {
+        color.g*=s.edgePaint;
+        color.b*=s.wear;
+      }
+      m.vertices.push_back({v, n, color, {s.lane, float(finish)}, s.uv, t});
+    };
+    add(p,a); add(q,b); add(r,c);
   }
   void quad(Mesh &m, Sample a, Sample b, Sample c, Sample d, Color tint,
             bool flip = false) {
@@ -47,28 +63,112 @@ struct Builder {
       triangle(m, a, c, d, tint);
     }
   }
+  void frontage(Sample a, Sample b) {
+    if (!forecourt || !enabled) return;
+    const auto direction = b.p - a.p;
+    const auto start = forecourt(a.p, direction), end = forecourt(b.p, direction);
+    // Reuse the exact outer chord, including corner fillets and lowered
+    // landings. A single projected end forms a triangular return.
+    a.lane = b.lane = 0.f;
+    a.uv = glm::vec2(a.p);
+    b.uv = glm::vec2(b.p);
+    if (start && end)
+      quad(meshes.sidewalks, b, a, {start->position,start->lift},
+           {end->position,end->lift}, sidewalk);
+    else if (start)
+      triangle(meshes.sidewalks, b, a, {start->position,start->lift}, sidewalk);
+    else if (end)
+      triangle(meshes.sidewalks, b, a, {end->position,end->lift}, sidewalk);
+  }
+  // Trace the same profile around a corner and along its approach so
+  // every joint has identical vertices at the two sides of the splice.
+  void kerbstone(Sample toe, Sample rim, Sample endToe, Sample endRim, bool reverse, bool flip=false) {
+    auto sampleKerb = [](Sample base, Sample top, KerbSection point) {
+      return Sample{glm::mix(base.p, top.p, double(point.across)),
+                    std::lerp(base.lift,top.lift,point.rise),
+                    glm::mix(base.uv,top.uv,point.across),point.rise};
+    };
+    for (unsigned i = 1; i < std::size(kerbProfile); ++i) {
+      const auto lower=kerbProfile[i-1], upper=kerbProfile[i];
+      const auto a=reverse?upper:lower, b=reverse?lower:upper;
+      quad(meshes.sidewalks,sampleKerb(toe,rim,a),sampleKerb(endToe,endRim,a),
+           sampleKerb(endToe,endRim,b),sampleKerb(toe,rim,b),curb,flip);
+    }
+  }
 };
 constexpr int mid = 6;
 using Row = std::array<Sample, 2 * mid + 1>;
 // Shared station profile from right pavement to left pavement. The normal
 // includes the miter scale when interpolating around an internal bend.
-Row profile(Point p, Point normal, double half, double ramp = 1) {
+Row profile(Point p, Point normal, RoadSection section, double ramp = 1) {
   Row row;
-  double walk = std::min(half * .29, 1.52);
-  double lane = half - walk;
-  std::array<double, 7> offsets{0,    .075,       .47 * lane, .86 * lane,
-                                lane, lane + .09, half};
+  const double lane = section.lane;
+  std::array<double, 7> offsets{0,    dividerHalf, .47 * lane, stopEdge * lane,
+                                lane, lane + section.kerb, section.half};
   for (int i = -mid; i <= mid; ++i) {
     double x = offsets[std::abs(i)];
-    double lift = .09 + .05 * std::max(0., 1. - x / lane);
+    double lift = section.roadHeight(x);
     if (std::abs(i) >= 5)
-      lift = .09 + .09 * ramp;
+      lift = section.gutter + section.rise * ramp;
     row[i + mid] = {p + (i < 0 ? -x : x) * normal, lift};
   }
   return row;
 }
-Color band(int distance) {
-  return distance == 5 ? sidewalk : distance == 4 ? curb : shoulder;
+// Keep the centre and gutter vertices shared with the ordinary profile.
+// Inside the crossing each half starts with half a stripe (or half a gap)
+// and ends with a full stripe followed by the unpainted gutter margin.
+struct Station {
+  Row row;
+  double stopDistance;
+  Zebra zebra;
+
+  int half() const { return zebra.bars ? zebra.bars + 1 : 4; }
+  Sample at(int k) const {
+    if (!zebra.bars || !k) return row[mid + k];
+    const auto &edge = row[mid + (k < 0 ? -4 : 4)];
+    if (std::abs(k) == half()) return edge;
+    const auto &center = row[mid];
+    // Count inward from the last white edge. Odd counts split a white
+    // bar at the crown, even counts split the intervening asphalt gap.
+    const int i = std::abs(k);
+    const int step = zebra.bars - i;
+    const double offset = zebra.extent() - (step / 2) * zebra.pitch - (step % 2) * zebra.width;
+    const double fraction = offset / std::abs(edge.uv.y);
+    return {glm::mix(center.p, edge.p, fraction),
+            std::lerp(center.lift, edge.lift, fraction),
+            {center.uv.x, float(k < 0 ? -offset : offset)},
+            float(edge.lane * fraction), center.wear, center.edgePaint};
+  }
+};
+
+void carriageway(Builder &out, const Station &r, const Station &s,
+                 Road road, Marking stripe, bool atStart) {
+  auto &mesh = out.meshes.streets;
+  if (r.zebra.bars != s.zebra.bars) {
+    // Stitch the two ordered profiles in the unpainted approach. Consume
+    // every lateral edge once, including the splits beside the crown.
+    int i = -r.half(), j = -s.half();
+    while (i < r.half() || j < s.half()) {
+      const auto a = r.at(i), b = s.at(j);
+      if (j == s.half() || (i < r.half() && r.at(i+1).lane < s.at(j+1).lane))
+        out.triangle(mesh, a, b, r.at(++i), asphalt);
+      else
+        out.triangle(mesh, a, b, s.at(++j), asphalt);
+    }
+    return;
+  }
+  for (int k = -r.half(); k < r.half(); ++k) {
+    const int band = std::min(std::abs(k), std::abs(k + 1));
+    const bool gutter = band == r.half() - 1;
+    auto color = gutter ? shoulder : road == Road::Path ? sidewalk : asphalt;
+    if ((stripe == Marking::Crosswalk && (r.zebra.bars - band) % 2 == 1) ||
+        (stripe == Marking::StopLine && !gutter && (band == 0 || (k >= 0) == atStart)))
+      color = whitePaint;
+    if ((stripe == Marking::CenterDash || stripe == Marking::CenterSolid) && band == 0)
+      color = yellowPaint;
+    out.quad(color == sidewalk ? out.meshes.sidewalks : mesh,
+             r.at(k), s.at(k), s.at(k+1), r.at(k+1), color);
+  }
 }
 struct Arm {
   unsigned edge;
@@ -118,8 +218,8 @@ void reserveArm(Polygon &points, const Edge &edge, bool reverse,
   auto d = glm::normalize(q - p);
   double half = edge.width * .5;
   double cut = std::sqrt(radius * radius - half * half);
-  // The full red line extends past the dropped curb and crossing (0..4 m).
-  // A class-dependent sight leg continues on both sidewalk edges. Convex
+  // The four-metre setback plus the class-dependent sight leg protect
+  // the crossing and stop line on both sidewalk edges. Convex
   // closure joins the outer legs of adjacent arms into clear sight triangles.
   constexpr std::array sight{8., 7., 6., 5., 3.5, 2.};
   auto end = p + d * (cut + 4. + sight.at(unsigned(edge.road)));
@@ -146,6 +246,16 @@ Polygon hull(Polygon &points) {
   }
   return out;
 }
+// The control length reproduces a circular fillet for equal setbacks. With
+// unequal widths the cubic still meets both street edges tangentially.
+Point arc(Point p, Point q, Point enter, Point exit, double turn, double t) {
+  const double c = std::cos(.25 * turn);
+  const double handle = glm::distance(p, q) / (3. * c * c);
+  const double u = 1. - t;
+  return glm::mix(p, q, t * t * (3. - 2. * t)) +
+         3. * handle * t * u * (u * enter - t * exit);
+}
+
 // Clip every incoming right-of-way to a chord of the same circle. Between
 // consecutive chords, the curb follows the two flanking road widths.
 // This also handles the long (>180 degree) gap on the outside of a bend.
@@ -175,7 +285,7 @@ Intersection junction(const Graph &g, unsigned node, std::vector<Arm> &arms,
   auto cap = [&](Arm &a) {
     a.cut = std::sqrt(radius * radius - a.half * a.half);
     auto d = unit(a.angle);
-    return profile(center + a.cut * d, left(d), a.half);
+    return profile(center + a.cut * d, left(d), RoadSection::surveyed(a.half));
   };
   std::vector<Sample> perimeter;
   for (unsigned i = 0; i < arms.size(); ++i) {
@@ -185,39 +295,54 @@ Intersection junction(const Graph &g, unsigned node, std::vector<Arm> &arms,
     j.boundary.push_back(r.back().p);
     for (int k = mid - 4; k <= mid + 4; ++k)
       perimeter.push_back(r[k]);
-    double start = a.angle + std::asin(a.half / radius);
-    double width =
-        gap(a, b) - std::asin(a.half / radius) - std::asin(b.half / radius);
-    int steps = std::max(2, int(std::ceil(radius * width / 1.25)));
+    const double angle = gap(a, b);
+    const double turn = angle - .5 * tau;
+    const auto enter = -unit(a.angle), exit = unit(b.angle);
+    const bool outside = turn > 0 || kind == Junction::Roundabout;
+    const auto radial = unit(a.angle + .5 * angle);
+    auto fillet = [&](int index, double t) {
+      const Point p = r[mid + index].p, q = s[mid - index].p;
+      if (kind != Junction::Roundabout && std::abs(turn) < 1.e-10)
+        return glm::mix(p, q, t);
+      if (!outside)
+        return arc(p, q, enter, exit, turn, t);
+      // An outside bend or an island needs two arcs. Route them through
+      // a station on the bisector, with the same tangent on either side.
+      const auto depth = .5 * (glm::distance(p, r.back().p) +
+                               glm::distance(q, s.front().p));
+      const auto crown = kind == Junction::Roundabout
+                             ? radius
+                             : std::lerp(.5 * (a.half + b.half), radius,
+                                         std::sin(.5 * turn));
+      const auto middle = center + radial * (crown - depth);
+      if (t < .5)
+        return arc(p, middle, enter, left(radial), .5 * turn, 2. * t);
+      return arc(middle, q, left(radial), exit, .5 * turn, 2. * t - 1.);
+    };
+    // Bound the change in direction per section, even on tight corners.
+    const int steps = std::max(8, int(std::ceil(std::abs(turn) * 9.)));
     Sample inner = r[mid + 4], bevel = r[mid + 5], outer = r[mid + 6];
+    double station = 0.;
+    auto chart = [&](Sample &toe, Sample &rim, Sample &edge) {
+      toe.uv = {station, 0};
+      rim.uv = {station, glm::distance(toe.p, rim.p)};
+      edge.uv = {station, glm::distance(toe.p, edge.p)};
+    };
+    chart(inner, bevel, outer);
     for (int k = 1; k <= steps; ++k) {
-      auto d = unit(start + width * k / steps);
-      bool end = k == steps;
-      // Bend ordinary corners inward toward the union of the two street
-      // strips. Keep a round perimeter only on traffic circles and the
-      // outside of sharp bends. The conservative reservation is unchanged.
-      double outerRadius = radius;
-      if (kind != Junction::Roundabout && gap(a, b) < tau * .63) {
-        auto extent = [&](Arm arm) {
-          auto dir = unit(arm.angle);
-          if (glm::dot(d, dir) < 0)
-            return arm.half;
-          return arm.half / std::max(.01, std::abs(glm::dot(d, left(dir))));
-        };
-        double road = std::max({extent(a), extent(b), 5.05});
-        outerRadius = std::min(radius, std::lerp(road, radius, .13));
-      }
-      Sample x =
-          end ? s[mid - 4] : Sample{center + (outerRadius - 1.2) * d, .09};
-      Sample y =
-          end ? s[mid - 5] : Sample{center + (outerRadius - 1.11) * d, .18};
-      Sample z = end ? s[mid - 6] : Sample{center + outerRadius * d, .18};
-      out.quad(out.meshes.sidewalks, inner, bevel, y, x, curb, end);
-      out.quad(out.meshes.sidewalks, bevel, outer, z, y, sidewalk, end);
+      double t = double(k) / steps;
+      Sample x{fillet(4, t), .09};
+      Sample y{fillet(5, t), .18};
+      Sample z{fillet(6, t), .18};
+      station -= glm::distance(inner.p, x.p);
+      chart(x, y, z);
+      out.kerbstone(inner, bevel, x, y, true);
+      out.quad(out.meshes.sidewalks, bevel, outer, z, y, sidewalk);
+      out.frontage(outer, z);
       inner = x;
       bevel = y;
       outer = z;
-      if (!end) {
+      if (k < steps) {
         perimeter.push_back(x);
         j.boundary.push_back(z.p);
       }
@@ -250,18 +375,36 @@ Polygon exclusionZone(const Graph &g, const Intersection &j) {
       reserveArm(points, e, e.b == j.node, j.radius);
   return hull(points);
 }
-Marking marking(const Edge &edge, double metres, bool nearCrossing) {
-  if (edge.road == Road::Path)
+static bool divided(const Edge &edge) {
+  // A service link can inherit a full two-way through reservation.
+  return edge.road != Road::Path && edge.width >= 8.;
+}
+Marking marking(const Edge &edge, double station, double stopDistance) {
+  if (edge.road == Road::Path) return Marking::None;
+  if (stopDistance < 0.) {
+    if (stopDistance >= -stopThickness) return Marking::StopLine;
+    if (stopDistance <= -stopThickness - stopGap &&
+        stopDistance >= Crossings::start - Crossings::stopEnd) return Marking::Crosswalk;
     return Marking::None;
-  if (nearCrossing && edge.road != Road::Highway)
-    return std::fmod(metres, .8) < .4 ? Marking::Crosswalk : Marking::None;
-  if (edge.road <= Road::Collector && std::fmod(metres, 6.) < 3.)
-    return Marking::CenterDash;
+  }
+  if (divided(edge)) {
+    if (stopDistance < solidLength) return Marking::CenterSolid;
+    if (stopDistance >= solidLength + 2. && std::fmod(station, 6.) < 3.) return Marking::CenterDash;
+  }
   return Marking::None;
 }
 Pavement pave(Graph &g, const Survey &sample,
               const std::function<bool(Point)> &emit) {
-  Builder out{sample, {}};
+  return paveWithProfile(g, sample, emit, [](const Edge &e, size_t, Point) {
+    return RoadSection::surveyed(e.width * .5);
+  });
+}
+
+Pavement paveWithProfile(Graph &g, const Survey &sample,
+                         const std::function<bool(Point)> &emit,
+                         const SectionAt &design, std::optional<ProfileCuts> cuts,
+                         const ForecourtAt &forecourt) {
+  Builder out{sample, forecourt, {}};
   std::vector<std::vector<Arm>> arms(g.nodes.size());
   std::vector<std::array<double, 2>> clips(g.edges.size());
   std::vector<Intersection> junctions;
@@ -295,6 +438,37 @@ Pavement pave(Graph &g, const Survey &sample,
     line.front() += a * glm::normalize(line[1] - line[0]);
     line.back() += b * glm::normalize(line[last - 1] - line[last]);
     Point n = left(glm::normalize(e.line[1] - e.line[0]));
+    // Both approaches share the dropped curb, zebra and stop-line stations.
+    std::vector<double> stations;
+    double length = 0.;
+    for (size_t j = 1; j <= last; ++j) {
+      if (cuts && cuts->edge == e.id && cuts->segment == j) {
+        const auto direction = glm::normalize(line[j] - line[j-1]);
+        for (Point point : cuts->positions)
+          stations.push_back(length + glm::dot(point - line[j-1], direction));
+      }
+      length += glm::distance(line[j - 1], line[j]);
+    }
+    const Crossings crossings(e.road, length, a, b);
+    // A dash split must never displace a nearby stop or ramp cut.
+    const auto customCuts = stations.size();
+    if (divided(e)) {
+      for (double t = 3.; t < length; t += 3.) {
+        if (crossings.marked && crossings.distance(t) <= Crossings::stopEnd + solidLength) continue;
+        if (std::none_of(stations.begin(), stations.begin()+customCuts,
+                         [t](double x) { return t <= x + .02 && x <= t + .02; }))
+          stations.push_back(t);
+      }
+    }
+    auto approach = [&](bool reverse) {
+      for (double t : {.15, .3, .45, Crossings::start, Crossings::end,
+                       4.35, 4.5, 4.65, 4.8, Crossings::stop, Crossings::stopEnd,
+                       Crossings::stopEnd + solidLength, Crossings::stopEnd + solidLength + 2.})
+        stations.push_back(reverse ? length - t : t);
+    };
+    if (crossings.marked && crossings.first) approach(false);
+    if (crossings.marked && crossings.last) approach(true);
+    std::ranges::sort(stations);
     double distance = 0.;
     for (size_t j = 1; j <= last; ++j) {
       auto delta = line[j] - line[j - 1];
@@ -307,35 +481,60 @@ Pavement pave(Graph &g, const Survey &sample,
         auto next = left(glm::normalize(line[j + 1] - line[j]));
         miter = (normal + next) / (1. + glm::dot(normal, next));
       }
-      auto cross = [&](double t) {
-        return std::min(j == 1 && a > 0 ? t : 1.e6,
-                        j == last && b > 0 ? len - t : 1.e6);
-      };
       auto section = [&](double t) {
         double u = t / len;
-        return profile(glm::mix(line[j - 1], line[j], u), glm::mix(n, miter, u),
-                       e.width * .5,
-                       std::clamp(std::abs(cross(t) - 2.) - 1., 0., 1.));
+        const double d = crossings.distance(distance + t);
+        const double ramp = crossings.ramp(distance + t);
+        const auto center = glm::mix(line[j - 1], line[j], u);
+        const auto shape = design(e,j,center);
+        auto row = profile(center,glm::mix(n,miter,u),shape,ramp);
+        const auto axis = glm::mix(n, miter, u);
+        for (auto &v : row) {
+          const auto offset = glm::dot(v.p - row[mid].p, axis) / glm::dot(axis,axis);
+          v.uv = {distance+t, offset};
+          v.lane = float(offset/shape.lane);
+          v.wear = float(glm::smoothstep(0.,3.,d));
+        }
+        // Restrict the dense lateral splits to the zebra itself. The
+        // ordinary profile has the outer edge of the white shoulder line.
+        const bool striped = crossings.marked && d >= Crossings::start - .02 &&
+                             d <= Crossings::end + .02;
+        return Station{row, shape.stopDistance,
+                       striped ? Zebra::fit(shape.lane) : Zebra{}};
       };
       auto r = section(0);
       for (double t = 0; t < len;) {
-        auto z = t + (cross(t) < 4.5 ? .4 : 1.2);
-        if (z > len - .02)
-          z = len;
+        // Snap splits within two centimetres of a miter to the miter itself.
+        const auto split = std::ranges::upper_bound(stations, distance + t + .02);
+        const auto next = split == stations.end() ? len : std::min(len, *split - distance);
+        const double z = next - t > 1.22 ? t + 1.2 : next > len - .02 ? len : next;
         auto s = section(z);
-        double midPoint = .5 * (t + z), d = cross(midPoint);
-        bool crossing = d > 1 && d < 3.;
-        auto stripe = marking(e, crossing ? d : distance + midPoint, crossing);
-        for (int k = 0; k < 2 * mid; ++k) {
-          int index = std::min(std::abs(k - mid), std::abs(k + 1 - mid));
-          auto color = index >= 3             ? band(index)
-                       : e.road == Road::Path ? sidewalk
-                                              : asphalt;
-          if ((index <= 2 && stripe == Marking::Crosswalk) ||
-              (index == 0 && stripe == Marking::CenterDash))
-            color = paint;
-          out.quad(index >= 4 ? out.meshes.sidewalks : out.meshes.streets, r[k],
-                   s[k], s[k + 1], r[k + 1], color);
+        const double midPoint = distance + .5 * (t + z);
+        const double d = crossings.distance(midPoint);
+        const double stop = crossings.marked ? d - Crossings::stopEnd :
+                            std::numeric_limits<double>::infinity();
+        const double block = .5 * (r.stopDistance + s.stopDistance);
+        const bool atStart = a > 0 && (b == 0 || midPoint < .5 * length);
+        // The district owns its mid-block white paint. Both paths share
+        // the solid approach and the exact stop cut, with no vertex fade.
+        const auto stripe = block < 0. ? Marking::None : marking(e, midPoint, std::min(stop, block));
+        for (auto *row : {&r.row, &s.row})
+          for (auto &v : *row) v.edgePaint = stop >= 0. && block >= 0. ? 1.f : 0.f;
+        carriageway(out, r, s, e.road, stripe, atStart);
+        for (int side : {-1, 1}) {
+          const int toe = mid + 4 * side, rim = mid + 5 * side;
+          out.kerbstone(r.row[toe], r.row[rim], s.row[toe], s.row[rim], side < 0);
+          const int k = side < 0 ? 0 : rim;
+          const bool warning = stripe == Marking::Crosswalk || block < -stopThickness - stopGap;
+          auto slab = [&](const Row &row, int index) {
+            auto v = row[index];
+            v.lane = warning ? 1.f + float(glm::distance(v.p, row[rim].p)) : 0.f;
+            return v;
+          };
+          out.quad(out.meshes.sidewalks, slab(r.row,k), slab(s.row,k),
+                   slab(s.row,k+1), slab(r.row,k+1), sidewalk);
+          if (side < 0) out.frontage(r.row.front(), s.row.front());
+          else out.frontage(s.row.back(), r.row.back());
         }
         t = z;
         r = s;

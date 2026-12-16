@@ -38,7 +38,7 @@ set(shader_sources debug/triangle.vert debug/triangle.frag material/mesh.vert
     material/mesh.frag material/home.frag postprocess/overlay.vert postprocess/overlay.frag
     shadow/shadow.vert shadow/coverage.frag shadow/shadow_cutout.frag postprocess/tone.vert postprocess/tone.frag
     postprocess/walk_tone.frag)
-set(shader_dependencies ${shader_sources} common/scene.glsl common/draw.glsl common/coverage.glsl
+set(shader_dependencies ${shader_sources} material/facade.glsl common/scene.glsl common/draw.glsl common/coverage.glsl
     common/cutout.glsl common/film.glsl common/walk_coverage.glsl lighting/brdf.glsl shadow/filter.glsl)
 list(TRANSFORM shader_dependencies PREPEND "shaders/")
 set(shader_outputs "${OMG_SHADER_DIR}/manifest.json" "${OMG_SHADER_DIR}/transition.frag.spv"
@@ -66,11 +66,25 @@ target_compile_definitions(omg_rhi PRIVATE OMG_SHADOW_SIZE=${OMG_SHADOW_SIZE}
 add_dependencies(omg_rhi omg_shaders)
 add_library(omg_platform engine/platform/window.cpp)
 target_link_libraries(omg_platform PUBLIC omg_options SDL3::SDL3 omg_foundation)
-add_library(omg_planet engine/planet/topology.cpp engine/planet/lod.cpp engine/terrain/surface.cpp
+add_library(omg_diffusion engine/diffusion/dit.cpp)
+target_link_libraries(omg_diffusion PUBLIC omg_options)
+target_compile_options(omg_diffusion PRIVATE -O3 -ffp-contract=off -fno-fast-math)
+set(OMG_DIFFUSION_ASSETS "${PROJECT_SOURCE_DIR}/assets")
+add_library(omg_flow_train STATIC EXCLUDE_FROM_ALL tools/flow_train.cpp)
+target_link_libraries(omg_flow_train PUBLIC omg_diffusion glm::glm)
+target_compile_definitions(omg_flow_train PRIVATE OMG_DIFFUSION_ASSETS="${OMG_DIFFUSION_ASSETS}")
+target_compile_options(omg_flow_train PUBLIC -O3 -ffp-contract=off -fno-fast-math)
+foreach(domain IN ITEMS terrain nature)
+  add_executable(omg_${domain}_train EXCLUDE_FROM_ALL tools/${domain}_train.cpp)
+  target_link_libraries(omg_${domain}_train PRIVATE omg_flow_train)
+endforeach()
+set_source_files_properties(engine/terrain/diffusion_terrain.cpp engine/environment/diffusion_nature.cpp
+    PROPERTIES COMPILE_DEFINITIONS "OMG_DIFFUSION_ASSETS=\"${OMG_DIFFUSION_ASSETS}\"")
+add_library(omg_planet engine/terrain/diffusion_terrain.cpp engine/planet/topology.cpp engine/planet/lod.cpp engine/terrain/surface.cpp
     engine/terrain/collision.cpp engine/streaming/tiles.cpp engine/persistence/planet_state.cpp)
-target_link_libraries(omg_planet PUBLIC omg_foundation)
+target_link_libraries(omg_planet PUBLIC omg_foundation omg_diffusion)
 target_compile_options(omg_planet PRIVATE -ffp-contract=off)
-add_library(omg_environment_core engine/environment/world.cpp engine/environment/weather.cpp
+add_library(omg_environment_core engine/environment/diffusion_nature.cpp engine/environment/world.cpp engine/environment/weather.cpp
     engine/environment/hydrology.cpp engine/environment/indoor.cpp engine/environment/ecology.cpp
     engine/environment/journal.cpp engine/environment/report.cpp)
 target_link_libraries(omg_environment_core PUBLIC omg_planet)
@@ -122,11 +136,15 @@ add_executable(omg_settlement_bench tools/settlement_bench.cpp)
 target_link_libraries(omg_settlement_bench PRIVATE omg_settlement)
 add_executable(omg_settlement_audit tools/settlement_audit.cpp)
 target_link_libraries(omg_settlement_audit PRIVATE omg_settlement)
+add_library(omg_nature game/runtime/foliage.cpp game/runtime/nature_meshes.cpp game/runtime/nature_textures.cpp game/runtime/surface_maps.cpp)
+target_link_libraries(omg_nature PUBLIC omg_environment_core glm::glm)
+target_compile_options(omg_nature PRIVATE -ffp-contract=off -fno-fast-math)
+set_source_files_properties(game/runtime/nature_textures.cpp game/runtime/surface_maps.cpp game/runtime/verge.cpp PROPERTIES COMPILE_OPTIONS "$<$<CONFIG:Release>:-O3>")
 add_executable(omg_runtime game/runtime/metro_geometry.cpp game/runtime/metro_surface.cpp game/runtime/metro_camera.cpp game/runtime/metro_view.cpp
     game/runtime/metro_display.cpp game/runtime/metro_streetscape.cpp game/runtime/metro_yards.cpp game/runtime/metro_world.cpp
     game/runtime/metro_groves.cpp
-    game/runtime/civilization_overlay.cpp game/runtime/civilization_session.cpp game/runtime/crossing.cpp game/runtime/cultivation.cpp game/runtime/settlement_landscape.cpp game/runtime/settlement_pages.cpp game/runtime/settlement_view.cpp game/runtime/environment_view.cpp game/runtime/foliage.cpp game/runtime/planet_session.cpp game/runtime/main.cpp game/runtime/runtime.cpp game/runtime/window_check.cpp)
-target_link_libraries(omg_runtime PRIVATE omg_platform omg_rhi omg_home glm::glm)
+    game/runtime/civilization_overlay.cpp game/runtime/civilization_session.cpp game/runtime/crossing.cpp game/runtime/cultivation.cpp game/runtime/settlement_landscape.cpp game/runtime/settlement_pages.cpp game/runtime/settlement_view.cpp game/runtime/environment_view.cpp game/runtime/planet_session.cpp game/runtime/main.cpp game/runtime/runtime.cpp game/runtime/window_check.cpp)
+target_link_libraries(omg_runtime PRIVATE omg_nature omg_platform omg_rhi omg_home glm::glm)
 include(game/hillside/targets.cmake)
 include(game/highrise/targets.cmake)
 include(game/shop/targets.cmake)
@@ -165,6 +183,19 @@ if(BUILD_TESTING)
   if(CMAKE_BUILD_TYPE STREQUAL "Release")
     add_test(NAME environment.year COMMAND "${Python3_EXECUTABLE}" "${PROJECT_SOURCE_DIR}/tests/environment_year.py" $<TARGET_FILE:omg_environment>)
   endif()
+  foreach(domain IN ITEMS terrain nature)
+    set(test_target omg_diffusion_${domain}_tests)
+    add_executable(${test_target} tests/diffusion_${domain}.cpp tests/diffusion_model.cpp)
+    target_link_libraries(${test_target} PRIVATE omg_environment_core GTest::gtest_main)
+    target_compile_definitions(${test_target} PRIVATE OMG_DOMAIN="${domain}"
+        OMG_DIFFUSION_ASSETS="${OMG_DIFFUSION_ASSETS}")
+    if(CMAKE_SYSTEM_NAME STREQUAL "Linux" AND NOT OMG_SANITIZER)
+      target_link_options(${test_target} PRIVATE -Wl,--wrap=malloc,--wrap=calloc,--wrap=realloc)
+      target_compile_definitions(${test_target} PRIVATE OMG_WRAP_MALLOC)
+    endif()
+    add_test(NAME diffusion.${domain} COMMAND ${test_target})
+  endforeach()
+  target_link_libraries(omg_diffusion_nature_tests PRIVATE omg_nature)
   add_executable(omg_planet_tests tests/planet_lod.cpp tests/planet_stream.cpp tests/planet_terrain.cpp tests/planet_state.cpp)
   target_link_libraries(omg_planet_tests PRIVATE omg_planet GTest::gtest_main)
   gtest_discover_tests(omg_planet_tests DISCOVERY_MODE PRE_TEST)

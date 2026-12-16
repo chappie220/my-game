@@ -18,7 +18,15 @@ struct AvatarMeshes {
     float eyeZ{}, crown{};
 };
 AvatarMeshes avatar(const character::Model&,const character::Profile&,character::Pose={});
-struct CarMeshes { std::shared_ptr<const Mesh> body, glass; };
+struct CarPart {
+    std::shared_ptr<const Mesh> mesh;
+    Material material;
+    bool glazing;
+};
+struct CarMeshes {
+    std::vector<CarPart> parts;
+    glm::vec3 driverEye;
+};
 CarMeshes car(vehicles::Model);
 std::shared_ptr<const Mesh> coast(const settlement::walkable::XiangzhouSite&);
 std::shared_ptr<Overlay> panel(city::home::hud::Font&,unsigned width,unsigned height,std::span<const std::string> lines,

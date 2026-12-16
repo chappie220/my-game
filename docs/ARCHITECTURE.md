@@ -8,6 +8,9 @@
 | omg_platform | 窗口、逻辑输入、事件、可执行文件资源路径 | SDL3、基础事件队列 |
 | engine/renderer | 网格、材质、光源、帧描述、裁剪与渲染图 | GLM、标准库，参考场景另使用 Scene 和 ResourceManager |
 | omg_rhi | 设备生命周期、呈现、回读、时间戳 | Vulkan 1.3、SDL Vulkan Surface、平台资源路径、帧描述 |
+| omg_diffusion | 只读 DiT 模型、按线程使用的 Arena 和流匹配采样 | C++23 标准库 |
+| omg_planet | 球面坐标、[地形残差投影](DIFFUSION_WORLD.md)、碰撞与瓦片流送 | omg_foundation、omg_diffusion |
+| omg_environment_core | 气候、水文、群落与自然物斑块接地 | omg_planet |
 | omg_settlement | 地表测量、街区与建筑、室内平面、房间空气 | omg_environment_core |
 | omg_home | 步行碰撞、操作、声音、存档和室内画面提取 | omg_settlement、omg_platform，可选 FreeType 与 Fontconfig |
 | omg_runtime | 将输入映射为相机操作、渲染场景和诊断配置 | 上述组件 |

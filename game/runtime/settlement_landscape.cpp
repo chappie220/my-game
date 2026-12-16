@@ -1,3 +1,5 @@
+#include "game/runtime/foliage.hpp"
+#include "game/runtime/nature_assets.hpp"
 #include "game/runtime/settlement_landscape.hpp"
 #include <algorithm>
 #include <glm/gtc/matrix_transform.hpp>
@@ -45,82 +47,65 @@ void shade(Mesh &m, const Grid &g, const Polygon &outline, F color) {
     }
 }
 
-std::shared_ptr<Mesh> tree(bool near, bool palm = false) {
+// Retain the warm-climate palm silhouette, with a ringed shaft and hanging leaflets.
+std::shared_ptr<const Mesh> palm(bool near) {
   auto m = std::make_shared<Mesh>();
-  auto face = [&](V a, V b, V c, V tint) {
-    auto t = glm::normalize(b - a);
-    auto n = glm::normalize(glm::cross(t, c - a));
-    for (auto q : {a, b, c}) {
-      m->indices.push_back(m->vertices.size());
-      m->vertices.push_back({q, n, tint, {0, .89f}, {}, {t, 1}});
-    }
+  constexpr V up{0, 0, 1};
+  auto radial = [](float a) { return V{std::cos(a), std::sin(a), 0}; };
+  auto quad = [&](unsigned i, unsigned step) {
+    m->indices.insert(m->indices.end(), {i, i+1, i+step, i+1, i+step+1, i+step});
   };
-  auto ring = [](float t) { return V{std::cos(t), std::sin(t), 0}; };
-  constexpr V up{0, 0, 1}, bark{.17, .106, .055};
-  unsigned sides = near ? 10 : 6;
-  for (unsigned i = 0; i < sides; i++) {
-    float a = 6.2831853f * i / sides, b = 6.2831853f * (i + 1) / sides;
-    auto u = ring(a) * .19f, v = ring(b) * .19f;
-    auto tip = up * (palm ? 6.1f : 4.65f);
-    face(u - .28f * up, v - .28f * up, tip + .61f * v, bark);
-    face(u - .28f * up, tip + .61f * v, tip + .61f * u, bark);
-  }
-  if (palm) {
-    // Feathered fronds fan out from a raised crown. Use two-sided
-    // geometry so their silhouettes also read from the pavement.
-    unsigned leaves = near ? 17 : 11;
-    int divisions = near ? 6 : 3;
-    for (unsigned i = 0; i < leaves; ++i) {
-      float angle = i * 2.4f;
-      V radial = ring(angle), across = glm::cross(up, radial);
-      float tier = float(i % 4) / 3.f;
-      V tint = glm::mix(V{.038, .17, .048}, V{.27, .48, .073}, tier);
-      auto point = [&](float t, float side) {
-        float width = (.065f + .36f * std::sin(3.1415926f * t));
-        return 6.06f * up + radial * ((2.82f - 1.32f * tier) * t) +
-               up * ((2.f + 1.5f * tier) * t - (3.2f - 1.5f * tier) * t * t) +
-               width * (side * across - .58f * std::abs(side) * up);
-      };
-      for (int k = 0; k < divisions; ++k)
-        for (float side : {-1.f, 1.f}) {
-          float t = float(k) / divisions, next = float(k + 1) / divisions;
-          V a = point(t, 0), b = point(next, 0), c = point(next, side),
-            d = point(t, side);
-          V color = side > 0 ? tint : tint * .76f;
-          face(a, b, c, color);
-          face(a, c, d, color);
-          face(c, b, a, color);
-          face(d, c, a, color);
-        }
-    }
-    m->finalize();
-    return m;
-  }
-  // Offset overlapping leaf clusters, tapered under the canopy.
-  for (unsigned j = 0; j < (near ? 6u : 2u); ++j) {
-    auto center = (j ? 1.12f : 0.f) * ring(j * 2.4f) +
-                  up * (j ? 4.35f + .44f * std::sin(float(j)) : 5.46f);
-    float radius = near ? (j ? 1.54f : 1.82f) : 2.16f;
-    for (unsigned i = 0; i < sides; i++) {
-      auto vertex = [&](float k, float h) {
-        auto t = 6.2831853f * k / sides + 1.4f * j + .19f * h;
-        return center + radius * (ring(t) * (.91f + .09f * std::cos(3 * t)) +
-                                  (.44f * h + .1f * std::sin(5 * t)) * up);
-      };
-      auto a = vertex(i, -1), b = vertex(i + 1, -1), c = vertex(i + 1, 1),
-           d = vertex(i, 1);
-      auto color = glm::mix(V{.028, .125, .049}, V{.152, .334, .059},
-                            .45f + .42f * std::sin(3.f * j + 1.4f * i));
-      face(a, b, d, color * .78f);
-      face(b, c, d, color);
-      face(d, c, center + 1.1f * radius * up, color * 1.32f);
-      face(b, a, center - radius * up, color * .54f);
+  const unsigned sides = near ? 14 : 7;
+  for (unsigned j = 0; j <= 5; ++j) {
+    const float v = j / 5.f;
+    for (unsigned i = 0; i <= sides; ++i) {
+      const float u = float(i) / sides;
+      const V n = radial(6.2831853f * u);
+      const V p = (6.44f*v-.28f)*up + (.2f-.08f*v)*n + V(.32f*v*v,0,0);
+      if (i && j)
+        quad(unsigned(m->vertices.size())-sides-2, sides+1);
+      m->vertices.push_back({p,n,V(.92f),{0,.8f},{u,5*v},{glm::cross(up,n),1}});
     }
   }
+  const auto shaft = unsigned(m->indices.size());
+  m->subsets.push_back({0,shaft,unsigned(env::Surface::deciduousBark)});
+  const unsigned steps = near ? 7 : 3;
+  for (unsigned i = 0; i < (near ? 19u : 13u); ++i) {
+    const V r = radial(i*2.4f), across = glm::cross(r,up);
+    const float tier = (i%4)*.333333f, reach = 3.05f-1.45f*tier;
+    for (unsigned j = 0; j <= steps; ++j) {
+      const float v = float(j)/steps;
+      const float slope = 2.2f+1.5f*tier - (6.5f-2.9f*tier)*v;
+      const V mid = V(.32f,0,6.1f) + reach*v*r +
+                    up*v*(2.2f+1.5f*tier-(3.25f-1.45f*tier)*v);
+      const V n = glm::normalize(reach*up-slope*r);
+      for (int k = -1; k <= 1; ++k) {
+        const auto tangent = glm::normalize(across - .38f*k*n);
+        const auto normal = glm::normalize(n + .38f*k*across);
+        if (j && k > -1)
+          quad(unsigned(m->vertices.size())-4,3);
+        m->vertices.push_back({mid + .55f*k*tangent, normal, V(.58f+.41f*v),
+                              {0,.875f},{.5f+.5f*k,v},{tangent,1}});
+      }
+    }
+  }
+  m->subsets.push_back({shaft,unsigned(m->indices.size())-shaft,unsigned(env::Surface::frond)});
   m->finalize();
   return m;
 }
 } // namespace
+
+void Planting::draw(Frame &frame) const {
+  std::vector<glm::mat4> broadleaf, palms;
+  for (const auto &tree : trees)
+    (tree.palm ? palms : broadleaf).push_back(tree.transform);
+  env::Foliage::grove(frame, env::Foliage::geometry(env::Element::secondary), broadleaf);
+  if (!palms.empty()) {
+    static const Geometry fan{palm(true), palm(false), 40};
+    env::Foliage::grove(frame, fan, palms);
+  }
+}
+
 V districtTint(Form f) {
   constexpr V palette[] = {{.73, .58, .36}, {.91, .39, .20},  {.13, .48, .76},
                            {.99, .68, .13}, {.54, .28, .82},  {.045, .57, .63},
@@ -158,7 +143,7 @@ void surfaceLots(Mesh &m, const Snapshot &s, bool parcels, bool footprints) {
       if (parcels)
         return districtTint(p.form);
       if (p.form == Form::Park)
-        return glm::mix(base, V{.048, .292, .102}, .84f);
+        return glm::mix(base, V{.087, .147, .043}, .84f);
       if (footprints)
         return V{.135, .177, .19};
       auto depth = distanceTo(q, p.boundary[0], p.boundary[1]);
@@ -184,10 +169,7 @@ Planting plantStreets(const Snapshot &s) {
   Planting result;
   if (s.site.layout.rings == 1)
     return result;
-  result.crown = {tree(true), tree(false), 95};
   bool warm = s.site.candidates.at(s.site.chosen.value()).temperature > 289.;
-  if (warm)
-    result.palm = {tree(true, true), tree(false, true), 86};
   auto &grid = *s.grid;
   std::vector<std::pair<Point, Point>> walks;
   for (auto &b : s.buildings) {
@@ -237,6 +219,8 @@ Planting plantStreets(const Snapshot &s) {
     auto transform =
         glm::scale(glm::rotate(m, float(key % 628) * .01f, V{0, 0, 1}),
                    V(scale, scale, scale * (.89f + .0035f * (key % 100))));
+    if (!palm)
+      transform = glm::scale(glm::rotate(transform, 1.5707963f, V{1, 0, 0}), V(1.24f));
     result.trees.push_back({transform, palm});
   };
   for (auto &e : s.graph.edges) {

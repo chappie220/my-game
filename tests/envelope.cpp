@@ -73,8 +73,62 @@ TEST(Envelope, SteppedFloorsShareMeshOpeningsAndServiceIds) {
     EXPECT_EQ(env.windows[i].corners, replay.windows[i].corners);
   }
 }
+TEST(Envelope, BalconyDoorsMeetSlabsAndLeaveOrdinarySillsIntact) {
+  for (double insulation : {0., .9}) {
+    Architecture style;
+    style.insulation = insulation;
+    style.balcony = 1.;
+    auto b = lot(style, Zone::Residential, Form::Tower).at(0);
+    b.floors = 5;
+    b.height = 17.;
+    const auto env = envelope(b, {});
+    auto mesh = buildingMesh(b, true);
+    const auto distant = buildingMesh(b, false);
+    unsigned doors = 0, windows = 0;
+    for (const auto &w : env.windows) {
+      if (w.wall || !w.floor)
+        continue;
+      const auto &base = w.corners[0];
+      const double floor = env.floors.at(w.floor).base;
+      if (base.z > floor + .001) {
+        EXPECT_GT(base.z - floor, .7);
+        ++windows;
+        continue;
+      }
+      ++doors;
+      EXPECT_NEAR(base.z, floor, .0001);
+      EXPECT_GT(w.corners[2].z - floor, 2.25);
+      const auto axis = glm::normalize(w.corners[1] - base);
+      const auto center = (base + w.corners[1]) * .5;
+      const auto half = glm::distance(center, base);
+      bool pane = false, slab = false, post = false, handrail = false;
+      for (const auto &v : mesh.vertices) {
+        const auto delta = glm::dvec3(v.position) - center;
+        if (std::abs(glm::dot(delta, axis)) > half + .17)
+          continue;
+        const auto depth = glm::dot(delta, w.outward);
+        if (std::abs(delta.z) < .001) {
+          pane |= std::abs(depth) < .001 && v.metalRough.y <= -9;
+          slab |= depth > 1. && v.normal.z > .99f && v.metalRough.y == 18;
+          post |= depth > 1. && v.metalRough.y == 19;
+        }
+        handrail |= depth > 1. && delta.z > 1. && delta.z < 1.12 &&
+                    v.metalRough.y == 19;
+      }
+      EXPECT_TRUE(pane && slab && post && handrail) << w.id;
+      EXPECT_TRUE(std::ranges::any_of(distant.vertices, [&](const Vertex &v) {
+        const auto delta = glm::dvec3(v.position) - center;
+        return v.metalRough.y == 19 && std::abs(delta.z - 1.095) < .001 &&
+               std::abs(glm::dot(delta, axis)) < half + .17 &&
+               glm::dot(delta, w.outward) > 1.;
+      })) << w.id;
+    }
+    EXPECT_GE(doors, b.floors - 1);
+    EXPECT_GT(windows, 0u);
+  }
+}
 TEST(Envelope, ProxyUsesTheRealUpperStoreyOpeningsAndGlass) {
-  for (auto use : {Use::Apartment, Use::Office}) {
+  for (auto use : {Use::Apartment, Use::Office, Use::Shop}) {
     Architecture style;
     style.insulation = .9;
     style.shade = .85;
@@ -91,8 +145,25 @@ TEST(Envelope, ProxyUsesTheRealUpperStoreyOpeningsAndGlass) {
       return v.metalRough.x < 0.f && v.metalRough.y < 0.f;
     });
     ASSERT_NE(glass, mesh.vertices.end());
+    // The two triangles share the room chart. A continuous pane band
+    // repeats horizontally once per bay and vertically once per floor.
+    EXPECT_TRUE(std::ranges::any_of(mesh.vertices, [](const Vertex &v) {
+      return v.metalRough.y == 17 || v.metalRough.y == 20;
+    }));
+    for (const auto &v : mesh.vertices) {
+      if (v.metalRough.x < 0 && v.metalRough.y < 0) {
+        EXPECT_GE(v.uv.x, 0.f);
+        EXPECT_EQ(v.uv.x, std::floor(v.uv.x));
+        EXPECT_TRUE(v.uv.y==0.f || v.uv.y==1.f);
+      }
+    }
     auto shade = int(std::round(-glass->metalRough.y)) - 1;
-    EXPECT_EQ(shade >= 4, use == Use::Office);
+    const auto program = use == Use::Shop ? 32 : use == Use::Office ? 4 : 0;
+    for (const auto &v : mesh.vertices) {
+      if (v.metalRough.y >= 0) continue;
+      const auto flags = int(std::round(-v.metalRough.y)) - 1;
+      EXPECT_EQ(flags & (32 | 4), program);
+    }
     unsigned checked = 0;
     double storey = env.floors[1].base - env.floors[0].base;
     for (unsigned i = 0; i < reduced.vertices.size(); ++i) {
@@ -107,7 +178,12 @@ TEST(Envelope, ProxyUsesTheRealUpperStoreyOpeningsAndGlass) {
       ASSERT_GT(v.uv.y, start.uv.y);
 
       auto code = glm::vec2(256.f * v.metalRough.x, -v.metalRough.y);
-      EXPECT_EQ((int(code.y) - 1) & 7, shade);
+      const int flags = int(code.y) - 1;
+      EXPECT_EQ(flags & (32 | 7), shade & (32 | 7));
+      if (flags >> 6) {
+        EXPECT_EQ(use, Use::Apartment);
+        EXPECT_EQ(flags >> 6, int(std::round(v.uv.x)));
+      }
       for (unsigned level = unsigned(std::round(std::max(1.f, start.uv.y)));
            level < unsigned(std::round(v.uv.y)); ++level) {
         ASSERT_LT(level, env.floors.size());
@@ -121,7 +197,7 @@ TEST(Envelope, ProxyUsesTheRealUpperStoreyOpeningsAndGlass) {
           EXPECT_NEAR(w.corners[2].z, z + glm::fract(code.y) * storey, .001);
           ++count;
         }
-        if (use == Use::Apartment) {
+        if (use != Use::Office) {
           EXPECT_EQ(count, unsigned(std::round(v.uv.x)));
           EXPECT_NEAR(std::floor(code.x) / 255., v.normal.y > .5 ? .38 : .57,
                       .002);

@@ -62,7 +62,8 @@ void dress(const Maker &base, const Window &w, const Room &room) {
   center[v] = w.wall == 1 || w.wall == 2 ? b.lo[v] : b.hi[v];
   center.z = std::min(b.hi.z + .115, room.clear.hi.z - .108);
   auto m = base.at(center, std::array{-X, -Y, X, Y}[w.wall]);
-  auto hem = std::max(b.lo.z + .036, room.clear.lo.z + .98);
+  const bool patio = b.lo.z < room.clear.lo.z + .001;
+  auto hem = patio ? b.lo.z + .04 : std::max(b.lo.z + .036, room.clear.lo.z + .98);
   auto length = center.z - hem;
   auto trim = fabric(derive(room.id, 958) % 4);
   auto linen = room.id & 2 ? cream : canvas;

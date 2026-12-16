@@ -627,11 +627,8 @@ void SettlementView::update(Frame &frame, Scene &scene, const Window &window,
   if (!layers_) {
     if (farms_)
       submitInstance(frame, Geometry{farms_, {}}, glm::mat4(1), materials);
-    for (auto &tree : planting_.trees)
-      submitInstance(frame, tree.palm ? planting_.palm : planting_.crown,
-                     tree.transform, materials);
-    for (auto &m : trees_)
-      submitInstance(frame, plants_.tree(), m, materials);
+    planting_.draw(frame);
+    env::Foliage::grove(frame, env::Foliage::geometry(env::Element::canopy), trees_);
   }
   if (walk_) walk_->draw(frame);
 }

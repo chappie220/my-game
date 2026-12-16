@@ -16,6 +16,7 @@ constexpr D mountain{-.6923189076, .5633605848, .450909505};
 struct Site {
   D axis;
   double height;
+  double heading{}, pitch{};
 };
 const std::map<std::string, Site> sites{
     {"globe", {{.48, .32, 1}, 10000000}},
@@ -24,11 +25,17 @@ const std::map<std::string, Site> sites{
     {"equator", {{1, 0, 0}, 2600000}},
     {"high", {{-.32, .92, .12}, 550000}},
     {"mountain", {mountain, 1300}},
+    {"ridge", {mountain, 450, .53}},
+    {"gorge", {{-.499384930245, .658427673755, .563105398552}, 580, .095}},
     {"canyon", {{-.720278722, -.4211338377, .5512212382}, 900}},
     {"coast", {{-.05016925973, -.7744228209, .6306760974}, 30000}},
     {"plateau", {{0, 0, 1}, 4200}},
     {"plain", {plain, 350}},
     {"walk", {plain, 1.75}},
+    {"forest", {{-.0984172890131, -.0895741945090, .9911056961300}, 1.75}},
+    {"woodland", {{-0.09840230498857, -0.08958030606329, 0.99110663170077}, 1.75, 0.66, -0.017}},
+    {"canopy", {{-0.09841744456273, -0.08957320978286, 0.99110576968147}, 1.75, -0.18, -0.187}},
+    {"deadwood", {{-0.09840119536269, -0.08957969647092, 0.99110679698094}, 1.75, -1.34, 0.385}},
     {"edge", {{1, 0, 1}, 2300}},
     {"corner", {{1, 1, 1}, 120000}}};
 Site startingSite(const RuntimeConfig &c) {
@@ -74,15 +81,21 @@ void logFile(std::ofstream &out, const std::filesystem::path &path,
 }
 } // namespace
 Session::Session(const RuntimeConfig &c, ResourceManager &catalog, Scene &scene, TaskSystem &workers)
-     : config_(c), workers_(workers),
+     : config_(c),
       civilization_(c.terrainOnly ? std::nullopt :
         std::optional<city::CivilizationSession>(std::in_place,c,catalog)),
-      def_(civilization_ ? civilization_->world() : Definition{1,c.seed}),
+      def_([&] {
+        auto def = civilization_ ? civilization_->world() : Definition{1,c.seed};
+        def.effort = c.aiEffort;
+        return def;
+      }()),
       stream_(catalog, def_, 16, 48, 960),
       debug_(c.tileDebug) {
   const auto site = startingSite(c);
   state_.up = unitDirection(site.axis);
   state_.altitude = site.height;
+  state_.heading = site.heading;
+  pitch_ = site.pitch;
   if (!c.worldSave.empty()) {
     slot_=loadWorld(c.worldSave,def_);
     if (slot_) {
@@ -104,7 +117,7 @@ Session::Session(const RuntimeConfig &c, ResourceManager &catalog, Scene &scene,
       slot_->profile=character::randomize(def_.seed);
     }
   }
-  if(c.environment) environment_.emplace(workers,def_,c,
+  environment_.emplace(workers,def_,c,
       slot_ && state_.revision ? std::optional{slot_->hour} : std::nullopt);
   if (!c.worldState.empty()) {
     if (c.route != "fixed")
@@ -121,7 +134,7 @@ Session::Session(const RuntimeConfig &c, ResourceManager &catalog, Scene &scene,
           "uploads,mesh_bytes,cache_"
           "bytes,visible,resident,generated,generation_ms,mesh_ms,collision_ms,"
           "latency_ms,cancelled,"
-          "evicted,hits,face,altitude,walk_m,lod");
+          "evicted,hits,face,altitude,walk_m,lod,canopy,secondary,shrub,fern,boulder,log,rock");
   if (!c.tileLog.empty())
     logFile(events_, c.tileLog.string() + ".events.csv",
             "frame,epoch,tile,stitch,state,priority,error");
@@ -277,8 +290,6 @@ bool Session::land(Frame &frame, const city::Lease &lease, unsigned index) {
   }
   if (landing_->creator)
     district_->setCreator(true);
-  if (!environment_)
-    environment_.emplace(workers_, def_, config_);
   landing_.reset();
   desiredHeight_.reset();
   syncPlayer(1.75);
@@ -344,6 +355,11 @@ void Session::updateDistrict(Frame &frame, Scene &scene, const Window &window,
       environment_->outdoorAt(state_.up,glm::length(district_->playerPlanetPosition())-def_.radius), climate_};
   district_->setFlightBlend(float(glm::smoothstep(0., 1., lift_)));
   district_->updateInPlanet(frame, window, time, float(w)/h, index, light, stream_.active(), def_);
+  if (!district_->inCreator()) {
+    const D eye = anchor_->toPlanet({frame.eyeWorld.x, frame.eyeWorld.y, frame.eyeWorld.z});
+    natureVisible_ = environment_->plants(frame, def_, stream_.active(), eye, anchor_->planetTileModel(eye),
+                         civilization_->surveyReserves());
+  }
   scene.transform(player_).position = district_->playerPlanetPosition();
   syncPlayer(1.75);
   if (ready_) {
@@ -360,8 +376,9 @@ void Session::updateDistrict(Frame &frame, Scene &scene, const Window &window,
 
 void Session::update(Frame &frame, Scene &scene, const Window &window,
                      const FrameTiming &time, unsigned index) {
+  natureVisible_ = {};
   const bool replay = config_.route == "unified-handoff";
-  if (ready_ && environment_)
+  if (ready_)
     environment_->tick(time.fixedDelta * (replay ? 1 : time.fixedSteps) * config_.weatherSpeed);
   if (mode_ == Mode::GroundedDistrict) {
     if (district_->wantsTakeoff())
@@ -510,8 +527,8 @@ void Session::draw(Frame &frame, D eye, D forward) {
   const D up = state_.up;
   auto north = glm::cross(up, east_);
   frame.light.intensity=5.2f;
-  const auto sun = environment_?environment_->light(frame,up):glm::normalize(up * .47 + north * .28 - east_ * .92);
-  const float width = float(std::clamp(state_.altitude * 3., 70., 50000.));
+  const auto sun = config_.environment || district_ ?environment_->light(frame,up):glm::normalize(up * .47 + north * .28 - east_ * .92);
+  const float width = float(std::clamp(state_.altitude * 3., 16., 50000.));
   frame.shadows = config_.shadows && state_.altitude < 20000;
   frame.shadowStrength = 1.f - glm::smoothstep(13000.f,20000.f,float(state_.altitude));
   auto center =
@@ -533,7 +550,7 @@ void Session::draw(Frame &frame, D eye, D forward) {
         glm::translate(glm::mat4(1), relativeFloat(tile->origin, eye));
     const auto first = frame.draws.size();
     submitInstance(frame, {mesh, {}}, model, {&m, 1});
-    if(environment_) environment_->terrain(frame,first,*tile);
+    if(config_.environment || district_) environment_->terrain(frame,first,*tile);
     if (debug_)
       for (auto i = first; i < frame.draws.size(); ++i)
         frame.draws[i].debugLevel = 1 + tile->patch.tile.level;
@@ -542,11 +559,18 @@ void Session::draw(Frame &frame, D eye, D forward) {
   frame.blendSphere={};
   const bool localCity=district_ && !debug_ && state_.altitude<10000. &&
       glm::distance(state_.up,unitDirection(anchor_->originPlanet()))*def_.radius<8900.;
-  if(environment_&&!debug_ && !localCity) environment_->plants(frame,def_,stream_.active(),eye);
   if(localCity) district_->drawFlight(frame,eye);
   if (civilization_ && !civilization_->draw(frame,eye,state_.altitude,debug_,localCity?districtLayout_:std::nullopt)
       && (config_.route=="settlements" || config_.route=="unified-handoff" || !presented_))
     ready_=false;
+  if (!debug_ && state_.altitude < 200.) {
+    std::vector<glm::dvec4> reserves;
+    if (civilization_)
+      reserves = civilization_->surveyReserves();
+    if (frame.blendSphere.w > 0.f)
+      reserves.emplace_back(glm::normalize(eye + D(frame.blendSphere)), frame.blendSphere.w);
+    natureVisible_ = environment_->plants(frame, def_, stream_.active(), eye, glm::mat4(1.f), reserves);
+  }
   // Loading submissions advance the upload fence, but offscreen itineraries
   // never present or capture their partial city pages.
   if (config_.headless && !ready_ && (config_.planetPlay || config_.route=="settlements"))
@@ -574,6 +598,8 @@ void Session::submitted(const RenderStats &gpu, const Frame &,
     for (unsigned i = 0; i < levels.size(); ++i)
       if (levels[i])
         stats_ << i << ':' << levels[i] << '|';
+    for (auto count : natureVisible_)
+      stats_ << ',' << count;
     stats_ << '\n';
   }
   if (tiles_.is_open() && loggedEpoch_ != s.epoch) {
@@ -612,7 +638,7 @@ void Session::finish() {
   if (district_)
     district_->finish();
   const bool committed = ready_ || (district_ && !landing_);
-  if (environment_ && committed) environment_->finish(config_);
+  if (committed) environment_->finish(config_);
   if (stats_.is_open())
     stats_.close();
   if (tiles_.is_open())

@@ -406,7 +406,11 @@ omg::RuntimeConfig parse(int argc, char **argv) {
         const std::set<std::string> views{"creator","front","three-quarter","female","bust","full","street","drive","quest","aerial","audit"};
         if((sceneOptions.contains("--xiangzhou-view") &&
            (!config.headless || (!views.contains(config.xiangzhouView) &&
-              !(config.planetPlay && (config.xiangzhouView=="roam" || config.xiangzhouView=="survey-home"))))) || config.building || config.cutaway ||
+              !(config.planetPlay && (config.xiangzhouView=="roam" || config.xiangzhouView=="vehicle" ||
+                 config.xiangzhouView=="vehicle-side" || config.xiangzhouView=="trail" ||
+                 config.xiangzhouView=="trail-side" || config.xiangzhouView=="intersection" ||
+                 config.xiangzhouView=="facades" || config.xiangzhouView=="street-fixtures" ||
+                 config.xiangzhouView=="survey-home"))))) || config.building || config.cutaway ||
            (config.xiangzhouPlay && (config.route!="fixed" || !config.cityPlan.empty() ||
                                      config.planet || !config.worldState.empty())) ||
            !config.cityChanges.empty() || config.triangle || config.moveCamera || config.orthographic || config.checkWindow ||

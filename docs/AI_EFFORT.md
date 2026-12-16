@@ -1,4 +1,12 @@
-# Layout inference effort
+# 推理计算量
+
+## 行星地形和自然物
+
+`--planet` 与 `--planet --play` 的地形及生态生成采用下表的五档积分预算。档位随世界定义传递给工作任务，并参与瓦片缓存键。世界存档标识保持不变。需要复现相同局部形态时应同时固定模型、种子、档位、LOD 和气候时间。
+
+Very High 和 Ultra 的地形评分惩罚平均高程偏移和相邻位置的过大起伏，生态评分奖励活跃候选并扣除拥挤代价。所有档位共用同样的水面、接地、接缝和占地约束。高档会显著增加首次进入和气候刷新耗时。详见[模型与验收](DIFFUSION_WORLD.md)。
+
+## Layout inference effort
 
 `--ai-effort low|medium|high|very_high|ultra` applies to HillsideHouse,
 HighRise, Shop, MixedUse and the walkable settlement (including its streaming

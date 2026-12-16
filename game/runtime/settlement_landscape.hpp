@@ -20,7 +20,7 @@ struct Planting {
     glm::mat4 transform;
     bool palm;
   };
-  Geometry crown, palm;
+  void draw(Frame &) const;
   std::vector<Tree> trees;
 };
 Planting plantStreets(const Snapshot &);
