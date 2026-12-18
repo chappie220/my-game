@@ -58,6 +58,62 @@ std::shared_ptr<Overlay> hud(const Commute &game, int width, int height) {
                                    jobs.careers[n].level(),
                                    jobs.careers[n].qualified));
     rows.emplace_back("ENTER CLOSE");
+  } else if (game.downtown()) {
+    using enum transport::Service;
+    auto &a = state.mobility.ride;
+    auto &m = state.mobility;
+    auto &n = game.network;
+    auto p = game.urban();
+    auto station = n.metro.nearest(p.x);
+    if (a.aboard()) {
+      auto t = game.trip(a.line, a.vehicle);
+      auto &l = n.line(a.line);
+      rows = {a.line == Metro ? "M1   /  METRO"
+              : a.line == B2  ? "B2   /  CENTRAL"
+                              : "B3   /  RING",
+              std::string(l.stops[t.leg].name),
+              std::format("NEXT {}    {} S", l.stops[(t.leg + 1) % 4].name,
+                          t.until / 60),
+              std::format("LOAD {} / {}", t.load + 1, l.capacity)};
+      if (driver(task.owner) && task.active()) {
+        rows.push_back(
+            std::format("DUTY {} / 2   {}", m.duty.legs,
+                        money(economy::piecework(task.quote, 10000))));
+        rows.push_back(task.pauses         ? "J RESUME  /  NPC RELIEF"
+                       : m.duty.dispatched ? "E VERIFY AT NEXT STOP"
+                                           : "E AUTHORIZE DISPATCH");
+        rows.emplace_back("J RELIEF  X RELEASE");
+      } else {
+        rows.emplace_back("E EXIT AT OPEN DOOR");
+        rows.emplace_back("TAB DRIVE AT TERMINAL");
+      }
+    } else if (game.depth() < -.1) {
+      rows = {"M1 / " + std::string(n.line(Metro).stops[station].name),
+              m.paid ? "TICKET VERIFIED" : "E TAP AT GATE  /  3.00",
+              "E AT ANY OPEN DOOR"};
+    } else {
+      rows = {"INDUSTRIAL CITY  /  9.6 KM", "B1  B2  B3     M1    F1",
+              std::format("M1 ENTRANCE   {:.0f} M",
+                          distance(p, Point(n.metro.x[station], 15)))};
+      for (auto route : {B2, B3}) {
+        auto &l = n.line(route);
+        for (unsigned i = 0; i < l.stops.size(); i++) {
+          auto stop = n.stop(route, i);
+          if (distance(p, stop) < 60)
+            rows.push_back(std::format(
+                "B{}  {:.1f} M   NEXT {} S", unsigned(route) + 1,
+                distance(p, stop),
+                transport::nextArrival(l, m.elapsed(route, state.tick), i) /
+                    60));
+        }
+      }
+      if (std::abs(p.x - n.metro.x[2]) < 234)
+        rows.emplace_back("INTERCITY NOT YET OPEN (M6)");
+      rows.emplace_back("E BOARD   R PASS   O MAP");
+    }
+    rows.push_back("TRANSIT CARD " + money(m.card));
+    rows.push_back("F1 ORE " + std::to_string(state.chain.rail.delivered) +
+                   " T");
   } else if (game.atPower()) {
     auto a = game.power();
     auto &s = state;
@@ -357,11 +413,11 @@ std::shared_ptr<Overlay> hud(const Commute &game, int width, int height) {
     rows.push_back(game.notice);
   int scale = width >= 850 && height >= 550 ? 2 : 1;
   int step = scale * 11;
-  int pw = std::min(width,
-                    (game.atPanel() || game.atAssembly() || game.showReceipts
-                         ? 204
-                         : 169) *
-                        scale),
+  int pw = std::min(width, (game.atPanel() || game.atAssembly() ||
+                                    game.showReceipts || game.downtown()
+                                ? 204
+                                : 169) *
+                               scale),
       ph = std::min(height, step * int(rows.size()) + scale * 11);
   int x = std::min(22, width - pw), y = std::min(24, height - ph);
   if (!game.showReceipts && game.atPower() && game.station() == Station::Pump)

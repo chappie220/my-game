@@ -330,7 +330,11 @@ void main() {
     vec2 slope;
     bool moulding = type==19 || type==20;
     bool plank = type==23;
-    if (type<0) {
+    if (type==26) {
+        // Large planar screen panels mirror the real platform light spacing.
+        // The repeating residential rippled-glass finish distorts these strips.
+        slope = vec2(0.);
+    } else if (type<0) {
         // Existing street and roof geometry has no interior finish code.
         rough = max(.78,rough);
         float chips = grain(metric,56.,width);
@@ -368,7 +372,7 @@ void main() {
     vec3 f=scene.fog.rgb;
     vec3 hdr;
     float alpha=detailTag;
-    if(type==14 || type==16 || type==25) {
+    if(type==14 || type==16 || type==25 || type==26) {
         float flute = sin(uv.x*2.*pi/.015)*resolve(67.,width);
         if (type==16) N=unitVector(N+.39*flute*T);
         N=faceforward(N,-V,G);
@@ -382,6 +386,17 @@ void main() {
         // intensity of the sky increase the contrast against a lit room.
         hdr*=mix(vec3(.81),c,.25)+vec3(.08);
         alpha=.177+.61*grazing;
+        // Platform glazing reflects the three ceiling strips. UV height is in metres
+        // from the sill and all panes share the platform's longitudinal axis.
+        if (type==26) {
+            float reach = (3.895-uv.y)*abs(R.y)/max(.001,R.z);
+            float gap = min(abs(reach-1.81),min(abs(reach-5.02),abs(reach-7.765)));
+            float aa = max(.026,fwidth(reach));
+            float strip = (1.-smoothstep(.084,.124+aa,gap))*min(1.,.119/aa)*step(.0,R.z);
+            float edge = exp(-128.*min(uv.x,1.-uv.x));
+            hdr = vec3(.067,.123,.141)+vec3(.96,1.19,1.32)*strip+edge*.41;
+            alpha = .146+.22*grazing+.12*edge;
+        }
         if (type==25 && dot(G,V)>0.) {
             hdr*=vec3(.16,.24,.28);
             alpha=.52+.31*grazing;

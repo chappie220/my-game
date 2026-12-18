@@ -47,7 +47,7 @@ Result Line::act(Action action, const city::Plant &p, unsigned quality,
     return Result::Duplicate;
   switch (action) {
   case Action::Claim:
-    if (t.active() || jobs.occupation == employment::Occupation::BusDriver)
+    if (t.active())
       return Result::WrongStage;
     jobs.claim(difficulty);
     part = fixture = 0;

@@ -273,13 +273,16 @@ add_library(omg_industry
     engine/economy/piecework.cpp engine/employment/tasks.cpp
     engine/architecture/campus.cpp engine/industry/equipment.cpp
     engine/industry/robot.cpp engine/industry/line.cpp
+    engine/transport/network.cpp engine/transport/timetable.cpp engine/transport/passenger.cpp engine/transport/metro.cpp engine/transport/railway.cpp
     engine/transport/bus.cpp engine/architecture/workshop.cpp)
 target_link_libraries(omg_industry PUBLIC omg_settlement omg_hillside_core)
 target_compile_options(omg_industry PRIVATE -ffp-contract=off)
 target_link_libraries(omg_world_save PUBLIC omg_industry)
-add_library(omg_commute game/industrial/energy.cpp game/industrial/field.cpp game/industrial/commute.cpp game/industrial/replay.cpp)
+add_library(omg_commute game/industrial/transit.cpp game/industrial/transit_replay.cpp
+    game/industrial/energy.cpp game/industrial/field.cpp game/industrial/commute.cpp game/industrial/replay.cpp)
 target_link_libraries(omg_commute PUBLIC omg_world_save)
 target_sources(omg_runtime PRIVATE
+    game/industrial/transit_map.cpp game/industrial/district.cpp game/industrial/metro.cpp game/industrial/railway.cpp
     game/industrial/power_station.cpp game/industrial/stockyard.cpp game/industrial/fabrication.cpp game/industrial/underground.cpp game/industrial/research.cpp
     game/industrial/equipment.cpp game/industrial/campus.cpp
     game/industrial/surfaces.cpp game/industrial/coach.cpp game/industrial/hall.cpp
@@ -345,6 +348,21 @@ if(BUILD_TESTING)
         "${PROJECT_SOURCE_DIR}/tests/energy_walk.py" $<TARGET_FILE:omg_runtime>
         "${CMAKE_BINARY_DIR}/energy-captures")
     set_tests_properties(runtime.m4_energy_supply_loop PROPERTIES TIMEOUT 480 LABELS gpu RUN_SERIAL ON
+        ENVIRONMENT_MODIFICATION "DISPLAY=unset:;WAYLAND_DISPLAY=unset:;WAYLAND_SOCKET=unset:;XAUTHORITY=unset:;SDL_VIDEO_DRIVER=set:dummy;SDL_AUDIO_DRIVER=set:dummy")
+  endif()
+endif()
+
+if(BUILD_TESTING)
+  add_executable(omg_transit_tests tests/transit.cpp)
+  target_link_libraries(omg_transit_tests PRIVATE omg_commute)
+  foreach(case IN ITEMS transport.city_network_m5 transport.metro_and_transfers transport.freight_rail_and_drivers)
+    add_test(NAME ${case} COMMAND omg_transit_tests ${case})
+  endforeach()
+  if(OMG_GRAPHICS_TESTS)
+    add_test(NAME runtime.m5_multimodal_transit COMMAND "${Python3_EXECUTABLE}"
+        "${PROJECT_SOURCE_DIR}/tests/transit_walk.py" $<TARGET_FILE:omg_runtime>
+        "${CMAKE_BINARY_DIR}/transit-captures")
+    set_tests_properties(runtime.m5_multimodal_transit PROPERTIES TIMEOUT 480 LABELS gpu RUN_SERIAL ON
         ENVIRONMENT_MODIFICATION "DISPLAY=unset:;WAYLAND_DISPLAY=unset:;WAYLAND_SOCKET=unset:;XAUTHORITY=unset:;SDL_VIDEO_DRIVER=set:dummy;SDL_AUDIO_DRIVER=set:dummy")
   endif()
 endif()

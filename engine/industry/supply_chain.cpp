@@ -66,8 +66,9 @@ bool SupplyChain::conserved() const {
     if (b.held() > spec.storage ||
         Wide(spec.initial) + b.imported + b.produced !=
             Wide(b.held()) + b.consumed + b.delivered + b.scrap ||
-        b.inTransit != t.lots || b.reserved != e.reserved ||
-        b.inProgress != e.inProgress || b.awaiting != e.awaiting)
+        Id(b.inTransit) != Id(t.lots) + (i == unsigned(Ore) ? rail.load : 0) ||
+        b.reserved != e.reserved || b.inProgress != e.inProgress ||
+        b.awaiting != e.awaiting)
       return false;
     if (t.id) {
       if (!ids.insert(t.id).second || t.id >= route.next || !t.lots || !t.eta ||
@@ -78,7 +79,11 @@ bool SupplyChain::conserved() const {
     made += b.produced;
     used += b.consumed;
   }
-  return made == used && pendingOre <= playerOre &&
+  return rail.received <= rail.manifest &&
+         rail.manifest - rail.received == unsigned(rail.load > 0) &&
+         rail.load <= 16 &&
+         Wide(rail.delivered) + rail.load <= bin(Ore).imported &&
+         made == used && pendingOre <= playerOre &&
          playerOre - pendingOre <= bin(Ore).imported && route.next;
 }
 void SupplyChain::deliverCart() {
@@ -156,7 +161,7 @@ void SupplyChain::advance(unsigned intervals, const energy::Allocation &power) {
         }
         if (b.finished && !route.trucks[i].id) {
           route.dispatch(g, b.finished, market.price(g, b.available));
-          b.inTransit = b.finished;
+          b.inTransit += b.finished;
           b.finished = 0;
         }
       }

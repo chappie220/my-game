@@ -1,8 +1,10 @@
 #include "engine/transport/bus.hpp"
 #include "engine/settlement/paving_surface.hpp"
 #include "engine/settlement/roads.hpp"
+#include "engine/transport/network.hpp"
 #include <algorithm>
 #include <cmath>
+#include <numbers>
 #include <stdexcept>
 namespace omg::transport {
 namespace {
@@ -292,5 +294,47 @@ bool cabinClear(Point q) {
   return q.x > -3.59 && q.x < doorX + doorClearance &&
          (std::abs(q.y) < .29 ||
           (std::abs(q.x - doorX) < doorClearance && q.y > -.92 && q.y < 0));
+}
+
+Frame Network::vehicle(Service s, const Trip &t, int car) const {
+  auto &l = line(s);
+  auto a = l.stops.at(t.leg).platform,
+       b = l.stops[(t.leg + 1) % l.stops.size()].platform;
+  if (s == Service::B3 && t.leg >= 2) {
+    auto &path = ring[t.leg - 2];
+    double u = path.back().station * t.fraction;
+    auto next =
+        std::lower_bound(path.begin() + 1, path.end(), u,
+                         [](const auto &v, double d) { return v.station < d; });
+    auto &prev = *(next - 1);
+    auto dir = normalize(next->p - prev.p);
+    return {glm::mix(prev.p, next->p,
+                     (u - prev.station) / (next->station - prev.station)),
+            {dir, V(-dir.y, dir.x, 0), V(0, 0, 1)}};
+  }
+  if (s == Service::Metro)
+    return metro.pose(std::lerp(a.x, b.x, t.fraction) + car * coach);
+  double dir = a.y < 0 ? 1. : -1.;
+  double x = std::lerp(a.x, b.x, t.fraction), y = a.y,
+         angle = dir > 0 ? 0. : std::numbers::pi;
+  if (a.y != b.y) {
+    double r = std::abs(y), d = l.edges[t.leg].length * t.fraction;
+    double approach = std::abs(b.x - a.x) + 16;
+    if (d < approach)
+      x = a.x + dir * d;
+    else if (d < approach + std::numbers::pi * r) {
+      double u = (d - approach) / r;
+      x = b.x + dir * (16 + r * sin(u));
+      y = a.y * cos(u);
+      angle += u;
+    } else {
+      x = b.x + dir * (l.edges[t.leg].length - d);
+      y = b.y;
+      angle += std::numbers::pi;
+    }
+  }
+  return {
+      {x, y, 0},
+      {{cos(angle), sin(angle), 0}, {-sin(angle), cos(angle), 0}, {0, 0, 1}}};
 }
 } // namespace omg::transport

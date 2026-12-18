@@ -159,6 +159,27 @@ void drawScene(Frame &frame, const Commute &game, const Models &models,
   };
   using enum industry::Machine;
   auto localYard = transform(campus.source.frame);
+  if (models.transit && game.inField() && game.position().x < -110 &&
+      daylight > 0) {
+    auto &m = *models.transit;
+    auto root = transform(game.cityFrame());
+    draw(m.siding, root);
+    if (game.position().x < -230)
+      draw(m.land, root);
+    auto &freight = s.chain.rail;
+    auto &n = game.network;
+    auto t =
+        transport::service(n.line(transport::Service::Freight), freight.tick);
+    double u =
+        std::lerp(n.mineX, n.warehouseX, t.leg ? 1 - t.fraction : t.fraction);
+    draw(m.locomotive, root * transform(transport::freightPose(u)));
+    for (int k = 0; k < 4; k++) {
+      auto car = root * transform(transport::freightPose(u - 16.5 - 13.65 * k));
+      draw(k == 3 ? m.flat : m.hopper, car);
+      if (k < 3 && freight.load)
+        draw(m.ore, car);
+    }
+  }
   if (!models.road.empty()) {
     auto &field = game.field;
     auto pos = game.position();
@@ -518,7 +539,9 @@ void drawScene(Frame &frame, const Commute &game, const Models &models,
 }
 void View::update(Frame &f, const Window &w, const FrameTiming &time,
                   float aspect, unsigned index) {
-  if (config.energyReplay)
+  if (config.transitReplay)
+    game.transitLoop(index);
+  else if (config.energyReplay)
     game.energyLoop(index);
   else if (config.undergroundReplay)
     game.explore(index);
@@ -592,11 +615,36 @@ void View::update(Frame &f, const Window &w, const FrameTiming &time,
               << " pump=" << count(models.pump)
               << " freight=" << count(models.freight) << '\n';
   }
-  drawScene(f, game, models, aspect, config.campusReplay && index == 0);
+  bool map =
+      game.downtown() && (game.mapOpen || (config.transitReplay && index == 0));
+  if (!models.transit &&
+      (game.downtown() || (game.inField() && game.position().x < -110 &&
+                           game.position().y >= 24 && game.position().y < 28)))
+    models.transit = std::make_unique<TransitModels>(game.network);
+  if (game.downtown()) {
+    drawDistrict(f, game, models, aspect, map);
+    // A train or a bus may be submitted after the station it serves.
+    // Complete opaque depth first, then composite glazing from back to front.
+    auto glassBegin = std::stable_partition(
+        f.draws.begin(), f.draws.end(),
+        [](const Draw &d) { return !d.material.blended(); });
+    std::ranges::stable_sort(
+        glassBegin, f.draws.end(), std::greater{}, [](const Draw &d) {
+          auto &b = d.mesh->bounds;
+          auto v = d.model * glm::vec4(.5f * (b.minimum + b.maximum), 1.f);
+          return glm::dot(v, v);
+        });
+  } else {
+    f.shadows = true;
+    drawScene(f, game, models, aspect, config.campusReplay && index == 0);
+  }
   auto [width, height] = w.pixels();
-  if ((!config.energyReplay || index >= 3) && !config.hideHud &&
-      (!config.undergroundReplay || index == 7) &&
-      (!config.campusReplay || index == 3 || index == 7))
+  if (map && !config.hideHud)
+    f.overlay = transitMap(game.network, f.viewProjection, width, height);
+  else if ((!config.transitReplay || index == 0 || index == 7) &&
+           (!config.energyReplay || index >= 3) && !config.hideHud &&
+           (!config.undergroundReplay || index == 7) &&
+           (!config.campusReplay || index == 3 || index == 7))
     f.overlay = hud(game, width, height);
   else
     f.overlay.reset();

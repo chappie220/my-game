@@ -2,6 +2,7 @@
 #include "engine/architecture/research.hpp"
 #include "engine/input/input.hpp"
 #include "engine/persistence/world_save.hpp"
+#include "engine/transport/network.hpp"
 namespace omg::industrial {
 using transport::Point;
 using transport::V;
@@ -45,6 +46,21 @@ public:
   architecture::Campus campus;
   architecture::Research field;
   energy::Distribution distribution;
+  transport::Network network;
+  Point urban() const { return network.gateway - position(); }
+  bool downtown() const {
+    return !state().rider && urban().x > 0 && !atPower();
+  }
+  transport::Frame cityFrame() const;
+  transport::Trip trip(transport::Service, unsigned vehicle = 0) const;
+  transport::Frame attachment(const planet::IndustrialState &) const;
+  void transitAction(Command);
+  void transitStep();
+  void transitLoop(unsigned);
+  void transitWalk(Point);
+  void transitWait(transport::Service, unsigned);
+  double depth() const { return state().feet.z - campus.source.frame.origin.z; }
+
   energy::Allocation power() const;
   void energyLoop(unsigned);
   void dispatch(Command);
@@ -73,6 +89,6 @@ public:
   void save();
   void replay(unsigned frame);
   std::string notice;
-  bool showReceipts{};
+  bool showReceipts{}, mapOpen{};
 };
 } // namespace omg::industrial

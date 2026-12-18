@@ -21,8 +21,9 @@ Commute::Commute(std::filesystem::path path)
                            std::to_string(int(cause)));
                      })
                  .value()),
-      field(campus, survey, def_), distribution(energy::Distribution::connect(
-                                       survey.utilities, site.plant)) {
+      field(campus, survey, def_),
+      distribution(energy::Distribution::connect(survey.utilities, site.plant)),
+      network(campus, field, site.bus, survey.site.layout.id) {
   auto &s = world_.industrial.emplace();
   s.layout = survey.site.layout.id;
   s.home = site.rooms[0].building;
@@ -76,7 +77,16 @@ void Commute::reload() {
       throw std::invalid_argument("lift attachment mismatch");
     auto &home = site.rooms[0];
     auto local = home.local(pos);
-    if (auto z = field.ground(q, s.lift); z) {
+    auto &ride = s.mobility.ride;
+    if (ride.aboard()) {
+      if (distance(attachment(s).world(ride.local), s.feet) > 1e-6)
+        throw std::invalid_argument("transit attachment mismatch");
+    } else if (q.x < network.gateway.x) {
+      double depth = s.feet.z - campus.source.frame.origin.z;
+      auto floor = network.ground(network.gateway - q, s.mobility.paid, depth);
+      if (!floor || std::abs(*floor - depth) > 1e-6)
+        throw std::invalid_argument("invalid district position");
+    } else if (auto z = field.ground(q, s.lift); z) {
       if (std::abs(*z + campus.source.frame.origin.z - s.feet.z) > 1.e-6)
         throw std::invalid_argument("invalid underground height");
     } else if (yard ? (!campus.clear(q, s.open[1]) ||
@@ -127,6 +137,8 @@ V Commute::facing() const {
   auto &s = state();
   V v{std::cos(s.pitch) * std::cos(s.yaw), std::cos(s.pitch) * std::sin(s.yaw),
       std::sin(s.pitch)};
+  if (s.mobility.ride.aboard())
+    return attachment(s).axes * v;
   return s.rider ? vehicle().axes * v : v;
 }
 unsigned Commute::nearest() const {
@@ -168,6 +180,19 @@ void Commute::board() {
     notice = "WAIT AT OPEN DOOR";
     return;
   }
+  if (!s.rider) {
+    auto &line = network.line(Service::B1);
+    auto t = service(line, s.tick);
+    if (t.load >= line.capacity) {
+      notice = "FULL / NEXT TRIP";
+      return;
+    }
+    if (s.mobility.card < line.fareCents) {
+      notice = "R RENEW TRANSIT PASS";
+      return;
+    }
+    s.mobility.card -= line.fareCents;
+  }
   s.stepFrom = q;
   if (s.rider)
     s.crossing = -36;
@@ -184,12 +209,22 @@ void Commute::operate(Command cmd) {
     showReceipts = !showReceipts;
     return;
   }
+  if (downtown()) {
+    transitAction(cmd);
+    return;
+  }
   if (atPower()) {
     dispatch(cmd);
     return;
   }
   if (inField()) {
     fieldAction(cmd);
+    return;
+  }
+  if (cmd == Command::Part && !s.rider &&
+      distance(Point(s.feet), site.bus.stops[nearest()].platform) < 1.4) {
+    s.mobility.card = 10000;
+    notice = "MUNICIPAL PASS RENEWED";
     return;
   }
   if (cmd == Command::Career) {
@@ -343,6 +378,39 @@ void Commute::operate(Command cmd) {
 }
 void Commute::walk(Point delta) {
   auto &s = state();
+  if (s.mobility.ride.aboard()) {
+    auto next = s.mobility.ride;
+    next.local += V(delta, 0);
+    if (next.line == Service::Metro && next.car * next.local.x < -coach) {
+      next.local.x += 2 * next.car * coach;
+      next.car = -next.car;
+    }
+    if (transport::interior(next))
+      s.mobility.ride = next;
+    return;
+  }
+  if (downtown() || (!s.rider && inField() && position().x < -278)) {
+    Point dest = network.gateway - campus.source.local(Point(s.feet) + delta);
+    if (dest.x > 0) {
+      auto z = network.ground(dest, s.mobility.paid, depth());
+      if (!z || std::abs(*z - depth()) > .36)
+        return;
+      if (*z > -.1)
+        for (auto l : {Service::B2, Service::B3})
+          for (unsigned i = 0; i < 2; i++) {
+            auto local = network.vehicle(l, trip(l, i)).local(V(dest, 0));
+            if (std::abs(local.x) < halfLength + .23 &&
+                std::abs(local.y) < halfWidth + .23)
+              return;
+          }
+      s.feet = cityFrame().world(V(dest, *z));
+      if (dest.y < 15)
+        s.mobility.paid = false;
+      return;
+    }
+    if (std::abs(dest.y) > 1.35)
+      return;
+  }
   if (s.rider) {
     auto &passenger = *s.rider;
     auto next = passenger.local + V(delta, 0);
@@ -445,6 +513,7 @@ void Commute::step(Input input) {
     } else
       s.feet = f.world(s.rider->local);
   }
+  transitStep();
   auto &l = s.line;
   auto q = site.rooms[1].local(Point(s.feet));
   l.service.intrusion =
@@ -455,5 +524,7 @@ void Commute::step(Input input) {
   l.refresh(site.plant);
   l.step();
   ++s.tick;
+  if (s.mobility.ride.aboard())
+    s.feet = attachment(s).world(s.mobility.ride.local);
 }
 } // namespace omg::industrial
