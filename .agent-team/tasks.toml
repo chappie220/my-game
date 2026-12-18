@@ -1487,3 +1487,44 @@ evidence = ".agent-team/reports/human-006.md，45 关节、17 形变、ABI 19"
 [task.gate.performance]
 result = "passed"
 evidence = ".agent-team/reports/human-006.md，同机位网格字节、绘制与过滤采样数"
+
+[[task]]
+id = "OMG-DX-001"
+title = "Windows 原生 Direct3D 12 后端"
+team = "Rendering"
+owner = "studio-cto"
+implementer = "studio-cto"
+input = "3bfed85 设备契约与现有场景着色器"
+output = "Windows 构建预设、DXIL、DXGI、离屏验证"
+paths = ["engine/rhi","engine/platform","CMakeLists.txt","CMakePresets.json","tools/dx12_shaders.py","game/runtime","engine/persistence","engine/core/wide_integer.hpp","engine/industry","engine/economy/piecework.cpp","engine/settlement/edits.cpp","engine/settlement/replay.cpp","engine/environment/journal.cpp","game/xiangzhou/profile.cpp"]
+depends = []
+acceptance = ["原生 D3D12 提交和离屏回读", "保留 Vulkan 默认路径", "独立测试和审查"]
+branch = "codex/omg-dx12-001"
+candidate = "ef778fd5134f34380c798854744a4c17b256db4fcee8050ee3affb04b031ea72"
+status = "Completed"
+
+[task.gate.build]
+result = "passed"
+evidence = ".agent-team/reports/dx12.md，Windows Release 运行时、图形测试和 18 个 DXIL"
+
+[task.gate.test]
+result = "passed"
+by = "test-engineer"
+evidence = ".agent-team/reports/dx12.md，DX12 预设 19/19，321×199 连拍。额外工业城回放在 CPU 选址阶段失败，桌面呈现未测"
+
+[task.gate.review]
+result = "passed"
+by = "independent-code-reviewer"
+evidence = ".agent-team/reports/dx12.md，复核计时、mip、ABI、围栏与验证层标记"
+
+[task.gate.static]
+result = "passed"
+evidence = ".agent-team/reports/dx12.md，Git 空白、Python 语法与调试层"
+
+[task.gate.interface]
+result = "passed"
+evidence = ".agent-team/reports/dx12.md，Device 接口保持不变，Vulkan 3 项通过，DX12 导入表无 Vulkan"
+
+[task.gate.performance]
+result = "passed"
+evidence = ".agent-team/reports/dx12.md，960×640，60 帧固定场景记录"

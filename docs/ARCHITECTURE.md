@@ -7,7 +7,7 @@
 | omg_foundation | 帧时钟、日志、资源槽、任务、场景和分块坐标 | C++ 标准库、Threads、GLM |
 | omg_platform | 窗口、逻辑输入、事件、可执行文件资源路径 | SDL3、基础事件队列 |
 | engine/renderer | 网格、材质、光源、帧描述、裁剪与渲染图 | GLM、标准库，参考场景另使用 Scene 和 ResourceManager |
-| omg_rhi | 设备生命周期、呈现、回读、时间戳 | Vulkan 1.3、SDL Vulkan Surface、平台资源路径、帧描述 |
+| omg_rhi | 设备生命周期、呈现、回读、时间戳 | Vulkan 1.3 或 Windows Direct3D 12、SDL3、平台资源路径、帧描述 |
 | omg_diffusion | 只读 DiT 模型、按线程使用的 Arena 和流匹配采样 | C++23 标准库 |
 | omg_planet | 球面坐标、[地形残差投影](DIFFUSION_WORLD.md)、碰撞与瓦片流送 | omg_foundation、omg_diffusion |
 | omg_environment_core | 气候、水文、群落与自然物斑块接地 | omg_planet |
@@ -15,7 +15,7 @@
 | omg_home | 步行碰撞、操作、声音、存档和室内画面提取 | omg_settlement、omg_platform，可选 FreeType 与 Fontconfig |
 | omg_runtime | 将输入映射为相机操作、渲染场景和诊断配置 | 上述组件 |
 
-引擎上层只向 `Device::draw` 提交 `Frame`。命令缓冲、布局转换、交换链和 Vk 对象由后端持有。当前 RHI 的设备接口足以支持三角形、索引网格和三个场景通道。Buffer、Image、Shader 和管线构造位于后端；独立跨后端资源 API 要等第二种实际调用需求再扩展。
+引擎上层只向 `Device::draw` 提交 `Frame`。构建时由 `OMG_RHI` 为同一个 `omg_rhi` 目标选定实现。命令、屏障、交换链与原生对象由后端持有。DX12 从 SDL3 窗口属性借用 HWND，无头运行时跳过 HWND 和 DXGI 交换链。两套实现共用 `engine/rhi/scene_data.hpp` 的场景和逐物体布局，以及 `mesh_ranges.hpp` 的几何页区间分配。当前 RHI 的设备接口足以支持三角形、索引网格和三个场景通道。Buffer、Image、Shader 和管线构造位于后端；独立跨后端资源 API 要等第二种实际调用需求再扩展。
 
 运行时显式选择 `Presentation::Window` 或 `Presentation::Offscreen`。两者共享帧图、命令提交、场景资源、时间戳及截图。无头模式下平台层用 SDL dummy 驱动持有进程内事件目标，跳过游戏手柄初始化。RHI 不创建显示表面，独立持有一张 sRGB 颜色附件。上次提交的 fence 完成后才复用它。改变尺寸或退出时设备先等待在途工作，随后销毁图像视图、图像和内存。没有可用的离屏设备或 dummy 驱动时返回错误，不会自动打开桌面窗口。
 
@@ -29,7 +29,7 @@
 
 ## 并发和边界
 
-SDL 和 Vulkan 队列提交均在主线程。工作池的就绪任务在互斥锁外运行，通过不可变依赖、终态互斥锁和条件变量同步。资源表由所属线程修改；已发布网格以不可变共享引用留存至 GPU 缓存释放。内存统计覆盖显式 PMR 分配。每个实例可有多个材质子集。GPU 缓冲按网格身份共享，按上一提交围栏回收。详见 [渲染设计](RENDERING.md)。
+SDL 和图形队列提交均在主线程。工作池的就绪任务在互斥锁外运行，通过不可变依赖、终态互斥锁和条件变量同步。资源表由所属线程修改；已发布网格以不可变共享引用留存至 GPU 缓存释放。内存统计覆盖显式 PMR 分配。每个实例可有多个材质子集。GPU 缓冲按网格身份共享，按上一提交围栏回收。详见 [渲染设计](RENDERING.md)。
 
 地理、气候、城市、流送与持久化的边界见 [世界生成设计](WORLD_GENERATION.md)。实际代码先实现坐标和分块接口。游戏经济、物理、AI、音频等模块将在出现可验证的调用链时加入。
 
