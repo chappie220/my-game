@@ -20,6 +20,8 @@ def capture(name, *options):
     print(result.stderr, file=sys.stderr)
     result.check_returncode()
     assert f"[{backend}] offscreen " in result.stderr and f"[{backend}] swapchain" not in result.stderr
+    if backend == "DX12":
+        assert "[DX12] debug layer enabled" in result.stderr
     assert "Rendered=6 " in result.stderr
     with path.open("rb") as stream:
         assert stream.readline().strip() == b"P6"

@@ -82,7 +82,10 @@ struct Device::State {
             break;
         }
         if (!device) throw std::runtime_error("DX12 requires a hardware adapter supporting Shader Model 6.0");
-        if (debug) check(device.As(&validation), "debug message queue");
+        if (debug) {
+            check(device.As(&validation), "debug message queue");
+            std::clog << "[DX12] debug layer enabled\n";
+        }
         D3D12_COMMAND_QUEUE_DESC desc{};
         check(device->CreateCommandQueue(&desc, IID_PPV_ARGS(&queue)), "direct queue");
         check(device->CreateCommandAllocator(desc.Type, IID_PPV_ARGS(&allocator)), "direct allocator");

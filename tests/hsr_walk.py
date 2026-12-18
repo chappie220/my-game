@@ -24,7 +24,7 @@ with tempfile.TemporaryDirectory() as tmp:
         (out / f"{[1,2,3,6,7,5,4,8][i]:02}.ppm").write_bytes(data)
     result.check_returncode()
     assert len(files) == 8 and result.stdout.count("[Intercity] frame=") == 8
-    assert "core and synchronization validation requested" in result.stdout
+    assert "core and synchronization validation requested" in result.stdout or "[DX12] debug layer enabled" in result.stdout
     assert result.stdout.count("[Rail resume]")==4 and "speed=300" in result.stdout and "[Rail meshes]" in result.stdout
     assert "[F2] station=" in result.stdout and "stock=12" in result.stdout
     assert "cents=120000 receipts=1" in result.stdout and "Rendered=8 " in result.stdout
