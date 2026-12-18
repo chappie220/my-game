@@ -170,6 +170,9 @@ float endPoint(ivec2 px,ivec2 stepDir,ivec2 across,float mid,float threshold,
 float airMix(Lens lens,float depth,float z,vec2 ray) {
     if (planetary() && !sheltered() && depth<1. && !lens.ortho)
         return fogOpacity(z*length(vec3(ray,1.)),dot(viewRay(ray),scene.sky.xyz),scene.weatherSurface.w);
+    // A local volume with a physical sky mesh has already applied range
+    // haze in the forward pass, including to the distant cloud layer.
+    if(scene.sky.w == -1.25) return 0.;
     return lens.ortho || depth>=1. ? 0. : 1.-exp2(-.0018*max(0.,z-8.));
 }
 // Reconstruct the two sides of a coverage transition separately, in the
@@ -447,6 +450,18 @@ void main() {
     } else {
         color = resolve(px,size-1,sky,lens,visibilityFactor,mist,z);
         if(scene.cockpitWeather.x>0.) color=windshield(color,ray,z,lens,vec2(size));
+    }
+    if(scene.sky.w == -1.25) {
+        // Broadband glare from nearby luminaires, integrated from the
+        // unclipped HDR attachment. Preserve lettering and daytime whites.
+        vec3 halo=vec3(0.);
+        for(int k=0;k<12;++k) {
+            float a=2.39996*float(k)+6.28*fract(sin(dot(vec2(px),vec2(14.679,72.431)))*7458.3);
+            vec2 r=vec2(cos(a),sin(a))*(1.2+.032*float(k*k));
+            vec3 source=texelFetch(hdrImage,clamp(px+ivec2(round(r)),ivec2(0),size-1),0).rgb;
+            halo+=clamp(source-vec3(1.6),vec3(0.),vec3(2.6));
+        }
+        color+=halo*.0046*(1.-color);
     }
     outColor=vec4(color,1.);
 }

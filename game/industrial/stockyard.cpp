@@ -44,7 +44,7 @@ void container(B &b, V o, double len) {
     }
   }
 }
-void tractor(B &b, V o) {
+void tractor(B &b, V o, bool glazed) {
   b.box(edge, o + V(0, 3.14, .819), {1.787, 6.217, .366}, .066);
   b.box(paint, o + V(0, 1.334, 1.654), {2.478, 2.534, .994}, .137);
   // The roof fairing rises gently to the trailer. A second radius wraps the
@@ -71,7 +71,8 @@ void tractor(B &b, V o) {
             .039);
     b.box(paint, o + V(1.162 * s, 2.339, 2.864), {.154, .454, 1.884}, .072);
     // Stepped aero skirts, door reveals, weatherstrips and the sill return.
-    b.box(black, o + V(1.162 * s, 1.367, 2.649), {.109, 1.703, 1.273}, .049);
+    if (!glazed)
+      b.box(black, o + V(1.162 * s, 1.367, 2.649), {.109, 1.703, 1.273}, .049);
     b.box(paint, o + V(s * 1.219, 1.355, 1.644), {.081, 1.551, .855}, .033);
     for (double z : {1.184, 1.272})
       b.box(edge, o + V(s * 1.245, 1.371, z), {.046, 1.566, .041}, .017);
@@ -82,7 +83,22 @@ void tractor(B &b, V o) {
     for (double z : {1.611, 1.672, 1.733})
       b.box(black, o + V(s * 1.254, 2.366, z), {.044, .239, .033}, .012);
     b.box(edge, o + V(1.229 * s, 1.379, 2.213), {.071, 1.553, .036}, .011);
-    b.box(tint, o + V(1.189 * s, 1.367, 2.649), {.062, 1.611, 1.188}, .027);
+    if (glazed) {
+      b.panel(glass, o + V(s * 1.204, 1.367, 2.649), s * 1.647 * Y, 1.211 * Z);
+      for (double y : {.554, 1.779, 2.169})
+        b.box(rubber, o + V(s * 1.197, y, 2.693), {.084, .081, 1.171}, .023);
+      auto seat = o + V(s * .631, 1.436, 2.198);
+      b.box(charcoal, seat, {.63, .683, .213}, .081);
+      b.box(rubber, seat + V(0, .346, .391), {.636, .158, .866}, .074);
+      b.box(charcoal, seat + V(0, .345, .901), {.481, .195, .243}, .073);
+      b.box(navy, o + V(s * .624, .832, 3.184), {1.128, .055, .271}, .021);
+      b.box(steel, o + V(s * .624, .801, 3.06), {1.051, .017, .022});
+      for (int i = 0; i < 6; ++i)
+        b.tube({{.107, .157, .185}, Surface::Fabric},
+               o + V(1.063 * s, 1.768 + i * .057, 2.158),
+               o + V(1.052 * s, 1.644 + i * .074, 3.221), .041, 16);
+    } else
+      b.box(tint, o + V(1.189 * s, 1.367, 2.649), {.062, 1.611, 1.188}, .027);
     b.box(paint, o + V(s * 1.204, 1.402, 3.386), {.091, 2.249, .303}, .031);
     b.patch(paint, 22, 6, X * s, [&](double u, double v) {
       double height = 3.235 + .569 * sin(u * pi * .5);
@@ -108,7 +124,19 @@ void tractor(B &b, V o) {
     b.box(inox, mirror + .109 * Y, {.211, .032, .647}, .015);
     b.box(amber, o + V(s * 1.238, .276, 1.331), {.039, .169, .064});
   }
-  b.patch(tint, 54, 14, -Y, [&](double u, double v) {
+  if (glazed) {
+    b.box(charcoal, o + V(0, .527, 2.174), {2.216, .76, .211}, .091);
+    b.box(navy, o + V(0, 2.52, 2.724), {2.34, .07, 1.331});
+    b.box(steel, o + V(0, 1.34, 3.294), {2.29, 2.172, .041});
+    auto hub = o + V(.584, .872, 2.449);
+    auto axis = normalize(V(0, .83, .61));
+    rim(b, black, hub, axis, .259, .027, 40);
+    for (int j = 0; j < 3; j++)
+      b.beam(black, hub, hub + .24 * radial(axis, j * 2 * pi / 3), .04, .033);
+    b.tube(rubber, hub - .38 * axis, hub, .062, 22);
+    b.box(black, o + V(-.487, .391, 2.35), {.354, .059, .226}, .015);
+  }
+  b.patch(glazed ? glass : tint, 54, 14, -Y, [&](double u, double v) {
     double t = u * 2 - 1;
     return o + V{1.186 * t, .019 + .211 * v + .151 * pow(t, 4),
                  2.059 + 1.277 * v - .063 * t * t};
@@ -195,9 +223,14 @@ void crane(B &b) {
   rim(b, edge, {24.1, 21, 6.419}, Y, .319, .064);
 }
 } // namespace
+Model roadHauler() {
+  B b;
+  tractor(b, {}, true);
+  return b.finish();
+}
 void Models::stockyard() {
   B b;
-  tractor(b, {25, 13, -.003});
+  tractor(b, {25, 13, -.003}, false);
   crane(b);
   V mast{18.277, 12.73, 0};
   b.tube(steel, mast, mast + 7.95 * Z, .094, 18);

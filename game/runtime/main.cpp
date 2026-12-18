@@ -30,8 +30,16 @@ omg::RuntimeConfig parse(int argc, char **argv) {
             if(config.industrialCity || i+1==argc || std::string_view(argv[++i])!="industrial-city")
                 throw std::invalid_argument("expected one --study industrial-city");
             config.industrialCity=true;
+        } else if(arg=="--city-quality"){
+            if(!sceneOptions.insert(arg).second || ++i==argc) throw std::invalid_argument("expected one --city-quality");
+            auto level=std::string_view(argv[i]);
+            if(level=="low")config.cityQuality=0;
+            else if(level=="medium")config.cityQuality=1;
+            else if(level=="high")config.cityQuality=2;
+            else throw std::invalid_argument("expected low, medium or high");
         } else if (arg == "--industrial-replay" || arg == "--campus-replay" ||
-                   arg == "--underground-replay" || arg == "--energy-replay" || arg == "--transit-replay" || arg == "--hsr-replay" || arg == "--aviation-replay") {
+                   arg == "--underground-replay" || arg == "--energy-replay" || arg == "--transit-replay" || arg == "--hsr-replay" || arg == "--aviation-replay" || arg == "--civilization-replay") {
+            config.civilizationReplay = arg == "--civilization-replay";
             config.aviationReplay = arg == "--aviation-replay";
             config.railReplay = arg == "--hsr-replay";
             config.transitReplay = arg == "--transit-replay";

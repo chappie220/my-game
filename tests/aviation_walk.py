@@ -28,7 +28,7 @@ with tempfile.TemporaryDirectory() as tmp:
     assert result.stdout.count("[Air resume]")==6 and "[Global meshes]" in result.stdout
     assert "z=10800" in result.stdout and "cents=600000 qualified=1 checks=15" in result.stdout
     assert "Rendered=8 " in result.stdout
-    assert slot.read_bytes().startswith(b"OMG-WORLD-3 ") and b"industrial-city/7" in slot.read_bytes()
+    assert slot.read_bytes().startswith(b"OMG-WORLD-3 ") and b"industrial-city/8" in slot.read_bytes()
     restart = subprocess.run(common + ["--settlement","study-industrial-city","--frames","1"],
         text=True,stdout=subprocess.PIPE,stderr=subprocess.STDOUT)
     print(restart.stdout)

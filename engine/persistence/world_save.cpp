@@ -220,8 +220,8 @@ std::string encode(const WorldSave &s, const std::string &prefix, Id &digest) {
         weatherRow(w, state.target);
     }
     if (s.industrial) {
-        w.data += "industrial-city/7\n";
-        industrial_codec::rows(w, *s.industrial, 7);
+        w.data += "industrial-city/8\n";
+        industrial_codec::rows(w, *s.industrial, 8);
     } else w.data += "planet\n";
     digest = checksum(w.data);
     w.row(digest);
@@ -288,7 +288,7 @@ WorldSave decode(std::string_view payload, Id digest, unsigned version) {
         }
     }
     if (version == 3 && r.data != "planet\n") {
-        const unsigned study = r.data.starts_with("industrial-city/7\n") ? 7 : r.data.starts_with("industrial-city/6\n") ? 6 : r.data.starts_with("industrial-city/5\n") ? 5 : r.data.starts_with("industrial-city/4\n") ? 4 : r.data.starts_with("industrial-city/3\n") ? 3 : r.data.starts_with("industrial-city/2\n") ? 2 : 1;
+        const unsigned study = r.data.starts_with("industrial-city/8\n") ? 8 : r.data.starts_with("industrial-city/7\n") ? 7 : r.data.starts_with("industrial-city/6\n") ? 6 : r.data.starts_with("industrial-city/5\n") ? 5 : r.data.starts_with("industrial-city/4\n") ? 4 : r.data.starts_with("industrial-city/3\n") ? 3 : r.data.starts_with("industrial-city/2\n") ? 2 : 1;
         require(study > 1 || r.data.starts_with("industrial-city/1\n"), "unknown world study");
         r.data.remove_prefix(std::string_view("industrial-city/1\n").size());
         industrial_codec::rows(r, s.industrial.emplace(), study);

@@ -1,5 +1,17 @@
+#include "engine/architecture/archetypes.hpp"
 #include "engine/transport/network.hpp"
 namespace omg::transport {
+const architecture::Archetype &Plot::program() const {
+  using enum Zone;
+  using P = architecture::Parcel;
+  auto parcel = zone == Housing      ? P::Housing
+                : zone == Industrial ? (id % 7 == 0 ? P::Utilities : P::Works)
+                : zone == Energy     ? P::Utilities
+                : (zone == Research || (zone == Commerce && id % 11 == 0))
+                    ? P::Campus
+                    : P::Centre;
+  return architecture::frontage(parcel, id);
+}
 HarborCity::HarborCity(Id seed, double x)
     : id(city::derive(seed, 620)), terminal(x) {
   // Coast east of the station. Service yards face the two southern tracks.
@@ -22,6 +34,8 @@ HarborCity::HarborCity(Id seed, double x)
       Point half{19. + sample(4) * 14., 18. + sample(5) * 14.};
       if (i == 0 && j > 0)
         half.x = std::min(half.x, 22.);
+      if (i >= 2 && j >= 1 && j < 6)
+        continue; // Waterfront renewal district
       if (i >= 6 && j <= -2 && j >= -4)
         continue;
       double height = d.zone == Industrial ? 15. + sample(2) * 11.

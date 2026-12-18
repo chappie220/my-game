@@ -12,6 +12,12 @@ Frame Commute::travelFrame(const planet::IndustrialState &s) const {
 }
 std::optional<double> Commute::harborFloor(Point point, const Voyage &v) const {
   auto q = point - Point(corridor.end(), platformY);
+  auto local = q - employment::Waterfront::origin;
+  if (employment::Waterfront::contains(local)) {
+    if (employment::Waterfront::passable(local))
+      return 0.;
+    return {};
+  }
   bool far = q.x > air.length * .5;
   auto p = Point(air.field(far).local(V(q, 0)));
   if (far || q.y >= AirRoute::fieldY - 143) {
@@ -39,10 +45,43 @@ std::optional<double> Commute::harborFloor(Point point, const Voyage &v) const {
     return {};
   return harbor.ground(point);
 }
+// Flush before the next industrial exchange, player command and public
+// frame boundary. Only autonomous motion can be batched while time advances.
+void Commute::updateLogistics(std::uint64_t until, bool sync) {
+  auto &s = state();
+  auto &w = s.worksite;
+  auto &task = s.line.jobs.task;
+  auto offset = employment::Waterfront::origin +
+                Point(corridor.end(), platformY) - urban();
+  double d = length(offset);
+  double dotView =
+      glm::dot(cityFrame().axes * V(offset, 0), facing()) / std::max(1., d);
+  auto tier = fidelity.select(d, dotView,
+                              s.voyage.flight.running           ? 228.
+                              : s.journey.aboard != Train::None ? 83.
+                                                                : 2.82);
+  visitedTiers |= 1u << unsigned(tier);
+  bool blocked = s.controls.shutdown || s.controls.freightCut;
+  logistics.update(
+      until, tier,
+      [&](auto) {
+        s.voyage.ship.advance(air, 1, blocked);
+        if (blocked)
+          return;
+        if (w.truck > 0 && !(task.active() &&
+                             task.owner == employment::Occupation::TruckDriver))
+          w.truck = std::max(0., w.truck - .12);
+        if (w.fork > 0 &&
+            !(task.active() &&
+              task.owner == employment::Occupation::ForkliftOperator))
+          w.fork = std::max(0., w.fork - .023);
+      },
+      sync);
+}
 void Commute::voyageStep() {
   auto &s = state();
   auto &v = s.voyage;
-  v.ship.advance(air, 1, s.controls.shutdown || s.controls.freightCut);
+  updateLogistics(s.tick + 1, (s.tick + 1) % 120 == 0);
   if (!v.flight.running)
     return;
   auto &flight = v.flight;
@@ -232,7 +271,21 @@ bool Commute::voyageAction(Command cmd) {
   return true;
 }
 void Commute::step(Input input) {
+  if ((input.action == Command::Water || input.action == Command::Sewer) &&
+      inWaterfront()) {
+    auto target = input.action == Command::Water ? 20. : 7.25;
+    auto hours = target - civicHour();
+    if (hours <= 0)
+      hours += 24.;
+    auto end = state().tick + std::uint64_t(std::ceil(hours * 216000.));
+    while (state().tick < end)
+      tick({});
+    updateLogistics(end, true);
+    notice = "REST COMPLETE";
+    return;
+  }
   tick(input);
+  updateLogistics(state().tick, true);
   if (!fast || input.action == Command::Save || input.action == Command::Load)
     return;
   auto &v = state().voyage;
@@ -248,5 +301,6 @@ void Commute::step(Input input) {
     steps = 24;
   for (unsigned i = 1; i < steps; i++)
     tick({});
+  updateLogistics(state().tick, true);
 }
 } // namespace omg::industrial

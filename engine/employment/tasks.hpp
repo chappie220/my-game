@@ -17,7 +17,12 @@ enum class Occupation {
   MechanicalTechnician,
   MetroDriver,
   HsrDriver,
-  AirlinePilot
+  AirlinePilot,
+  AutomationEngineer,
+  ForkliftOperator,
+  TruckDriver,
+  ConstructionWorker,
+  Courier
 };
 struct Trade {
   std::string_view title;
@@ -25,7 +30,7 @@ struct Trade {
   unsigned parts;
 };
 // Preserve the original occupation indices in world records.
-inline constexpr std::array<std::string_view, 10> catalog{
+inline constexpr std::array<std::string_view, 15> catalog{
     "IndustrialRobotOperator",
     "BusDriver",
     "AutomotiveAssembler",
@@ -35,7 +40,12 @@ inline constexpr std::array<std::string_view, 10> catalog{
     "MechanicalTechnician",
     "MetroDriver",
     "HsrDriver",
-    "AirlinePilot"};
+    "AirlinePilot",
+    "AutomationEngineer",
+    "ForkliftOperator",
+    "TruckDriver",
+    "ConstructionWorker",
+    "Courier"};
 inline constexpr Trade robotOperator{catalog[0], 15000, 100};
 inline constexpr Trade assembler{catalog[2], 10000, 1};
 inline constexpr Trade miner{catalog[3], 12000, 1},
@@ -43,6 +53,15 @@ inline constexpr Trade miner{catalog[3], 12000, 1},
     mechanic{catalog[6], 30000, 1}, busDriver{catalog[1], 20000, 1},
     metroDriver{catalog[7], 35000, 1}, hsrDriver{catalog[8], 120000, 1},
     airlinePilot{catalog[9], 600000, 1};
+inline constexpr std::array<Trade, 5> waterfrontTrades{
+    {{catalog[10], 50000, 1},
+     {catalog[11], 5000, 1},
+     {catalog[12], 30000, 1},
+     {catalog[13], 18000, 1},
+     {catalog[14], 2000, 1}}};
+inline bool waterfront(Occupation o) {
+  return o >= Occupation::AutomationEngineer;
+}
 inline bool driver(Occupation o) {
   return o == Occupation::BusDriver || o == Occupation::MetroDriver;
 }
@@ -51,9 +70,9 @@ inline bool technician(Occupation o) {
          o == Occupation::MechanicalTechnician;
 }
 inline bool fieldWork(Occupation o) {
-  return o == Occupation::AirlinePilot || o == Occupation::HsrDriver ||
-         driver(o) || technician(o) || o == Occupation::Miner ||
-         o == Occupation::LabResearcher;
+  return waterfront(o) || o == Occupation::AirlinePilot ||
+         o == Occupation::HsrDriver || driver(o) || technician(o) ||
+         o == Occupation::Miner || o == Occupation::LabResearcher;
 }
 inline const Trade &trade(Occupation o) {
   switch (o) {
@@ -73,6 +92,12 @@ inline const Trade &trade(Occupation o) {
     return busDriver;
   case Occupation::MetroDriver:
     return metroDriver;
+  case Occupation::AutomationEngineer:
+  case Occupation::ForkliftOperator:
+  case Occupation::TruckDriver:
+  case Occupation::ConstructionWorker:
+  case Occupation::Courier:
+    return waterfrontTrades[unsigned(o) - 10];
   case Occupation::AirlinePilot:
     return airlinePilot;
   case Occupation::HsrDriver:
