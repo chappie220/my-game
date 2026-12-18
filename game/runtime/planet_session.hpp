@@ -54,7 +54,7 @@ class Session {
     std::ofstream stats_, tiles_, events_;
     std::map<Patch, std::string> lastState_;
     std::vector<Request> target_;
-    bool ready_{}, debug_{}, presented_{};
+    bool ready_{}, debug_{}, presented_{}, globePresented_{};
     double walked_{}, pitch_{}, speed_{};
     uint64_t loggedEpoch_{};
     unsigned terrainVisible_{};

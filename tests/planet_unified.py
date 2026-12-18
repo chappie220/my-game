@@ -1,4 +1,4 @@
-"""Exercise both depth modes on a single offscreen Vulkan device."""
+"""Exercise both depth modes on a single offscreen graphics device."""
 import csv
 from pathlib import Path
 import re
@@ -12,6 +12,7 @@ base = ["--planet", "--play", "--headless"]
 for args, diagnostic in [
     (["--planet", "--headless", *route], "unified-handoff requires"),
     ([*base, *route, "--frames", "2"], "unified-handoff requires"),
+    ([*base, "--study", "industrial-city", "--planet-ai", "on"], "fixed survey"),
     ([*base, "--terrain-only"], "conflicting planet play"),
     ([*base, "--settlement", "plain"], "conflicting planet play"),
     ([*base, "--xiangzhou-view", "missing"], "conflicting Xiangzhou"),
@@ -31,6 +32,7 @@ with tempfile.TemporaryDirectory() as folder:
     log = result.stdout + result.stderr
     print(log)
     result.check_returncode()
+    assert "Planet macro tier=" not in log, "layout effort changed the legacy play world"
     assert not re.search(r"Validation Error|VUID-", log)
     assert sum(log.count(f"[{api}] offscreen 960x640") for api in ("Vulkan", "DX12")) == 1
     assert re.findall(r"\[PlanetUnified\] mode=(\w+)", log) == ["orbit", "district", "orbit"]

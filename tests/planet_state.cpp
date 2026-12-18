@@ -1,13 +1,14 @@
 #include "engine/persistence/planet_state.hpp"
+#include "engine/planet/macro_field.hpp"
 #include "engine/terrain/collision.hpp"
+#include <cstdlib>
 #include <fstream>
 #include <gtest/gtest.h>
-#include <unistd.h>
+#include "tests/capture_directory.hpp"
 
 namespace omg::planet {
 TEST(PlanetState, ReloadRollbackAndWorldIsolation) {
-    auto dir = std::filesystem::temp_directory_path() / ("omg-planet-" + std::to_string(getpid()));
-    ASSERT_TRUE(std::filesystem::create_directory(dir));
+    auto dir = captureDirectory("omg-planet-");
     const auto path = dir / "slot";
     Definition def;
     EXPECT_FALSE(restore(path, def));
@@ -39,6 +40,37 @@ TEST(PlanetState, ReloadRollbackAndWorldIsolation) {
     std::ofstream(path.string() + ".1") << "bad";
     EXPECT_THROW(restore(path, def), std::runtime_error);
     std::filesystem::remove_all(dir);
+}
+
+TEST(PlanetState, MacroIdentitySeparatesFlightSlotsWithoutChangingLegacyKey) {
+    auto temp = captureDirectory("omg-planet-macro-");
+    struct Cleanup {
+        std::filesystem::path dir;
+        ~Cleanup() { std::error_code error; std::filesystem::remove_all(dir, error); }
+    } cleanup{temp};
+    const auto path = cleanup.dir / "slot";
+    Definition off, high, ultra;
+    high.macro = macroOptions(3);
+    ultra.macro = macroOptions(5);
+    EXPECT_EQ(off.key(), "1-74821-1-1-4708598820135501824");
+    EXPECT_NE(high.key(), off.key());
+    EXPECT_NE(high.key(), ultra.key());
+    auto alteredModel = high;
+    alteredModel.macro.model ^= 1;
+    EXPECT_THROW(alteredModel.key(), std::invalid_argument);
+    Definition invalid;
+    invalid.macro.model = high.macro.model;
+    EXPECT_THROW(invalid.key(), std::invalid_argument);
+
+    Expedition state;
+    checkpoint(path, high, state);
+    auto restored = restore(path, high);
+    ASSERT_TRUE(restored);
+    EXPECT_EQ(restored->up, state.up);
+    EXPECT_EQ(restored->revision, 1u);
+    EXPECT_THROW(restore(path, off), std::runtime_error);
+    EXPECT_THROW(restore(path, ultra), std::runtime_error);
+    EXPECT_THROW(restore(path, alteredModel), std::invalid_argument);
 }
 
 TEST(PlanetWalking, RealGroundAcrossSeamReloadAndSlope) {

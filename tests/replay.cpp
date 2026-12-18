@@ -1,10 +1,14 @@
 #include "engine/settlement/replay.hpp"
+#include "engine/planet/macro_field.hpp"
 #include "engine/environment/world.hpp"
 #include "engine/settlement/edits.hpp"
 #include <fstream>
 #include <future>
 #include <gtest/gtest.h>
-#include <unistd.h>
+#include "tests/capture_directory.hpp"
+#ifdef _WIN32
+#include <windows.h>
+#endif
 namespace omg::city {
 namespace {
 namespace fs = std::filesystem;
@@ -12,9 +16,7 @@ struct Replay : testing::Test {
   fs::path dir, path;
   GlobalConfig config;
   void SetUp() override {
-    auto tmp = (fs::temp_directory_path() / "omg-recipe-XXXXXX").string();
-    ASSERT_TRUE(mkdtemp(tmp.data()));
-    dir = tmp;
+    dir = captureDirectory("omg-recipe-");
     path = dir / "world";
     config.level = 2;
     config.world.id = UINT64_MAX;
@@ -28,7 +30,7 @@ struct Replay : testing::Test {
       fs::remove_all(dir);
   }
   std::string bytes(const fs::path &file) {
-    std::ifstream in(file);
+    std::ifstream in(file, std::ios::binary);
     return {std::istreambuf_iterator<char>(in), {}};
   }
 };
@@ -120,7 +122,65 @@ TEST_F(Replay, RejectsTruncationCorruptionAndOutdatedVersions) {
   EXPECT_FALSE(fs::exists(dir / "stale"));
 }
 
-TEST_F(Replay, OnlyOneConcurrentPublisherAndNoFollow) {
+TEST_F(Replay, LegacyProceduralRecipeBytesAndIdentityDoNotChange) {
+  GlobalConfig legacy;
+  legacy.level = 1;
+  legacy.world.seed = 93264;
+  legacy.population = 3642211;
+  constexpr auto original =
+      "OMG-CIV1 3 1 1 2 1 1\n"
+      "13423705662835032088 1 93264 1 1 4708598820135501824 1 3642211 0\n";
+  std::ofstream(path, std::ios::binary) << original;
+  const auto restored = replay(path);
+  EXPECT_EQ(restored.config.world.macro, planet::MacroOptions{});
+  EXPECT_EQ(restored.id, planId(legacy));
+  saveRecipe(dir / "copy", restored);
+  EXPECT_EQ(bytes(dir / "copy"), original);
+}
+
+TEST_F(Replay, BindsMacroTierAndModelToCanonicalRecipe) {
+  config.level = 1;
+  config.identities = {{12, Identity::Nanning}};
+  config.regionalPopulation = {{12, 10000}};
+  const auto offId = planId(config);
+  config.world.macro = planet::macroOptions(3);
+  const auto highId = planId(config);
+  EXPECT_NE(offId, highId);
+  auto otherTier = config;
+  otherTier.world.macro = planet::macroOptions(5);
+  EXPECT_NE(highId, planId(otherTier));
+  auto alteredModel = config;
+  alteredModel.world.macro.model ^= 1;
+  EXPECT_THROW(planId(alteredModel), std::invalid_argument);
+
+  const auto source = planSettlements(config);
+  saveRecipe(path, source);
+  const auto data = bytes(path);
+  const auto marker = data.find("\nmacro 1 3 ");
+  ASSERT_NE(marker, data.npos);
+  auto result = replay(path);
+  EXPECT_EQ(result.id, source.id);
+  EXPECT_EQ(result.config.world.key(), source.config.world.key());
+  EXPECT_EQ(result.config.world.macro, config.world.macro);
+  EXPECT_EQ(result.config.identities, config.identities);
+  EXPECT_EQ(result.config.regionalPopulation, config.regionalPopulation);
+  saveRecipe(dir / "copy", result);
+  EXPECT_EQ(bytes(dir / "copy"), data);
+  EXPECT_EQ(replay(path, config.world.macro).id, source.id);
+  EXPECT_THROW(replay(path, otherTier.world.macro), std::invalid_argument);
+  EXPECT_THROW(replay(path, planet::MacroOptions{}), std::invalid_argument);
+
+  auto bad = data;
+  bad[marker + 9] = '0'; // enabled block cannot encode tier zero
+  std::ofstream(dir / "bad", std::ios::binary) << bad;
+  EXPECT_THROW(replay(dir / "bad"), std::exception);
+  bad = data;
+  bad[marker + 9] = '5'; // stale plan ID for a different tier
+  std::ofstream(dir / "bad", std::ios::binary) << bad;
+  EXPECT_THROW(replay(dir / "bad"), std::exception);
+}
+
+TEST_F(Replay, OnlyOneConcurrentPublisher) {
   auto a = planSettlements(config);
   config.world.seed++;
   auto b = planSettlements(config);
@@ -139,11 +199,22 @@ TEST_F(Replay, OnlyOneConcurrentPublisherAndNoFollow) {
   EXPECT_EQ(
       std::distance(fs::directory_iterator(dir), fs::directory_iterator()), 1);
   EXPECT_THROW(saveRecipe(dir / "missing" / "world", a), std::system_error);
-  auto link = dir / "alias";
-  fs::create_symlink(path, link);
-  EXPECT_THROW(replay(link), std::system_error);
-  EXPECT_THROW(saveRecipe(link, a), std::system_error);
   EXPECT_THROW(replay(dir), std::runtime_error);
+}
+
+TEST_F(Replay, RejectsSymbolicLinks) {
+  auto plan = planSettlements(config);
+  saveRecipe(path, plan);
+  auto link = dir / "alias";
+  std::error_code error;
+  fs::create_symlink(path, link, error);
+#ifdef _WIN32
+  if (error.value() == ERROR_PRIVILEGE_NOT_HELD)
+    GTEST_SKIP() << "Windows requires symlink creation privileges for this fixture";
+#endif
+  ASSERT_FALSE(error) << error.message();
+  EXPECT_THROW(replay(link), std::system_error);
+  EXPECT_THROW(saveRecipe(link, plan), std::system_error);
 }
 } // namespace
 } // namespace omg::city

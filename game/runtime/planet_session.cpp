@@ -47,7 +47,7 @@ double urbanSkyglow(const city::Snapshot &survey) {
   return buildings / (buildings + 125.);
 }
 Site startingSite(const RuntimeConfig &c) {
-  if (c.route == "settlements" || c.route == "unified-handoff")
+  if (c.route == "settlements" || c.route == "unified-handoff" || c.route == "land-coast")
     return sites.at("globe");
   if (c.route == "walk")
     return sites.at("walk");
@@ -68,6 +68,13 @@ Site startingSite(const RuntimeConfig &c) {
   if (!sites.contains(c.site))
     throw std::invalid_argument("unknown planet site");
   return sites.at(c.site);
+}
+Definition standaloneWorld(const RuntimeConfig &c) {
+  Definition definition;
+  definition.seed=c.seed;
+  definition.macro=c.planetMacro.options();
+  prepareMacro(definition);
+  return definition;
 }
 Lease support(const std::vector<Lease> &cover, D up) {
   auto p = locate(up, 24);
@@ -92,13 +99,15 @@ Session::Session(const RuntimeConfig &c, ResourceManager &catalog, Scene &scene,
      : config_(c),
       def_([&] {
         if (!c.terrainOnly) civilization_.emplace(c, catalog);
-        auto def = civilization_ ? civilization_->world() : Definition{1,c.seed};
+        auto def = civilization_ ? civilization_->world() : standaloneWorld(c);
         def.effort = c.aiEffort;
         return def;
       }()),
       stream_(catalog, def_, 16, 48, 960),
       debug_(c.tileDebug) {
   const auto site = startingSite(c);
+  if (def_.macro.tier || c.planetMacro)
+    reportMacro(std::cout, def_);
   state_.up = unitDirection(site.axis);
   state_.altitude = site.height;
   state_.heading = site.heading;
@@ -441,8 +450,9 @@ void Session::update(Frame &frame, Scene &scene, const Window &window,
     civilization_->requestDistrict(resume ? std::optional{state_.up} : std::nullopt, !startup && !replay);
     ready_ = false;
   }
+  const bool coastalReplay=config_.route=="land-coast";
   bool published = !civilization_ ||
-                   civilization_->update(camera, window, index, time.elapsed);
+                   civilization_->update(camera, window, index, time.elapsed, globePresented_);
   state_.up = camera.up;
   state_.altitude = camera.altitude;
   state_.heading = camera.heading;
@@ -506,7 +516,8 @@ void Session::update(Frame &frame, Scene &scene, const Window &window,
   stream_.update(target_,
                  jump || (!wasGrounded && altitude <= 2.) ||
                      (config_.route == "churn" && index && index % 30 == 0));
-  if (!landing_ && published && stream_.settled() && !stream_.active().empty() && view.budget > 6)
+  const bool settled = published && stream_.settled() && !stream_.active().empty() && view.budget > 6;
+  if (!landing_ && !coastalReplay && settled)
     ready_ = true;
   footing_ = support(stream_.active(), up);
   if (footing_) {
@@ -514,6 +525,15 @@ void Session::update(Frame &frame, Scene &scene, const Window &window,
     if (!hit)
       throw std::runtime_error("hole in active collision cover");
     scene.transform(player_).position = hit->position;
+    if (coastalReplay && !ready_ && settled && civilization_->coastalArrived() &&
+        altitude<=2. && footing_->patch.tile.level>=18) {
+      if (surface.water>=.5f || glm::dot(hit->normal,up)<=.60)
+        throw std::runtime_error("coastal replay reached unsafe physical footing");
+      std::cout << "Coastal touchdown altitude=" << altitude
+                << " terrain_tile=" << footing_->patch.tile.key()
+                << " collision_support=1 water=" << surface.water << '\n';
+      ready_=true;
+    }
     // Bootstrap tiles are chords across a cube face, kilometres below
     // sea level. Use the sampled surface until walking support is ready.
     if (altitude <= 2. && ready_)
@@ -627,6 +647,9 @@ void Session::submitted(const RenderStats &gpu, const Frame &,
   const auto &s = stream_.stats();
   if (ready_ && !presented_ && mode_ == Mode::OrbitFlight && config_.planetPlay)
     std::clog << "[PlanetUnified] mode=orbit frame=" << index << " altitude=" << state_.altitude << '\n';
+  if (config_.route=="land-coast" && !globePresented_ && !stream_.active().empty()
+      && state_.altitude>=1.e6)
+    globePresented_=true;
   if (ready_) presented_=true;
   if (stats_.is_open()) {
     stats_ << (ready_ ? "run" : "loading") << ',' << index << ',' << s.epoch

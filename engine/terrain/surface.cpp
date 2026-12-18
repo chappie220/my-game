@@ -1,4 +1,5 @@
 #include "engine/terrain/diffusion_terrain.hpp"
+#include "engine/planet/macro_field.hpp"
 #include <algorithm>
 #include <array>
 #include <bit>
@@ -103,7 +104,7 @@ struct Plates {
     }
 };
 
-Land relief(const Definition &world, D d, const Plates &plates) {
+Land reliefBase(const Definition &world, D d, const Plates &plates) {
     auto n = [&](double scale, uint64_t layer) {
         return field(scale * d, world.seed + layer * 0x632be59bd9b4e019ull);
     };
@@ -139,6 +140,15 @@ Land relief(const Definition &world, D d, const Plates &plates) {
 
 D east(D n) { return glm::normalize(glm::cross(std::abs(n.y) < .99 ? D{0, 1, 0} : D{1, 0, 0}, n)); }
 
+Land relief(const Definition &world, D d, const Plates& plates) {
+    auto land=reliefBase(world,d,plates);
+    if(world.macro.tier && world.field) land.bed+=world.field->at(d).meters;
+    return land;
+}
+void requirePrepared(const Definition& world) {
+    if(world.macro.tier && (!world.field||world.field->options!=world.macro||world.field->seed!=world.seed))
+        throw std::invalid_argument("prepare the selected planet AI field before sampling");
+}
 Surface evaluate(const Definition &world, D d, const Plates &plates) {
     auto land = relief(world, d, plates);
     Surface s;
@@ -175,6 +185,14 @@ Surface evaluate(const Definition &world, D d, const Plates &plates) {
     s.gravel = take(.43 * land.incision + .54 * ramp(.003, .05, slope));
     s.soil = float(left);
     s.vegetation = s.soil * float((1. - ramp(650., 2800., s.height)) * (1. - land.plateau * .92));
+    if(world.macro.tier && world.field) {
+        const auto macro=world.field->at(d);
+        s.moistureResidual=macro.moisture;
+        s.macroSuitability=s.water>=.5f?0.f:macro.suitability;
+        // Bias substrate ecology; the cold, sand and solid-rock budgets are
+        // still set by the same height/water/slope/latitude as the mesh.
+        s.vegetation=std::clamp(s.vegetation+s.soil*macro.moisture,0.f,s.soil);
+    }
     D water = glm::mix(D{.012, .25, .29}, D{.008, .055, .14}, ramp(0., 800., -land.bed));
     D stone = glm::mix(D{.26, .235, .22}, D{.44, .18, .082}, land.plateau);
     D tint = stone * double(s.rock) + D{.23, .205, .16} * double(s.gravel) +
@@ -186,8 +204,29 @@ Surface evaluate(const Definition &world, D d, const Plates &plates) {
 }
 } // namespace
 
+macro::Features macroInputs(const Definition& world,D d) {
+    const Plates plate(world.seed);
+    const auto base=reliefBase(world,d,plate);
+    const auto u=east(d),v=glm::cross(d,u);
+    constexpr double angular=.009;
+    const auto h=[&](D e){return reliefBase(world,glm::normalize(d+angular*e),plate).bed;};
+    const auto a=h(u), b=h(-u), c=h(v), e=h(-v);
+    const auto unit=[](double x){return float(std::clamp(x,0.,1.));};
+    const double polar=std::abs(d.y);
+    const double relief=std::hypot(a-b,c-e);
+    const auto slope=unit(relief/920.);
+    const auto shore=unit(1.-std::abs(base.bed)/610.);
+    const auto moisture=unit(.54+.24*field(4.6*d,world.seed^0x6d6f697374757265ull)-.25*polar);
+    const auto ridge=unit(.65*base.uplift+.22*base.plateau+.14*relief/1800.);
+    const auto basin=unit(.52*base.incision+.36*(1.-ramp(270.,2450.,base.bed))+
+                          .14*ramp(25.,480.,.25*(a+b+c+e)-base.bed));
+    const auto access=unit(.44*(1.-slope)+.32*shore+.22*basin-.20*polar);
+    return {float(std::clamp(base.bed/4200.,-1.,1.)),shore,float(polar),moisture,slope,ridge,basin,access};
+}
+
 Surface sample(const Definition &world, D d) {
     world.validate();
+    requirePrepared(world);
     double len = glm::length(d);
     if (!(len > 0 && std::isfinite(len)))
         throw std::invalid_argument("invalid surface direction");
@@ -196,6 +235,7 @@ Surface sample(const Definition &world, D d) {
 
 Terrain generate(const Definition &world, Patch patch) {
     world.validate();
+    requirePrepared(world);
     patch.tile.validate();
     if (patch.stitch > 15)
         throw std::invalid_argument("invalid stitch mask");

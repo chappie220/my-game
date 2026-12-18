@@ -122,10 +122,11 @@ foreach(domain IN ITEMS terrain nature)
 endforeach()
 set_source_files_properties(engine/terrain/diffusion_terrain.cpp engine/environment/diffusion_nature.cpp
     PROPERTIES COMPILE_DEFINITIONS "OMG_DIFFUSION_ASSETS=\"${OMG_DIFFUSION_ASSETS}\"")
-add_library(omg_planet engine/terrain/diffusion_terrain.cpp engine/planet/topology.cpp engine/planet/lod.cpp engine/terrain/surface.cpp
+add_library(omg_planet engine/terrain/diffusion_terrain.cpp engine/planet/topology.cpp engine/planet/lod.cpp
+    engine/planet/macro_field.cpp engine/planet/macro_model.cpp engine/terrain/surface.cpp
     engine/terrain/collision.cpp engine/streaming/tiles.cpp engine/persistence/planet_state.cpp)
 target_link_libraries(omg_planet PUBLIC omg_foundation omg_diffusion)
-target_compile_options(omg_planet PRIVATE ${omg_no_contract})
+target_compile_options(omg_planet PRIVATE ${omg_precise})
 add_library(omg_environment_core engine/environment/diffusion_nature.cpp engine/environment/world.cpp engine/environment/weather.cpp
     engine/environment/weather_state.cpp engine/environment/weather_evolution.cpp
     engine/environment/hydrology.cpp engine/environment/indoor.cpp engine/environment/ecology.cpp
@@ -177,6 +178,9 @@ add_executable(omg_civilization tools/civilization.cpp tools/world_atlas.cpp too
 target_link_libraries(omg_civilization PRIVATE omg_settlement)
 add_executable(omg_metropolitan tools/metropolitan.cpp tools/metropolitan_export.cpp tools/metropolitan_route.cpp)
 target_link_libraries(omg_metropolitan PRIVATE omg_settlement)
+add_executable(omg_planet_macro_bench tools/planet_macro_bench.cpp)
+target_link_libraries(omg_planet_macro_bench PRIVATE omg_settlement)
+target_compile_options(omg_planet_macro_bench PRIVATE ${omg_precise})
 add_executable(omg_settlement_bench tools/settlement_bench.cpp)
 target_link_libraries(omg_settlement_bench PRIVATE omg_settlement)
 add_executable(omg_settlement_audit tools/settlement_audit.cpp)
@@ -205,6 +209,8 @@ endif()
 if(BUILD_TESTING)
   add_test(NAME metropolitan.export COMMAND "${Python3_EXECUTABLE}" "${PROJECT_SOURCE_DIR}/tests/metropolitan.py" $<TARGET_FILE:omg_metropolitan>)
   add_test(NAME metropolitan.catalog COMMAND "${Python3_EXECUTABLE}" -B "${PROJECT_SOURCE_DIR}/tests/metro_catalog.py" $<TARGET_FILE:omg_metropolitan>)
+  add_test(NAME civilization.macro_recipe COMMAND "${Python3_EXECUTABLE}"
+    "${PROJECT_SOURCE_DIR}/tests/planet_recipe_cli.py" $<TARGET_FILE:omg_civilization>)
   add_test(NAME civilization.atlas COMMAND "${Python3_EXECUTABLE}" "${PROJECT_SOURCE_DIR}/tests/world_atlas.py" $<TARGET_FILE:omg_civilization>)
   add_test(NAME civilization.export COMMAND "${Python3_EXECUTABLE}" "${PROJECT_SOURCE_DIR}/tests/civilization.py" $<TARGET_FILE:omg_civilization>)
   add_test(NAME civilization.inspect COMMAND "${Python3_EXECUTABLE}" "${PROJECT_SOURCE_DIR}/tests/inspector.py" $<TARGET_FILE:omg_civilization>)
@@ -254,6 +260,17 @@ if(BUILD_TESTING)
     add_test(NAME diffusion.${domain} COMMAND ${test_target})
   endforeach()
   target_link_libraries(omg_diffusion_nature_tests PRIVATE omg_nature)
+  add_executable(omg_planet_macro_model_tests tests/planet_macro_model.cpp)
+  target_link_libraries(omg_planet_macro_model_tests PRIVATE omg_planet)
+  add_executable(omg_planet_macro_field_tests tests/planet_macro_field.cpp)
+  target_link_libraries(omg_planet_macro_field_tests PRIVATE omg_planet)
+  target_compile_options(omg_planet_macro_field_tests PRIVATE ${omg_precise})
+  if(CMAKE_SYSTEM_NAME STREQUAL "Linux" AND NOT OMG_SANITIZER)
+    target_link_options(omg_planet_macro_field_tests PRIVATE -Wl,--wrap=malloc,--wrap=calloc,--wrap=realloc)
+    target_compile_definitions(omg_planet_macro_field_tests PRIVATE OMG_WRAP_MALLOC)
+  endif()
+  add_test(NAME planet.macro_field COMMAND omg_planet_macro_field_tests)
+  add_test(NAME planet.macro_golden COMMAND omg_planet_macro_model_tests "${PROJECT_SOURCE_DIR}/assets/planet")
   add_executable(omg_planet_tests tests/planet_lod.cpp tests/planet_stream.cpp tests/planet_terrain.cpp tests/planet_state.cpp)
   target_link_libraries(omg_planet_tests PRIVATE omg_planet GTest::gtest_main)
   gtest_discover_tests(omg_planet_tests DISCOVERY_MODE PRE_TEST)
@@ -460,4 +477,12 @@ if(BUILD_TESTING)
     set_tests_properties(runtime.m8_full_civilization PROPERTIES TIMEOUT 720 LABELS gpu RUN_SERIAL ON
         ENVIRONMENT_MODIFICATION "DISPLAY=unset:;WAYLAND_DISPLAY=unset:;WAYLAND_SOCKET=unset:;XAUTHORITY=unset:;SDL_VIDEO_DRIVER=set:dummy;SDL_AUDIO_DRIVER=set:dummy")
   endif()
+endif()
+
+if(BUILD_TESTING AND OMG_GRAPHICS_TESTS)
+  add_test(NAME runtime.planet_macro COMMAND "${Python3_EXECUTABLE}"
+    "${PROJECT_SOURCE_DIR}/tests/planet_macro_graphics.py" $<TARGET_FILE:omg_runtime>
+    "${CMAKE_BINARY_DIR}/planet-macro-captures")
+  set_tests_properties(runtime.planet_macro PROPERTIES TIMEOUT 900 LABELS gpu RUN_SERIAL ON
+    ENVIRONMENT_MODIFICATION "OMG_REQUIRE_COASTAL_ENTER=set:1;DISPLAY=unset:;WAYLAND_DISPLAY=unset:;WAYLAND_SOCKET=unset:;XAUTHORITY=unset:;SDL_VIDEO_DRIVER=set:dummy")
 endif()

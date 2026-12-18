@@ -37,6 +37,10 @@ std::string encode(const GlobalConfig &c, Id id) {
                                        w.seed, w.generator, w.topology,
                                        std::bit_cast<Id>(w.radius), c.level,
                                        c.population, c.identities.size());
+  // The optional block keeps old procedural recipes byte-for-byte identical.
+  if (w.macro.tier != 0)
+    bytes += std::format("macro {} {} {}\n", w.macro.revision, w.macro.tier,
+                         w.macro.model);
   for (auto [index, identity] : c.identities)
     bytes += std::format("{} {}\n", index, unsigned(identity));
   if (!c.regionalPopulation.empty()) {
@@ -129,7 +133,8 @@ void saveRecipe(const fs::path &path, const GlobalPlan &plan) {
 #endif
 }
 
-GlobalPlan replay(const fs::path &path) {
+GlobalPlan replay(const fs::path &path,
+                  std::optional<planet::MacroOptions> expectedMacro) {
   auto bytes = load(path);
   auto prefix = version();
   if (!bytes.starts_with(prefix))
@@ -146,6 +151,15 @@ GlobalPlan replay(const fs::path &path) {
       c.level < 1 || c.level > 6 || count > (6u << (2 * c.level)))
     throw std::runtime_error("invalid civilization recipe header");
   w.radius = std::bit_cast<double>(radius);
+  in >> std::ws;
+  if (in.peek() == 'm') {
+    std::string section;
+    if (!(in >> section >> w.macro.revision >> w.macro.tier >> w.macro.model) ||
+        section != "macro" || w.macro.tier == 0)
+      throw std::runtime_error("invalid civilization recipe macro section");
+  }
+  if (expectedMacro && w.macro != *expectedMacro)
+    throw std::invalid_argument("explicit planet AI settings differ from civilization recipe");
   for (unsigned i = 0; i < count; ++i) {
     unsigned index, identity;
     if (!(in >> index >> identity) || identity > unsigned(Identity::North) ||
