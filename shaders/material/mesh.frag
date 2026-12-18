@@ -849,6 +849,25 @@ void main() {
     // A sealed study volume supplies a local diffuse return, with no dome.
     if (!climate && scene.sky.w == -1. && dot(scene.sky.xyz,scene.sky.xyz)==0.)
         indirect=s.albedo*scene.fog.rgb;
+    // Brushed process steel reflects long overhead strips and the dark
+    // service aisle. Broaden across the grain and integrate thin glints.
+    if (tag==24) {
+        vec3 R=reflect(-V,N);
+        float spread=s.rough*(.37+.62*abs(dot(R,B)));
+        // Area lobes for a cool clerestory, a warm service wall and overhead
+        // diffusers. Use direction vectors so reflection stays smooth at poles.
+        vec3 aisle=normalize(vec3(.77,-.65,.14));
+        vec3 wall=normalize(vec3(-.87,-.48,-.16));
+        float pane=1.-abs(dot(R,aisle));
+        float fill=1.-abs(dot(R,wall));
+        float blur=spread+fwidth(pane);
+        float strip=exp(-pane/(.029+.26*blur));
+        float broad=exp(-fill/(.105+.36*blur));
+        float bounce=.041+.116*smoothstep(-.3,.45,R.z)+.29*exp(-14.*(R.z+.45)*(R.z+.45));
+        vec3 env=vec3(bounce)+vec3(1.19,1.32,1.45)*strip+vec3(.54,.48,.39)*broad;
+        env+=vec3(.48,.54,.59)*smoothstep(.27,.93,R.z);
+        indirect=env*fresnel(s.f0,dot(N,V));
+    }
     vec3 hdr = direct + indirect * (drawData.factors.x * orm.r);
     // Backlit instrument and destination panels modulate radiance by the printed mask.
     hdr += drawData.emissiveRough.rgb * (tag==22 ? albedoSample.rgb : vec3(1.));

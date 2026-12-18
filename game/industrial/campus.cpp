@@ -230,6 +230,42 @@ void offices(B &b, const Hall &h) {
     b.beam(silver, {s, 9, s > 0 ? .92 : m + .92}, {s, 13, m * .5 + .92}, .041,
            .041);
 }
+// Bake contact occlusion into the epoxy itself. No shadow decals competing
+// for depth with the walkway paint. Only stationary equipment casts here.
+void plantFloor(B &b, const Hall &h, Finish finish, double w, double d,
+                double z) {
+  using enum Machine;
+  auto &vertices = b.layers[Surface::Epoxy].vertices;
+  auto start = vertices.size();
+  b.patch(
+      finish, unsigned(ceil(w * 5)), unsigned(ceil(d * 5)), Z,
+      [&](double u, double v) { return V{w * (u - .5), d * v, z}; },
+      glm::vec2(w, d) / 2.65f);
+  for (auto &unit : h.units) {
+    if (unit.type == Crane || unit.type == Carrier)
+      continue;
+    auto half = Point(industry::specification(unit.type).size) * .5;
+    for (auto i = start; i < vertices.size(); ++i) {
+      auto &v = vertices[i];
+      Point q = Point(v.position) - unit.at;
+      Point delta = glm::abs(q) - half;
+      if (delta.x > 1 || delta.y > 1)
+        continue;
+      double contact =
+          .84 * (1. - glm::smoothstep(-.23, .84, std::max(delta.x, delta.y)));
+      if (unit.type == Vessel || unit.type == Forklift) {
+        bool vat = unit.type == Vessel;
+        Point center = vat ? Point(0) : Point(0, .7085);
+        auto foot =
+            glm::abs(q - center) - (vat ? Point(.68, .66) : Point(.786, .8805));
+        contact =
+            .42 * (1. - glm::smoothstep(.4, 1.73, glm::length(q - center))) +
+            .55 * (1. - glm::smoothstep(.01, .422, glm::length(foot)));
+      }
+      v.albedo *= float(1. - contact);
+    }
+  }
+}
 Model building(const Hall &h) {
   B b;
   double w = h.width * .5, z = h.height, d = h.depth;
@@ -242,7 +278,7 @@ Model building(const Hall &h) {
          lower = std::max(4.61, z - z * h.palette.glazing - .51);
   double dock = h.program == Warehouse ? 7. : h.width * .256;
   b.box(cement, {0, d * .5, -h.frame.plinth * .5}, {2 * w, d, h.frame.plinth});
-  b.box(flooring, {0, d * .5, .007}, {2 * w, d, .014});
+  plantFloor(b, h, flooring, 2 * w, d, .014);
   for (double t : {-1., 1.}) {
     b.box(gold, {1.337 * t, d * .435, .022}, {.079, d * .87, .015});
     b.box(band, {t * (w - .041), d * .5, z - .177}, {.155, d, .658});
@@ -260,7 +296,7 @@ Model building(const Hall &h) {
       b.tube(silver, {t * (w + .294), d - 1.716, j},
              {t * (w + .294), d - 1.244, j}, .019);
   }
-  b.box(green, {0, d * .432, .021}, {2.572, d * .864, .012});
+  plantFloor(b, h, green, 2.572, d * .864, .027);
   b.box(skin, {0, d - .066, z * .5}, {2 * w, .14, z});
   b.box(band, {0, 0, z - .245}, {2 * w, .215, .522});
   b.panel(glass, {0, 0, (lower + upper) * .5}, 2 * w * X, (upper - lower) * Z);

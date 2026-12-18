@@ -175,9 +175,9 @@ void drawScene(Frame &frame, const Commute &game, const Models &models,
       if (i == 3) {
         draw(models.head, root);
         draw(models.equipmentModels.at(industry::Machine::Transformer),
-             root * move({-12.5, -6.38, 0.}));
+             root * move({-12.5, -6.62, 0.}));
         draw(models.equipmentModels.at(industry::Machine::Cabinet),
-             root * move({-8.5, -6., 0.}));
+             root * move({-13.2, -4.24, 0.}));
         auto &task = s.line.jobs.task;
         bool miner = task.owner == employment::Occupation::Miner;
         bool hauling = miner && task.stage == employment::Stage::Running;
@@ -206,7 +206,10 @@ void drawScene(Frame &frame, const Commute &game, const Models &models,
             double a = 11.5 + j * 4.65;
             double x = (j % 2 ? -1. : 1.) * (i == 2 ? 1.23 : 2.54);
             shine(c.portal + V(x, a, c.floor({x, a}) + (j % 2 ? 2.9 : 1.367)),
-                  i == 2 ? 57 : 48, 11.,
+                  i == 2   ? 57
+                  : i == 0 ? 35
+                           : 48,
+                  11.,
                   i == 1  ? Color(.315, .819, .962)
                   : j % 2 ? Color(.59, .764, 1.)
                           : Color(1., .641, .328));
@@ -252,13 +255,22 @@ void drawScene(Frame &frame, const Commute &game, const Models &models,
                root * move({x, 22., lab.z(5)}));
       }
       if (!selected && game.inField()) {
-        shine(lab.lobby + V(0, 9.4, s.lift.height + 2.32), 4., 3., {1, 1, 1});
-        for (double x : {-3.32, 3.32})
-          for (double y : {3., 7., 11., 15., 19., 21.56}) {
-            bool high = s.lift.level == 3;
-            shine(lab.lobby + V(x, y, s.lift.height + (high ? 7.16 : 3.735)),
-                  high ? 58 : 15., high ? 13. : 7.3, {.859, .943, 1});
-          }
+        // The plaza sees the front bays on three floors. Inside, light the
+        // occupied floor and lift instead (9 or 13 of 16 local lights).
+        if (pos.y < lab.lobby.y && s.lift.level == 0) {
+          for (int floor = -2; floor <= 0; floor++)
+            for (double x : {-4.6, 5.1, 8.64})
+              shine(lab.lobby + V(x, 2.29, lab.z(floor) + 3.15), 23., 5.2,
+                    {1, .699, .411});
+        } else {
+          shine(lab.lobby + V(0, 9.4, s.lift.height + 2.32), 4., 3., {1, 1, 1});
+          for (double x : {-3.32, 3.32})
+            for (double y : {3., 7., 11., 15., 19., 21.56}) {
+              bool high = s.lift.level == 3;
+              shine(lab.lobby + V(x, y, s.lift.height + (high ? 7.16 : 3.735)),
+                    high ? 58 : 15., high ? 13. : 7.3, {.859, .943, 1});
+            }
+        }
       }
     }
     if (daylight == 0)
@@ -518,6 +530,19 @@ void View::update(Frame &f, const Window &w, const FrameTiming &time,
     f.overlay = hud(game, width, height);
   else
     f.overlay.reset();
+  if (config.headless) {
+    std::uint64_t visible = 0, shadow = 0;
+    for (auto &d : f.draws) {
+      auto triangles = d.count / 3u * (d.instances ? d.instances->size() : 1u);
+      if (d.visible)
+        visible += triangles;
+      if (d.castsShadow)
+        shadow += triangles;
+    }
+    std::clog << "[Geometry] frame=" << index
+              << " visible_triangles=" << visible
+              << " shadow_triangles=" << shadow << '\n';
+  }
   if (config.headless)
     std::clog << std::format("[Industrial] frame={} visible={} culled={}\n",
                              index, f.visible, f.culled);

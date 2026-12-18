@@ -190,8 +190,8 @@ void Commute::explore(unsigned index) {
     press(Use);
     checkpoint();
     press(Use);
-    walk({x - .756, 60.5});
-    aim({.111, 1}, .021);
+    walk({x - 1.061, 60.5});
+    aim({.316, 1}, -.142);
   } else if (index == 5) {
     walk({x, 31.45});
     press(Use);
@@ -203,8 +203,8 @@ void Commute::explore(unsigned index) {
     walk({x + 11.95, 26});
     walk({x + 11.95, 37.});
     walk({x + 11.95, 26});
-    walk({lab.x - 6, 22.1});
-    aim({.34, 1}, .254);
+    walk({lab.x - 4.72, 21.18});
+    aim({.222, 1}, .299);
   } else if (index == 6) {
     walk({lab.x, 26});
     walk(lab + Point(0, 9));
@@ -239,8 +239,8 @@ void Commute::explore(unsigned index) {
     checkpoint();
     walk(lab + Point(0, 5));
     walk(lab + Point(-2.5, 5));
-    walk(lab + Point(-3.977, 9.956));
-    aim({.496, 1}, .291);
+    walk(lab + Point(-3.664, 11.168));
+    aim({.587, 1}, .247);
   } else {
     walk(lab + Point(-2.5, 5));
     walk(lab + Point(0, 5));

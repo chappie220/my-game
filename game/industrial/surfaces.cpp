@@ -113,7 +113,9 @@ Material display(Surface s) {
   bool instrument = s == Ready || s == Active || s == Alarm,
        led = s == Destination || s == Return;
   bool lab = s == Report || s == Reject || s == Verified;
-  Canvas c(1024, lab || instrument || s == Module || s == Panel ? 576 : 128);
+  Canvas c(1024, lab || instrument || s == Module || s == Panel || s == Axes
+                     ? 576
+                     : 128);
   constexpr unsigned ink = 0x102632, ice = 0xe2e8e6;
   c.rect(0, 0, c.w, c.h, ink);
 
@@ -140,6 +142,27 @@ Material display(Surface s) {
            : s == Reject ? U"OFFSET   /   RECHECK"
                          : U"REFERENCE   /   1000",
            20, 520, 980, 57, accent);
+  } else if (s == Axes) {
+    c.rect(0, 0, 1024, 81, 0x34556a);
+    c.text(U"MC 05    /    TOOL OFFSET", 17, 54, 768, 49, ice);
+    c.text(U"G54", 805, 54, 185, 51, 0xffc759);
+    constexpr std::array axes{U"X     + 124.500", U"Y     + 063.000",
+                              U"Z     - 030.812", U"A     + 000.000",
+                              U"C     + 090.000"};
+    for (int i = 0; i < 5; i++) {
+      c.rect(22, 97 + 73 * i, 476, 66, 0x223e4c);
+      c.text(axes[i], 34, 148 + 73 * i, 448, 51, 0xa7f0da);
+    }
+    for (int i = 0; i < 10; i++)
+      c.rect(536 + 49 * i, 104, 2, 339, 0x2a4353);
+    for (int i = 0; i < 8; i++)
+      c.rect(536, 104 + i * 48, 443, 2, 0x2a4353);
+    c.rect(579, 160, 349, 226, 0x467d9e);
+    c.rect(612, 188, 283, 170, ink);
+    for (int i = 0; i < 6; i++)
+      c.rect(637, 210 + 22 * i, 236, 8, 0xffca59);
+    c.rect(0, 482, 1024, 94, 0x215864);
+    c.text(U"T06   /   D12.00     S 3800     F 220", 12, 544, 996, 47, ice);
   } else if (s == Module || s == Panel) {
     bool assembly = s == Module;
     c.rect(0, 0, 1024, 98, 0x195565);
@@ -215,13 +238,16 @@ Material display(Surface s) {
   Material m;
   m.albedoMap = c.image;
   m.albedoWeight = 1;
-  m.emissive = Color(led                                         ? 2.4
-                     : (instrument || s == Module || s == Panel) ? .87
-                                                                 : .28);
+  m.emissive =
+      Color(led                                                      ? 2.4
+            : (instrument || s == Module || s == Panel || s == Axes) ? .87
+                                                                     : .28);
   return m;
 }
 Material relief(Surface s) {
-  constexpr int n = 512;
+  bool rock = s == Basalt || s == Ore || s == Calcite;
+  bool finish = s == Brushed || s == Patina || s == Enamel;
+  int n = rock || finish ? 1024 : 512;
   auto a = texture(n, n, true), b = texture(n, n, false),
        o = texture(n, n, false);
   auto profile = [&](double u, double v) {
@@ -229,6 +255,10 @@ Material relief(Surface s) {
            seam = std::min(std::abs(std::remainder(u, 1.)),
                            std::abs(std::remainder(v, 1.)));
     switch (s) {
+    case Calcite:
+    case Basalt:
+    case Ore:
+    case Patina:
     case Stone:
     case Wet: {
       auto octave = [&](int freq, double x, double y) {
@@ -263,6 +293,9 @@ Material relief(Surface s) {
       return .16 * fold + .17 * bed - .52 * exp(-22 * bed * bed) +
              .12 * sin(2 * pi * (31 * u + 23 * v) + fold * 7);
     }
+    case Brushed:
+      return .014 * sin(2224 * pi * v + sin(u * 2 * pi)) +
+             .009 * sin(1318 * pi * v);
     case Tyre:
       return (1. - glm::smoothstep(.31, .36, d)) *
              (glm::smoothstep(.008, .022,
@@ -284,11 +317,33 @@ Material relief(Surface s) {
       return 0.;
     }
   };
+  // Periodic fields are shared by albedo, roughness and finite differences.
+  std::vector<float> reliefField;
+  if (rock || finish) {
+    reliefField.resize(n * n);
+    for (int y = 0; y < n; y++)
+      for (int x = 0; x < n; x++) {
+        double u = double(x) / n, v = double(y) / n;
+        double h = profile(u, v);
+        if (s == Calcite)
+          h = 1.18 * h + .134 * sin(28 * pi * v + sin(6 * pi * u) + 3.7 * h) +
+              .045 * sin(212 * pi * u + 3 * h);
+        if (s == Basalt || s == Ore) {
+          double seam = sin(2 * pi * (u * 3 + v) + h * 1.37 + sin(6.28 * v));
+          h -= .28 * exp(-184 * seam * seam);
+        }
+        reliefField[y * n + x] = float(h);
+      }
+  }
+  auto heightAt = [&](int x, int y) {
+    if (rock || finish)
+      return double(reliefField[(y & (n - 1)) * n + (x & (n - 1))]);
+    return profile(double(x) / n, double(y) / n);
+  };
   for (int y = 0; y < n; y++)
     for (int x = 0; x < n; x++) {
       unsigned i = y * n + x, k = i * 4;
-      double u = double(x) / n, v = double(y) / n, h = profile(u, v),
-             step = 1. / n;
+      double u = double(x) / n, v = double(y) / n, h = heightAt(x, y);
       double grain =
           double((i * 2654435761u ^ (i * i * 47539u)) >> 24) / 255. - .5;
       double wave = .45 * std::sin(2 * pi * (u + v)) +
@@ -317,22 +372,44 @@ Material relief(Surface s) {
         return uint8_t(std::clamp(channel, 0., 255.));
       };
       V norm = glm::normalize(
-          V{profile(u - step, v) - profile(u + step, v) + grain * .12,
-            (s == Tyre ? 4. : 1.) *
-                    (profile(u, v - step) - profile(u, v + step)) +
+          V{heightAt(x - 1, y) - heightAt(x + 1, y) + grain * .12,
+            (s == Tyre ? 4. : 1.) * (heightAt(x, y - 1) - heightAt(x, y + 1)) +
                 grain * .09,
             s == Stone || s == Wet ? .58
             : s == Pool            ? 2.8
             : s == Rib             ? .69
             : s == Steel           ? 3.
                                    : 1.});
+      Color tone(1);
+      double polish = 0;
+      if (s == Ore || s == Basalt || s == Patina) {
+        double rust = glm::smoothstep(.19, .48, h + .16 * wave + .24 * grain);
+        rust *= s == Basalt ? .36 : s == Patina ? .52 : .82;
+        tone = glm::mix(Color(.75, .805, .891), Color(1.42, .64, .29),
+                        float(rust));
+        value = 172 + 95 * h + grain * 78 + wave * 31;
+        polish = s == Basalt ? 0. : 1. - rust;
+        norm = normalize(norm + V(grain * .19, grain * .25, 0));
+      }
+      if (s == Calcite)
+        value = 211 + 94 * h + grain * 62 + wave * 31;
+      if (s == Enamel)
+        value = 242 + grain * 17 + wave * 10;
+      if (s == Brushed) {
+        value = 249 + grain * 11 + wave * 6 + sin(851 * v) * 4;
+        norm = normalize(V(norm.x * .085, norm.y * .4, 1));
+        polish = 1;
+      }
       for (int j = 0; j < 3; j++) {
-        a->rgba[k + j] = byte(value + j);
+        a->rgba[k + j] = byte(value * tone[j] + j);
         b->rgba[k + j] = byte((1 + norm[j]) * 127.5);
       }
       o->rgba[k] = byte(247 + 54 * h);
-      o->rgba[k + 1] = byte(218 + grain * 48 + wave * 13);
-      o->rgba[k + 2] = s == Steel || s == Rib || s == Weathered ? 255 : 0;
+      o->rgba[k + 1] =
+          byte((rock || finish ? 204. + 35 * h - 49 * polish : 218.) +
+               grain * 48 + wave * 13);
+      o->rgba[k + 2] =
+          s == Steel || s == Rib || s == Weathered ? 255 : byte(polish * 255);
     }
   Material m;
   m.albedoMap = a;
@@ -346,6 +423,14 @@ Material relief(Surface s) {
                 : s == Epoxy ? .39
                 : s == Rib   ? .49
                              : .86;
+  if (rock || finish) {
+    m.metallic = s == Brushed ? 1 : s == Ore ? .56 : s == Patina ? .71 : 0;
+    m.roughness = s == Brushed   ? .436
+                  : s == Calcite ? .395
+                  : s == Enamel  ? .466
+                  : s == Patina  ? .81
+                                 : .872;
+  }
   return m;
 }
 Material material(Surface s) {
@@ -386,6 +471,7 @@ Material material(Surface s) {
   case Active:
   case Alarm:
   case Module:
+  case Axes:
   case Panel:
   case Report:
   case Reject:
@@ -452,7 +538,8 @@ void Tooling::patch(Finish f, unsigned nu, unsigned nv, V out,
                      : f.kind == SolarGlass ? glm::vec2(-27, .15)
                      : f.kind == Glass
                          ? city::home::finish(city::home::Finish::Glass, .17)
-                         : glm::vec2(0, f.kind == Coat          ? 9
+                         : glm::vec2(0, f.kind == Brushed       ? 24
+                                        : f.kind == Coat        ? 9
                                         : f.kind == Tint        ? 10
                                         : f.kind >= Destination ? 22
                                                                 : .5);

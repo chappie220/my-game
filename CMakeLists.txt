@@ -277,7 +277,7 @@ target_link_libraries(omg_world_save PUBLIC omg_industry)
 add_library(omg_commute game/industrial/field.cpp game/industrial/commute.cpp game/industrial/replay.cpp)
 target_link_libraries(omg_commute PUBLIC omg_world_save)
 target_sources(omg_runtime PRIVATE
-    game/industrial/underground.cpp game/industrial/research.cpp
+    game/industrial/fabrication.cpp game/industrial/underground.cpp game/industrial/research.cpp
     game/industrial/equipment.cpp game/industrial/campus.cpp
     game/industrial/surfaces.cpp game/industrial/coach.cpp game/industrial/hall.cpp
     game/industrial/view.cpp game/industrial/rooms.cpp

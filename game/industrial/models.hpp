@@ -11,6 +11,12 @@ using Color = glm::vec3;
 inline constexpr V X{1, 0, 0}, Y{0, 1, 0}, Z{0, 0, 1};
 inline constexpr double pi = std::numbers::pi;
 enum class Surface {
+  Brushed,
+  Patina,
+  Ore,
+  Basalt,
+  Calcite,
+  Enamel,
   Stone,
   Wet,
   Pool,
@@ -44,6 +50,7 @@ enum class Surface {
   Alarm,
   Module,
   Panel,
+  Axes,
   Report,
   Reject,
   Verified,
