@@ -31,7 +31,8 @@ void Commute::transitStep() {
   auto &a = m.ride;
   auto &j = s.line.jobs;
   auto &d = m.duty;
-  if (!a.aboard() && downtown() && depth() > -.1) {
+  if (s.journey.aboard == Train::None && !a.aboard() && downtown() &&
+      depth() > -.1) {
     for (auto l : {B2, B3}) {
       for (unsigned i = 0; i < 2; i++) {
         auto f = network.vehicle(l, trip(l, i));

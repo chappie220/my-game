@@ -15,7 +15,8 @@ enum class Occupation {
   LabResearcher,
   PowerPlantTechnician,
   MechanicalTechnician,
-  MetroDriver
+  MetroDriver,
+  HsrDriver
 };
 struct Trade {
   std::string_view title;
@@ -23,17 +24,22 @@ struct Trade {
   unsigned parts;
 };
 // Preserve the original occupation indices in world records.
-inline constexpr std::array<std::string_view, 8> catalog{
-    "IndustrialRobotOperator", "BusDriver",
-    "AutomotiveAssembler",     "Miner",
-    "LabResearcher",           "PowerPlantTechnician",
-    "MechanicalTechnician",    "MetroDriver"};
+inline constexpr std::array<std::string_view, 9> catalog{
+    "IndustrialRobotOperator",
+    "BusDriver",
+    "AutomotiveAssembler",
+    "Miner",
+    "LabResearcher",
+    "PowerPlantTechnician",
+    "MechanicalTechnician",
+    "MetroDriver",
+    "HsrDriver"};
 inline constexpr Trade robotOperator{catalog[0], 15000, 100};
 inline constexpr Trade assembler{catalog[2], 10000, 1};
 inline constexpr Trade miner{catalog[3], 12000, 1},
     researcher{catalog[4], 80000, 1}, powerTech{catalog[5], 25000, 1},
     mechanic{catalog[6], 30000, 1}, busDriver{catalog[1], 20000, 1},
-    metroDriver{catalog[7], 35000, 1};
+    metroDriver{catalog[7], 35000, 1}, hsrDriver{catalog[8], 120000, 1};
 inline bool driver(Occupation o) {
   return o == Occupation::BusDriver || o == Occupation::MetroDriver;
 }
@@ -42,8 +48,8 @@ inline bool technician(Occupation o) {
          o == Occupation::MechanicalTechnician;
 }
 inline bool fieldWork(Occupation o) {
-  return driver(o) || technician(o) || o == Occupation::Miner ||
-         o == Occupation::LabResearcher;
+  return o == Occupation::HsrDriver || driver(o) || technician(o) ||
+         o == Occupation::Miner || o == Occupation::LabResearcher;
 }
 inline const Trade &trade(Occupation o) {
   switch (o) {
@@ -63,6 +69,8 @@ inline const Trade &trade(Occupation o) {
     return busDriver;
   case Occupation::MetroDriver:
     return metroDriver;
+  case Occupation::HsrDriver:
+    return hsrDriver;
   }
   throw std::logic_error("invalid occupation");
 }

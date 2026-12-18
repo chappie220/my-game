@@ -1,6 +1,8 @@
 # 写实工业文明、地下世界、公共交通与职业系统进度
 
-**M5 进度（2026-12-18，北京时间）**　工业测区可从住宅经公交换乘地铁，完成司机交班并回家读档。F1 运送铁矿。高铁站已建，城际服务留待 M6。选测 28/28 通过，独立画面复评均分 7.875/10，详见第 13 节。M5 待用户验收。
+**M6 进度（2026-12-18，北京时间）**　工业城和港城已通车。G101 和 K201 可以跨城乘坐，F2 运钢，H6 接驳港城滨水区。高铁司机完成一次合格交班的基价为 1200.00 元。选测 32/32 通过，详见第 14 节，待用户验收。
+
+**M5 历史进度**　用户已验收工业测区、公交地铁换乘、F1 货运与预留高铁站。M5 当时选测 28/28 通过，详见第 13 节。
 
 **M4 历史进度**　工业测区已接入燃气联合循环电站、光伏、区域物料调度和两种技术工单。选定 CTest 24/24 通过，八帧独立复评均分 7.875/10。第 12 节记录操作、约束、测试范围和画面证据。
 
@@ -968,3 +970,102 @@ ctest --preset release --no-tests=error -j8 --output-on-failure -R '^(transport\
 | 交通方式 | 6 | 5 | 5 | 4 | 4 | 4 | 3 |
 
 沿用第 5 节工业路线端到端验收口径。建筑新增地铁站和高铁站两种，只有地铁站计入可交互和司机任务。行业增加交通运输，公交司机由登记转为可玩，新增地铁司机。交通将原“轨道”拆为地铁、货运铁路和高铁，与步行、小汽车、公交合计六种。F1 有运行时货运测试，玩家不能登乘或接货运驾驶任务。高铁只有站房和预留线，不计运营。工业路线的三种端到端交通方式为步行、公交、地铁。
+
+## 14　M6 城际铁路与高速铁路
+
+已按用户指定的提交说明，将验收通过的 M5 在 main 本地提交为 `86ddf1642580eb479cbaa211fa5e6ea5fa4277d6ef5e1bb03d2035ed087679dc`。仓库未配置作者，单次提交用 Codex 与 codex@localhost。M6 保留在工作区，未推送。
+
+### 14.1　乘车、接班与回放
+
+```bash
+# 手动游玩，两种入口共用存档
+build/release/omg_runtime --planet --play --study industrial-city --world-save build/industrial.world
+build/release/omg_runtime --settlement study-industrial-city --play --world-save build/industrial.world
+
+# 自动回放只用新目录
+run=$(mktemp -d build/m6.XXXXXX)
+build/release/omg_runtime --planet --play --study industrial-city --world-save "$run/city.world" \
+  --hsr-replay --headless --validation --frames 8 --size 1280x720 \
+  --capture-sequence "$run/seq" --profile "$run/profile.csv"
+```
+
+1. 沿第 13.1 节的 B1、B2、M1 路线到地铁 HSR / Power 站，出站到拱顶高铁站。站牌显示 `HSR INTERCITY OPEN — G101 TO HARBOR CITY`。在站厅闸机前按 E 刷交通卡，G101 票价 20.00 元。重复刷卡不重复扣款。按 HUD 的 BAY 距离找车门，停车开门后按 E 上车，车票随即核销。终点免费出闸，返程另购票。
+2. 车上用 WASD 行走，鼠标左键拖动或方向键看窗外。座位排按空格坐下或起身，O 切换追车视角，进隧道时回到车内。门打开后走到站台侧门口按 E 下车。F5 存档，F2 读档。港城出站可在站前 H6 首门上车，往返滨水区，单次 2.00 元。K201 在另一侧普客站台上车刷卡，10.00 元。测区按 R 续交通卡，与个人工资分账。
+3. 端站停稳开门后，从车内沿过道走到前端，工业城出发约 +37 米，港城出发约 −37 米。按 Tab 接管驾驶室。折返最初 5 秒锁闭进路，待放行按 E 授权。按 F 限速，R 解除。运行图和 ATP 自动控制牵引、加减速及站前防护。按行程计算，两段 240 km/h 限速区分别为 7424–9472 米和 15104–17152 米。回放在 6200 米和 13800 米附近按 F，10100 米附近解除第一段限速，剩余 5400 米内再按 F 启用对标停车，终点按 E 交班。
+4. 也可在最后 15 米内按 F 手动停车。闯红、漏限速、未按规则停车或误差超过 1 米均退回重跑。合格质量基点为 10000 减去停车误差米数乘 500 后的四舍五入值。沿用接单冻结报价、整数分和唯一结算键。J 交给 NPC，端站再按 J 开始完整新行程。NPC 代跑不计薪。X 放弃，Enter 查账。没有按等待、晚点或时长发薪。
+5. 主回放以乘客身份去港城，在港城换乘 H6 并观察货场，再驾驶 G101 返回工业城，乘 B3、B1 回住宅查账。普客分支在 CPU 测试中单独从货场观察台走到 K201，扣票、进入车厢、过道行走、到工业城下车。八张图片按展示主题编号，实际录制顺序为 01、02、03、06、07、05、04、08。
+
+### 14.2　工程范围与存档
+
+| 能力 | 状态 | 实现和验证边界 |
+|---|---|---|
+| 两座城市 | 已可游玩 | `engine/world/harbor.cpp:3–52` 复用 District、Plot、Zone、派生 ID 与工业测区坐标。工业城 21562 个地块。港城 ID 10737456570548128406，独立生成 20 个分区、988 个地块，街区范围约 3.07 × 3.07 km。有滨水道路、街区碰撞、普客站、货场、波浪顶站厅、闸机、站台和可上下车的 H6。普通楼群提供体量和占地，未逐栋制作室内。 |
+| 城际线与占用 | 已可游玩 | `engine/transport/intercity.cpp:15–170`、`game/industrial/corridor.cpp`。中心里程 24576 米，高铁双线间距 5.2 米，另设 K201、F2 分线。回程通过两端道岔换线。每 4 米采样四条线路，测区最小曲率半径约 7833.28 米，最大坡度约 8.49‰。15360–17152 米为隧道段，M3 索引登记两处保守包络，逐项检测无冲突。 |
+| 运行与信号 | 已可游玩 | 60 Hz 分段加减速运行图。G101 峰值 300 km/h，进站区间 144 km/h，桥隧限制 240 km/h。K201 峰值 144 km/h，F2 为 100 km/h。512 米闭塞分区、邻区预告、折返进路锁闭、停电停驶。每种城际服务各一列往返，尚无多列同线追踪、越行或复杂联锁。 |
+| 动态客室与预取 | 已可游玩 | `engine/world/rail_stream.cpp:5–89`、`engine/transport/intercity.cpp:324–360`、`game/industrial/intercity.cpp:14–58`。128 米一页，8 米一断面，优先驻留本车及周边页，按方向预取线路、地形、轨面支承、桥隧和站区数据。步行 256 米，接驳车 512 米加 6 秒车程，普客 768 米加 12 秒车程，高铁 1024 米加 18 秒车程，300 km/h 时约 2524 米。车厢局部坐标和贯通道两端插值控制站立、就座与朝向。检查前后支承，缺页暂停行程计时。运行时按需同步建网格，未做异步磁盘吞吐压力试验。 |
+| F2 钢材运输 | 已有部分实现 | `engine/transport/intercity.cpp:172–213` 从 M4 可用或完工钢材转入待装和在途，停运冻结，港城按运单号只入库一次。末轮单号 2 带 6 吨钢材以 0.285 m/s 进站，库存从 6 吨增到 12 吨。有实体机车和六节平车，仅工业城发往港城单向载货，回程空车。港城收货库存未接入第二套工厂消费循环。 |
+| 高铁司机 | 已可游玩 | `engine/employment/tasks.hpp`、`engine/transport/intercity.cpp:214–323`、`game/industrial/intercity.cpp`。第 9 项独立职业，共用 Lv.1–8、经验、返工和账本。实测正确交班入账 120000 分、合格 1 单、10 XP、1 张凭据。手动限速会使列车在允许 300 km/h 的区间降至 240 km/h，时间变化不影响报价。驾驶台采用辅助驾驶，压力表示意，不模拟全套列车气路。 |
+| 移动中恢复 | 已可游玩 | `engine/persistence/world_save.cpp:220–224,288–294`、`industrial_codec.hpp:135–147,260–292`、`game/industrial/commute.cpp:49–121`。外层保留 OMG-WORLD-3，工业子段升为 industrial-city/6。保存车型及稳定车辆 ID、局部位置、就座、朝向、司机任务、运行图整拍及分数拍、限速器、延迟、票证与运单。由同一运行图还原方向、里程和速度，读档核对车体与世界坐标并补齐预取页。普通 v1/v2 和同布局工业 /1–/5 兼容，沿用第 7 节的场址限制。 |
+
+存档测试覆盖高架站立 10497.1 米、76.6454 m/s，隧道就座 15610.2 米、66.6667 m/s，返程驾驶室 16075.9 米、−66.6667 m/s，以及回家后账本。CPU 测试逐项比较恢复状态及下一拍，图形测试以别名入口另起进程读档渲染。旧工业版本样本由 `tests/underground.cpp` 重建行布局和校验码。未遍历所有历史玩家存档。
+
+### 14.3　构建、测试和性能
+
+使用 `build/colab-cache/run_m6_burst.sh` 上传工作区快照，脚本以 `trap '/root/.local/bin/colab stop -s omg-build || true' EXIT` 自停。末轮目录 `build/colab-cache/m6.jGOLhN/` 包含原始构建脚本、源码压缩包及摘要。已对照本地逐字节校验上传包内的 744 个文件。构建时仅见旧城区 OpenSpace 的两条 GCC 可能未初始化警告，Vulkan 核心与同步验证无警告和错误。
+
+```bash
+bash build/colab-cache/run_m6_burst.sh
+/root/.local/bin/colab sessions
+# 远端先编译预编译头 /content/common.hpp，再执行以下配置和构建
+cmake --preset release -DCMAKE_CXX_COMPILER=g++-14 -DOMG_GRAPHICS_TESTS=ON \
+  -DCMAKE_CXX_FLAGS_RELEASE="-O1 -DNDEBUG -include /content/common.hpp"
+cmake --build --preset release -j 8 --target omg_runtime omg_hsr_tests omg_transit_tests \
+  omg_energy_tests omg_underground_tests omg_campus_tests omg_industrial_tests omg_world_save_tests -- -k 0
+ctest --preset release --no-tests=error -j8 --output-on-failure \
+  -R '^(transport\.intercity_hsr_corridor|transport\.hsr_riding_prefetch_save|employment\.hsr_driver_piecework|runtime\.m6_intercity_hsr)$' \
+  --output-junit /content/my-game/evidence/m6.xml
+```
+
+| 选测组 | 通过 | 失败 | 跳过 | 证据（末轮 evidence 目录） |
+|---|---:|---:|---:|---|
+| M6 走廊、乘坐预取读档、高铁司机、城际回放 | 4 | 0 | 0 | m6.xml、m6.log、hsr.log |
+| M5 城区交通 | 4 | 0 | 0 | m5.xml |
+| M4 能源与供应链 | 4 | 0 | 0 | m4.xml |
+| M1–M3 CPU 与 planet.world_save | 17 | 0 | 0 | regressions.xml |
+| M1–M3 Vulkan 回放 | 3 | 0 | 0 | routes.xml |
+| 合计 | 32 | 0 | 0 | 其中图形回放 6/6，validation.log 为 0 字节 |
+
+- 新增测试入口为 `CMakeLists.txt:373–383`、`tests/hsr.cpp`、`tests/hsr_walk.py`。全程检查 K201/F2 逐拍位移和速度峰值，G101 每 11 拍检查限速、预取、支承和换原点往返误差，另采样三处跨车厢接缝。模拟缺页、停电、红灯、交给 NPC、复跑、手动停车误差和重复提交。测试范围限上述 32 项，未重跑全库，M0 三项历史失败状态未重判。
+- 末轮 Colab CPU High-RAM，8 vCPU、约 50 GiB 内存，GCC 14.2，Mesa llvmpipe（LLVM 20.1.2，Vulkan API 1.4.318），SDL3 dummy。M6 图形用例 139.83 秒，含主回放与独立重启。1280×720 主回放日志给出 mean_wall_ms 7035.888、last_gpu_ms 1184.166，profile.csv 的 frame_ms 中位数 2018.035，首帧 37641.1 ms。子进程峰值 RSS 2869040 KiB，设备本地分配峰值 355920404 字节。数据包含跳时模拟、模型构建、软件渲染与抓图，不能换算为 GTX 1050 Ti 或其他独显的游玩帧率。
+- 八轮目录依次为 `m6.DfpBlo`、`m6.mOHiaM`、`m6.gDCbcE`、`m6.LlMHDm`、`m6.eJJKlB`、`m6.GmkOpb`、`m6.KcOdFm`、`m6.jGOLhN`。首轮暴露车头退化顶点与冷启动缺页，第三轮货场空轨暴露 F2 停站时长下溢。后续修正运行图并增加连续位移检查。末轮验证进闸重复刷卡、车票核销、原票拒绝再登车和免费出闸。脚本退出后查询返回 `No active sessions found on server.`。
+
+### 14.4　模型、参考图与逐帧复评
+
+按 image_gen 参考图先行与 MengTo 的模型、模块建筑、金属、纹理、室内、车辆及评分流程制作。原图与同名提示词文本位于 `build/reference-sheets/m6/`。01、02 对照 `hsr_bullet_train_viaduct_ref.png`，03、04 对照 `hsr_cabin_and_cockpit_ref.png`，06、07 对照 `city_b_hsr_terminal_plaza_ref.png`。05 对照高架参考的轮轨与车身材质及已验收的 M5 机车，08 与 M5 住宅回程图核对。
+
+- `game/industrial/bullet.cpp:87,222,311,389` 生成放样车鼻、导风罩、转向架、座椅、折叠桌、行李架、受电弓和操纵台。按末轮日志，G101 四节全细节静态装配约 1684504 个三角形。计数为两套中间车壳、端车半壳、端部内饰、车鼻、客室与驾驶台，加 128 个座位、12 扇门、3 个贯通道和一套受电弓。单车鼻 131158，单座 7712，单驾驶台 48780。动态屏幕、距离裁剪与阴影另计。
+- `game/industrial/railway.cpp`、`harbor.cpp`、`corridor.cpp`、`surfaces.cpp` 与 `shaders/material/{home,mesh}.frag` 实现钢桁架拱顶、木肋波浪顶、车窗反射、桥墩承台、坡面三向投影、货场灯组、站牌和接触阴影。工业城站模型 320388，港城站及站前设施 312642，普客站及货场 20740，机车 151416。以下可见三角形按回放日志重排，含实例，不含阴影。
+
+| build/m6-previews/ 中的文件 | 可见三角形 | 构图 /3、照明 /3、材质 /3、细节 /1 | 初版 → 末轮 | 核对与限制 |
+|---|---:|---|---|---|
+| 01_city_a_hsr_departure_platform.png | 2046938 | 2.5 / 2 / 2 / 1 | 6 → 7.5 | 开通牌、车头和雨棚影完整，地砖反光弱。 |
+| 02_hsr_train_viaduct_exterior.png | 1805940 | 2.5 / 2 / 2 / 1 | 3 → 7.5 | 桥墩与承台入地，山坡纵向拉伸减轻，林地色调较均一。 |
+| 03_hsr_passenger_cabin_window_view.png | 1806644 | 2.5 / 2 / 2 / 1 | 6 → 7.5 | 300 km/h、桌板与两侧窗景可见。顶灯偏白，过道明暗变化较小。 |
+| 04_hsr_driver_cockpit_signals.png | 1318846 | 2.5 / 2 / 2 / 1 | 5.5 → 7.5 | 速度、限速、放行灯无遮挡。手柄接触阴影弱。 |
+| 05_intercity_conventional_and_freight.png | 2987990 | 2.5 / 2 / 2 / 1 | 5 → 7.5 | 机车、载钢平车、普客和吊具可辨。灯圈及窗框存在锯齿。 |
+| 06_city_b_hsr_terminal_arrival.png | 2102826 | 2.5 / 2 / 2 / 1 | 6.5 → 7.5 | 港城站名和木肋棚顶清楚。细梁、盲道边缘有锯齿。 |
+| 07_city_b_plaza_and_local_bus.png | 1113788 | 2.5 / 2 / 2 / 1 | 5 → 7.5 | 站名、H6 与车底落影可辨。玻璃幕墙偏通透。 |
+| 08_hsr_driver_payout_and_m1_regression.png | 2148478 | 3 / 2 / 2 / 1 | 7 → 8 | 返程方向、1200.00 元与余额一致，面板底部留白偏多。 |
+
+已逐帧查看原图并独立复评，末轮平均 7.5625/10。01–05、07–08 与第七轮逐字节相同，06 新增一次拒绝登车输入后重新查看，分数不变。静帧评分不代表动态抗锯齿、帧率或用户验收。
+
+### 14.5　能力计数
+
+| 范围 | 已登记 | 已实现生成 | 已进入运行时 | 可进入 | 可交互 | 可完成任务 | 已通过测试 |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| 建筑 | 15 | 15 | 15 | 15 | 9 | 8 | 9 |
+| 行业 | 7 | 7 | 7 | 7 | 5 | 5 | 5 |
+| 职业 | 9 | 9 | 9 | 9 | 9 | 9 | 9 |
+| 交通方式 | 7 | 7 | 7 | 6 | 6 | 5 | 5 |
+
+按第 13.5 节口径，普客站新增一种建筑，高铁站转为可乘、可接班。两站均通过端到端乘车验证。职业新增高铁司机。交通新增普客，高铁转为运营，H6 计入公交，F2 归入货运铁路。工业路线端到端交通计步行、公交、地铁、高铁与普客。没有玩家货运司机任务。

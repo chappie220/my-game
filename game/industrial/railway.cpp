@@ -86,17 +86,29 @@ void diesel(B &b) {
     for (double side : {-1., 1.}) {
       V pan = head + side * .681 * Y;
       auto face = [&](double y, double z) {
-        return pan + V(s * (.162 - .267 * (z - 3.)), y, z);
+        return pan +
+               V(s * (.162 - .267 * (z - 3.) + .039 * (1. - 2.31 * y * y) -
+                      .041 * (z - 3.5) * (z - 3.5)),
+                 y, z);
       };
       for (int k = 0; k < 2; k++) {
         double w = k ? .581 : .632, h = k ? .472 : .533;
-        b.patch(k ? smoked : black, 24, 12, X * s, [&](double u, double v) {
-          return face(w * (2 * u - 1), 3.476 + h * (2 * v - 1)) +
-                 .026 * s * k * X;
-        });
+        b.patch(k ? Finish{{.009, .019, .027}, Surface::RailGlass} : black, 32,
+                24, X * s, [&](double u, double v) {
+                  return face(w * (2 * u - 1), 3.476 + h * (2 * v - 1)) +
+                         .026 * s * k * X;
+                });
       }
-      b.beam(black, face(-.542, 3.04) + .035 * s * X,
-             face(.191, 3.479) + .049 * s * X, .039, .038);
+      for (double flank : {-1., 1.}) {
+        b.tube(inox, face(flank * .613, 2.967) + s * .019 * X,
+               face(flank * .613, 3.988) + s * .019 * X, .019, 12);
+        for (int i = 0; i < 6; i++) {
+          auto p = face(.613 * flank, 3.03 + i * .177) + .018 * s * X;
+          b.tube(steel, p, p + .015 * s * X, .011, 8);
+        }
+      }
+      b.beam(black, face(-.542, 3.04) + .074 * s * X,
+             face(.191, 3.479) + .072 * s * X, .039, .038);
       b.beam(black, face(-.206, 3.489) + .063 * s * X,
              face(.489, 3.44) + .066 * s * X, .047, .027);
       b.beam(ivory, head + .076 * s * X + 2.16 * Z,
@@ -106,12 +118,27 @@ void diesel(B &b) {
       for (double t : {-.153, .153}) {
         auto a = lampBase + t * Y + .084 * s * X;
         b.tube(inox, a, a + .091 * s * X, .142, 32);
-        b.tube(lamp, a + .092 * s * X, a + .114 * s * X, .095, 32);
+        auto projector = [&](V p, double r) {
+          V axis = s * X;
+          b.tube(black, p, p + .038 * axis, r, 40);
+          rim(b, inox, p + .033 * axis, axis, r * .892, .009, 36);
+          rim(b, steel, p + .046 * axis, axis, r * .642, .007, 36);
+          b.patch({{.702, .794, .929}, Surface::TunnelLamp}, 32, 10, axis,
+                  [&](double u, double v) {
+                    double angle = v * 1.538;
+                    return p + axis * (.037 + .047 * sin(angle)) +
+                           radial(axis, u * 2 * pi) * (.561 * r * cos(angle));
+                  });
+        };
+        projector(a + .091 * s * X, .122);
         auto q = head + t * Y + 4.361 * Z;
-        b.tube(black, q, q + .216 * s * X, .146, 28);
-        b.tube(lamp, q + .217 * s * X, q + .229 * s * X, .107, 32);
+        if (side < 0) {
+          b.tube(black, q, q + .216 * s * X, .146, 28);
+          projector(q + .217 * s * X, .139);
+        }
       }
-      b.box(tint, {7.284 * s, 1.543 * side, 3.565}, {1.764, .049, .876}, .021);
+      b.box({{.038, .064, .083}, Surface::RailGlass},
+            {7.284 * s, 1.543 * side, 3.565}, {1.764, .049, .876}, .021);
       b.box(ivory, {7.213 * s, 1.57 * side, 2.848}, {2.99, .039, .137});
       for (int k = 0; k < 4; k++)
         b.box(inox, {5.312 * s, 1.428 * side, .493 + .283 * k},
@@ -155,30 +182,20 @@ void wagon(B &b) {
 void terminal(TransitModels &m) {
   B b;
   for (double side : {-1., 1.}) {
-    b.box({{.514, .498, .455}, Surface::Tile}, {0, 10.69 * side, -.616},
-          {218., 15.923, 1.232});
+    double inner = side > 0 ? 1.944 : 7.144;
+    b.box({{.514, .498, .455}, Surface::Tile},
+          {0, side * (inner + 18.65) * .5, -.628},
+          {218., 18.65 - inner, 1.256});
     for (int j = 0; j < 7; j++)
-      b.box(gold, {0, side * (3.51 + j * .077), .012}, {217.841, .044, .023});
-    for (int k = 0; k < 3; k++)
-      b.box(edge, {0, side * 2.723, -.217 - k * .319}, {218., .088, .27});
+      b.box(gold, {0, side * (inner + .711 + j * .077), .012},
+            {217.84, .044, .023});
+    b.box(edge, {0, side * inner, -.52}, {218, .137, 1.039});
+    b.box(lamp, {0, side * (inner - .082), -.237}, {217, .039, .046});
   }
-  for (double side : {-1., 1.}) {
-    b.box(navy, {63, side * 2.31, -1.282}, {248., .818, .439});
-    b.box(steel, {0, side * 2.736, -.621}, {217.98, .102, 1.139});
-    b.box(inox, {0, side * 2.749, -.051}, {217.982, .143, .097});
-    b.box(lamp, {0, side * 2.653, -.262}, {217.86, .019, .036});
-  }
-  for (int i = -40; i < 134; i++) {
-    b.box(shale, {i * 1.403, 0, -1.226}, {1.4, 4.121, .361});
-    for (double s : {-.341, .341})
-      b.box(steel, {i * 1.403 + s, 0, -.991}, {.271, 2.665, .166});
-  }
-  for (double s : {-.718, .718})
-    b.box(inox, {63, s, -.845}, {248, .077, .127});
   auto archPoint = [](double x, double t) {
     return V{x, 19.68 * t, 8.482 + 6.822 * (1 - t * t)};
   };
-  for (int i = -5; i <= 7; i++) {
+  for (int i = -5; i <= 10; i++) {
     double x = 8. * i;
     for (double side : {-1., 1.}) {
       V base{x, side * 12.5, 0};
@@ -199,7 +216,7 @@ void terminal(TransitModels &m) {
       b.tube(arch, p, q, .153, 16);
       b.tube(arch, p - .887 * Z, q - .887 * Z, .107, 12);
       b.tube(arch, p, q - .887 * Z, .064);
-      if (i < 7) {
+      if (i < 10) {
         b.tube(steel, p, p + 8. * X, .057, 10);
         b.panel(k % 6 == 0 || std::abs(k) > 12 ? arch : glass,
                 p + .5 * (q - p) + 4. * X + .048 * Z, 8. * X, q - p);
@@ -219,7 +236,7 @@ void terminal(TransitModels &m) {
     b.box(glass, {-38.757, j * 2.323, 2.542}, {.099, 2.166, 4.943});
     b.box(inox, {-38.667, j * 2.323 + 1.132, 2.544}, {.161, .129, 5.026});
   }
-  for (double x : {6., 38.}) {
+  for (double x : {6., 34., 60.}) {
     for (double y : {3.5, 10.1})
       b.tube(inox, {x, y, 5.327}, {x, y, archPoint(x, y / 19.68).z}, .046);
     b.box(black, {x, 6.8, 4.848}, {.434, 8.82, 1.157}, .059);
@@ -245,13 +262,6 @@ void terminal(TransitModels &m) {
       }
       b.beam(steel, p + Z * 8.232, p + 8. * X + Z * 8.232, .186, .286);
     }
-  }
-  for (double z : {5.811, 6.74})
-    b.tube(edge, {-38, 0, z}, {170, 0, z}, .033);
-  for (int i = -4; i < 9; i++) {
-    V p{8. * i, 0, 0};
-    b.tube(steel, p + Z * 6.692, p + Z * 14.943, .048);
-    b.tube(edge, p + Z * 5.816, p + Z * 6.766, .016);
   }
   b.box(lamp, {-38.644, 0, 6.907}, {.176, 36.462, .087});
   b.box(steel, {-38.431, 0, 4.78}, {.327, 37.164, .293});
@@ -282,10 +292,11 @@ void terminal(TransitModels &m) {
   m.hsr = b.finish();
   m.hsr.push_back(
       placard(U"HSR GRAND CONCOURSE", {-38.689, 0, 6.152}, 15.986 * Y, 1.131));
-  for (double x : {6., 38.})
-    m.hsr.push_back(
-        placard(std::u32string(U"HSR ") + transport::Network::hsrLabel,
-                {x + .226, 6.8, 4.848}, 8.619 * Y, 1.029));
+  for (double x : {6., 34., 60.})
+    for (double s : {-1., 1.})
+      m.hsr.push_back(
+          placard(std::u32string(U"HSR ") + transport::Network::hsrLabel,
+                  {x + .229 * s, 6.8, 4.848}, 8.619 * s * Y, 1.029));
 }
 } // namespace
 void TransitModels::railway(const transport::Network &n) {
@@ -294,6 +305,8 @@ void TransitModels::railway(const transport::Network &n) {
   locomotive = b.finish();
   wagon(b);
   hopper = b.finish();
+  chassis(b, 6.2, false);
+  emptyFlat = b.finish();
   chassis(b, 6.2, false);
   b.box({{.125, .235, .315}, Surface::Rib}, {0, 0, 2.701},
         {11.85, 2.421, 2.484}, .05);
@@ -329,7 +342,8 @@ void TransitModels::railway(const transport::Network &n) {
     for (double s : {-1., 1.}) {
       auto foot = f.origin + 4.28 * s * Y;
       b.box(edge, foot + 4.02 * Z, {.5, .51, 8.14});
-      rail(b, foot + 6.831 * Z - 3.4 * X, foot + 6.831 * Z + 3.44 * X, 1.092);
+      shop::rail(b, foot + 6.831 * Z - 3.4 * X, foot + 6.831 * Z + 3.44 * X,
+                 1.092);
     }
     b.box(rust, f.origin + 8.22 * Z, {5.521, 9.042, 1.216}, .091);
     b.box(iron, f.origin + 6.597 * Z, {3.61, 3.68, 2.135}, .097);

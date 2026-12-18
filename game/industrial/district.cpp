@@ -1,5 +1,6 @@
 #include "engine/architecture/power_site.hpp"
 #include "game/industrial/fabrication.hpp"
+#include "game/industrial/rail_models.hpp"
 #include <format>
 #include <iostream>
 namespace omg::industrial {
@@ -131,7 +132,7 @@ void terrain(TransitModels &m, const transport::Network &n) {
     double x = i * n.pitch, y = x - span * .5;
     // Reserve the sunken HSR alignment and both entrance wells.
     for (auto [lo, hi] :
-         {std::pair{-4800., -83.}, {-77., -13.}, {13., 14.9}, {28., 4800.}}) {
+         {std::pair{-4800., -132.}, {-77., -13.}, {13., 14.9}, {28., 4800.}}) {
       auto lot = i % 4 ? Finish{{.331, .338, .294}, Surface::Tile}
                        : Finish{{.252, .297, .239}, Surface::Tile};
       rect(lot, x + 8, lo, n.pitch - 16, hi - lo, -.093);
@@ -142,7 +143,13 @@ void terrain(TransitModels &m, const transport::Network &n) {
     if (y != 0)
       rect(street, 0, y - 8, span, 16, -.076);
   }
-  rect(slab, 0, -83, n.metro.x[2] - 40, 6, -.093);
+  double throat = n.metro.x[2] - 40;
+  rect(slab, 0, -132, throat, 55, -.093);
+  for (auto [lo, hi] : {std::pair{-132., -123.},
+                        {-117., -112.3},
+                        {-107.7, -87.14},
+                        {-78.05, -77.}})
+    rect(slab, throat, lo, span - throat, hi - lo, -.1);
   rect(street, 0, -11.65, span, 23.3, 0);
   for (int i = 0; i < 400; i++) {
     double x = i * 24.;
@@ -262,26 +269,55 @@ void drawDistrict(Frame &f, const Commute &g, const Models &models,
   auto &mob = s.mobility;
   auto world = g.cityFrame();
   V eye = world.local(g.eye()), dir = transpose(world.axes) * g.facing();
-  bool underground = !overview && g.depth() < -.1;
+  auto &travel = s.journey;
+  bool bore =
+      travel.train() && transport::Corridor::tunnel(eye.x - g.corridor.start);
+  if (g.outside && travel.train() && !bore) {
+    auto train = travel.motion(g.corridor, travel.aboard, s.tick);
+    auto anchor = g.corridor.car(travel.aboard, train, 0.);
+    double d = train.returning ? -1. : 1.;
+    eye = anchor.world({62.3 * d, 20.7, 5.27});
+    dir = normalize(anchor.world({34.25 * d, 0, -1.126}) - eye);
+  }
+  bool underground = !overview && (bore || g.depth() < -.1);
   if (overview) {
     eye = mapEye;
     dir = normalize(V(2512, 468, 0) - eye);
   }
   f.eyeWorld = {};
-  f.setDepthPost(!overview);
+  f.setDepthPost(!overview && !travel.train() && eye.x < n.span);
   f.lights.clear();
   f.volumes.clear();
   f.draws.clear();
   f.visible = f.culled = 0;
-  auto proj = glm::perspectiveRH_ZO(overview ? 1.019f : 1.058f, aspect,
-                                    overview ? 10.f : .045f,
+  float fov = 1.058f;
+  if (overview)
+    fov = 1.019f;
+  else if (g.outside)
+    fov = .749f;
+  else if (!travel.train()) {
+    double harbor =
+        glm::smoothstep(-55., -42., eye.y) *
+        (1. - glm::smoothstep(50., 90., std::abs(eye.x - g.corridor.end())));
+    double terminal =
+        (1. - glm::smoothstep(-59., -43., eye.y)) *
+        (1. - glm::smoothstep(73., 120., std::abs(eye.x - g.corridor.start)));
+    fov -= float(.298 * harbor + .172 * terminal);
+  }
+  auto proj = glm::perspectiveRH_ZO(fov, aspect, overview ? 10.f : .045f,
                                     overview ? 14500.f : 2048.f);
   proj[1][1] *= -1;
   f.viewProjection =
       proj * glm::lookAtRH(glm::vec3{}, glm::vec3(dir), glm::vec3(0, 0, 1));
   auto sun = normalize(overview ? glm::vec3(-.34, .68, .56)
                                 : glm::vec3(.654, .348, .624));
-  float extent = overview ? 5920.f : 47.f;
+  if (!overview && eye.x < g.corridor.start + 150 && eye.y < -59)
+    sun = normalize(glm::vec3(.69, .061, .861));
+  if (travel.train() && !travel.cab && !g.outside)
+    sun = normalize(glm::vec3(.24, .948, .312));
+  if (eye.x > g.corridor.end() - 128)
+    sun = normalize(glm::vec3(.501, -.629, .609));
+  float extent = overview ? 5920.f : travel.train() && g.outside ? 161.f : 47.f;
   auto ortho =
       glm::orthoRH_ZO(-extent, extent, -extent, extent, .3f, extent * 4.f);
   ortho[1][1] *= -1;
@@ -328,6 +364,13 @@ void drawDistrict(Frame &f, const Commute &g, const Models &models,
                         {r, r, a.z - r, a.z + .15f}});
     f.volumes.emplace_back();
   };
+  if (!overview && m.rail && (!underground || bore)) {
+    drawRail(
+        f, g, models, eye, [&](const Model &a, Matrix root) { draw(a, root); },
+        lum);
+    if (eye.x > n.span || bore)
+      return;
+  }
   if (!underground) {
     auto legacy = at(V(n.gateway, 0)) * pivot(pi);
     if (overview || eye.x < 340) {

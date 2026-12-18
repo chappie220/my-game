@@ -1,5 +1,5 @@
 #include "engine/settlement/furnishing.hpp"
-#include "game/industrial/models.hpp"
+#include "game/industrial/rail_models.hpp"
 #include "game/runtime/home_hud_font.hpp"
 #include <algorithm>
 #include <cmath>
@@ -208,7 +208,8 @@ Material gridDisplay(Surface s) {
 }
 Material display(Surface s) {
   bool instrument = s == Ready || s == Active || s == Alarm,
-       led = s == Destination || s == Return || (s >= B2North && s <= B3South);
+       led =
+           s == Destination || s == Return || (s >= B2North && s <= HarborBus);
   bool lab = s == Report || s == Reject || s == Verified;
   Canvas c(1024, lab || instrument || s == Module || s == Panel || s == Axes
                      ? 576
@@ -314,7 +315,8 @@ Material display(Surface s) {
     }
   } else if (led) {
     c.rect(0, 0, c.w, c.h, 0x090f13);
-    c.text(s == B2North       ? U"B2   CENTRAL M1"
+    c.text(s == HarborBus     ? U"H6   WATERFRONT"
+           : s == B2North     ? U"B2   CENTRAL M1"
            : s == B2South     ? U"B2   FOOD PARK"
            : s == B3North     ? U"B3   HSR HUB"
            : s == B3South     ? U"B3   POWER PARK"
@@ -347,7 +349,8 @@ Material display(Surface s) {
   return m;
 }
 Material relief(Surface s) {
-  bool rock = s == Basalt || s == Ore || s == Calcite;
+  bool rock =
+      s == Orchard || s == Paddy || s == Basalt || s == Ore || s == Calcite;
   bool finish = s == Brushed || s == Patina || s == Enamel;
   int n = rock || finish ? 1024 : 512;
   auto a = texture(n, n, true), b = texture(n, n, false),
@@ -361,6 +364,8 @@ Material relief(Surface s) {
     case Basalt:
     case Ore:
     case Patina:
+    case Orchard:
+    case Paddy:
     case Stone:
     case Wet: {
       auto octave = [&](int freq, double x, double y) {
@@ -385,6 +390,10 @@ Material relief(Surface s) {
         h += f * octave(k, u + .023 * vein, v + .019 * broad);
         f *= .76;
       }
+      if (s == Paddy)
+        return .83 * h + .069 * cos(2 * pi * 38 * v + sin(2 * pi * u));
+      if (s == Orchard)
+        return h + .43 * octave(32, u, v) + .37 * octave(64, u, v);
       return h - .39 * exp(-557 * vein * vein);
     }
     case Pool: {
@@ -460,6 +469,9 @@ Material relief(Surface s) {
                                      : 220.) +
                      (s == Tyre ? 14 : 55) * h +
                      strength * (grain + .48 * wave);
+      if (s == Orchard || s == Paddy) {
+        value = 177 + 142 * h + grain * 74 + wave * 19;
+      }
       if (s == Stone || s == Wet)
         value = 176 + 95 * h + grain * 69 + wave * 35;
       if (s == Steel)
@@ -540,7 +552,18 @@ Material transitPanel(Surface s) {
   Canvas c(1024, strip ? 128 : 1024);
   constexpr unsigned white = 0xeaf4ed, ink = 0x122837, sea = 0x087c7b;
   c.rect(0, 0, 1024, c.h, kiosk ? ink : white);
-  if (strip) {
+  if (s == HarborMap) {
+    c.rect(0, 0, 1024, 228, sea);
+    c.text(U"H6  WATERFRONT", 20, 102, 980, 109, white);
+    c.rect(141, 321, 47, 472, sea);
+    for (int i = 0; i < 2; i++) {
+      c.rect(100, 311 + 426 * i, 128, 128, ink);
+      c.rect(122, 333 + 426 * i, 84, 84, white);
+      c.text(i ? U"WATERFRONT" : U"HARBOR HSR", 259, 364 + 426 * i, 716, 102,
+             ink);
+    }
+    c.text(U"G101 / K201", 266, 521, 621, 58, sea);
+  } else if (strip) {
     c.rect(0, 0, 163, 128, sea);
     c.text(U"M1", 10, 64, 144, 92, white);
     c.rect(253, 54, 660, 10, sea);
@@ -603,6 +626,7 @@ Material material(Surface s) {
     m.metallic = .44;
     m.roughness = .24;
     break;
+  case RailGlass:
   case Tint:
     m.metallic = .17;
     m.roughness = .15;
@@ -628,6 +652,7 @@ Material material(Surface s) {
   case Red:
     m.emissive = {3, .015, .006};
     break;
+  case HarborMap:
   case RailMap:
   case Kiosk:
   case RouteStrip:
@@ -635,6 +660,7 @@ Material material(Surface s) {
   case B2North:
   case B2South:
   case B3North:
+  case HarborBus:
   case B3South:
   case Destination:
   case Return:
@@ -663,12 +689,84 @@ Material material(Surface s) {
   return m;
 }
 } // namespace
+Model deskScreens(unsigned speed, unsigned limit, transport::Aspect aspect) {
+  Model result;
+  Canvas c(1536, 304);
+  constexpr unsigned white = 0xf4f6e8, sky = 0x69ccf7, green = 0x62e89b,
+                     caution = 0xffb332;
+  auto number = [](unsigned x) {
+    auto s = std::to_string(x);
+    return std::u32string(s.begin(), s.end());
+  };
+  c.rect(0, 0, 1536, 304, 0x09111f);
+  for (int i = 0; i < 4; i++) {
+    int x = i * 384;
+    c.rect(x + 6, 6, 372, 292, 0x172131);
+    c.rect(x + 10, 12, 364, 28, 0x233954);
+    c.text(std::array{U"G101   /   BLOCK", U"ATP   /   KM/H",
+                      U"CTCS   /   LIMIT", U"TRACTION   /   BRAKE"}[i],
+           x + 22, 26, 340, 21, white);
+    c.rect(x + 13, 270, 358, 3, 0x3f6079);
+  }
+  for (int i = 0; i < 6; i++) {
+    int x = 32 + i * 54;
+    c.rect(x, 123, 43, 8, i < 4 ? green : white);
+    c.rect(x, 182, 43, 5, sky);
+    c.text(number(i + 1), x, 152, 42, 16, white);
+  }
+  c.text(U"ROUTE   LOCKED", 26, 228, 328, 22, white);
+  auto arc = [&](int x, int y, int radius, unsigned level) {
+    for (int k = 0; k <= 360; ++k) {
+      double a = (k / 360. * 1.18 - .09) * pi;
+      int xx = x - int(cos(a) * radius), yy = y - int(sin(a) * radius);
+      c.rect(xx - 4, yy - 4, 9, 9,
+             unsigned(k) > level ? 0x556273
+             : level > limit     ? caution
+                                 : green);
+      if (k % 30 == 0)
+        c.rect(x - int(cos(a) * (radius + 13)) - 2,
+               y - int(sin(a) * (radius + 13)) - 2, 5, 5, white);
+    }
+  };
+  arc(576, 203, 126, speed);
+  c.text(number(speed), 460, 197, 232, 74, white);
+  c.text(U"KM/H", 495, 247, 162, 19, sky);
+  unsigned signal = aspect == transport::Aspect::Stop       ? 0xef3624
+                    : aspect == transport::Aspect::Approach ? caution
+                                                            : green;
+  for (int i = -34; i <= 34; ++i)
+    for (int j = -34; j <= 34; ++j)
+      if (i * i + j * j < 1130)
+        c.pixel(858 + i, 142 + j, signal);
+  c.text(number(limit), 907, 143, 221, 65, white);
+  c.text(signal == green     ? U"PROCEED"
+         : signal == caution ? U"APPROACH"
+                             : U"STOP",
+         804, 232, 306, 30, signal);
+  for (int i = 0; i < 2; i++) {
+    int x = 1251 + 185 * i;
+    arc(x, 172, 68, i ? 32 : 243);
+    c.text(i ? U"0.1" : U"0.55", x - 64, 167, 128, 32, white);
+    c.text(i ? U"BC MPa" : U"MR MPa", x - 68, 234, 136, 19, sky);
+  }
+  Tooling t;
+  t.panel(sheet(Sign), {4.107, 0, 1.241}, -1.744 * Y, .339 * Z);
+  auto &mesh = t.layers.at(Sign);
+  mesh.finalize();
+  Material mat;
+  mat.albedoMap = c.image;
+  mat.albedoWeight = 1;
+  mat.emissive = Color(1.28);
+  result.push_back({std::make_shared<Mesh>(std::move(mesh)), mat});
+  return result;
+}
 Piece placard(std::u32string_view title, V center, V span, double height) {
   Canvas c(1024, 128);
   c.rect(0, 0, 1024, 128, 0x132d39);
   c.rect(0, 0, 163, 128, 0x0e7a76);
-  c.text(title.substr(0, 3), 6, 66, 151, 82, 0xffffff);
-  c.text(title.substr(4), 185, 66, 817, 76, 0xf3f1df);
+  auto train = title.starts_with(U"G101 ") || title.starts_with(U"K201 ");
+  c.text(title.substr(0, train ? 4 : 3), 6, train ? 83 : 66, 151, 82, 0xffffff);
+  c.text(title.substr(train ? 5 : 4), 185, train ? 81 : 66, 817, 76, 0xf3f1df);
   Tooling b;
   b.panel(sheet(Surface::Sign), center, span, height * Z);
   auto &m = b.layers.at(Surface::Sign);
@@ -720,6 +818,7 @@ void Tooling::patch(Finish f, unsigned nu, unsigned nv, V out,
                          ? city::home::finish(city::home::Finish::Glass, .17)
                          : glm::vec2(0, f.kind == Brushed       ? 24
                                         : f.kind == Coat        ? 9
+                                        : f.kind == RailGlass   ? 25
                                         : f.kind == Tint        ? 10
                                         : f.kind >= Destination ? 22
                                                                 : .5);

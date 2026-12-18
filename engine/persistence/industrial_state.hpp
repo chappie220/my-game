@@ -2,6 +2,7 @@
 #include "engine/employment/maintenance.hpp"
 #include "engine/geology/deposits.hpp"
 #include "engine/industry/line.hpp"
+#include "engine/transport/intercity.hpp"
 #include "engine/transport/passenger.hpp"
 #include "engine/underground/laboratory.hpp"
 namespace omg::planet {
@@ -20,6 +21,7 @@ struct IndustrialState {
   underground::Lift lift;
   bool miscalibrated{};
   transport::Mobility mobility;
+  transport::Journey journey;
   energy::Controls controls;
   industry::SupplyChain chain;
   employment::ServiceOrder inspection;

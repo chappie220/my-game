@@ -39,7 +39,25 @@ std::shared_ptr<Overlay> hud(const Commute &game, int width, int height) {
       if (causes & (1u << i))
         rows.push_back(std::string("PAUSE / ") + reasons[i]);
   };
-  if (game.showReceipts) {
+  bool expressReceipt = game.showReceipts &&
+                        task.owner == Occupation::HsrDriver &&
+                        task.stage == Settled;
+  if (expressReceipt) {
+    auto &jobs = line.jobs;
+    auto &receipt = jobs.ledger.entries().at(jobs.key());
+    auto &profile = jobs.careers[unsigned(task.owner)];
+    rows = {"G101   /   INTERCITY RAIL",
+            "HSR DRIVER    RUN ACCEPTED",
+            std::format("+{}", money(receipt.credit)),
+            state.journey.duty.returning ? "HARBOR CITY  >  INDUSTRIAL CITY"
+                                         : "INDUSTRIAL CITY  >  HARBOR CITY",
+            std::format("ORDER {:04}    QUALITY {:.1f}%", task.instance,
+                        task.quality / 100.),
+            std::format("LEVEL {}   {} RUN   {} XP", profile.level(),
+                        profile.qualified, profile.xp),
+            "BALANCE   " + money(jobs.ledger.wallet()),
+            "ENTER CLOSE"};
+  } else if (game.showReceipts) {
     auto &jobs = line.jobs;
     auto &ledger = jobs.ledger;
     rows = {"PAYMENT HISTORY",
@@ -58,6 +76,77 @@ std::shared_ptr<Overlay> hud(const Commute &game, int width, int height) {
                                    jobs.careers[n].level(),
                                    jobs.careers[n].qualified));
     rows.emplace_back("ENTER CLOSE");
+  } else if (game.downtown() &&
+             (state.journey.aboard != transport::Train::None ||
+              (std::abs(game.terminalPoint().x) < 131 && game.urban().y < -45 &&
+               game.depth() > -.1))) {
+    auto &j = state.journey;
+    auto &d = j.duty;
+    auto &c = game.corridor;
+    bool harbor = game.urban().x > game.network.span;
+    using enum transport::Train;
+    if (j.train()) {
+      auto t = j.motion(c, j.aboard, state.tick);
+      rows = {std::string(j.aboard == G101 ? "G101    " : "K201    ") +
+                  (t.returning ? "INDUSTRIAL CITY" : "HARBOR CITY"),
+              std::format("{:.0f} KM/H    {:.1f} KM LEFT",
+                          std::abs(t.velocity) * 3.6,
+                          (transport::runLength - t.progress()) / 1000.)};
+      if (j.cab) {
+        rows.push_back(std::format("ATP  {}   LIMIT {}",
+                                   c.cabSignal(t, state.controls.shutdown) ==
+                                           transport::Aspect::Stop
+                                       ? "RED"
+                                       : "CLEAR",
+                                   c.limit(t.station)));
+        rows.push_back(d.violation       ? "RE-RUN REQUIRED"
+                       : d.automaticStop ? "BERTH ARMED"
+                       : d.limited       ? "RESTRICTED"
+                                         : "HIGH SPEED");
+        rows.push_back(task.pauses || task.stage == Rework
+                           ? "J RESTART AT TERMINAL"
+                       : !d.authorized ? "E AUTHORIZE"
+                       : d.returning != t.returning || d.manualStop
+                           ? "E HANDOFF"
+                           : "F BRAKE   R RELEASE");
+        rows.push_back("F BEFORE 7.4 KM / 5.4 LEFT");
+        rows.push_back("J RELIEF  X ABANDON");
+      } else {
+        rows.push_back("SPACE SEAT   O TRACKSIDE");
+        rows.push_back("E EXIT AT OPEN DOOR");
+        rows.push_back(t.returning ? "TAB CAB -37 M" : "TAB CAB +37 M");
+        rows.push_back(std::format("AISLE {:+.1f} M", j.local.x));
+      }
+    } else if (j.aboard == Shuttle)
+      rows = {"H6 WATERFRONT", "E EXIT AT FRONT DOOR"};
+    else {
+      bool ordinary = game.terminalPoint().y < -19;
+      auto t = j.motion(c, ordinary ? K201 : G101, state.tick);
+      double u = game.terminalPoint().x;
+      unsigned leg = ordinary ? c.local.cycle() / 2 : c.express.cycle() / 2;
+      unsigned phase = leg - t.remaining;
+      unsigned wait =
+          t.returning == harbor && phase < 72
+              ? 72 - phase
+              : t.remaining + (t.returning == harbor ? leg : 0) + 72;
+      bool here = t.returning == harbor && t.open();
+      rows = {
+          harbor ? "HARBOR CITY / H6" : "INDUSTRIAL CITY",
+          ordinary ? "K201 / CONVENTIONAL" : "INTERCITY OPEN / G101",
+          ordinary ? "TAP AT DOOR   R TOP UP"
+          : game.terminalPoint().y < 17 && !j.ticket
+              ? "FREE EXIT / TAP FOR RETURN"
+          : j.ticket ? "TICKET VERIFIED"
+                     : "E TAP GATE   R TOP UP",
+          "G101 20.00   K201 10.00",
+          ordinary
+              ? std::format("BAY {:+.1f} M", 4. - u)
+              : std::format("GATE {:+.1f} M   BAY {:+.1f} M", 1.66 - u, 4. - u),
+          here ? "E BOARD"
+               : std::format("NEXT {:02}:{:02}", wait / 3600, wait / 60 % 60),
+          std::format("F2 STEEL {} T", j.freight.harborStock)};
+    }
+    rows.push_back("PASS " + money(state.mobility.card));
   } else if (game.downtown()) {
     using enum transport::Service;
     auto &a = state.mobility.ride;
@@ -108,7 +197,7 @@ std::shared_ptr<Overlay> hud(const Commute &game, int width, int height) {
         }
       }
       if (std::abs(p.x - n.metro.x[2]) < 234)
-        rows.emplace_back("INTERCITY NOT YET OPEN (M6)");
+        rows.emplace_back("G101 OPEN / HARBOR CITY");
       rows.emplace_back("E BOARD   R PASS   O MAP");
     }
     rows.push_back("TRANSIT CARD " + money(m.card));
@@ -418,7 +507,8 @@ std::shared_ptr<Overlay> hud(const Commute &game, int width, int height) {
                                 ? 204
                                 : 169) *
                                scale),
-      ph = std::min(height, step * int(rows.size()) + scale * 11);
+      ph = std::min(height, step * int(rows.size()) +
+                                scale * (expressReceipt ? 43 : 11));
   int x = std::min(22, width - pw), y = std::min(24, height - ph);
   if (!game.showReceipts && game.atPower() && game.station() == Station::Pump)
     x = width - pw - x;
@@ -426,6 +516,17 @@ std::shared_ptr<Overlay> hud(const Commute &game, int width, int height) {
                        std::vector<std::uint32_t>(pw * ph, 0xe32a1e12)};
   for (int i = 0; i < ph; ++i)
     panel.pixels[i * pw] = 0xffbde647;
+  if (expressReceipt) {
+    for (int j = 0; j < ph; ++j)
+      for (int i = 0; i < pw; ++i) {
+        auto &pixel = panel.pixels[j * pw + i];
+        pixel = j < scale * 17 ? 0xff706213u : 0xf32a1b10u;
+
+        if (j < scale * 17 && i > pw - 27 * scale && i < pw - 7 * scale &&
+            std::abs(j / scale - 8) < 2)
+          pixel = 0xffdddfde;
+      }
+  }
   static city::home::hud::Font font;
   for (unsigned i = 0; i < rows.size(); i++) {
     int left = scale * 6;
@@ -433,9 +534,24 @@ std::shared_ptr<Overlay> hud(const Commute &game, int width, int height) {
                  : i == rows.size() - 1 || rows[i].starts_with("BATCH PAID")
                      ? 0xff5adcfdu
                      : 0xfff9f6e9u;
+    int baseline = 10 * scale + i * step;
+    int size = 9 * scale;
+    if (expressReceipt) {
+      baseline = (i == 0   ? 12
+                  : i == 1 ? 30
+                  : i == 2 ? 49
+                  : i < 6  ? 62 + int(i - 3) * 10
+                           : 94 + int(i - 6) * 11) *
+                 scale;
+      size = (i == 2 ? 17 : i == 0 || i == 6 ? 9 : 8) * scale;
+      left = 9 * scale;
+      color = i == 2             ? 0xffade77fu
+              : i == 0 || i == 6 ? 0xffffffffu
+                                 : 0xffe5d6bbu;
+    }
     for (char c : rows[i]) {
-      const auto &glyph = font.get(c, 9 * scale);
-      int top = 10 * scale + i * step - glyph.top;
+      const auto &glyph = font.get(c, size);
+      int top = baseline - glyph.top;
       for (int j = 0; j < glyph.height && top + j < ph; ++j)
         for (int a = 0; a < glyph.width && left + a < pw; ++a) {
           auto alpha = glyph.coverage[j * glyph.width + a];

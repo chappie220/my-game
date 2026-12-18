@@ -816,7 +816,7 @@ void main() {
         float daylight = smoothstep(-.14,.32,dot(scene.sky.xyz,L));
         indirect = mix(indirect,s.albedo*(vec3(.075,.065,.05)*daylight+scene.fog.rgb*.31),.93*(paved ? 1. : soilCoverage));
     }
-    if (tag==9 || tag==10) {
+    if (tag==9 || tag==10 || tag==25) {
         vec3 reflection = automotiveSky(N,V,scene.sky.xyz,scene.fog.rgb,L,s.rough);
         float daylight = smoothstep(-.14,.32,dot(scene.sky.xyz,L));
         vec3 F = fresnel(s.f0,dot(N,V));
@@ -825,6 +825,19 @@ void main() {
             // at the edges of each curved pane.
             float seal = smoothstep(0.,.085,min(texCoord.x,1.-texCoord.x));
             reflection *= mix(.54,1.,seal)*(.72+.24*texCoord.y);
+        }
+        if (tag==25) {
+            // Approximate the repetitive vault above a berthed cab with
+            // a filtered directional probe in the rail alignment frame.
+            vec3 ray = reflect(-V,N);
+            vec2 uv = vec2(3.8*atan(ray.x,ray.z), 5.*ray.y);
+            vec2 footprint = fwidth(uv);
+            vec2 rib = abs(fract(uv)-.5);
+            vec2 cover = 1.-smoothstep(vec2(.016),vec2(.035)+footprint,rib);
+            float skylight = smoothstep(.02,.39,ray.z);
+            reflection = mix(.32*reflection,vec3(.38,.56,.75),skylight);
+            reflection *= 1.-.88*max(cover.x,cover.y)*skylight;
+            reflection += vec3(.47,.39,.27)*skylight*cover.x*smoothstep(.3,.5,rib.y);
         }
         if (tag==9) {
             // Dielectric clearcoat on the metallic base layer.

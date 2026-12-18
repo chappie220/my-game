@@ -178,11 +178,15 @@ Network::Network(const architecture::Campus &c, architecture::Research &field,
   add(cargo, "FE1", {mineX, -3.5}, 0);
   add(cargo, "Inbound", {warehouseX, -30}, 0);
   cargo.schedule(12.);
-  auto &hsr = route(HighSpeed, 0, 0, 0);
-  add(hsr, "INTERCITY NOT YET OPEN (M6)", {terminal, -80}, 0);
-  add(hsr, "Reserved corridor", {span, -80}, 0);
-  hsr.edges.push_back(
-      {hsr.stops.front().id, hsr.stops.back().id, span - terminal, 0});
+  auto &hsr = route(HighSpeed, 112, 2000, 1);
+  add(hsr, "Industrial City", {terminal + 16, platformY}, 76);
+  add(hsr, "Harbor City", {terminal + 16 + runLength, platformY}, 68);
+  Diagram express(Train::G101);
+  hsr.dwell = express.dwell;
+  for (int i : {0, 1})
+    hsr.edges.push_back(
+        {hsr.stops[i].id, hsr.stops[1 - i].id, runLength, express.travel});
+  hsr.period = express.cycle();
   metro.reserve(field.occupancy, seed, V(gateway, 0));
   // Only foundations in the rail right-of-way need to enter the local
   // occupancy index. The rest are spatially partitioned by street block.
@@ -241,7 +245,10 @@ std::optional<double> Network::ground(Point p, bool paid,
   if (p.x < warehouseX + 65 && freightPose(p.x).origin.z < 2.6 &&
       std::abs(p.y - freightPose(p.x).origin.y) < 3.52)
     return {};
-  if (p.x > metro.x[2] - 40 && std::abs(p.y + 80) < 2.72)
+  if (p.x > metro.x[2] - 40 &&
+      ((p.y > platformY - 7.15 && p.y < platformY + 1.96) ||
+       std::abs(p.y - platformY + 30) < 2.15 ||
+       std::abs(p.y - platformY + 40) < 2.6))
     return {};
   if (std::abs(p.x - metro.x[2] + 40) < 1.45 && std::abs(p.y + 80) < 19.8)
     return {};

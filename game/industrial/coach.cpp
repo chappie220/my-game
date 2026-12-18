@@ -279,11 +279,12 @@ void Models::vehicle() {
   for (int i = 0; i < 14; i++)
     b.box(steel, {-2.838 + i * .114, 0, 3.136}, {.057, 1.261, .012});
   bus = b.finish();
-  for (int k = 0; k < 6; k++) {
+  for (int k = 0; k < 7; k++) {
     Tooling d;
-    auto sign = sheet(std::array{Surface::Destination, Surface::Return,
-                                 Surface::B2North, Surface::B2South,
-                                 Surface::B3North, Surface::B3South}[k]);
+    auto sign =
+        sheet(std::array{Surface::Destination, Surface::Return,
+                         Surface::B2North, Surface::B2South, Surface::B3North,
+                         Surface::B3South, Surface::HarborBus}[k]);
     d.patch(sign, 40, 2, X, [&](double u, double v) {
       return nose((u - .5) * 1.577, 2.399 + .235 * v) + X * .012;
     });

@@ -1,5 +1,6 @@
 #pragma once
 #include "engine/architecture/research.hpp"
+#include "engine/transport/intercity.hpp"
 #include "engine/transport/metro.hpp"
 namespace omg::transport {
 enum class Zone { Housing, Commerce, Industrial, Research, Energy, Gateway };
@@ -14,6 +15,14 @@ struct Plot {
   double height;
   Zone zone;
   Id id;
+};
+struct HarborCity {
+  Id id;
+  double terminal;
+  std::vector<District> districts;
+  std::vector<Plot> lots;
+  HarborCity(Id, double);
+  std::optional<double> ground(Point) const;
 };
 struct Network {
   static constexpr Point gateway{-279, 26};
@@ -34,8 +43,8 @@ struct Network {
   std::array<unsigned, columns * columns + 1> boundaries{};
   double greenway(double x) const;
   double mineX, warehouseX;
-  bool intercity_open = false;
-  static constexpr auto hsrLabel = U"INTERCITY NOT YET OPEN (M6)";
+  static constexpr bool intercity_open = true;
+  static constexpr auto hsrLabel = U"INTERCITY OPEN — G101 TO HARBOR CITY";
   Network(const architecture::Campus &, architecture::Research &, const Route &,
           Id);
   Frame vehicle(Service, const Trip &, int car = 0) const;
