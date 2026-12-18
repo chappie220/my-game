@@ -14,7 +14,8 @@ void enumeration(IO &io, T &value, std::remove_const_t<T> last) {
   else
     value = T(io.count(unsigned(last)));
 }
-template <class IO, class State> void rows(IO &io, State &s, bool campus) {
+template <class IO, class State> void rows(IO &io, State &s, unsigned version) {
+  bool campus = version >= 2;
   using namespace employment;
   constexpr bool write = std::is_const_v<State>;
   auto vec = [&](auto &v) { io.row(v.x, v.y, v.z); };
@@ -52,8 +53,10 @@ template <class IO, class State> void rows(IO &io, State &s, bool campus) {
   auto &j = l.jobs;
   io.row(j.player, j.nextSequence);
   enumeration(io, j.occupation,
-              campus ? Occupation::AutomotiveAssembler : Occupation::BusDriver);
-  for (unsigned i = 0; i < (campus ? 3u : 2u); i++) {
+              version == 3 ? Occupation::LabResearcher
+              : campus     ? Occupation::AutomotiveAssembler
+                           : Occupation::BusDriver);
+  for (unsigned i = 0; i < (version == 3 ? 5u : campus ? 3u : 2u); i++) {
     auto &c = j.careers[i];
     io.row(c.qualified, c.xp, c.exams);
   }
@@ -62,8 +65,23 @@ template <class IO, class State> void rows(IO &io, State &s, bool campus) {
          t.retries, t.quality, t.pauses);
   enumeration(io, t.stage, Stage::Abandoned);
   if (campus) {
-    enumeration(io, t.owner, Occupation::AutomotiveAssembler);
+    enumeration(io, t.owner,
+                version == 3 ? Occupation::LabResearcher
+                             : Occupation::AutomotiveAssembler);
     io.row(t.fasteners);
+  }
+  if (version == 3) {
+    io.row(s.lift.level, s.lift.target, s.lift.height, s.miscalibrated);
+    if constexpr (write) {
+      io.row(s.mined.size());
+      for (auto [id, count] : s.mined)
+        io.row(id, count);
+    } else
+      for (unsigned n = io.count(100000); n; n--) {
+        geology::Id id, count;
+        io.row(id, count);
+        check(id && count && s.mined.emplace(id, count).second);
+      }
   }
   if constexpr (write) {
     io.row(j.ledger.wallet(), j.ledger.payroll(), j.ledger.entries().size());
@@ -132,11 +150,28 @@ inline void validate(const IndustrialState &s) {
         (l.offsetMicrons == 0 || l.offsetMicrons == 90) && t.pauses < 1024);
   check(l.robot.tick <= industry::Robot::duration &&
         l.robot == industry::Robot::at(l.robot.tick));
-  check(a.reserved == (t.stage == Stage::Reserved) &&
-        a.inProgress ==
-            (t.stage == Stage::Running || t.stage == Stage::Clamped) &&
-        a.awaiting == (t.stage == Stage::AwaitingInspection) &&
-        a.rework == (t.stage == Stage::Rework));
+  auto lift = s.lift;
+  check(lift.level >= -2 && lift.level <= 5 && lift.target >= -2 &&
+        lift.target <= 5 && std::abs(lift.target - lift.level) <= 1);
+  underground::Laboratory lab;
+  auto ends = std::minmax({lab.z(lift.level), lab.z(lift.target)});
+  check(lift.height >= ends.first && lift.height <= ends.second);
+  if (lift.moving())
+    check(!s.rider);
+  if (t.owner == Occupation::Miner)
+    check(t.stage != Stage::Rework && t.stage != Stage::Clamped && !t.retries);
+  if (t.owner == Occupation::LabResearcher && t.stage == Stage::Settled)
+    check(underground::scan(t.instance, s.miscalibrated).passes());
+  bool field = fieldWork(t.owner);
+  if (field)
+    check(!a.reserved && !a.inProgress && !a.awaiting && !a.rework &&
+          !t.pauses && t.instance);
+  else
+    check(a.reserved == (t.stage == Stage::Reserved) &&
+          a.inProgress ==
+              (t.stage == Stage::Running || t.stage == Stage::Clamped) &&
+          a.awaiting == (t.stage == Stage::AwaitingInspection) &&
+          a.rework == (t.stage == Stage::Rework));
   check(t.stage != Stage::Accepted &&
         (t.stage == Stage::Offered) == (t.instance == 0));
   check(t.owner != Occupation::BusDriver);
@@ -165,10 +200,10 @@ inline void validate(const IndustrialState &s) {
     check(t.quote.skill == atClaim.skill());
   } else
     check(j.nextSequence == 1);
-  if (t.stage == Stage::Reserved || t.stage == Stage::Clamped ||
-      t.stage == Stage::Rework)
+  if (!field && (t.stage == Stage::Reserved || t.stage == Stage::Clamped ||
+                 t.stage == Stage::Rework))
     check(l.part != 0);
-  if (t.stage == Stage::Clamped)
+  if (!field && t.stage == Stage::Clamped)
     check(l.fixture == l.part);
   if (t.stage == Stage::Rework)
     check(t.retries > 0);
@@ -177,15 +212,22 @@ inline void validate(const IndustrialState &s) {
   for (auto &career : j.careers)
     check(career.exams <= 255);
   auto units = j.ledger.entries().size();
-  check(j.careers[2].qualified <= units &&
-        j.careers[0].qualified == units - j.careers[2].qualified);
-  check(units == a.finished + a.shipped && !j.careers[1].qualified);
-  if (t.stage == Stage::Running)
+  for (auto &career : j.careers)
+    check(career.qualified <= units);
+  check(j.careers[0].qualified + j.careers[2].qualified ==
+        a.finished + a.shipped);
+  check(j.careers[0].qualified + j.careers[2].qualified +
+            j.careers[3].qualified + j.careers[4].qualified ==
+        units);
+  check(units == a.finished + a.shipped + j.careers[3].qualified +
+                     j.careers[4].qualified &&
+        !j.careers[1].qualified);
+  if (!field && t.stage == Stage::Running)
     check(l.robot.tick < industry::Robot::duration && l.part &&
           l.part == l.fixture);
   if (t.stage == Stage::AwaitingInspection || t.stage == Stage::Rework ||
       t.stage == Stage::Settled)
-    check(assembling || l.robot.tick == industry::Robot::duration);
+    check(field || assembling || l.robot.tick == industry::Robot::duration);
   check((t.stage == Stage::Settled) == j.ledger.entries().contains(j.key()));
   if (t.stage == Stage::Settled)
     check(t.quality && j.ledger.entries().at(j.key()).credit ==

@@ -11,6 +11,9 @@ using Color = glm::vec3;
 inline constexpr V X{1, 0, 0}, Y{0, 1, 0}, Z{0, 0, 1};
 inline constexpr double pi = std::numbers::pi;
 enum class Surface {
+  Stone,
+  Wet,
+  Pool,
   Matte,
   Steel,
   Coat,
@@ -41,6 +44,9 @@ enum class Surface {
   Alarm,
   Module,
   Panel,
+  Report,
+  Reject,
+  Verified,
   Warning,
   Plate
 };
@@ -83,6 +89,11 @@ Piece placard(std::u32string_view, V center, V span, double height);
 Model equipment(industry::Machine);
 Model controls(int, Point, Surface);
 struct Models {
+  Model report[3], liftDoor, road, head, cart, ore, liftCar, institute;
+  std::array<Model, 4> rock;
+  std::array<Model, 8> levels;
+  void tunnels(const architecture::Research &);
+  void laboratory(const underground::Laboratory &);
   Model campusYard, car, assemblyHmi[3];
   std::array<Model, 8> halls;
   std::map<industry::Machine, Model> equipmentModels;

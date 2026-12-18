@@ -44,6 +44,65 @@ std::shared_ptr<Overlay> hud(const Commute &game, int width, int height) {
                       r.reversed ? std::string("REVERSED") : money(r.credit)));
     }
     rows.emplace_back("ENTER CLOSE");
+  } else if (game.inField()) {
+    auto q = game.position();
+    auto &f = game.field;
+    auto &j = line.jobs;
+    Point l = q - Point(f.lab.lobby);
+    bool lab = std::abs(l.x) < 14;
+    auto i = f.branch(q);
+    if (lab || i == 3) {
+      auto job = lab ? Occupation::LabResearcher : Occupation::Miner;
+      auto &c = j.careers[unsigned(job)];
+      rows = {lab ? std::string(f.lab.labels[state.lift.level + 2])
+                  : "FE1 / IRON DRIFT",
+              std::string(catalog[unsigned(job)]),
+              std::format("LV {}  XP {}  OK {}", c.level(), c.xp, c.qualified)};
+      rows.push_back(lab ? "B4 / 800.00 PER REPORT" : "120.00 PER ORE CART");
+      if (lab) {
+        rows.push_back("[ UP   ] DOWN   IN LIFT");
+        rows.push_back("B4 / RIGHT AISLE TERMINAL");
+        if (state.lift.level == 4)
+          rows.push_back(state.miscalibrated ? "AX17 / BIAS +90  LIMIT 50"
+                                             : "AX17 / BIAS 0  LIMIT 50");
+      } else {
+        double run = q.y - f.mine.drift.portal.y;
+        rows.push_back(
+            std::format("RESERVE {} T", f.mine.seam.remaining(state.mined)));
+        if (task.owner == job && task.stage == Running)
+          rows.push_back(std::format("SCALE {:+.1f} M", run + 6.55));
+        else
+          rows.push_back(std::format("FACE {:+.1f} M", 27. - run));
+      }
+      if (lab && task.owner == job &&
+          (task.stage == Running || task.stage == AwaitingInspection ||
+           task.stage == Rework || task.stage == Settled)) {
+        auto reading = underground::scan(task.instance, state.miscalibrated);
+        rows.push_back(
+            std::format("PEAK ERROR {} / LIMIT 50", reading.peakError()));
+      }
+      rows.push_back("BALANCE " + money(j.ledger.wallet()));
+      if (j.occupation != job)
+        rows.emplace_back("TAB SELECT AT WORKSITE");
+      else {
+        auto stage = task.owner == job ? task.stage : Offered;
+        rows.emplace_back(labels.at(unsigned(stage)));
+        constexpr std::array assay{"E CLAIM",          "E VERIFY SAMPLE",
+                                   "O BIAS / E LOCK",  "E RUN SCAN",
+                                   "E WRITE REPORT",   "E SUBMIT",
+                                   "O RESET / E LOCK", "",
+                                   "E NEXT TEST",      "E CLAIM"};
+        constexpr std::array haul{
+            "E CLAIM AT FACE",     "E EXTRACT", "E LOAD", "",
+            "YARD LINE / E WEIGH", "E SUBMIT",  "",       "",
+            "RETURN TO FACE",      "E CLAIM"};
+        rows.emplace_back((lab ? assay : haul).at(unsigned(stage)));
+      }
+    } else if (i)
+      rows.emplace_back(
+          std::array{"K01 KARST", "K02 RIVER", "K03 BASALT"}.at(*i));
+    else
+      rows = {"WEST FIELD ROAD", "LAB / IRON / KARST", "RIVER / BASALT"};
   } else if (game.atAssembly()) {
     auto &jobs = line.jobs;
     auto &c = jobs.careers[unsigned(Occupation::AutomotiveAssembler)];
@@ -156,7 +215,7 @@ std::shared_ptr<Overlay> hud(const Commute &game, int width, int height) {
                         .yard(architecture::assemblyTerminal) -
                     q;
       rows[1] = std::format("A03 / ASSEMBLY {} M", int(glm::length(target)));
-      rows[2] = "FOLLOW GREEN WALKWAY";
+      rows[2] = "WEST / LAB + MINE + CAVES";
     }
     if (line.service.intrusion)
       rows.emplace_back("SAFETY STOP / EXIT CELL");

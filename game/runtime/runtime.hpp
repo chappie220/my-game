@@ -40,7 +40,7 @@ struct RuntimeConfig {
     std::optional<std::uint64_t> center, population, district;
     std::optional<unsigned> regionLevel;
     std::filesystem::path cityChanges, cityPlan;
-    bool industrialCity{}, industrialReplay{}, campusReplay{};
+    bool industrialCity{}, industrialReplay{}, campusReplay{}, undergroundReplay{};
     bool planet{}, planetPlay{}, tileDebug{}, environment{}, terrainOnly{};
     unsigned worldLayer{};
     bool stormToRainbow{};

@@ -1,6 +1,8 @@
 #pragma once
+#include "engine/geology/deposits.hpp"
 #include "engine/industry/line.hpp"
 #include "engine/transport/bus.hpp"
+#include "engine/underground/laboratory.hpp"
 namespace omg::planet {
 struct IndustrialState {
   std::uint64_t layout{}, home{}, route{}, vehicle{}, tick{};
@@ -13,6 +15,9 @@ struct IndustrialState {
   double yaw{}, pitch{};
   std::array<bool, 2> open{};
   industry::Line line;
+  geology::Depletion mined;
+  underground::Lift lift;
+  bool miscalibrated{};
   bool operator==(const IndustrialState &) const = default;
 };
 } // namespace omg::planet

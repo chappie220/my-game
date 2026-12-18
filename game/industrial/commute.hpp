@@ -1,5 +1,5 @@
 #pragma once
-#include "engine/architecture/campus.hpp"
+#include "engine/architecture/research.hpp"
 #include "engine/input/input.hpp"
 #include "engine/persistence/world_save.hpp"
 namespace omg::industrial {
@@ -43,6 +43,14 @@ public:
   city::Snapshot survey;
   architecture::Site site;
   architecture::Campus campus;
+  architecture::Research field;
+  void explore(unsigned);
+  void fieldAction(Command);
+  Point position() const { return campus.source.local(Point(state().feet)); }
+  bool inField() const {
+    return !state().rider && position().x < -27 && position().y >= 21 &&
+           position().y < 82 && position().x >= -279;
+  }
   explicit Commute(std::filesystem::path);
   planet::IndustrialState &state() { return *world_.industrial; }
   const planet::IndustrialState &state() const { return *world_.industrial; }

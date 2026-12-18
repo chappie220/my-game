@@ -10,7 +10,9 @@ using economy::Id;
 enum class Occupation {
   IndustrialRobotOperator,
   BusDriver,
-  AutomotiveAssembler
+  AutomotiveAssembler,
+  Miner,
+  LabResearcher
 };
 struct Trade {
   std::string_view title;
@@ -18,16 +20,26 @@ struct Trade {
   unsigned parts;
 };
 // Preserve the original occupation indices in world records.
-inline constexpr std::array<std::string_view, 3> catalog{
-    "IndustrialRobotOperator", "BusDriver", "AutomotiveAssembler"};
+inline constexpr std::array<std::string_view, 5> catalog{
+    "IndustrialRobotOperator", "BusDriver", "AutomotiveAssembler", "Miner",
+    "LabResearcher"};
 inline constexpr Trade robotOperator{catalog[0], 15000, 100};
 inline constexpr Trade assembler{catalog[2], 10000, 1};
+inline constexpr Trade miner{catalog[3], 12000, 1},
+    researcher{catalog[4], 80000, 1};
+inline bool fieldWork(Occupation o) {
+  return o == Occupation::Miner || o == Occupation::LabResearcher;
+}
 inline const Trade &trade(Occupation o) {
   switch (o) {
   case Occupation::IndustrialRobotOperator:
     return robotOperator;
   case Occupation::AutomotiveAssembler:
     return assembler;
+  case Occupation::Miner:
+    return miner;
+  case Occupation::LabResearcher:
+    return researcher;
   case Occupation::BusDriver:
     throw std::logic_error("driver has no production offer");
   }
@@ -92,7 +104,7 @@ struct Task {
 struct Employment {
   Id player{1}, nextSequence{1};
   Occupation occupation{Occupation::IndustrialRobotOperator};
-  std::array<Career, 3> careers{};
+  std::array<Career, 5> careers{};
   Task task;
   economy::Ledger ledger;
   bool switchTo(Occupation);

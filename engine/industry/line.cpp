@@ -17,6 +17,8 @@ Line Line::open(const city::Plant &p) {
 void Line::refresh(const city::Plant &p) {
   assert(plant == p.id);
   auto &task = jobs.task;
+  if (employment::fieldWork(task.owner))
+    return;
   unsigned reasons = task.pauses & bit(PauseReason::Manual);
   auto add = [&](bool blocked, PauseReason reason) {
     if (blocked)
@@ -37,6 +39,8 @@ Result Line::act(Action action, const city::Plant &p, unsigned quality) {
   auto &t = jobs.task;
   auto &s = stock;
   refresh(p);
+  if (employment::fieldWork(jobs.occupation))
+    return Result::WrongStage;
   if (action == Action::Submit && t.stage == Stage::Settled)
     return Result::Duplicate;
   switch (action) {
@@ -160,7 +164,7 @@ Result Line::act(Action action, const city::Plant &p, unsigned quality) {
 }
 void Line::step() {
   auto &t = jobs.task;
-  if (t.stage != Stage::Running || t.pauses ||
+  if (employment::fieldWork(t.owner) || t.stage != Stage::Running || t.pauses ||
       t.owner == employment::Occupation::AutomotiveAssembler)
     return;
   robot = Robot::at(robot.tick + 1);
