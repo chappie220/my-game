@@ -1,6 +1,5 @@
 """Run bus, metro and freight delivery in the same slot, then restart via the alias."""
 from pathlib import Path
-import resource
 import subprocess
 import sys
 import tempfile
@@ -14,7 +13,9 @@ with tempfile.TemporaryDirectory() as tmp:
     result = subprocess.run(common + ["--planet", "--study", "industrial-city", "--transit-replay",
         "--frames", "8", "--capture-sequence", Path(tmp)/"seq", "--profile", out/"profile.csv"],
         text=True, stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
-    print("transit_peak_rss_KiB", resource.getrusage(resource.RUSAGE_CHILDREN).ru_maxrss)
+    if sys.platform != "win32":
+        import resource
+        print("transit_peak_rss_KiB", resource.getrusage(resource.RUSAGE_CHILDREN).ru_maxrss)
     print(result.stdout, flush=True)
     (out/"transit.log").write_text(result.stdout)
     files = sorted((Path(tmp)/"seq").glob("*.ppm"))
