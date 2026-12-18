@@ -1,6 +1,5 @@
 """Drive the public industrial route and reopen the same world through its alias."""
 from pathlib import Path
-import resource
 import subprocess
 import sys
 import tempfile
@@ -15,7 +14,9 @@ with tempfile.TemporaryDirectory() as tmp:
     cmd = common + ["--planet", "--play", "--study", "industrial-city", "--industrial-replay",
                     "--frames", "8", "--capture-sequence", seq, "--profile", out / "profile.csv"]
     result = subprocess.run(cmd, text=True, stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
-    print("commute_maxrss_KiB", resource.getrusage(resource.RUSAGE_CHILDREN).ru_maxrss)
+    if sys.platform != "win32":
+        import resource
+        print("commute_maxrss_KiB", resource.getrusage(resource.RUSAGE_CHILDREN).ru_maxrss)
     (out / "replay.log").write_text(result.stdout)
     print(result.stdout, flush=True)
     for i, file in enumerate(sorted(seq.glob("*.ppm"))):
