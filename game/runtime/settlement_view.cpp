@@ -197,7 +197,13 @@ SettlementView::SettlementView(const RuntimeConfig &c, ResourceManager &catalog,
     spec.world.seed = c.seed;
     spec.level = c.regionLevel.value_or(spec.level);
     spec.population = c.population.value_or(spec.population);
-    auto plan = c.cityPlan.empty() ? planSettlements(spec) : replay(c.cityPlan);
+    if (c.settlement=="global") spec.world.macro=c.planetMacro.options();
+    auto plan = c.cityPlan.empty() ? planSettlements(spec)
+                                  : replay(c.cityPlan,c.planetMacro.expected());
+    if (!c.cityPlan.empty() && c.settlement=="global")
+      c.planetMacro.requireCompatible(plan.config.world.macro);
+    if (plan.config.world.macro.tier || c.planetMacro)
+      planet::reportMacro(std::cout,plan.config.world);
     if (plan.centers.empty())
       throw std::runtime_error(
           "no global settlement fits the population and terrain");

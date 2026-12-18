@@ -1,6 +1,7 @@
 #pragma once
 
 #include "engine/settlement/metro/options.hpp"
+#include "engine/planet/macro_cli.hpp"
 #include "engine/hillside/model/dit.hpp"
 #include <cstdint>
 #include <filesystem>
@@ -43,6 +44,7 @@ struct RuntimeConfig {
     bool industrialCity{}, industrialReplay{}, campusReplay{}, undergroundReplay{}, energyReplay{}, transitReplay{}, railReplay{}, aviationReplay{}, civilizationReplay{};
     unsigned cityQuality{2};
     bool planet{}, planetPlay{}, tileDebug{}, environment{}, terrainOnly{};
+    planet::MacroRequest planetMacro;
     unsigned worldLayer{};
     bool stormToRainbow{};
     std::string weatherAudioDemo;

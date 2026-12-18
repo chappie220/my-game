@@ -22,13 +22,14 @@ public:
   const Place &primaryPlace() const;
   void requestDistrict(std::optional<glm::dvec3> resume, bool animate);
   bool update(planet::FlightPose &, const Window &, unsigned frame,
-              double seconds);
+              double seconds, bool globePresented = false);
   double elevation(glm::dvec3 up, double fallback) const {
     return metropolis_.elevation(up, fallback);
   }
   bool draw(Frame &, glm::dvec3 eye, double altitude, bool debug, std::optional<Id> replaced = {});
   bool jumped() const { return jumped_; }
   bool travelling() const { return flight_.has_value(); }
+  bool coastalArrived() const { return coastalArrived_; }
   void cancelTravel();
 
 private:
@@ -64,6 +65,9 @@ private:
   unsigned layer_{};
   bool startAtCenter_{};
   bool touring_{}, jumped_{}, landing_{}, interactive_{};
+  bool coastalReplay_{}, coastalStarted_{}, coastalArrived_{}, walkArrival_{};
+  bool coastalGround(const Place&) const;
+  void enterPlace(const Place&, planet::FlightPose&);
   void visit(Destination, planet::FlightPose &, bool animate = false);
   void land(planet::FlightPose &, glm::dvec3, double);
 };

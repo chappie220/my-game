@@ -8,7 +8,7 @@
 namespace {
 using namespace omg::planet;
 using omg::dit::Effort;
-constexpr Definition world{};
+const Definition world{};
 constexpr Tile ridge{4, 18, (1u << 18) - 1, 1u << 17}; // Incised rock at the +Z / +X seam.
 constexpr unsigned stride = cells + 1;
 

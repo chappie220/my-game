@@ -15,7 +15,7 @@ using namespace omg::env;
 using namespace omg::planet;
 
 constexpr D plain{-.2035210376, .3498218489, .9144418305};
-constexpr Definition def{};
+const Definition def{};
 constexpr Local mild{292., .56, 0., .4, .61, .58, .03, 101325., 420., {}};
 
 double nearest(const std::vector<D> &points) {

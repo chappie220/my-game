@@ -9,11 +9,20 @@
 #include <vector>
 
 namespace omg::planet {
+struct MacroOptions {
+    std::uint32_t tier{}, revision{}; // 0 off; 1..5 correspond to the effort tiers
+    std::uint64_t model{};
+    bool operator==(const MacroOptions&) const = default;
+};
+struct MacroField;
 struct Definition {
     uint64_t id{1}, seed{74821};
     unsigned generator{1}, topology{1};
     double radius{6371000.};
     dit::Effort effort{dit::Effort::High};
+    MacroOptions macro{};
+    std::shared_ptr<const MacroField> field{};
+
     void validate() const;
     std::string key() const;
 };
@@ -49,6 +58,8 @@ struct Surface {
     glm::dvec3 normal{};
     glm::vec3 color{};
     float rock{}, soil{}, sand{}, snow{}, ice{}, gravel{}, water{}, vegetation{}, incision{};
+    float moistureResidual{};
+    float macroSuitability{-1.f};
 };
 Surface sample(const Definition &, glm::dvec3 direction);
 struct Terrain {

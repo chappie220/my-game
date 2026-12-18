@@ -8,7 +8,7 @@
 #include <chrono>
 #include <fstream>
 #include <iostream>
-#include <sys/resource.h>
+#include "engine/platform/process_memory.hpp"
 namespace omg::city {
 void studyReport(const Study &test, const std::filesystem::path &dest) {
   using Clock = std::chrono::steady_clock;
@@ -110,8 +110,6 @@ void studyReport(const Study &test, const std::filesystem::path &dest) {
   plants.close();
   auto &m = plan.ms;
   auto &l = s.ms;
-  rusage stats{};
-  getrusage(RUSAGE_SELF, &stats);
   auto record = file("study.csv");
   record << "key,plan,region,layout,centers,places,links,roads,buildings,"
             "highrise,plants,green_m2,industry_m2,commerce_m2,local_residents,"
@@ -133,7 +131,7 @@ void studyReport(const Study &test, const std::filesystem::path &dest) {
          << regional << ',' << latency << ',' << l.survey << ',' << l.roads
          << ',' << l.blocks << ',' << l.parcels << ',' << l.buildings << ','
          << l.utilities << ',' << l.farms << ',' << l.irrigation << ','
-         << stats.ru_maxrss << '\n';
+         << omg::peakKiB() << '\n';
   record.close();
   writeStudyMaps(dest, test, plan, cfg, s);
   std::cout << test.key << " plan=" << plan.id << " layout=" << s.site.layout.id

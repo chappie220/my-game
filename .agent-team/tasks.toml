@@ -1528,3 +1528,44 @@ evidence = ".agent-team/reports/dx12.md，Device 接口保持不变，Vulkan 3 �
 [task.gate.performance]
 result = "passed"
 evidence = ".agent-team/reports/dx12.md，960×640，60 帧固定场景记录"
+
+[[task]]
+id = "OMG-MERGE-001"
+title = "整合 DX12、香洲与行星宏观生成分支"
+team = "Director"
+owner = "studio-cto"
+implementer = "studio-cto"
+input = "主线 3bfed85、DX12 88b0922 与香洲 d3e6302（含 cd53378）"
+output = "保留两条历史，合并行星定义、构建、选项、存档与着陆流程"
+paths = ["CMakeLists.txt","engine/planet","engine/terrain/surface.cpp","game/runtime","tests","tools","docs/PLANET_MACRO_AI.md"]
+depends = ["OMG-DX-001"]
+acceptance = ["覆盖 9 个远端功能分支", "旧世界身份兼容", "海岸着陆、街区交接和 DX12 回归"]
+branch = "main"
+candidate = "550270bfd09894c9eeba8aa7392e48214f5fdd41e489a58ab63db55e521460d8"
+status = "Completed"
+
+[task.gate.build]
+result = "passed"
+evidence = "登记前代码树，Windows x64 MSVC Release，DX12 全量构建 299 步，另编译地形和自然物扩散测试"
+
+[task.gate.test]
+result = "passed"
+by = "test-engineer"
+evidence = "build/merge-qa.log 行星和配方 27/27，另测 Replay 6 项通过，缺 Windows 符号链接创建权限跳过 1 项。集成复测 DX12 19/19，扩散 17/17"
+
+[task.gate.review]
+result = "passed"
+by = "independent-code-reviewer"
+evidence = "独立复核 7 个冲突文件，修复旧档细节参数对世界身份的影响及非字面量 Definition 测试常量"
+
+[task.gate.static]
+result = "passed"
+evidence = "git diff --cached --check 通过，保留 MSVC 数值转换警告。D3D12 无验证错误，清屏优化值存在性能警告"
+
+[task.gate.interface]
+result = "passed"
+evidence = "旧版、关闭宏观场、保存和重开截图散列一致，沿海从 10000 km 降至 1.75 m 有干地碰撞支撑，已检查第 7 层回读"
+
+[task.gate.performance]
+result = "passed"
+evidence = "omg_planet_macro_bench 1 2，种子 74821，关闭及五档均无水上或不合格选址，单次宏观场构建 2.80 至 42.22 ms，详见本机 build/merge-bench.csv"
