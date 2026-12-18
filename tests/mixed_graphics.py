@@ -18,7 +18,7 @@ def capture(runtime, root, view):
     image.with_suffix(".log").write_text(log)
     print(log, flush=True)
     result.check_returncode()
-    assert "core and synchronization validation requested" in log
+    assert "core and synchronization validation requested" in log or "[DX12] debug layer enabled" in log
     assert any(f"[{api}] offscreen" in log for api in ("Vulkan", "DX12")) and "Rendered=1 " in log
     assert "Validation Error" not in log and "Validation reported errors" not in log
     if view in {"apartment2", "apartment3"}:

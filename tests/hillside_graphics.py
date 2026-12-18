@@ -21,7 +21,7 @@ def capture(name, style, view, *options, size="384x256"):
     path.with_suffix(".log").write_text(trace)
     print(trace, flush=True)
     proc.check_returncode()
-    assert "core and synchronization validation requested" in trace
+    assert "core and synchronization validation requested" in trace or "[DX12] debug layer enabled" in trace
     assert any(f"[{api}] offscreen " in trace for api in ("Vulkan", "DX12")) and "swapchain" not in trace.lower()
     assert "Rendered=1 " in trace
     assert re.search(r"R2_triangles=[1-9][0-9]{3,}", trace)

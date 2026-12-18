@@ -24,7 +24,7 @@ with tempfile.TemporaryDirectory() as tmp:
         (out / f"{[1,2,3,5,4,6,7,8][i]:02}.ppm").write_bytes(data)
     result.check_returncode()
     assert len(files) == 8 and result.stdout.count("[Voyage] frame=") == 8
-    assert "core and synchronization validation requested" in result.stdout
+    assert "core and synchronization validation requested" in result.stdout or "[DX12] debug layer enabled" in result.stdout
     assert result.stdout.count("[Air resume]")==6 and "[Global meshes]" in result.stdout
     assert "z=10800" in result.stdout and "cents=600000 qualified=1 checks=15" in result.stdout
     assert "Rendered=8 " in result.stdout

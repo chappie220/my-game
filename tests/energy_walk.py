@@ -24,7 +24,7 @@ with tempfile.TemporaryDirectory() as tmp:
         (out / f"{i+1:02}.ppm").write_bytes(data)
     result.check_returncode()
     assert len(files) == 8 and result.stdout.count("[Energy] frame=") == 8
-    assert "core and synchronization validation requested" in result.stdout
+    assert "core and synchronization validation requested" in result.stdout or "[DX12] debug layer enabled" in result.stdout
     assert "pause=2 ore=1" in result.stdout and "pause=128 ore=1" in result.stdout
     assert "cents=67000 receipts=3" in result.stdout and "Rendered=8 " in result.stdout
     assert slot.read_bytes().startswith(b"OMG-WORLD-3 ") and b"industrial-city/8" in slot.read_bytes()

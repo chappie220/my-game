@@ -24,7 +24,7 @@ with tempfile.TemporaryDirectory() as tmp:
         (out / f"{i+1:02}.ppm").write_bytes(data)
     result.check_returncode()
     log = result.stdout
-    assert "core and synchronization validation requested" in log
+    assert "core and synchronization validation requested" in log or "[DX12] debug layer enabled" in log
     assert "[Vulkan validation]" not in log and "VUID-" not in log
     assert log.count("[Commute] frame=") == 8 and "Rendered=8 " in log
     assert "rework=1 qualified=1 cents=15000 receipts=1" in log

@@ -38,7 +38,7 @@ def main():
             (folder / (mode + ".log")).write_text(log)
             print(log, flush=True)
             r.check_returncode()
-            assert "core and synchronization validation requested" in log
+            assert "core and synchronization validation requested" in log or "[DX12] debug layer enabled" in log
             assert "Validation Error" not in log and "Validation reported errors" not in log
             assert "Walkable startup parcels=7 active=0 model_requests=0" in log
             assert re.search(r"Walkable (?:DX12|Vulkan) frame=0 draws=[1-9]\d*", log)

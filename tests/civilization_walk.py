@@ -31,7 +31,7 @@ def launch(path, mode, frames, *flags):
             assert data.startswith(b"P6\n1280 720\n255\n") and len(set(data[24:])) > 60
             (out / f"{i+1:02}.ppm").write_bytes(data)
     r.check_returncode()
-    assert "core and synchronization validation requested" in r.stdout
+    assert "core and synchronization validation requested" in r.stdout or "[DX12] debug layer enabled" in r.stdout
     assert "[Vulkan validation]" not in r.stdout and "VUID-" not in r.stdout
     assert f"Rendered={frames} " in r.stdout
     return r.stdout
