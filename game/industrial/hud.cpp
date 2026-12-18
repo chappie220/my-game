@@ -39,18 +39,22 @@ std::shared_ptr<Overlay> hud(const Commute &game, int width, int height) {
       if (causes & (1u << i))
         rows.push_back(std::string("PAUSE / ") + reasons[i]);
   };
+  bool pilot = task.owner == Occupation::AirlinePilot;
   bool expressReceipt = game.showReceipts &&
-                        task.owner == Occupation::HsrDriver &&
+                        (pilot || task.owner == Occupation::HsrDriver) &&
                         task.stage == Settled;
   if (expressReceipt) {
     auto &jobs = line.jobs;
     auto &receipt = jobs.ledger.entries().at(jobs.key());
     auto &profile = jobs.careers[unsigned(task.owner)];
-    rows = {"G101   /   INTERCITY RAIL",
-            "HSR DRIVER    RUN ACCEPTED",
+    rows = {pilot ? "HBA   /   FLIGHT OPERATIONS" : "G101   /   INTERCITY RAIL",
+            pilot ? "AIRLINE PILOT   HANDOFF OK" : "HSR DRIVER    RUN ACCEPTED",
             std::format("+{}", money(receipt.credit)),
-            state.journey.duty.returning ? "HARBOR CITY  >  INDUSTRIAL CITY"
-                                         : "INDUSTRIAL CITY  >  HARBOR CITY",
+            pilot
+                ? (state.voyage.flight.returning() ? "HARBOR   >   ALPINE CITY"
+                                                   : "ALPINE CITY   >   HARBOR")
+            : state.journey.duty.returning ? "HARBOR CITY  >  INDUSTRIAL CITY"
+                                           : "INDUSTRIAL CITY  >  HARBOR CITY",
             std::format("ORDER {:04}    QUALITY {:.1f}%", task.instance,
                         task.quality / 100.),
             std::format("LEVEL {}   {} RUN   {} XP", profile.level(),
@@ -76,6 +80,62 @@ std::shared_ptr<Overlay> hud(const Commute &game, int width, int height) {
                                    jobs.careers[n].level(),
                                    jobs.careers[n].qualified));
     rows.emplace_back("ENTER CLOSE");
+  } else if (state.voyage.aboard() ||
+             (game.urban().x > game.network.span &&
+              state.journey.aboard == transport::Train::None &&
+              game.terminalPoint().y > 78)) {
+    auto &v = state.voyage;
+    auto &f = v.flight;
+    using enum transport::Carrier;
+    if (v.mode == Aircraft) {
+      constexpr std::array stage{"BOARDING", "PUSHBACK", "TAXI OUT", "TAKEOFF",
+                                 "CLIMB",    "CRUISE",   "DESCENT",  "APPROACH",
+                                 "ROLLOUT",  "TAXI IN",  "ARRIVED"};
+      auto m = game.air.pose(f.tick, f.returning());
+      rows = {f.returning() ? "ALP  >  HBA" : "HBA  >  ALP",
+              stage[unsigned(m.phase)],
+              std::format("{:.0f} M   {:.0f} KT", m.altitude, m.speed * 1.944)};
+      if (v.cockpit) {
+        rows.push_back("QUOTE " + money(task.quote.base));
+        rows.push_back(std::format("CHECKS  {:04b}", f.pilot.checks));
+        if (f.pilot.relief || task.stage == Rework)
+          rows.push_back("J RERUN AT GATE");
+        else if (task.pauses)
+          rows.emplace_back("J RESUME  R RELIEF");
+        else if (!f.running)
+          rows.push_back(f.tick ? "E HANDOFF" : "E RELEASE");
+        else
+          rows.insert(rows.end(), {"F ROTATE  126 KT", "F CRUISE  10800 M",
+                                   "F GEAR    300 M", "F FLARE   12 M",
+                                   "J HOLD   R RELIEF   X CANCEL"});
+      } else
+        rows.insert(rows.end(), {"SPACE SIT   E DEPART", "TAB PILOT AT +13 M",
+                                 "E EXIT AT +12 M RIGHT",
+                                 std::format("AISLE {:+.1f} M", v.local.x)});
+    } else if (v.mode == Ferry)
+      rows = {"W1  ISLAND PIER", "E EXIT AT END OF DECK"};
+    else if (v.onBus())
+      rows = {"A1   AIRPORT EXPRESS", "E EXIT AT FRONT DOOR"};
+    else if (game.terminalPoint().x > game.air.length * .5 &&
+             game.air.field(true).local(V(game.terminalPoint(), 0)).y < -108)
+      rows = {"ALPINE CITY / A1", "E AT FRONT DOOR",
+              "TERMINAL - BUSINESS DISTRICT"};
+    else if (game.terminalPoint().y < 145)
+      rows = {"A1  AIRPORT  E BOARD", "W1  WATERFRONT  EAST"};
+    else
+      rows = {f.returning() ? "ALPINE   /   ALP" : "HARBOR   /   HBA",
+              v.pass == transport::Pass::None      ? "E CHECK IN"
+              : v.pass == transport::Pass::Checked ? "E GATE A1"
+                                                   : "E AT AIRCRAFT DOOR"};
+    if (v.aboard())
+      rows.push_back(game.fast ? "G NORMAL   O OUTSIDE" : "G FAST   O OUTSIDE");
+  } else if (game.urban().x > game.network.span &&
+             game.terminalPoint().x > 470 &&
+             state.journey.aboard == transport::Train::None) {
+    rows = {"HARBOR PORT", "E LOAD C1 AT QUAY", "E W1 AT GANGWAY",
+            std::format("STEEL {} T", state.journey.freight.harborStock),
+            std::format("C1 {} T  SENT {} T", state.voyage.ship.tons,
+                        state.voyage.ship.delivered)};
   } else if (game.downtown() &&
              (state.journey.aboard != transport::Train::None ||
               (std::abs(game.terminalPoint().x) < 131 && game.urban().y < -45 &&

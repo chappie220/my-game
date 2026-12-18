@@ -4,6 +4,29 @@
 namespace omg::industrial {
 using namespace transport;
 using enum Train;
+void Commute::returnHome() {
+  auto end = network.metro.x[2];
+  auto go = [&](double x, double y) { transitWalk({x, y}); };
+  auto way = [&](double x, double y) { go(corridor.start + x, platformY + y); };
+  auto use = [&] { step({.action = Command::Use}); };
+  way(-20, 6);
+  way(1.66, 6);
+  way(1.66, 28);
+  go(end + 16, 12.9);
+  transitWalk(network.stop(Service::B3, 2));
+  transitWait(Service::B3, 2);
+  use();
+  transitWait(Service::B3, 0);
+  use();
+  go(154, -12.5);
+  go(154, 0);
+  go(47, 0);
+  go(5, 0);
+  transitWalk(network.gateway - Point(13.6, 26));
+  transitWalk(network.gateway - Point(13.6, -2.33));
+  transitWalk(network.gateway - Point(0, -2.33));
+  replay(7);
+}
 void Commute::railLoop(unsigned index) {
   auto &s = state();
   auto &j = s.journey;
@@ -213,23 +236,7 @@ void Commute::railLoop(unsigned index) {
     go(-20, 1.1);
     use();
     check(j.aboard == None);
-    way(-20, 6);
-    way(1.66, 6);
-    way(1.66, 28);
-    go(end + 16, 12.9);
-    transitWalk(network.stop(Service::B3, 2));
-    transitWait(Service::B3, 2);
-    use();
-    transitWait(Service::B3, 0);
-    use();
-    go(154, -12.5);
-    go(154, 0);
-    go(47, 0);
-    go(5, 0);
-    transitWalk(network.gateway - Point(13.6, 26));
-    transitWalk(network.gateway - Point(13.6, -2.33));
-    transitWalk(network.gateway - Point(0, -2.33));
-    replay(7);
+    returnHome();
     saveLoad(".home");
     press(Command::Receipts);
     check(s.chain.conserved());

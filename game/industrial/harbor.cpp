@@ -242,9 +242,15 @@ void RailModels::harborStation() {
   for (auto &v : b.layers.at(Surface::Glass).vertices)
     v.metalRough.x = -29;
   contact = b.finish();
+  b.box(pavement, {10, 805, -.029}, {32, 1460, .056});
+  b.box(navy, {5., 92., 2.78}, {.225, 8., .777});
+  for (double y : {89., 95.})
+    b.tube(inox, {5., y, 0}, {5., y, 2.44}, .079);
   canopy(b);
   plaza(b);
   harbor = b.finish();
+  harbor.push_back(
+      placard(U"A1  AIRPORT EXPRESS", {5.133, 92., 2.78}, 7.96 * Y, .731));
   harbor.push_back(
       placard(U"HBR HARBOR CITY", {0, 23.526, 7.941}, -20.79 * X, 1.841));
   harbor.push_back(

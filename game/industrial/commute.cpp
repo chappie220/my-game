@@ -25,7 +25,14 @@ Commute::Commute(std::filesystem::path path)
       distribution(energy::Distribution::connect(survey.utilities, site.plant)),
       network(campus, field, site.bus, survey.site.layout.id),
       corridor(network.seed, network.metro.x[2] + 16, field.occupancy),
-      harbor(network.seed, corridor.end()) {
+      harbor(network.seed, corridor.end()),
+      air(def_,
+          planet::Tangent::at(
+              survey.site.candidates.at(*survey.site.chosen).up * def_.radius)
+              .planet(cityFrame().world(
+                  {corridor.end(),
+                   platformY + AirRoute::fieldY + AirRoute::runwayY, 0})),
+          harbor.id, harbor.lots.size() * 416) {
   auto &s = world_.industrial.emplace();
   s.layout = survey.site.layout.id;
   s.home = site.rooms[0].building;
@@ -80,7 +87,22 @@ void Commute::reload() {
     auto &home = site.rooms[0];
     auto local = home.local(pos);
     auto &ride = s.mobility.ride;
-    if (s.journey.aboard != Train::None) {
+    auto &v = s.voyage;
+    if (v.flight.tick > air.duration ||
+        (v.flight.running && v.flight.tick == air.duration) ||
+        (!v.flight.running && v.flight.tick && v.flight.tick != air.duration) ||
+        v.ship.elapsed >= 2 * Shipping::span(air) ||
+        (v.ship.elapsed &&
+         bool(v.ship.tons) != (v.ship.elapsed < Shipping::span(air))))
+      throw std::invalid_argument("invalid flight or shipping clock");
+    if (v.aboard()) {
+      if (v.vehicle != v.identity(air) ||
+          distance(s.feet, travelFrame(s).world(v.local)) > 1.e-6)
+        throw std::invalid_argument("invalid flight or vessel attachment");
+      if (v.mode == Carrier::Aircraft)
+        skyStream.prepare(air, air.pose(v.flight.tick, v.flight.returning()),
+                          v.flight.returning(), 12);
+    } else if (s.journey.aboard != Train::None) {
       if (s.journey.trainId != corridor.vehicle(s.journey.aboard) ||
           distance(trainFeet(s), s.feet) > 1e-6)
         throw std::invalid_argument("invalid intercity attachment");
@@ -91,7 +113,7 @@ void Commute::reload() {
       double depth = s.feet.z - campus.source.frame.origin.z;
       auto districtPoint = network.gateway - q;
       auto floor = districtPoint.x >= network.span
-                       ? harbor.ground(districtPoint)
+                       ? harborFloor(districtPoint, v)
                        : network.ground(districtPoint, s.mobility.paid, depth);
       if (!floor || std::abs(*floor - depth) > 1e-6)
         throw std::invalid_argument("invalid district position");
@@ -114,6 +136,7 @@ void Commute::reload() {
   if (s.rider && glm::distance(s.feet, site.bus.pose(s.bus.leg, s.bus.distance)
                                            .world(s.rider->local)) > 1.e-6)
     throw std::invalid_argument("passenger attachment mismatch");
+  fast = outside = false;
   world_ = std::move(*candidate);
   if (state().journey.aboard != Train::None &&
       !railReady(state().journey.aboard, 32))
@@ -128,6 +151,14 @@ void Commute::save() {
   auto up = survey.site.candidates.at(*survey.site.chosen).up;
   auto tangent = planet::Tangent::at(up * def_.radius);
   world_.expedition.up = planet::unitDirection(tangent.planet(state().feet));
+  if (urban().x > network.span) {
+    auto relative =
+        cityFrame().local(state().feet) - V(corridor.end(), platformY, 0);
+    world_.expedition.up = normalize(air.globe(relative));
+    world_.expedition.altitude = 1.75 + std::max(0., relative.z);
+  } else
+    world_.expedition.altitude = 1.75;
+  world_.hour = air.hour(state().tick);
   world_.expedition.heading = std::numbers::pi / 2 - heading(Point(facing()));
   world_.pitch = state().pitch;
   planet::saveWorld(slot_, def_, world_);
@@ -138,6 +169,10 @@ Frame Commute::vehicle() const {
 }
 V Commute::eye() const {
   auto &s = state();
+  if (s.voyage.aboard())
+    return s.feet + travelFrame(s).axes[2] * (s.voyage.seated    ? 1.18
+                                              : s.voyage.cockpit ? 1.52
+                                                                 : 1.63);
   if (s.journey.cab)
     return s.feet + trainFrame(s).axes *
                         V{s.journey.duty.returning ? .255 : -.255, 0, 1.688};
@@ -154,6 +189,8 @@ V Commute::facing() const {
   auto &s = state();
   V v{std::cos(s.pitch) * std::cos(s.yaw), std::cos(s.pitch) * std::sin(s.yaw),
       std::sin(s.pitch)};
+  if (s.voyage.aboard())
+    return travelFrame(s).axes * v;
   if (s.journey.aboard != Train::None)
     return trainFrame(s).axes * v;
   if (s.mobility.ride.aboard())
@@ -229,7 +266,7 @@ void Commute::operate(Command cmd) {
     return;
   }
   if (downtown()) {
-    if (!railAction(cmd))
+    if (!voyageAction(cmd) && !railAction(cmd))
       transitAction(cmd);
     return;
   }
@@ -399,6 +436,12 @@ void Commute::operate(Command cmd) {
 void Commute::walk(Point delta) {
   auto &s = state();
   auto &j = s.journey;
+  auto &v = s.voyage;
+  if (v.aboard()) {
+    if (!v.seated && !v.cockpit && v.clear(Point(v.local) + delta))
+      v.local += V(delta, 0.);
+    return;
+  }
   if (j.aboard != Train::None) {
     if (!j.seated && !j.cab && j.clear(Point(j.local) + delta))
       j.local += V(delta, 0.);
@@ -419,7 +462,7 @@ void Commute::walk(Point delta) {
     Point dest = network.gateway - campus.source.local(Point(s.feet) + delta);
     if (dest.x > 0) {
       bool coastal = dest.x >= network.span;
-      auto z = coastal ? harbor.ground(dest)
+      auto z = coastal ? harborFloor(dest, v)
                        : network.ground(dest, s.mobility.paid, depth());
       auto p =
           dest - Point(coastal ? corridor.end() : corridor.start, platformY);
@@ -431,8 +474,15 @@ void Commute::walk(Point delta) {
       if (p.y > 19.9)
         j.ticket = false;
       if (coastal) {
-        auto v = corridor.shuttle(s.tick).local(V(dest, 0));
-        if (std::abs(v.x) < 4.41 && std::abs(v.y) < 1.44)
+        if (air.field(p.x > air.length / 2).local(V(p, 0)).y < -91)
+          v.pass = Pass::None;
+        auto apron =
+            (p.x > air.length * .5 ? air.alpineBus(s.tick) : air.bus(s.tick))
+                .local(V(p, 0));
+        if (std::abs(apron.x) < 4.42 && std::abs(apron.y) < 1.442)
+          return;
+        auto shuttle = corridor.shuttle(s.tick).local(V(dest, 0));
+        if (std::abs(shuttle.x) < 4.41 && std::abs(shuttle.y) < 1.44)
           return;
       }
       if (!z || std::abs(*z - depth()) > .36)
@@ -501,7 +551,7 @@ void Commute::walk(Point delta) {
     return;
   s.feet = feet;
 }
-void Commute::step(Input input) {
+void Commute::tick(Input input) {
   if (!std::isfinite(input.forward) || !std::isfinite(input.side) ||
       !std::isfinite(input.turn) || !std::isfinite(input.tilt))
     throw std::logic_error("invalid industrial controls");
@@ -516,6 +566,15 @@ void Commute::step(Input input) {
   }
   if (input.action == Command::Save) {
     save();
+    return;
+  }
+  // A manual hold freezes the whole simulation clock. Relief resumes
+  // dispatch while disqualifying the interrupted assignment.
+  if (s.voyage.cockpit && s.line.jobs.task.pauses &&
+      !s.voyage.flight.pilot.relief) {
+    if (input.action == Command::Part || input.action == Command::Pause ||
+        input.action == Command::Abandon)
+      voyageAction(input.action);
     return;
   }
   s.yaw = angle(s.yaw + input.turn);
@@ -557,6 +616,7 @@ void Commute::step(Input input) {
   }
   transitStep();
   railStep();
+  voyageStep();
   auto &l = s.line;
   auto q = site.rooms[1].local(Point(s.feet));
   l.service.intrusion =
@@ -567,6 +627,8 @@ void Commute::step(Input input) {
   l.refresh(site.plant);
   l.step();
   ++s.tick;
+  if (s.voyage.aboard())
+    s.feet = travelFrame(s).world(s.voyage.local);
   if (s.journey.aboard != Train::None)
     s.feet = trainFeet(s);
   if (s.mobility.ride.aboard())

@@ -28,7 +28,7 @@ with tempfile.TemporaryDirectory() as tmp:
     assert result.stdout.count("[Rail resume]")==4 and "speed=300" in result.stdout and "[Rail meshes]" in result.stdout
     assert "[F2] station=" in result.stdout and "stock=12" in result.stdout
     assert "cents=120000 receipts=1" in result.stdout and "Rendered=8 " in result.stdout
-    assert slot.read_bytes().startswith(b"OMG-WORLD-3 ") and b"industrial-city/6" in slot.read_bytes()
+    assert slot.read_bytes().startswith(b"OMG-WORLD-3 ") and b"industrial-city/7" in slot.read_bytes()
     restart = subprocess.run(common + ["--settlement","study-industrial-city","--frames","1"],
         text=True,stdout=subprocess.PIPE,stderr=subprocess.STDOUT)
     print(restart.stdout)

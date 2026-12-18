@@ -325,6 +325,100 @@ void detailSurface(inout Surface s,inout vec3 N,vec3 T,vec3 B,int tag,
 #include "material/facade.glsl"
 #include "material/weather_surface.glsl"
 
+// World-space cloud strata, sampled along the camera ray. Chart coordinates
+// are relative to the origin of the surveyed great-circle corridor.
+float bankNoise(vec2 p) {
+    mat2 rot=mat2(.8,.6,-.6,.8);
+    float sum=0.,weight=.64;
+    for(int i=0;i<6;++i){
+        sum+=weight*field2(p);
+        p=rot*p*2.17+vec2(12.3,4.7);
+        weight*=.57;
+    }
+    return sum;
+}
+vec3 airHaze(vec3 ray,vec3 sun,float altitude){
+    float facing=max(0.,dot(ray,sun));
+    float elev=clamp(ray.z,0.,1.);
+    vec3 upper=mix(vec3(.028,.19,.554),vec3(.016,.085,.268),smoothstep(0.,11000.,altitude));
+    vec3 sky=mix(vec3(.52,.703,.917),upper,1.-exp(-5.9*elev));
+    return sky+vec3(1.,.877,.62)*(.48*pow(facing,17.)+1.12*pow(facing,440.)+7.*smoothstep(.99995,.99999,facing));
+}
+vec3 atmosphereAlong(vec3 color,vec3 ray,vec3 sun,vec3 origin,float extent){
+    for(int k=0;k<2;++k){
+        float layer=origin.z>3000.?2350.+1600.*k:3950.-1600.*k;
+        float t=(layer-origin.z)/ray.z;
+        if(t>0.&&t<extent){
+            vec2 coord=(origin.xy+t*ray.xy)/vec2(5300.,3910.)+float(k)*145.;
+            float cloud=bankNoise(coord);
+            float coverage=smoothstep(.027,.197,cloud)*(1.-smoothstep(9500.,18200.,t)*float(origin.z<1500.))*(1.-smoothstep(43000.,92000.,t));
+            float shade=clamp(.46+3.4*(cloud-bankNoise(coord+sun.xy*.087))+.65*cloud,0.,1.);
+            vec3 scatter=mix(vec3(.222,.354,.562),vec3(1.95,1.982,2.04),shade);
+            color=mix(color,scatter,coverage);
+        }
+    }
+    return color;
+}
+vec3 harborRadiance(vec2 p,float clock,vec3 ray,vec3 sun,vec3 normal,float foam,vec3 vessel){
+    vec2 d=vec2(.844,.536);
+    vec2 slope=vec2(0.);
+    float footprint=max(length(dFdx(p)),length(dFdy(p)));
+    for(int i=0;i<10;++i){
+        float k=.894*pow(1.479,float(i));
+        float amp=(1.-smoothstep(1.05,3.14,k*footprint))*.042;
+        float a=dot(p,d)*k-clock*sqrt(9.81*k);
+        slope+=amp*d*cos(a+.76*sin(.49*a+dot(p,d.yx)*.74));
+        d=mat2(.54,.842,-.842,.54)*d;
+    }
+    slope+=vec2(octave(p,.284,footprint),octave(p+.29*clock,.597,footprint))*.211;
+    vec3 N=normalize(normal+vec3(slope,0.));
+    vec3 R=reflect(ray,N);R.z=abs(R.z)+.002;
+    float F=.02+.98*pow(1.-clamp(-dot(ray,N),0.,1.),5.);
+    vec3 light=airHaze(normalize(R),sun,0.);
+    vec3 sea=mix(vec3(.002,.018,.051),vec3(.006,.146,.145),clamp(.52+1.52*slope.y+.41*field2(p*.156),.05,.96));
+    // Analytic reflection of the quay edge and ship side, with the offset
+    // increasing along the reflected path towards the top of each surface.
+    // A ray against the ship's tapered waterline. Also attenuate sky
+    // irradiance near the contact patch, including the narrow bow.
+    vec2 axis=vec2(cos(vessel.z),sin(vessel.z));
+    mat2 local=mat2(axis.x,-axis.y,axis.y,axis.x);
+    vec2 q=local*(p-vessel.xy)+slope*7.;
+    vec2 dxy=local*R.xy;
+    float contact=abs(q.y)-14.4*(1.-(q.x>0.?.988:.517)*pow(min(1.,abs(q.x)/84.),6.));
+    float gap=max(contact,abs(q.x)-84.);
+    float occlusion=exp(-max(gap,0.)*.23);
+    float shade=occlusion;
+    for(int k=1;k<=12;k++){
+       float along=R.z*float(k);
+       vec2 v=q+dxy*(float(k)*3.);
+       float width=14.4*(1.-(v.x>0.?.988:.517)*pow(min(1.,abs(v.x)/84.),6.));
+       float hit=1.-smoothstep(-.8,2.1,max(abs(v.y)-width,abs(v.x)-84.));
+       shade=max(shade,hit*(1.-smoothstep(3.6,5.4,along)));
+    }
+    if(R.x<-.0001){
+        float dist=(768.-p.x)/R.x;
+        float y=p.y+dist*R.y;
+        if(dist>0.&&y<38.&&y> -370.){
+            float wall=(1.-smoothstep(1.,4.,dist*R.z))*(1.-smoothstep(24.,87.,dist));
+            light=mix(light,vec3(.082,.057,.024),wall);
+        }
+    }
+    light=mix(light,vec3(.009,.026,.048)+vec3(.057,.01,.003)*occlusion,shade);
+    sea*=1.-occlusion*.72;
+    light=mix(light,vec3(.014,.098,.113),vertexColor.y*.91);
+    sea*=1.-.61*vertexColor.y;
+    light*=.52+.41*abs(slope.x);
+    F*=.76;
+    float glitter=pow(max(0.,dot(normalize(R),sun)),540.);
+    vec3 body=mix(sea,light,F)+vec3(2.48,2.26,1.92)*glitter;
+    float lace=octave(p+clock*.19,1.41,footprint)+.79*octave(p,3.31,footprint)+.55*octave(p,7.,footprint);
+    body=mix(body,vec3(1.13,1.288,1.344),smoothstep(.116,1.04,min(foam,1.38)*(.617+lace*.97)+lace*.124));
+    float haze=smoothstep(245.,8120.,length(world));
+    vec3 deep=mix(vec3(.023,.122,.194),vec3(.138,.306,.415),F);
+    body=mix(body,deep,smoothstep(1.2,8.,footprint));
+    return mix(body,vec3(.637,.776,.914),haze);
+}
+
 void main() {
     vec3 geom = unitVector(n);
     vec3 T = unitVector(t.xyz - geom * dot(t.xyz, geom));
@@ -339,6 +433,22 @@ void main() {
     float weight = code == 0u ? drawData.factors.z : float((code >> 13u) & 255u) / 255.;
     bool site = surfaceData.y > 2.5 && surfaceData.y < 3.5;
     int tag = surfaceData.y>3.5 ? int(round(surfaceData.y)) : 0;
+    if(tag>=26 && tag<=28){
+        vec3 ray=normalize(world);
+        vec3 sky=airHaze(ray,L,drawData.emissiveRough.z);
+        vec3 color;
+        if(tag==27)color=harborRadiance(texCoord,surfaceData.x,ray,L,geom,vertexColor.x,drawData.emissiveRough.xyz-vec3(0.,2000.,4.));
+        else {
+           vec3 field=vertexColor*(.52+1.22*max(0.,dot(geom,L)));
+           field*=1.+.37*bankNoise(texCoord*.0011);
+           vec3 backdrop=tag==26?sky:mix(field,sky,smoothstep(9000.,92000.,length(world)));
+           color=atmosphereAlong(backdrop,ray,L,drawData.emissiveRough.xyz,length(world));
+        }
+        float skyDay=smoothstep(-.11,.13,L.z);
+        outColor=vec4(mix(color*vec3(.008,.014,.037),color,skyDay),1.);
+        outSpecular=vec4(0.);
+        return;
+    }
     // Flat steel pickets and rail caps receive light on both faces.
     if (tag==19 && dot(geom,V)<0.) {
         geom=-geom;
@@ -353,6 +463,7 @@ void main() {
     bool forest = planetTerrain && maps!=0u;
     float soilCoverage = 0.;
     vec2 uv = texCoord;
+    if(tag==30 || tag==31) uv*=.137;
     if (paved) uv /= concrete ? 2. : 3.;
     bool window=surfaceData.y<0.;
     bool mineral=tag==17 || tag==18 || tag==20;
@@ -672,6 +783,36 @@ void main() {
             albedo = mix(albedo,tint,glazing);
         }
     }
+    if(tag>=29 && tag<=32){
+        vec2 m=texCoord;
+        float px=max(length(dFdx(m)),length(dFdy(m)));
+        float grit=octave(m,11.,px)+.58*octave(m,48.,px);
+        float stain=octave(m,.33,px)+.57*octave(m,1.5,px);
+        if(tag==29){
+            float moss=bankNoise(m*.016)+.42*stain+.31*grit;
+            float strips=sin(m.y*.271+sin(m.x*.0035))*.08*resolved(px*.042);
+            albedo=mix(vec3(.029,.074,.023),vec3(.218,.221,.059),smoothstep(-.31,.61,moss+strips));
+            albedo*=.67+.31*grit+.24*bankNoise(m*.0025);
+            float shoulder=abs(abs(m.y-340.)-33.);
+            albedo=mix(albedo,vec3(.22,.15,.071)*(.72+.25*grit),(1.-smoothstep(.4,2.1,shoulder))*.72);
+        } else if(tag==30){
+            float aa=max(.006,px*.56);
+            vec2 seam=abs(fract(m/5.+.5)-.5)*5.;
+            float joint=1.-smoothstep(.009,aa+.036,min(seam.x,seam.y));
+            float wear=exp(-pow(abs(abs(m.y)-2.91),2.))*smoothstep(-80.,-34.,m.x)*(1.-smoothstep(1.,17.,m.x));
+            albedo*=max(.15,.81+.26*stain+.154*grit-.46*joint*min(1.,.069/aa)-.34*wear);
+        } else if(tag==31){
+            float t=abs(m.y-340.);
+            float rubber=exp(-pow(abs(t-2.92)*1.63,2.))*(1.-smoothstep(940.,1190.,abs(m.x)));
+            albedo=vertexColor*mix(.76,1.,resolved(px*4.))*max(.18,.81+.4*stain+.37*grit+.173*octave(m*vec2(.081,1.),3.,px)-.52*rubber);
+            N=normalize(geom+.075*T*grit+.041*B*stain);
+        } else {
+            float plate=abs(fract(m.y*.518)-.5);
+            float oxide=smoothstep(.125,.48,field2(m*vec2(1.1,.159))+.17*grit+.2*stain);
+            albedo=mix(albedo,vec3(.229,.059,.012),oxide*.44);
+            albedo*=max(.16,1.+.39*stain+.19*grit-.29*(1.-smoothstep(.008,.027,plate))*resolved(px*.51));
+        }
+    }
     if(tag==5 && maps!=0u)
         albedo=eyeColor(texCoord,dx,dy,geom,V,L,vertexColor)*drawData.baseMetal.rgb;
     float metal = drawData.baseMetal.w * orm.b;
@@ -709,6 +850,11 @@ void main() {
     float surfaceShadow=closeSkin && climate ? outdoorSkinVisibility(lightSpace,geom,cosine)
                                              : visibility(lightSpace,cosine);
     float shadow=surfaceShadow;
+    if(tag==31){
+        // Drop-off kerb, concrete shelter lip and bridge abutment contact.
+        float edge=abs(texCoord.y+107.);
+        shadow*=.94-.53*exp(-edge*.78);
+    }
     // Blur incident shadowing across a millimetre of tissue only where
     // the directional map resolves it. Local lights retain their full contrast.
     if (closeSkin && !climate) {
@@ -880,6 +1026,28 @@ void main() {
         vec3 env=vec3(bounce)+vec3(1.19,1.32,1.45)*strip+vec3(.54,.48,.39)*broad;
         env+=vec3(.48,.54,.59)*smoothstep(.27,.93,R.z);
         indirect=env*fresnel(s.f0,dot(N,V));
+    }
+    if(tag==30 || tag==31){
+        vec2 p=texCoord;
+        float ao=1.;
+        if(tag==30) {
+          float tug=length((p-vec2(23.3,.417))*vec2(.47,.78));
+          ao-=.52*exp(-1.32*tug*tug);
+          float cone=length(vec2(p.x-21.,mod(p.y+9.36,2.52)-1.26));
+          if(p.y> -9. && p.y<8.) ao-=.35*exp(-3.5*cone*cone);
+        } else {
+          float shade=length(vec2(max(0.,abs(p.x+12.)-4.),p.y+109.));
+          ao-=.44*exp(-shade*shade*.37);
+        }
+        direct*=ao;
+        indirect*=ao;
+    }
+    if(tag==33){
+        // The liner is lit by diffuse return from the reveal and the
+        // recessed cabin light. Suppress direct light through the skin.
+        float cove=smoothstep(1.24,1.72,texCoord.y);
+        indirect=vertexColor*mix(vec3(.31,.287,.265),vec3(.862,.713,.51),cove);
+        direct=vec3(0.);
     }
     vec3 hdr = direct + indirect * (drawData.factors.x * orm.r);
     // Backlit instrument and destination panels modulate radiance by the printed mask.

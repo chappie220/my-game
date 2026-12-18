@@ -386,6 +386,11 @@ void collector(B &b) {
   }
 }
 } // namespace
+Model coachSeat() {
+  Tooling b;
+  chair(b);
+  return b.finish();
+}
 void RailModels::bullet() {
   B b;
   barrel(b);

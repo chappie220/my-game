@@ -27,7 +27,7 @@ with tempfile.TemporaryDirectory() as tmp:
     assert "core and synchronization validation requested" in result.stdout
     assert "line=3" in result.stdout and "line=0" in result.stdout and "[Transit meshes]" in result.stdout
     assert "cents=55000 receipts=2" in result.stdout and "Rendered=8 " in result.stdout
-    assert slot.read_bytes().startswith(b"OMG-WORLD-3 ") and b"industrial-city/6" in slot.read_bytes()
+    assert slot.read_bytes().startswith(b"OMG-WORLD-3 ") and b"industrial-city/7" in slot.read_bytes()
     restart = subprocess.run(common + ["--settlement","study-industrial-city","--frames","1"],
         text=True,stdout=subprocess.PIPE,stderr=subprocess.STDOUT)
     print(restart.stdout)

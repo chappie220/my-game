@@ -20,6 +20,10 @@ HarborCity::HarborCity(Id seed, double x)
       Id key = city::derive(d.id, 622, (i + 24) * 33 + j + 16);
       auto sample = [&](unsigned k) { return geology::fraction(key + k); };
       Point half{19. + sample(4) * 14., 18. + sample(5) * 14.};
+      if (i == 0 && j > 0)
+        half.x = std::min(half.x, 22.);
+      if (i >= 6 && j <= -2 && j >= -4)
+        continue;
       double height = d.zone == Industrial ? 15. + sample(2) * 11.
                       : d.zone == Housing  ? 23 + sample(2) * 55.
                                            : 40 + sample(1) * 135.;

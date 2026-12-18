@@ -1,6 +1,6 @@
 #include "game/industrial/view.hpp"
 #include "engine/architecture/power_site.hpp"
-#include "game/industrial/rail_models.hpp"
+#include "game/industrial/global_models.hpp"
 #include "game/runtime/settlement_landscape.hpp"
 #include <format>
 #include <iostream>
@@ -540,7 +540,9 @@ void drawScene(Frame &frame, const Commute &game, const Models &models,
 }
 void View::update(Frame &f, const Window &w, const FrameTiming &time,
                   float aspect, unsigned index) {
-  if (config.railReplay)
+  if (config.aviationReplay)
+    game.voyageLoop(index);
+  else if (config.railReplay)
     game.railLoop(index);
   else if (config.transitReplay)
     game.transitLoop(index);
@@ -626,14 +628,26 @@ void View::update(Frame &f, const Window &w, const FrameTiming &time,
     models.transit = std::make_unique<TransitModels>(game.network);
   if (game.downtown()) {
     auto rail = game.state().journey.aboard;
-    if (rail != transport::Train::None ||
-        (game.depth() > -.1 && std::abs(game.terminalPoint().x) < 375 &&
-         game.urban().y < -35)) {
+    auto q = game.terminalPoint();
+    bool global = game.state().voyage.aboard() ||
+                  (game.urban().x > game.network.span &&
+                   rail == transport::Train::None && (q.x > 446 || q.y > 166));
+    if (global) {
+      if (!models.global)
+        models.global = std::make_shared<GlobalModels>();
       if (!models.transit->rail)
         models.transit->rail = std::make_shared<RailModels>();
-      game.railReady(rail, 32);
+      drawGlobal(f, game, models, aspect);
+    } else {
+      if (rail != transport::Train::None ||
+          (game.depth() > -.1 && std::abs(game.terminalPoint().x) < 375 &&
+           game.urban().y < -35)) {
+        if (!models.transit->rail)
+          models.transit->rail = std::make_shared<RailModels>();
+        game.railReady(rail, 32);
+      }
+      drawDistrict(f, game, models, aspect, map);
     }
-    drawDistrict(f, game, models, aspect, map);
     // A train or a bus may be submitted after the station it serves.
     // Complete opaque depth first, then composite glazing from back to front.
     auto glassBegin = std::stable_partition(
@@ -652,7 +666,8 @@ void View::update(Frame &f, const Window &w, const FrameTiming &time,
   auto [width, height] = w.pixels();
   if (map && !config.hideHud)
     f.overlay = transitMap(game.network, f.viewProjection, width, height);
-  else if ((!config.railReplay || index == 7) &&
+  else if ((!config.aviationReplay || index == 7) &&
+           (!config.railReplay || index == 7) &&
            (!config.transitReplay || index == 0 || index == 7) &&
            (!config.energyReplay || index >= 3) && !config.hideHud &&
            (!config.undergroundReplay || index == 7) &&
