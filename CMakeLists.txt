@@ -262,3 +262,33 @@ if(BUILD_TESTING)
         "DISPLAY=unset:;WAYLAND_DISPLAY=unset:;WAYLAND_SOCKET=unset:;XAUTHORITY=unset:;SDL_VIDEO_DRIVER=set:dummy")
   endif()
 endif()
+
+add_library(omg_industry
+    engine/economy/piecework.cpp engine/employment/tasks.cpp
+    engine/industry/robot.cpp engine/industry/line.cpp
+    engine/transport/bus.cpp engine/architecture/workshop.cpp)
+target_link_libraries(omg_industry PUBLIC omg_settlement)
+target_compile_options(omg_industry PRIVATE -ffp-contract=off)
+target_link_libraries(omg_world_save PUBLIC omg_industry)
+add_library(omg_commute game/industrial/commute.cpp game/industrial/replay.cpp)
+target_link_libraries(omg_commute PUBLIC omg_world_save)
+target_sources(omg_runtime PRIVATE
+    game/industrial/surfaces.cpp game/industrial/coach.cpp game/industrial/hall.cpp
+    game/industrial/view.cpp game/industrial/rooms.cpp
+    game/industrial/machines.cpp game/industrial/hud.cpp)
+target_link_libraries(omg_runtime PRIVATE omg_commute)
+if(BUILD_TESTING)
+  add_executable(omg_industrial_tests tests/industrial.cpp)
+  target_link_libraries(omg_industrial_tests PRIVATE omg_commute)
+  foreach(case IN ITEMS industrial.site transport.bus_roundtrip industry.robot_cycle
+      economy.piecework employment.rework industrial.outages industrial.resume)
+    add_test(NAME ${case} COMMAND omg_industrial_tests ${case})
+  endforeach()
+  if(OMG_GRAPHICS_TESTS)
+    add_test(NAME runtime.industrial_commute COMMAND "${Python3_EXECUTABLE}"
+        "${PROJECT_SOURCE_DIR}/tests/industrial_commute.py" $<TARGET_FILE:omg_runtime>
+        "${CMAKE_BINARY_DIR}/industrial-captures")
+    set_tests_properties(runtime.industrial_commute PROPERTIES TIMEOUT 480 LABELS gpu RUN_SERIAL ON
+        ENVIRONMENT_MODIFICATION "DISPLAY=unset:;WAYLAND_DISPLAY=unset:;WAYLAND_SOCKET=unset:;XAUTHORITY=unset:;SDL_VIDEO_DRIVER=set:dummy;SDL_AUDIO_DRIVER=set:dummy")
+  endif()
+endif()

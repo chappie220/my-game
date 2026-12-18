@@ -1,0 +1,437 @@
+#include "engine/settlement/furnishing.hpp"
+#include "game/industrial/models.hpp"
+#include "game/runtime/home_hud_font.hpp"
+#include <algorithm>
+#include <cmath>
+#include <format>
+namespace omg::industrial {
+namespace {
+using enum Surface;
+using Image = std::shared_ptr<TextureImage>;
+Image texture(int w, int h, bool srgb, bool clamp = false) {
+  return std::make_shared<TextureImage>(w, h, srgb, clamp,
+                                        std::vector<uint8_t>(4 * w * h, 255));
+}
+struct Canvas {
+  Image image;
+  city::home::hud::Font font;
+  int w, h;
+  Canvas(int width, int height)
+      : image(texture(width, height, true, true)), w(width), h(height) {}
+  void pixel(int x, int y, unsigned rgb, double weight = 1) {
+    auto i = 4 * ((h - y - 1) * w + x);
+    for (int j = 0; j < 3; j++)
+      image->rgba[i + j] =
+          uint8_t(std::lerp(double(image->rgba[i + j]),
+                            double((rgb >> (16 - 8 * j)) & 255), weight));
+  }
+  void rect(int x, int y, int dx, int dy, unsigned color) {
+    for (int j = y; j < y + dy; j++)
+      for (int i = x; i < x + dx; i++)
+        pixel(i, j, color);
+  }
+  void text(std::u32string_view str, int x, int y, int width, int height,
+            unsigned color) {
+    int size = height;
+    while (font.width(str, size) > width)
+      --size;
+    int left = x + (width - font.width(str, size)) / 2;
+    for (auto c : str) {
+      const auto &g = font.get(c, size);
+      for (int j = 0; j < g.height; j++)
+        for (int i = 0; i < g.width; i++) {
+          int u = left + g.left + i, v = y - g.top + j;
+          if (u >= 0 && u < w && v >= 0 && v < h)
+            pixel(u, v, color, g.coverage[j * g.width + i] / 255.);
+        }
+      left += g.advance;
+    }
+  }
+};
+Material timetable(const transport::Route &route) {
+  Canvas c(512, 1024);
+  constexpr unsigned ink = 0x102632, ice = 0xe2e8e6;
+  c.rect(0, 0, c.w, c.h, ink);
+
+  c.rect(10, 108, 492, 906, ice);
+  c.text(U"B1   |   CITY TRANSIT", 10, 57, 492, 53, ice);
+  for (int i = 0; i < 17; i++) {
+    c.rect(30, 180 + i * 22, 452, 3, 0xb1c4c9);
+    c.rect(42 + i * 26, 172, 3, 395, 0xcbd4cf);
+  }
+  Point lo(route.legs[0].front().p), hi = lo;
+  for (auto &leg : route.legs)
+    for (auto &sample : leg) {
+      lo = glm::min(lo, Point(sample.p));
+      hi = glm::max(hi, Point(sample.p));
+    }
+  double scale = std::min(384. / (hi.x - lo.x), 260. / (hi.y - lo.y));
+  auto project = [&](V p) {
+    return Point{253, 344} + scale * (Point(p) - (lo + hi) * .5) * Point{1, -1};
+  };
+  for (int i = 0; i < 2; i++) {
+    for (auto &sample : route.legs[i]) {
+      auto q = project(sample.p);
+      c.rect(q.x - 4, q.y - 4, 9, 9, i ? 0xd9821b : 0x008783);
+    }
+    auto q = project(route.legs[i].front().p);
+    c.rect(q.x - 13, q.y - 13, 26, 26, ink);
+    c.rect(q.x - 6, q.y - 6, 12, 12, ice);
+  }
+  c.text(U"RESIDENCE   /   INDUSTRIAL PARK", 34, 151, 444, 27, ink);
+  c.text(U"OUTBOUND          RETURN", 36, 535, 440, 25, ink);
+  c.rect(34, 551, 205, 8, 0x008783);
+  c.rect(270, 551, 205, 8, 0xd9821b);
+  c.rect(26, 590, 460, 53, 0x137675);
+  c.text(U"FIRST DEPARTURES    /    MM:SS", 32, 616, 448, 26, ice);
+  transport::Bus bus;
+  int ticks = 0;
+  for (int j = 0; j < 6; j++) {
+    c.rect(28, 655 + j * 54, 454, 2, 0x829698);
+    do {
+      bus.step(route, false);
+      ++ticks;
+    } while (bus.motion != transport::Motion::Closing);
+    auto time = std::format("{:02}:{:02}", ticks / 3600, ticks / 60 % 60);
+    c.text(bus.leg ? U"PARK" : U"RESIDENCE", 36, 681 + j * 54, 230, 26, ink);
+    c.text(std::u32string(time.begin(), time.end()), 286, 681 + j * 54, 163, 27,
+           ink);
+    bus.step(route, false);
+    ++ticks;
+    while (bus.motion == transport::Motion::Closing) {
+      bus.step(route, false);
+      ++ticks;
+    }
+  }
+  Material m;
+  m.albedoMap = c.image;
+  m.albedoWeight = 1;
+  m.emissive = Color(.48);
+  return m;
+}
+Material display(Surface s) {
+  bool instrument = s == Ready || s == Active || s == Alarm,
+       led = s == Destination || s == Return;
+  Canvas c(1024, instrument ? 576 : 128);
+  constexpr unsigned ink = 0x102632, ice = 0xe2e8e6;
+  c.rect(0, 0, c.w, c.h, ink);
+
+  if (instrument) {
+    unsigned accent = s == Active ? 0x43efa2 : s == Alarm ? 0xff583a : 0xffba39;
+    c.rect(0, 0, 1024, 90, 0x195565);
+    c.text(U"M01    /    ROBOT CONTROL", 12, 46, 658, 45, ice);
+    c.text(s == Active  ? U"RUNNING"
+           : s == Alarm ? U"CHECK"
+                        : U"READY",
+           693, 46, 299, 45, accent);
+    for (int i = 0; i < 6; i++) {
+      int y = 125 + i * 58;
+      c.text(std::u32string(U"J") + char32_t('1' + i), 12, y + 12, 85, 32, ice);
+      c.rect(110, y, 361, 22, 0x405362);
+
+      c.text(U"AXIS", 475, y + 13, 91, 24, ice);
+    }
+    for (int i = 0; i < 9; i++) {
+      c.rect(600, 160 + i * 31, 395, 2, 0x305164);
+      c.rect(601 + i * 48, 147, 2, 282, 0x305164);
+    }
+    // The reference trace is the programmed tool height, sampled at the
+    // same fixed ticks as the actuator controller.
+    for (int i = 0; i < 388; i++) {
+      auto robot = industry::Robot::at(i * industry::Robot::duration / 387);
+      double z = industry::forward(robot.angles).tcp.z;
+      c.rect(601 + i, 431 - int(z * 86), 4, 6, accent);
+    }
+    c.text(U"TCP   /   PROGRAM  06", 604, 120, 380, 26, ice);
+    for (int i = 0; i < 4; i++) {
+      c.rect(22 + 249 * i, 485, 228, 66, 0x235463);
+      c.text(std::array{U"HOME", U"CYCLE", U"TOOLS", U"LOG"}[i], 25 + 249 * i,
+             519, 220, 29, ice);
+    }
+  } else if (led) {
+    c.rect(0, 0, c.w, c.h, 0x090f13);
+    c.text(s == Destination ? U"B1  INDUSTRIAL PARK" : U"B1   RESIDENCE", 24,
+           68, 976, 105, 0xff992f);
+    for (int y = 0; y < c.h; y++)
+      for (int x = 0; x < c.w; x++)
+        if (x % 5 == 0 || y % 5 == 0)
+          c.pixel(x, y, 0x0a0a0a, .57);
+  } else if (s == Sign) {
+    c.rect(0, 0, 210, 128, 0x097a78);
+    c.text(U"M01", 8, 66, 190, 84, ice);
+    c.text(U"AUTOMATION WORKSHOP", 226, 66, 782, 69, ice);
+  } else if (s == Plate) {
+    c.rect(0, 0, 1024, 128, 0xe4e7da);
+    c.rect(0, 0, 121, 128, 0x165590);
+    c.text(U"EV   873  61", 125, 66, 881, 121, ink);
+  } else {
+    c.rect(0, 0, 1024, 128, 0xffb715);
+    c.text(U"CAUTION   /   HIGH VOLTAGE", 12, 65, 1000, 63, ink);
+  }
+  Material m;
+  m.albedoMap = c.image;
+  m.albedoWeight = 1;
+  m.emissive = Color(led ? 2.4 : instrument ? .87 : .28);
+  return m;
+}
+Material relief(Surface s) {
+  constexpr int n = 512;
+  auto a = texture(n, n, true), b = texture(n, n, false),
+       o = texture(n, n, false);
+  auto profile = [&](double u, double v) {
+    double d = std::abs(v - .5),
+           seam = std::min(std::abs(std::remainder(u, 1.)),
+                           std::abs(std::remainder(v, 1.)));
+    switch (s) {
+    case Tyre:
+      return (1. - glm::smoothstep(.31, .36, d)) *
+             (glm::smoothstep(.008, .022,
+                              std::abs(std::remainder(d + .08, .16))) *
+                  glm::smoothstep(
+                      .03, .17, std::abs(std::remainder(u * 48 + 3 * d, 1.))) -
+              1.);
+    case Weathered:
+      return -.43 * std::exp(-6 * v);
+    case Rib:
+      return glm::smoothstep(.21, .37, std::abs(std::remainder(u * 8, 1.))) -
+             1.;
+    case Vinyl:
+      return .24 * std::sin(2 * pi * u * 28);
+    case Tile:
+    case Epoxy:
+      return glm::smoothstep(0., s == Tile ? .012 : .004, seam) - 1.;
+    default:
+      return 0.;
+    }
+  };
+  for (int y = 0; y < n; y++)
+    for (int x = 0; x < n; x++) {
+      unsigned i = y * n + x, k = i * 4;
+      double u = double(x) / n, v = double(y) / n, h = profile(u, v),
+             step = 1. / n;
+      double grain =
+          double((i * 2654435761u ^ (i * i * 47539u)) >> 24) / 255. - .5;
+      double wave = .45 * std::sin(2 * pi * (u + v)) +
+                    .3 * std::sin(2 * pi * (3 * u - 7 * v)) +
+                    .25 * std::sin(2 * pi * 13 * v + std::sin(14 * pi * u));
+      double strength = s == Asphalt ? 94
+                        : s == Steel ? 7
+                        : s == Tyre  ? 12
+                                     : 29;
+      double value = (s == Tyre      ? 39.
+                      : s == Asphalt ? 123.
+                                     : 220.) +
+                     (s == Tyre ? 14 : 55) * h +
+                     strength * (grain + .48 * wave);
+      if (s == Steel)
+        value += 11 * std::sin(y * 16.);
+      if (s == Wood)
+        value += 16 * std::sin(300 * v + 5 * wave);
+      if (s == Concrete)
+        value -= 34 * std::exp(-9 * v);
+      if (s == Fabric)
+        value += 16 * ((x + y) % 2);
+      auto byte = [](double channel) {
+        return uint8_t(std::clamp(channel, 0., 255.));
+      };
+      V norm = glm::normalize(
+          V{profile(u - step, v) - profile(u + step, v) + grain * .12,
+            (s == Tyre ? 4. : 1.) *
+                    (profile(u, v - step) - profile(u, v + step)) +
+                grain * .09,
+            s == Rib     ? .69
+            : s == Steel ? 3.
+                         : 1.});
+      for (int j = 0; j < 3; j++) {
+        a->rgba[k + j] = byte(value + j);
+        b->rgba[k + j] = byte((1 + norm[j]) * 127.5);
+      }
+      o->rgba[k] = byte(247 + 54 * h);
+      o->rgba[k + 1] = byte(218 + grain * 48 + wave * 13);
+      o->rgba[k + 2] = s == Steel || s == Rib || s == Weathered ? 255 : 0;
+    }
+  Material m;
+  m.albedoMap = a;
+  m.normalMap = b;
+  m.ormMap = o;
+  m.normalScale = m.albedoWeight = 1;
+  m.metallic = s == Steel ? .56 : s == Rib || s == Weathered ? .32 : 0;
+  m.roughness = s == Steel ? .46 : s == Epoxy ? .39 : s == Rib ? .49 : .86;
+  return m;
+}
+Material material(Surface s) {
+  Material m;
+  switch (s) {
+  case Wire:
+  case SolarGlass:
+  case Glass:
+    m.model = Material::Model::Glass;
+    break;
+  case Coat:
+    m.metallic = .44;
+    m.roughness = .24;
+    break;
+  case Tint:
+    m.metallic = .17;
+    m.roughness = .15;
+    break;
+  case Matte:
+    m.roughness = .52;
+    break;
+  case White:
+    m.emissive = {3.3, 3.1, 2.85};
+    break;
+  case Amber:
+    m.emissive = {2, .39, .008};
+    break;
+  case Green:
+    m.emissive = {.025, 2.7, .31};
+    break;
+  case Red:
+    m.emissive = {3, .015, .006};
+    break;
+  case Destination:
+  case Return:
+  case Sign:
+  case Ready:
+  case Active:
+  case Alarm:
+  case Warning:
+  case Plate:
+    return display(s);
+  default:
+    return relief(s);
+  }
+  return m;
+}
+} // namespace
+Piece Tooling::routePanel(const transport::Route &route) {
+  auto node = layers.extract(Map);
+  auto &m = node.mapped();
+  m.finalize();
+  return {std::make_shared<Mesh>(std::move(m)), timetable(route)};
+}
+Model Tooling::finish() {
+  static std::map<Surface, Material> library;
+  Model result;
+  for (auto &[kind, m] : layers) {
+    m.finalize();
+    if (!library.contains(kind))
+      library.emplace(kind, material(kind));
+    result.push_back({std::make_shared<Mesh>(std::move(m)), library.at(kind)});
+  }
+  return result;
+}
+void Tooling::patch(Finish f, unsigned nu, unsigned nv, V out,
+                    const std::function<V(double, double)> &fn,
+                    glm::vec2 scale) {
+  auto &m = layers[f.kind];
+  auto base = unsigned(m.vertices.size());
+  auto idx = [=](unsigned i, unsigned j) { return base + j * (nu + 1) + i; };
+  auto pos = [&](unsigned i, unsigned j) {
+    return m.vertices[idx(i, j)].position;
+  };
+  for (unsigned j = 0; j <= nv; j++)
+    for (unsigned i = 0; i <= nu; i++) {
+      double u = double(i) / nu, v = double(j) / nv;
+      auto &p = m.vertices.emplace_back();
+      p.position = fn(u, v);
+      p.uv = glm::vec2(u, v) * scale;
+      p.albedo = f.c;
+      p.metalRough = f.kind == Wire         ? glm::vec2(-26, .5)
+                     : f.kind == SolarGlass ? glm::vec2(-27, .15)
+                     : f.kind == Glass
+                         ? city::home::finish(city::home::Finish::Glass, .17)
+                         : glm::vec2(0, f.kind == Coat          ? 9
+                                        : f.kind == Tint        ? 10
+                                        : f.kind >= Destination ? 22
+                                                                : .5);
+    }
+  unsigned a = nu / 2, b = nv / 2;
+  float sign = glm::dot(V(glm::cross(pos(a + 1, b) - pos(a, b),
+                                     pos(a, b + 1) - pos(a, b))),
+                        out) < 0
+                   ? -1
+                   : 1;
+  for (unsigned j = 0; j <= nv; j++)
+    for (unsigned i = 0; i <= nu; i++) {
+      auto du = pos(std::min(nu, i + 1), j) - pos(i ? i - 1 : i, j),
+           dv = pos(i, std::min(nv, j + 1)) - pos(i, j ? j - 1 : j);
+      auto d = idx(i, j);
+      auto &p = m.vertices[d];
+      p.normal = sign * glm::normalize(glm::cross(du, dv));
+      p.tangent = {glm::normalize(du), sign};
+      if (i && j) {
+        auto c = d - 1, r = d - nu - 1, q = r - 1;
+        if (sign > 0)
+          m.indices.insert(m.indices.end(), {q, r, d, q, d, c});
+        else
+          m.indices.insert(m.indices.end(), {q, d, r, q, c, d});
+      }
+    }
+}
+void Tooling::panel(Finish f, V p, V u, V v) {
+  patch(f, 1, 1, glm::cross(u, v),
+        [&](double a, double b) { return p + (a - .5) * u + (b - .5) * v; });
+}
+void Tooling::box(Finish f, V p, V size, double bevel, glm::dmat3 axes) {
+  V half = size * .5, core = half - bevel;
+  for (int i = 0; i < 3; i++)
+    for (double sign : {-1., 1.}) {
+      int a = (i + 1) % 3, b = (i + 2) % 3;
+      // Keep the texture grain vertical on the long facade and door faces.
+      if (i == 1)
+        std::swap(a, b);
+      int n = bevel ? 5 : 1;
+      auto coord = [&](double u, int k) {
+        if (!bevel)
+          return (2 * u - 1) * half[k];
+        return (u < .5 ? -1. : 1.) *
+               (core[k] + bevel * (std::abs(u - .5) * 2.5 - .25));
+      };
+      patch(
+          f, n, n, axes[i] * sign,
+          [&](double u, double v) {
+            V q{};
+            q[i] = sign * half[i];
+            q[a] = coord(u, a);
+            q[b] = coord(v, b);
+            if (bevel) {
+              auto inner = glm::clamp(q, -core, core);
+              q = inner + bevel * glm::normalize(q - inner);
+            }
+            return p + axes * q;
+          },
+          glm::vec2(size[a], size[b]) / (f.kind == Epoxy ? 2.65f : 1.f));
+    }
+}
+void Tooling::tube(Finish f, V a, V b, double r, int sides) {
+  V n = glm::normalize(b - a),
+    x = glm::normalize(glm::cross(n, std::abs(n.z) > .9 ? Y : Z)),
+    y = glm::cross(n, x);
+  auto ray = [&](double t) {
+    return r * (std::cos(2 * pi * t) * x + std::sin(2 * pi * t) * y);
+  };
+  patch(f, sides, 1, -x,
+        [&](double u, double v) { return glm::mix(a, b, v) + ray(u); });
+  for (double s : {-1., 1.})
+    patch(f, sides, 1, s * n, [&](double u, double v) {
+      return (s < 0 ? a : b) + (.02 + .98 * v) * ray(u);
+    });
+}
+void Tooling::beam(Finish f, V a, V b, double w, double d) {
+  auto n = glm::normalize(b - a),
+       u = glm::normalize(glm::cross(n, std::abs(n.z) > .9 ? Y : Z));
+  box(f, (a + b) * .5, {w, d, glm::distance(a, b)}, 0,
+      {u, glm::cross(n, u), n});
+}
+void Tooling::bend(Finish f, V a, V b, V c, double r) {
+  auto dir = glm::normalize(glm::cross(b - a, c - b));
+  patch(f, 16, 10, -dir, [&](double u, double v) {
+    V t = glm::normalize(glm::mix(b - a, c - b, u));
+    return glm::mix(glm::mix(a, b, u), glm::mix(b, c, u), u) +
+           r * (std::cos(2 * pi * v) * dir +
+                std::sin(2 * pi * v) * glm::cross(t, dir));
+  });
+}
+} // namespace omg::industrial

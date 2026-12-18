@@ -107,6 +107,7 @@ Session::Session(const RuntimeConfig &c, ResourceManager &catalog, Scene &scene,
   if (!c.worldSave.empty()) {
     slot_=loadWorld(c.worldSave,def_);
     if (slot_) {
+      if (slot_->industrial) throw std::invalid_argument("industrial world requires --study industrial-city");
       if (c.route!="fixed" || !c.xiangzhouView.empty())
         throw std::invalid_argument("planet replay requires a fresh world slot");
       if (!c.captureAudio.empty() && !slot_->grounded)

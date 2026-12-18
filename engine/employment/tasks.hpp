@@ -1,0 +1,89 @@
+#pragma once
+#include "engine/economy/piecework.hpp"
+#include <algorithm>
+#include <array>
+#include <optional>
+#include <stdexcept>
+#include <string_view>
+namespace omg::employment {
+using economy::Id;
+enum class Occupation { IndustrialRobotOperator, BusDriver };
+struct Trade {
+  std::string_view title;
+  economy::Cents base;
+  unsigned parts;
+};
+// Only the production trade has an offer in the first playable route.
+inline constexpr std::array<std::string_view, 2> catalog{
+    "IndustrialRobotOperator", "BusDriver"};
+inline constexpr Trade robotOperator{catalog[0], 15000, 100};
+inline constexpr std::array<unsigned, 8> thresholds{0,   20,   100,  300,
+                                                    800, 1500, 3000, 5000};
+struct Career {
+  Id qualified{}, xp{};
+  unsigned exams{};
+  void recordExam(unsigned levelNumber) {
+    if (levelNumber < 1 || levelNumber > thresholds.size())
+      throw std::out_of_range("exam level");
+    exams |= 1u << (levelNumber - 1);
+  }
+  unsigned level() const {
+    return unsigned(
+        std::upper_bound(thresholds.begin(), thresholds.end(), qualified) -
+        thresholds.begin());
+  }
+  unsigned skill() const { return 10000 + 500 * (level() - 1); }
+  bool operator==(const Career &) const = default;
+};
+enum class Stage {
+  Offered,
+  Claimed,
+  Reserved,
+  Clamped,
+  Running,
+  AwaitingInspection,
+  Rework,
+  Accepted,
+  Settled,
+  Abandoned
+};
+enum class PauseReason {
+  Manual,
+  Power,
+  Water,
+  Sewage,
+  Freight,
+  Stockout,
+  Full,
+  Fault,
+  Intrusion,
+  Shutdown
+};
+constexpr unsigned bit(PauseReason r) { return 1u << unsigned(r); }
+struct Task {
+  Id instance{}, unit{1};
+  economy::Quote quote{};
+  Stage stage{Stage::Offered};
+  unsigned retries{}, quality{}, pauses{};
+  bool active() const {
+    return stage != Stage::Offered && stage != Stage::Settled &&
+           stage != Stage::Abandoned;
+  }
+  bool operator==(const Task &) const = default;
+};
+struct Employment {
+  Id player{1}, nextSequence{1};
+  Occupation occupation{Occupation::IndustrialRobotOperator};
+  std::array<Career, 2> careers{};
+  Task task;
+  economy::Ledger ledger;
+  bool switchTo(Occupation);
+  economy::Quote offer(unsigned difficulty) const;
+  void claim(unsigned difficulty);
+  void reject();
+  void advance(Stage next);
+  economy::Key key() const { return {player, task.instance, task.unit}; }
+  const economy::Receipt &accept(unsigned quality);
+  bool operator==(const Employment &) const = default;
+};
+} // namespace omg::employment

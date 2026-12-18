@@ -120,17 +120,25 @@ int main() {
     s.thirdPerson = true;
     commit();
     const auto flight = bytes(path);
-    check(flight.starts_with("OMG-WORLD-2 ") && !fs::exists(prev), "invalid initial generation");
+    check(flight.starts_with("OMG-WORLD-3 ") && !fs::exists(prev), "invalid initial generation");
 
     // Strip the v2 optional-weather flag, then sign the v1 payload independently.
-    auto legacy = flight.substr(0, flight.rfind('\n', flight.size() - 2) - 1);
+    auto v2 = flight.substr(0, flight.rfind("planet\n"));
+    v2.replace(0,12,"OMG-WORLD-2 ");
+    const auto old2=directory.path/"old2";
+    replace(old2,signedPayload(v2));
+    auto second=loadWorld(old2,def).value();
+    check(!second.industrial && second.quests==s.quests,"invalid v2 migration");
+    saveWorld(old2,def,second);
+    check(bytes(old2).starts_with("OMG-WORLD-3 ") && bytes(old2.string()+".prev")==signedPayload(v2),"v2 backup");
+    auto legacy = v2.substr(0,v2.size()-2);
     legacy.replace(0, 12, "OMG-WORLD-1 ");
     const auto old = directory.path / "old";
     replace(old, signedPayload(legacy));
     auto migrated = loadWorld(old, def).value();
     check(!migrated.weather && bytes(old) == signedPayload(legacy), "migration modified the original");
     saveWorld(old, def, migrated);
-    check(bytes(old).starts_with("OMG-WORLD-2 ") && bytes(old.string() + ".prev") == signedPayload(legacy),
+    check(bytes(old).starts_with("OMG-WORLD-3 ") && bytes(old.string() + ".prev") == signedPayload(legacy),
           "migration lost backup");
     replace(old, "damaged");
     check(loadWorld(old, def)->recovered, "legacy recovery failed");
@@ -150,6 +158,15 @@ int main() {
     d.facing = glm::normalize(glm::dvec3(1., -.15, .074));
     d.cars = {{{vehicles::Model::electric, -31, -2.95f, -.057f}, {vehicles::Model::trail, 12, 3, -.057f}}};
     commit();
+    auto weatherBytes=bytes(path);
+    auto weatherV2=weatherBytes.substr(0,weatherBytes.rfind("planet\n"));
+    weatherV2.replace(0, 12, "OMG-WORLD-2 ");
+    const auto weatherFile=directory.path/"old-weather";
+    replace(weatherFile,signedPayload(weatherV2));
+    auto withWeather=loadWorld(weatherFile,def).value();
+    check(withWeather.district && withWeather.weather &&
+          withWeather.weather->elapsedSeconds==s.weather->elapsedSeconds &&
+          withWeather.district->place==d.place,"v2 weather or district lost");
     check(bytes(prev) == flight, "backup does not match previous generation");
     d.cars[1] = {vehicles::Model::trail, 162.85f, -21.73f, 1.8f, .9f, 6.01f, .2f, -.1f, .01f};
     d.driving = 1;
@@ -183,7 +200,7 @@ int main() {
     rejects([&] { loadWorld(path, other); });
     rejects([&] { saveWorld(path, other, s); });
     rejects([&] { saveWorld(path, def, core); });
-    replace(path, "OMG-WORLD-3 future\n");
+    replace(path, "OMG-WORLD-4 future\n");
     rejects([&] { loadWorld(path, def); });
     rejects([&] { saveWorld(path, def, s); });
     check(bytes(prev) == backup, "incompatible save rotated backup");
