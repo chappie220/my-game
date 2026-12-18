@@ -22,7 +22,7 @@ def capture(name, style, view, *options, size="384x256"):
     print(trace, flush=True)
     proc.check_returncode()
     assert "core and synchronization validation requested" in trace
-    assert "[Vulkan] offscreen " in trace and "swapchain" not in trace.lower()
+    assert any(f"[{api}] offscreen " in trace for api in ("Vulkan", "DX12")) and "swapchain" not in trace.lower()
     assert "Rendered=1 " in trace
     assert re.search(r"R2_triangles=[1-9][0-9]{3,}", trace)
     assert re.search(r"instance_batches=[1-9]", trace)

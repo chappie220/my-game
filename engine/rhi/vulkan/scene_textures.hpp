@@ -8,17 +8,6 @@
 #include <unordered_map>
 
 namespace omg::scene_detail {
-// The legacy path keeps its full-precision tile weight. For custom materials,
-// a negative exact integer holds 3 presence bits, UNORM8 weight and UNORM13 cutoff.
-inline float textureFactors(const Material &m) {
-    if (!m.textured() && m.alphaCutoff == 0.f)
-        return m.albedoWeight;
-    const unsigned flags = (m.albedoMap ? 1u : 0u) | (m.normalMap ? 2u : 0u) | (m.ormMap ? 4u : 0u);
-    const auto weight = m.albedoMap && m.albedoWeight == 0.f ? 1.f : m.albedoWeight;
-    const unsigned cutoff = m.alphaCutoff > 0.f ? std::max(1u, unsigned(std::round(m.alphaCutoff * 8191))) : 0;
-    return -float((flags << 21) | (unsigned(std::round(weight * 255)) << 13) | cutoff);
-}
-
 inline void uploadTexture(VkCommandBuffer cmd, const Image &image, const Buffer &staging,
                           VkExtent2D extent, unsigned levels, VkDeviceSize offset = 0) {
     constexpr auto color = VK_IMAGE_ASPECT_COLOR_BIT;

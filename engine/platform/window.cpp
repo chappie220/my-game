@@ -25,7 +25,10 @@ Window::Window(int width, int height, bool resizable, bool headless) : headless_
         SDL_Quit();
         throw std::runtime_error("Refusing a real video driver during a headless run");
     }
-    SDL_WindowFlags flags = headless ? 0 : SDL_WINDOW_VULKAN | SDL_WINDOW_HIGH_PIXEL_DENSITY;
+    SDL_WindowFlags flags = headless ? 0 : SDL_WINDOW_HIGH_PIXEL_DENSITY;
+#ifndef OMG_DX12
+    if (!headless) flags |= SDL_WINDOW_VULKAN;
+#endif
     if (resizable) flags |= SDL_WINDOW_RESIZABLE;
     window_.reset(SDL_CreateWindow("Oh My Game", width, height, flags));
     if (!window_) {

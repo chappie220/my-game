@@ -5,14 +5,19 @@
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
-#include <fcntl.h>
 #include <numbers>
 #include <stdexcept>
 #include <string>
+#include <utility>
+
+#ifdef _WIN32
+#include "engine/persistence/windows_files.hpp"
+#else
+#include <fcntl.h>
 #include <sys/file.h>
 #include <sys/stat.h>
 #include <unistd.h>
-#include <utility>
+#endif
 
 namespace omg::city::home {
 namespace {
@@ -257,6 +262,15 @@ HomeSave decode(std::string_view payload, const FindPlan &find) {
   return s;
 }
 
+#ifdef _WIN32
+using File = winfile::DirectoryLock;
+std::optional<std::string> readFile(const Path &path) {
+  return winfile::read(path, limit);
+}
+void publish(const Path &path, const File &, std::string_view bytes, bool replace = true) {
+  winfile::publish(path, bytes, replace);
+}
+#else
 struct File {
   int fd;
   explicit File(int descriptor) : fd(descriptor) {}
@@ -287,7 +301,7 @@ std::optional<std::string> readFile(const Path &path) {
   return data;
 }
 
-void publish(const Path &path, int parent, std::string_view bytes,
+void publish(const Path &path, const File &parent, std::string_view bytes,
              bool replace) {
   auto temp = (path.parent_path() / ".omg-home-XXXXXX").string();
   File file{mkostemp(temp.data(), O_CLOEXEC)};
@@ -311,9 +325,9 @@ void publish(const Path &path, int parent, std::string_view bytes,
     unlink(temp.c_str());
     throw;
   }
-  require(!fsync(parent), "home durability uncertain, reload before saving");
+  require(!fsync(parent.fd), "home durability uncertain, reload before saving");
 }
-
+#endif
 std::string identity(const Path &path, std::string_view world) {
   auto name = path.filename().string();
   require(!name.empty() && path.native().find('\0') == std::string::npos &&
@@ -359,13 +373,17 @@ struct Slot {
   }
 
   Slot(const Path &path, std::string_view world, const FindPlan &find,
-       bool writing)
+       [[maybe_unused]] bool writing)
+#ifdef _WIN32
+      : dir(path), previous(Path(path) += ".prev"), prefix(identity(path, world)) {
+#else
       : dir(open(path.has_parent_path() ? path.parent_path().c_str() : ".",
                  O_RDONLY | O_DIRECTORY | O_CLOEXEC)),
         previous(path.string() + ".prev"), prefix(identity(path, world)) {
     // Serialize cooperating writers across atomic replacement of both names.
     require(dir.fd >= 0 && !flock(dir.fd, writing ? LOCK_EX : LOCK_SH),
             "home directory unavailable");
+#endif
     current = readFile(path);
     if (current && valid(*current)) {
       latest = decode(payload(*current, prefix), find);
@@ -409,8 +427,8 @@ void saveHome(const Path &path, std::string_view world, const FindPlan &find,
   require(decode(payload(bytes, slot.prefix), find).homes == save.homes,
           "home climate model changed");
   if (slot.current && slot.latest && !slot.latest->recovered)
-    publish(slot.previous, slot.dir.fd, *slot.current, slot.backup.has_value());
-  publish(path, slot.dir.fd, bytes, slot.current.has_value());
+    publish(slot.previous, slot.dir, *slot.current, slot.backup.has_value());
+  publish(path, slot.dir, bytes, slot.current.has_value());
   ++save.revision;
   save.sourceChecksum = generation(bytes);
   save.recovered = false;

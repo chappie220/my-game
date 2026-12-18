@@ -6,14 +6,19 @@
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
-#include <fcntl.h>
 #include <numbers>
 #include <stdexcept>
 #include <string_view>
+#include <utility>
+
+#ifdef _WIN32
+#include "engine/persistence/windows_files.hpp"
+#else
+#include <fcntl.h>
 #include <sys/file.h>
 #include <sys/stat.h>
 #include <unistd.h>
-#include <utility>
+#endif
 
 namespace omg::planet {
 namespace {
@@ -298,6 +303,15 @@ WorldSave decode(std::string_view payload, Id digest, unsigned version) {
     return s;
 }
 
+#ifdef _WIN32
+using File = winfile::DirectoryLock;
+std::optional<std::string> readFile(const Path &path) {
+    return winfile::read(path, byteLimit);
+}
+void publish(const Path &path, const File &, std::string_view bytes) {
+    winfile::publish(path, bytes);
+}
+#else
 struct File {
     int fd;
     explicit File(int descriptor) : fd(descriptor) {}
@@ -327,7 +341,7 @@ std::optional<std::string> readFile(const Path &path) {
     return bytes;
 }
 
-void publish(const Path &path, int parent, std::string_view bytes) {
+void publish(const Path &path, const File &parent, std::string_view bytes) {
     auto temporary = (path.parent_path() / ".omg-world-XXXXXX").string();
     File file(mkostemp(temporary.data(), O_CLOEXEC));
     require(file.fd >= 0, "cannot stage world save");
@@ -346,9 +360,9 @@ void publish(const Path &path, int parent, std::string_view bytes) {
         unlink(temporary.c_str());
         throw;
     }
-    require(!fsync(parent), "world save durability uncertain, reload before saving");
+    require(!fsync(parent.fd), "world save durability uncertain, reload before saving");
 }
-
+#endif
 // Only torn or checksum-corrupt data can roll back. Never hide an incompatible
 // version, a different planet or an intact but invalid payload behind .prev.
 std::optional<WorldSave> verify(std::string_view bytes, const std::string &prefix) {
@@ -378,13 +392,18 @@ struct Slot {
     std::optional<std::string> current;
     std::optional<WorldSave> latest;
 
-    Slot(const Path &path, const Definition &def, int lock)
+    Slot(const Path &path, const Definition &def, [[maybe_unused]] bool writing)
+#ifdef _WIN32
+        : directory(path), previous(Path(path) += ".prev"), prefix(std::string(magic) + def.key() + "\n") {
+        require(path.has_filename() && path.native().find('\0') == std::string::npos, "invalid world path");
+#else
         : directory(open(path.has_parent_path() ? path.parent_path().c_str() : ".",
                          O_RDONLY | O_DIRECTORY | O_CLOEXEC)),
           previous(path.string() + ".prev"), prefix(std::string(magic) + def.key() + "\n") {
         require(path.has_filename() && path.native().find('\0') == std::string::npos, "invalid world path");
         // Lock a stable inode across both renames and the stale-generation check.
-        require(directory.fd >= 0 && !flock(directory.fd, lock), "world save directory unavailable");
+        require(directory.fd >= 0 && !flock(directory.fd, writing ? LOCK_EX : LOCK_SH), "world save directory unavailable");
+#endif
         current = readFile(path);
         if (current)
             latest = verify(*current, prefix);
@@ -411,11 +430,11 @@ struct Slot {
 } // namespace
 
 std::optional<WorldSave> loadWorld(const Path &path, const Definition &def) {
-    return Slot(path, def, LOCK_SH).latest;
+    return Slot(path, def, false).latest;
 }
 
 void saveWorld(const Path &path, const Definition &def, WorldSave &save) {
-    Slot slot(path, def, LOCK_EX);
+    Slot slot(path, def, true);
     auto &revision = save.expedition.revision;
     require(revision != UINT64_MAX && revision == (slot.latest ? slot.latest->expedition.revision : 0) &&
             save.sourceChecksum == (slot.latest ? slot.latest->sourceChecksum : 0), "stale world save");
@@ -424,8 +443,8 @@ void saveWorld(const Path &path, const Definition &def, WorldSave &save) {
     const auto bytes = encode(save, slot.prefix, digest);
     // After a rollback the old primary is corrupt. Keep the verified backup.
     if (slot.latest && !slot.latest->recovered)
-        publish(slot.previous, slot.directory.fd, *slot.current);
-    publish(path, slot.directory.fd, bytes);
+        publish(slot.previous, slot.directory, *slot.current);
+    publish(path, slot.directory, bytes);
     ++revision;
     save.sourceChecksum = digest;
     save.recovered = false;

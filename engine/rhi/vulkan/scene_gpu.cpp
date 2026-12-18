@@ -242,19 +242,8 @@ struct SceneGpu::Impl {
                                             &set, 0, nullptr);
                     descriptor = set;
                 }
-                auto packed = draw.debugLevel;
-                if (!draw.coverage.full()) {
-                    // Two 11-bit cutoffs and a 2-bit region are exact in float.
-                    // Stay within Vulkan's minimum 128 push constant bytes.
-                    auto cutoff = [](float x) { return uint32_t(std::round(x * 2047.f)); };
-                    packed = -float((uint32_t(draw.coverage.region) << 22) |
-                                    (cutoff(draw.coverage.lower) << 11) | cutoff(draw.coverage.upper));
-                }
                 auto &mesh = *meshes.at(draw.mesh.get());
-                ObjectData data{draw.model,
-                                {m.baseColor, m.metallic},
-                                {m.emissive, m.roughness},
-                                {m.ao, m.normalScale, textureFactors(m), packed}, draw.climate};
+                const auto data = objectData(draw);
                 vkCmdPushConstants(cmd, bindings.layout, objectStages, 0, sizeof(data), &data);
                 auto geometry = mesh.handle();
                 vkCmdBindVertexBuffers(cmd, 0, 1, &geometry, &mesh.offset);
@@ -348,18 +337,7 @@ struct SceneGpu::Impl {
                 uploadTexture(cmd, orm, *staging, {1, 1}, 1, tileBytes * 2);
                 textureReady = true;
             }
-            Uniforms u{
-                frame.viewProjection,
-                frame.light.shadowViewProjection,
-                {frame.reverseNear > 0 ? frame.materialOrigin : frame.eyeWorld, frame.shadows ? frame.shadowStrength : 0.f},
-                {frame.light.direction, frame.light.intensity},
-                {frame.light.color, frame.altitude},
-                {frame.exposure, float(frame.lights.size()),
-                 frame.orthographic ? 1.f : -frame.equidistantHalfAngle,
-                 frame.reverseNear}, frame.fog, frame.sky, frame.blendSphere, frame.atmosphere,
-                {}, {}};
-            std::ranges::copy(frame.lights, u.lights);
-            std::ranges::copy(frame.volumes, u.volumes);
+            const auto u = sceneUniforms(frame);
             std::memcpy(uniforms.mapped, &u, sizeof(u));
             if (timestamps)
                 vkCmdWriteTimestamp2(cmd, VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT, timestamps, 6);

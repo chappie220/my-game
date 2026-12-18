@@ -251,8 +251,8 @@ public:
       }
       if (walkable_ && config_.headless) {
         const auto stats=s.device.stats();
-        log(LogLevel::info,std::format("Walkable Vulkan frame={} draws={} submitted_items={} mesh_bytes={} gpu_ms={:.3f}",
-           frames_,stats.draws,s.frame.draws.size(),stats.meshBytes,stats.gpuMs));
+        log(LogLevel::info,std::format("Walkable {} frame={} draws={} submitted_items={} mesh_bytes={} gpu_ms={:.3f}",
+           OMG_RHI_NAME,frames_,stats.draws,s.frame.draws.size(),stats.meshBytes,stats.gpuMs));
       }
       ++frames_;
 #ifdef OMG_TRACY

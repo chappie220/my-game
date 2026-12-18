@@ -2,14 +2,29 @@
 #include <algorithm>
 #include <format>
 #include <iostream>
+
+#ifdef _WIN32
+#include <system_error>
+#include <windows.h>
+#include <psapi.h>
+#else
 #include <sys/resource.h>
+#endif
 
 namespace omg::city::metro {
 namespace {
 using Ms = std::chrono::duration<double, std::milli>;
 size_t peakKiB() {
+#ifdef _WIN32
+  PROCESS_MEMORY_COUNTERS info{};
+  if (!K32GetProcessMemoryInfo(GetCurrentProcess(), &info, sizeof(info)))
+    throw std::system_error(static_cast<int>(GetLastError()), std::system_category(),
+                            "query process memory");
+  return info.PeakWorkingSetSize / 1024;
+#else
   rusage info{};
   return getrusage(RUSAGE_SELF, &info) == 0 ? info.ru_maxrss : 0;
+#endif
 }
 } // namespace
 Display::Display(ResourceManager &catalog, std::string key,

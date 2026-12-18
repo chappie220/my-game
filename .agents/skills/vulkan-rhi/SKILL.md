@@ -19,7 +19,7 @@ description: 实现和排查 OMG Vulkan 1.3 后端的设备能力、命令与 Sy
    - 重置命令池或覆写每帧缓冲/描述符池前必须证明对应提交完成；按交换链图像索引管理呈现等待信号量，等重新获取后再复用（CPU 等图形 fence 仅证明图形提交完成，不代表呈现完成）。
    - 每材质 PBR 纹理（binding 1 BaseColor sRGB、binding 3 Normal、binding 7 ORM）与 mipmap/sampler、alpha-cutout 阴影管线（`shadow_cutout`）须与 [着色器 ABI 12](../../../tools/shader_build.py) 保持绑定与池容量一致。
    - 交换链重建区分尺寸变化与格式变化，释放旧呈现资源前证明其使用完毕。
-4. **验证分块显存与驻留回收**：集中加载门窗/家具/角色纹理时，核对 [MeshRanges](../../../engine/rhi/vulkan/mesh_ranges.hpp)、[设备本地页](../../../engine/rhi/vulkan/mesh_buffers.hpp) 与 [暂存块](../../../engine/rhi/vulkan/mesh_upload.hpp) 的区间偏移、取消、驱逐与提交完成先后关系，分配失败后保证旧对象可用或显式终止。
+4. **验证分块显存与驻留回收**：集中加载门窗/家具/角色纹理时，核对 [MeshRanges](../../../engine/rhi/mesh_ranges.hpp)、[设备本地页](../../../engine/rhi/vulkan/mesh_buffers.hpp) 与 [暂存块](../../../engine/rhi/vulkan/mesh_upload.hpp) 的区间偏移、取消、驱逐与提交完成先后关系，分配失败后保证旧对象可用或显式终止。
 5. **保持无头可测性**：无头模式复用受 fence 保护的离屏附件跳过交换链；区分 SDL 注入恢复事件与原生桌面呈现，核对 `--capture` 抓取首个就绪帧与 `--planet --route settlements` 抓取末站的 [回读时机](../../../game/runtime/runtime.cpp)。
 
 ## 质量检查与验收

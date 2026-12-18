@@ -9,16 +9,23 @@
 #include <system_error>
 #include <string_view>
 #include <utility>
+
+#ifdef _WIN32
+#include "engine/persistence/windows_files.hpp"
+#else
 #include <fcntl.h>
 #include <sys/file.h>
 #include <unistd.h>
+#endif
 
 namespace omg::xiangzhou {
 namespace {
+#ifndef _WIN32
 struct File {
     int fd;
     ~File(){ if(fd>=0) close(fd); }
 };
+#endif
 [[noreturn]] void problem(const char* what) { throw std::runtime_error(what); }
 std::string read(const std::filesystem::path& path) {
     const auto s=std::filesystem::symlink_status(path);
@@ -87,6 +94,13 @@ void ProfileSlot::save(const Profile& p) {
     if(path_.empty()) return;
     auto bytes=encode(p,key_,v3);
     if(bytes==revision_) return;
+#ifdef _WIN32
+    const winfile::DirectoryLock directory(path_);
+    if(read(path_)!=revision_) problem("Xiangzhou profile changed in another session");
+    winfile::publish(path_,bytes);
+    revision_=std::move(bytes);
+    cached_=p;
+#else
     const auto parent=path_.has_parent_path()?path_.parent_path():std::filesystem::path(".");
     const File directory{open(parent.c_str(),O_RDONLY|O_DIRECTORY|O_CLOEXEC)};
     if(directory.fd<0 || flock(directory.fd,LOCK_EX)) problem("Xiangzhou profile directory unavailable");
@@ -107,5 +121,6 @@ void ProfileSlot::save(const Profile& p) {
         cached_=p;
         if(fsync(directory.fd)) problem("cannot sync Xiangzhou profile directory");
     } catch(...) { unlink(name.c_str()); throw; }
+#endif
 }
 }

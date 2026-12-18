@@ -1,31 +1,8 @@
 #pragma once
-#include "engine/renderer/frame.hpp"
+#include "engine/rhi/scene_data.hpp"
 #include "scene_resources.hpp"
 
 namespace omg::scene_detail {
-struct Uniforms {
-    glm::mat4 camera, lightProjection;
-    glm::vec4 eye, lightDirection, sunColor, settings, fog, sky, blendSphere;
-    Atmosphere atmosphere;
-    LocalLight lights[16];
-    LightVolume volumes[16];
-};
-struct ObjectData {
-    glm::mat4 model;
-    glm::vec4 baseMetal, emissiveRough, factors;
-    glm::uvec4 climate;
-};
-static_assert(offsetof(Uniforms, atmosphere) == 240 && sizeof(Atmosphere) == 128 &&
-              offsetof(Atmosphere, moonDirection) == 0 && offsetof(Atmosphere, cloudParams) == 16 &&
-              offsetof(Atmosphere, windPlanet) == 32 && offsetof(Atmosphere, weatherSurface) == 48 &&
-              offsetof(Atmosphere, fogLightning) == 64 && offsetof(Atmosphere, weatherMotion) == 80 &&
-              offsetof(Atmosphere, starBasis) == 96 && offsetof(Atmosphere, cockpitWeather) == 112);
-static_assert(offsetof(Uniforms, lights) == 368 && sizeof(LocalLight) == 64);
-static_assert(offsetof(Uniforms, volumes) == 1392 && sizeof(LightVolume) == 208 &&
-              offsetof(LightVolume, heights) == 112 && offsetof(LightVolume, doorway) == 144 &&
-              offsetof(LightVolume, leaf) == 160 && offsetof(LightVolume, reveal) == 176 &&
-              offsetof(LightVolume, adjacent) == 192 && sizeof(Uniforms) == 4720);
-static_assert(sizeof(ObjectData) == 128 && offsetof(ObjectData, climate) == 112);
 constexpr auto objectStages = VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT;
 
 using MaterialImages = std::array<VkDescriptorImageInfo, 3>;

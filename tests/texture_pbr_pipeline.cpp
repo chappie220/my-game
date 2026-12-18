@@ -1,4 +1,7 @@
 #include "engine/renderer/material.hpp"
+#ifdef OMG_DX12
+#include "engine/rhi/dx12/mip.hpp"
+#endif
 #include <array>
 #include <gtest/gtest.h>
 
@@ -7,12 +10,24 @@
 #include "engine/renderer/frame.hpp"
 #include "engine/renderer/reference_mesh.hpp"
 #include "engine/rhi/device.hpp"
-#include <cstdlib>
+#include "tests/capture_directory.hpp"
 #include <fstream>
 #endif
 
 namespace {
 using namespace omg;
+
+#ifdef OMG_DX12
+TEST(TextureContract, MipsFilterLinearRgbAndPreserveOddEdges) {
+    TextureImage stripe{3, 1, true, true, {0,0,0,0, 0,0,0,0, 255,0,0,255}};
+    auto mip = dx::downsample(stripe);
+    EXPECT_EQ(mip.rgba, (std::vector<std::uint8_t>{156, 0, 0, 85}));
+    stripe.srgb = false;
+    EXPECT_EQ(dx::downsample(stripe).rgba[0], 85);
+    TextureImage hdr{1, 2, true, false, {}, {0,0,0,1, 4,2,1,0}};
+    EXPECT_EQ(dx::downsample(hdr).rgba32f, (std::vector<float>{2,1,.5f,.5f}));
+}
+#endif
 
 TEST(TextureContract, DimensionsAndByteCount) {
     TextureImage image{2, 3, true, true, std::vector<std::uint8_t>(24)};
@@ -79,9 +94,7 @@ struct TexturePipeline : testing::Test {
     Frame frame;
     std::filesystem::path folder;
     void SetUp() override {
-        auto tmp = (std::filesystem::temp_directory_path() / "omg-material-XXXXXX").string();
-        ASSERT_NE(mkdtemp(tmp.data()), nullptr);
-        folder = tmp;
+        folder = captureDirectory("omg-material-");
         device = std::make_unique<Device>(window.native(), true, Presentation::Offscreen);
         frame.orthographic = true;
         frame.eyeWorld = {0, 0, 1};
@@ -121,6 +134,20 @@ struct TexturePipeline : testing::Test {
         return mesh;
     }
 };
+
+TEST_F(TexturePipeline, FirstInstanceUsesItsOwnTransformInEachBatch) {
+    auto mesh = quad(0, 0, 0, .012f);
+    auto reference = capture();
+    for (float x : {-.016f, .016f}) {
+        submit(mesh, Material{{1.f, .1f, .1f}}, true);
+        frame.draws.back().instances = std::make_shared<const std::vector<glm::mat4>>(
+            1, glm::translate(glm::mat4(1), glm::vec3(x, 0, 0)));
+    }
+    auto image = capture();
+    EXPECT_EQ(image.at(128), reference.at(128));
+    for (unsigned x : {64, 192})
+        EXPECT_GT(image.at(x), image.at(x, 1) + 20);
+}
 
 TEST_F(TexturePipeline, AddressModesAndTupleCapacity) {
     // The right quad clamps to blue. The left quad wraps into red.

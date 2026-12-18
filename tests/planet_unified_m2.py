@@ -25,7 +25,7 @@ def render(slot, *args, frames=1):
     print(log, flush=True)
     result.check_returncode()
     assert not re.search(r"Validation Error|VUID-", log)
-    assert "[Vulkan] offscreen" in log and f"Rendered={frames} " in log
+    assert any(f"[{api}] offscreen" in log for api in ("Vulkan", "DX12")) and f"Rendered={frames} " in log
     layout, roads, total = map(int, re.search(
         r"Published region=\d+ place=\d+ layout=(\d+) roads=(\d+) buildings=(\d+)", log).groups())
     published, kept, replaced, edges = map(int, re.search(

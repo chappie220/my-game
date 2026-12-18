@@ -20,7 +20,7 @@ for kind in ("cafe", "store"):
         print(log, flush=True)
         result.check_returncode()
         assert "core and synchronization validation requested" in log
-        assert "[Vulkan] offscreen" in log and "Rendered=1 " in log
+        assert any(f"[{api}] offscreen" in log for api in ("Vulkan", "DX12")) and "Rendered=1 " in log
         assert not re.search("Validation Error|Validation reported errors|VUID-", log)
         assert f"mode={kind} floors=1 seed=4" in log and "commercial=1" in log
         if view == "interior":

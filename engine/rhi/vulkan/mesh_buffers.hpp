@@ -1,6 +1,6 @@
 #pragma once
 
-#include "mesh_ranges.hpp"
+#include "engine/rhi/mesh_ranges.hpp"
 #include "mesh_upload.hpp"
 #include <algorithm>
 #include <memory>

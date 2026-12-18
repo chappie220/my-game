@@ -1,4 +1,5 @@
 #pragma once
+#include "engine/core/wide_integer.hpp"
 #include "engine/persistence/industrial_state.hpp"
 #include <cmath>
 #include <type_traits>
@@ -292,7 +293,7 @@ inline void validate(const IndustrialState &s) {
         ship.bill - ship.received == unsigned(ship.tons > 0) &&
         ship.tons <= 12 && (!ship.elapsed || ship.bill) &&
         ship.delivered >= ship.received &&
-        __uint128_t(ship.delivered) <= __uint128_t(ship.received) * 12);
+        UInt128(ship.delivered) <= UInt128(ship.received) * 12);
   check(!v.cockpit ||
         (flying && !v.seated && v.local == transport::V(14.14, .421, 0)));
   check(!v.seated ||
@@ -325,11 +326,11 @@ inline void validate(const IndustrialState &s) {
   check(cargo.received <= cargo.waybill &&
         cargo.waybill - cargo.received == unsigned(cargo.load > 0) &&
         cargo.load <= 6 && cargo.exported >= cargo.load &&
-        __uint128_t(cargo.exported - cargo.load) ==
-            __uint128_t(cargo.harborStock) + s.voyage.ship.delivered +
+        UInt128(cargo.exported - cargo.load) ==
+            UInt128(cargo.harborStock) + s.voyage.ship.delivered +
                 s.voyage.ship.tons + s.civilization.harborSteel &&
         cargo.staged <= 6 &&
-        __uint128_t(cargo.exported) + cargo.staged <=
+        UInt128(cargo.exported) + cargo.staged <=
             s.chain.bin(economy::Good::Steel).delivered);
   check(run.fraction >= 0 && run.fraction < 1 && run.governor >= 240 &&
         run.governor <= 300);

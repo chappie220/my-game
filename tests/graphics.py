@@ -1,4 +1,4 @@
-"""Compare Vulkan offscreen readbacks and exercise the SDL virtual lifecycle."""
+"""Compare GPU offscreen readbacks and exercise the SDL virtual lifecycle."""
 import os
 import json
 import hashlib
@@ -8,6 +8,7 @@ import subprocess
 import sys
 
 runtime, directory = sys.argv[1], Path(sys.argv[2])
+backend = sys.argv[3] if len(sys.argv) > 3 else "Vulkan"
 directory.mkdir(parents=True, exist_ok=True)
 
 
@@ -18,7 +19,7 @@ def capture(name, *options):
     result = subprocess.run(command, timeout=25, stderr=subprocess.PIPE, text=True)
     print(result.stderr, file=sys.stderr)
     result.check_returncode()
-    assert "[Vulkan] offscreen " in result.stderr and "[Vulkan] swapchain" not in result.stderr
+    assert f"[{backend}] offscreen " in result.stderr and f"[{backend}] swapchain" not in result.stderr
     assert "Rendered=6 " in result.stderr
     with path.open("rb") as stream:
         assert stream.readline().strip() == b"P6"
@@ -66,7 +67,12 @@ profile = directory / "visibility.csv"
 edge = capture("edge", "--visibility-test", "--profile", str(profile))
 clear = capture("edge-clear", "--visibility-test", "--no-shadows")
 with profile.open() as f:
-    row = next(csv.DictReader(f))
+    rows = csv.DictReader(f)
+    row = next(rows)
+    second = next(rows)
+if backend == "DX12":
+    assert int(second["uploads"]) == 0 and float(second["mesh_upload_ms"]) == 0
+    assert all(float(second[key]) >= 0 for key in ("previous_gpu_ms", "previous_shadow_ms", "previous_pbr_ms"))
 assert all(float(row[key]) == -1 for key in ("previous_gpu_ms", "previous_shadow_ms", "previous_pbr_ms"))
 assert (row["visible"], row["culled"], row["draws"]) == ("4", "1", "6")
 assert different_pixels(edge, clear, 5) > .002, "Missing offscreen shadow"
@@ -88,7 +94,7 @@ cycle = subprocess.run([runtime, "--headless", "--validation", "--window-check",
                        env=env, check=True, timeout=30, stderr=subprocess.PIPE, text=True)
 assert "window_check=passed" in cycle.stderr, cycle.stderr
 assert "offscreen 960x640" in cycle.stderr and "offscreen 720x480" in cycle.stderr, cycle.stderr
-assert "[Vulkan] swapchain" not in cycle.stderr, cycle.stderr
+assert f"[{backend}] swapchain" not in cycle.stderr, cycle.stderr
 # Keep the legacy spelling usable by old capture scripts without a desktop.
 alias = subprocess.run([runtime, "--hidden", "--frames", "1", "--validation", "--size", "321x199"],
                        env=env, check=True, timeout=25, stderr=subprocess.PIPE, text=True)

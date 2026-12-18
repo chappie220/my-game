@@ -1,4 +1,4 @@
-#include "engine/rhi/vulkan/mesh_ranges.hpp"
+#include "engine/rhi/mesh_ranges.hpp"
 #include <gtest/gtest.h>
 #include <limits>
 #include <random>

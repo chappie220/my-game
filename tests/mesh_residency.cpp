@@ -2,7 +2,7 @@
 #include "engine/renderer/frame.hpp"
 #include "engine/rhi/device.hpp"
 #include <algorithm>
-#include <cstdlib>
+#include "tests/capture_directory.hpp"
 #include <fstream>
 #include <gtest/gtest.h>
 #include <iterator>
@@ -31,8 +31,7 @@ std::shared_ptr<const Mesh> tile(unsigned i) {
 }
 
 TEST(MeshResidency, WalkingCopiesAndReusesSlicesAcrossCompletedFrames) {
-    auto tmp = (std::filesystem::temp_directory_path() / "omg-residency-XXXXXX").string();
-    ASSERT_NE(mkdtemp(tmp.data()), nullptr);
+    auto tmp = captureDirectory("omg-residency-");
     struct Cleanup {
         std::filesystem::path directory;
         ~Cleanup() {

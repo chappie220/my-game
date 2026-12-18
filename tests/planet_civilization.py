@@ -16,7 +16,7 @@ def capture(name, *args, frames=3):
                           timeout=150)
     (folder / (name + '.log')).write_text(proc.stdout + proc.stderr)
     proc.check_returncode()
-    assert f'Rendered={frames} ' in proc.stderr and '[Vulkan] offscreen ' in proc.stderr
+    assert f'Rendered={frames} ' in proc.stderr and any(f"[{api}] offscreen " in proc.stderr for api in ("Vulkan", "DX12"))
     header, size, maximum, pixels = path.read_bytes().split(b'\n', 3)
     assert header == b'P6' and maximum == b'255'
     w, h = map(int, size.split())

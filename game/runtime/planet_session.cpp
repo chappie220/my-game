@@ -90,9 +90,8 @@ void logFile(std::ofstream &out, const std::filesystem::path &path,
 } // namespace
 Session::Session(const RuntimeConfig &c, ResourceManager &catalog, Scene &scene, TaskSystem &workers)
      : config_(c),
-      civilization_(c.terrainOnly ? std::nullopt :
-        std::optional<city::CivilizationSession>(std::in_place,c,catalog)),
       def_([&] {
+        if (!c.terrainOnly) civilization_.emplace(c, catalog);
         auto def = civilization_ ? civilization_->world() : Definition{1,c.seed};
         def.effort = c.aiEffort;
         return def;
