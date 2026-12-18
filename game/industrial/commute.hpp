@@ -3,6 +3,7 @@
 #include "engine/input/input.hpp"
 #include "engine/persistence/world_save.hpp"
 #include "engine/transport/network.hpp"
+#include "engine/world/rail_stream.hpp"
 namespace omg::industrial {
 using transport::Point;
 using transport::V;
@@ -47,6 +48,17 @@ public:
   architecture::Research field;
   energy::Distribution distribution;
   transport::Network network;
+  transport::Corridor corridor;
+  transport::HarborCity harbor;
+  world::RailStream stream;
+  bool outside{};
+  Point terminalPoint() const;
+  transport::Frame trainFrame(const planet::IndustrialState &) const;
+  V trainFeet(const planet::IndustrialState &) const;
+  void railStep();
+  bool railReady(transport::Train, unsigned);
+  bool railAction(Command);
+  void railLoop(unsigned);
   Point urban() const { return network.gateway - position(); }
   bool downtown() const {
     return !state().rider && urban().x > 0 && !atPower();

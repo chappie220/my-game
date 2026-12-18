@@ -1,5 +1,6 @@
 #include "game/industrial/view.hpp"
 #include "engine/architecture/power_site.hpp"
+#include "game/industrial/rail_models.hpp"
 #include "game/runtime/settlement_landscape.hpp"
 #include <format>
 #include <iostream>
@@ -539,7 +540,9 @@ void drawScene(Frame &frame, const Commute &game, const Models &models,
 }
 void View::update(Frame &f, const Window &w, const FrameTiming &time,
                   float aspect, unsigned index) {
-  if (config.transitReplay)
+  if (config.railReplay)
+    game.railLoop(index);
+  else if (config.transitReplay)
     game.transitLoop(index);
   else if (config.energyReplay)
     game.energyLoop(index);
@@ -622,6 +625,14 @@ void View::update(Frame &f, const Window &w, const FrameTiming &time,
                            game.position().y >= 24 && game.position().y < 28)))
     models.transit = std::make_unique<TransitModels>(game.network);
   if (game.downtown()) {
+    auto rail = game.state().journey.aboard;
+    if (rail != transport::Train::None ||
+        (game.depth() > -.1 && std::abs(game.terminalPoint().x) < 375 &&
+         game.urban().y < -35)) {
+      if (!models.transit->rail)
+        models.transit->rail = std::make_shared<RailModels>();
+      game.railReady(rail, 32);
+    }
     drawDistrict(f, game, models, aspect, map);
     // A train or a bus may be submitted after the station it serves.
     // Complete opaque depth first, then composite glazing from back to front.
@@ -641,7 +652,8 @@ void View::update(Frame &f, const Window &w, const FrameTiming &time,
   auto [width, height] = w.pixels();
   if (map && !config.hideHud)
     f.overlay = transitMap(game.network, f.viewProjection, width, height);
-  else if ((!config.transitReplay || index == 0 || index == 7) &&
+  else if ((!config.railReplay || index == 7) &&
+           (!config.transitReplay || index == 0 || index == 7) &&
            (!config.energyReplay || index >= 3) && !config.hideHud &&
            (!config.undergroundReplay || index == 7) &&
            (!config.campusReplay || index == 3 || index == 7))

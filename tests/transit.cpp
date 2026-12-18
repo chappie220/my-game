@@ -44,10 +44,9 @@ void plan() {
   for (auto &path : n.ring)
     for (auto &p : path)
       CHECK(n.ground(Point(p.p), false, 0.));
-  CHECK(n.lines.front().id == city.site.bus.id && n.lines.back().fleet == 0 &&
-        !n.intercity_open);
-  CHECK(n.lines.back().stops.front().name == "INTERCITY NOT YET OPEN (M6)" &&
-        n.lines.back().edges.size() == 1);
+  CHECK(n.lines.front().id == city.site.bus.id && n.lines.back().fleet == 1 && n.intercity_open);
+  CHECK(n.lines.back().stops.front().name == "Industrial City" &&
+        n.lines.back().edges.size()==2);
   auto field = architecture::Research(city.campus, city.survey, {});
   Network again(city.campus, field, city.site.bus, n.seed);
   CHECK(again.metro.x == n.metro.x &&

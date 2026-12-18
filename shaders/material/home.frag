@@ -310,6 +310,13 @@ void main() {
     int type = int(round(-2.-surfaceData.x));
     // Integrate a welded security screen over the pixel footprint. A
     // distant panel converges to the covered area instead of broken wires.
+    if (type==27) {
+        vec2 d = abs(uv*2.-1.);
+        float coverage=.74*(1.-smoothstep(.34,1.,length(d*d)));
+        outColor=vec4(.002,.004,.008,coverage);
+        outSpecular=vec4(1.,0.,0.,coverage);
+        return;
+    }
     if (type==24) {
         vec2 cell=uv/vec2(.063,.072);
         vec2 diameter=vec2(.004)/vec2(.063,.072);

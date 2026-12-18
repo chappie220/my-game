@@ -23,11 +23,14 @@ enum class Surface {
   Matte,
   Steel,
   Coat,
+  RailGlass,
   Tint,
   Glass,
   Wire,
   SolarGlass,
   ScreenGlass,
+  Orchard,
+  Paddy,
   Weathered,
   Tyre,
   Concrete,
@@ -49,6 +52,8 @@ enum class Surface {
   B2South,
   B3North,
   B3South,
+  HarborMap,
+  HarborBus,
   RailMap,
   Kiosk,
   RouteStrip,
@@ -111,9 +116,10 @@ Piece placard(std::u32string_view, V center, V span, double height);
 Model equipment(industry::Machine);
 Model controls(int, Point, Surface);
 struct TransitModels {
+  std::shared_ptr<struct RailModels> rail;
   Model concourse, stairs, entrance, gates, platform, psd, car, nose, trainDoor,
-      gangway, tunnel, locomotive, hopper, flat, ore, siding, hsr, land, stop,
-      streetLights, backdrop, warehouse, planter;
+      gangway, tunnel, locomotive, hopper, flat, emptyFlat, ore, siding, hsr,
+      land, stop, streetLights, backdrop, warehouse, planter;
   Model stationSigns[3], trainSigns[2];
   Model atlas[3], block[3], skyline[3], lineSigns[2], boards[12];
   void subway();
@@ -123,7 +129,7 @@ struct TransitModels {
 };
 struct Models {
   std::unique_ptr<TransitModels> transit;
-  Model otherSigns[4];
+  Model otherSigns[5];
   Model stationShell, switchyard, turbine, controlRoom, pump, freight, scada[2],
       beacon[2];
   void powerStation();

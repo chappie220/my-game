@@ -60,7 +60,7 @@ std::shared_ptr<Overlay> transitMap(const transport::Network &n,
     rectangle(x, y - 7, 18, 5, codes[l]);
     label({x + 25., double(y)},
           std::array{"B1  FACTORY", "B2  CENTRAL", "B3  RING", "M1  METRO",
-                     "F1  ORE", "HSR RESERVE"}[l],
+                     "F1  ORE", "G101 HARBOR"}[l],
           paper, 15);
   }
   constexpr double trackOffset[]{0., 10., -19., -2., 20., 0.};
@@ -87,9 +87,7 @@ std::shared_ptr<Overlay> transitMap(const transport::Network &n,
         if (k == Freight)
           pos = Point(freightPose(pos.x).origin);
         Point next = xy(pos) + offset;
-        if (k != HighSpeed || j % 3) {
-          stroke(prev, next, k == HighSpeed ? 1 : 2, codes[unsigned(k)]);
-        }
+        stroke(prev, next, 2, codes[unsigned(k)]);
         prev = next;
       }
     }
@@ -122,7 +120,7 @@ std::shared_ptr<Overlay> transitMap(const transport::Network &n,
   callout(Freight, 0, 249, 659, "F1  IRON MINE");
   callout(Metro, 0, 198, 381, "M1  WORKS");
   callout(Metro, 1, 471, 553, "CENTRAL  B2 / M1");
-  callout(Metro, 2, 623, 247, "HSR  INTERCITY NOT YET OPEN (M6)");
+  callout(Metro, 2, 623, 247, "G101  HARBOR CITY");
   out->patches.push_back(std::move(p));
   return out;
 }
