@@ -18,6 +18,14 @@ View::View(const RuntimeConfig &c)
   // elevation grid remains the datum for the through road and bus.
   for (auto &v : ground->vertices) {
     auto q = campus.source.local(Point(v.position));
+    if (q.x < -44 && q.x > -283 && q.y > 18 && q.y < 82) {
+      double cut = .17;
+      if (auto i = game.field.branch(q);
+          i && q.y >= 40 && q.y < 78 &&
+          std::abs(q.x - game.field.routes[*i].portal.x) < 11)
+        cut = 7.;
+      v.position.z = float(campus.source.frame.origin.z - cut);
+    }
     if (q.y >= -4.45 && q.y <= 56.75 &&
         ((q.x > -28.65 && q.x < 28.65) || (q.x > 37.35 && q.x < 112.65)))
       v.position.z = float(campus.source.frame.origin.z - .112);
@@ -26,6 +34,9 @@ View::View(const RuntimeConfig &c)
   models.cityMeshes.push_back(ground);
   models.planting = city::plantStreets(s);
   std::erase_if(models.planting.trees, [&](auto &tree) {
+    Point spot = campus.source.local(Point(tree.transform[3]));
+    if (spot.x < -27 && spot.x > -282 && spot.y > 19 && spot.y < 81)
+      return true;
     if (campus.paved(campus.source.local(Point(tree.transform[3]))))
       return true;
     for (auto &room : game.site.rooms) {
@@ -96,6 +107,16 @@ void drawScene(Frame &frame, const Commute &game, const Models &models,
                  {1, .93, .84},
                  3.9};
   frame.visible = frame.culled = 0;
+  double daylight =
+      game.inField() ? game.field.daylight(game.position(), s.lift) : 1.;
+  frame.light.intensity *= float(daylight);
+  if (daylight < 1.) {
+    frame.fog =
+        glm::mix(glm::vec4(.063, .064, .074, .007), frame.fog, float(daylight));
+    frame.clear = glm::vec3(frame.fog) * .16f;
+    if (daylight == 0)
+      frame.sky = {0, 0, 0, -1};
+  }
   auto submit = [&](const Part &mesh, M world, Material material) {
     auto mat = glm::mat4(move(-eye) * world);
     bool show = intersectsFrustum(mesh->bounds, frame.viewProjection * mat);
@@ -122,7 +143,7 @@ void drawScene(Frame &frame, const Commute &game, const Models &models,
     trees.trees.push_back(tree);
   }
   trees.draw(frame);
-  auto light = [&](V pos, double intensity, double range) {
+  auto emit = [&](V pos, double intensity, double range) {
     auto p = glm::vec3(pos - eye);
     frame.lights.push_back(
         {{p, float(range)},
@@ -133,6 +154,122 @@ void drawScene(Frame &frame, const Commute &game, const Models &models,
   };
   using enum industry::Machine;
   auto localYard = transform(campus.source.frame);
+  if (!models.road.empty()) {
+    auto &field = game.field;
+    auto pos = game.position();
+    auto shine = [&](V p, double strength, double range, Color color) {
+      emit(campus.source.frame.world(p), strength, range);
+      frame.lights.back().colorIntensity = {color, float(strength)};
+    };
+    auto selected = field.branch(pos);
+    if (daylight > 0)
+      draw(models.road, localYard);
+    for (unsigned i = 0; i < 4; i++) {
+      auto &c = field.routes[i];
+      bool here = selected == i;
+      if (!here && (daylight == 0 || std::abs(pos.x - c.portal.x) > 95))
+        continue;
+      auto root = localYard * move(c.portal);
+      draw(models.rock[i], root);
+      double y = pos.y - c.portal.y;
+      if (i == 3) {
+        draw(models.head, root);
+        draw(models.equipmentModels.at(industry::Machine::Transformer),
+             root * move({-12.5, -6.38, 0.}));
+        draw(models.equipmentModels.at(industry::Machine::Cabinet),
+             root * move({-8.5, -6., 0.}));
+        auto &task = s.line.jobs.task;
+        bool miner = task.owner == employment::Occupation::Miner;
+        bool hauling = miner && task.stage == employment::Stage::Running;
+        double run =
+            hauling ? y + 3.55
+            : miner && (task.stage == employment::Stage::AwaitingInspection ||
+                        task.stage == employment::Stage::Settled)
+                ? -3.
+                : 29.4;
+        auto cart = root * move({0, run, c.floor({0, run})}) *
+                    glm::rotate(M(1), run > 4 && run < 29 ? -.142 : 0., X);
+        draw(models.cart, cart);
+        if (hauling ||
+            (miner && task.stage == employment::Stage::AwaitingInspection))
+          draw(models.ore, cart);
+      }
+      if (here && y > 0) {
+        shine(c.portal + V(0, y, c.floor({0, y}) + 1.96), 8., 10.,
+              {1, .847, .637});
+        if (i == 3) {
+          for (double a = 3.6; a < 35; a += 2.56)
+            shine(c.portal + V(.51, a, c.floor({0, a}) + 3.64), 16, 6.9,
+                  {1, .789, .536});
+        } else {
+          for (int j = 0; j < 5; j++) {
+            double a = 11.5 + j * 4.65;
+            double x = (j % 2 ? -1. : 1.) * (i == 2 ? 1.23 : 2.54);
+            shine(c.portal + V(x, a, c.floor({x, a}) + (j % 2 ? 2.9 : 1.367)),
+                  i == 2 ? 57 : 48, 11.,
+                  i == 1  ? Color(.315, .819, .962)
+                  : j % 2 ? Color(.59, .764, 1.)
+                          : Color(1., .641, .328));
+          }
+        }
+      }
+    }
+    auto &lab = field.lab;
+    if (!selected || daylight > 0) {
+      auto root = localYard * move(lab.lobby);
+      if (daylight > 0)
+        draw(models.institute, root);
+      for (int level = -2; level <= 5; level++) {
+        if (level <= 0 || std::abs(level - s.lift.level) <= 1 ||
+            level == s.lift.target)
+          draw(models.levels[level + 2], root * move(Z * lab.z(level)));
+      }
+      for (int i = -2; i <= 5; i++)
+        if (i != s.lift.level || s.lift.moving())
+          draw(models.liftDoor, root * move(Z * lab.z(i)));
+      draw(models.liftCar, root * move(Z * s.lift.height));
+      if (s.lift.level == 1) {
+        for (double y : {6., 16.})
+          draw(models.car, root * move({-7., y, lab.z(1)}));
+      } else if (s.lift.level == 2) {
+        auto arm = industry::forward({.1, .413, 1.04, .43, 1.21, 0.});
+        for (unsigned j = 0; j < 6; j++)
+          draw(models.link[j],
+               root * move({-5., 16., lab.z(2)}) * arm.links[j]);
+      } else if (s.lift.level == 4) {
+        auto &task = s.line.jobs.task;
+        int mode = task.owner != employment::Occupation::LabResearcher ? 0
+                   : task.stage == employment::Stage::Settled          ? 2
+                   : s.miscalibrated                                   ? 1
+                                                                       : 0;
+        draw(models.report[mode], root * move(Z * lab.z(4)));
+        for (double x : {-8., 8.})
+          draw(models.equipmentModels.at(industry::Machine::Refrigeration),
+               root * move({x, 17., lab.z(4)}));
+      } else if (s.lift.level == 5) {
+        for (double x : {-2., 2.})
+          draw(models.equipmentModels.at(industry::Machine::Cabinet),
+               root * move({x, 22., lab.z(5)}));
+      }
+      if (!selected && game.inField()) {
+        shine(lab.lobby + V(0, 9.4, s.lift.height + 2.32), 4., 3., {1, 1, 1});
+        for (double x : {-3.32, 3.32})
+          for (double y : {3., 7., 11., 15., 19., 21.56}) {
+            bool high = s.lift.level == 3;
+            shine(lab.lobby + V(x, y, s.lift.height + (high ? 7.16 : 3.735)),
+                  high ? 58 : 15., high ? 13. : 7.3, {.859, .943, 1});
+          }
+      }
+    }
+    if (daylight == 0)
+      return;
+  }
+  auto light = [&](V p, double intensity, double range) {
+    // Campus and survey use independent rooms. Submit only the occupied
+    // district.
+    if (!game.inField())
+      emit(p, intensity, range);
+  };
   draw(models.campusYard, localYard);
   for (auto &unit : campus.outdoor)
     draw(models.equipmentModels.at(unit.type), localYard * move({unit.at, 0}));
@@ -320,7 +457,9 @@ void drawScene(Frame &frame, const Commute &game, const Models &models,
 }
 void View::update(Frame &f, const Window &w, const FrameTiming &time,
                   float aspect, unsigned index) {
-  if (config.campusReplay)
+  if (config.undergroundReplay)
+    game.explore(index);
+  else if (config.campusReplay)
     game.walkthrough(index);
   else if (config.industrialReplay)
     game.replay(index);
@@ -366,9 +505,16 @@ void View::update(Frame &f, const Window &w, const FrameTiming &time,
       pending.action = None;
     }
   }
+  if ((game.inField() || (game.nearest() == 1 && !game.state().rider &&
+                          game.position().x < -12.)) &&
+      models.road.empty()) {
+    models.tunnels(game.field);
+    models.laboratory(game.field.lab);
+  }
   drawScene(f, game, models, aspect, config.campusReplay && index == 0);
   auto [width, height] = w.pixels();
-  if (!config.hideHud && (!config.campusReplay || index == 3 || index == 7))
+  if (!config.hideHud && (!config.undergroundReplay || index == 7) &&
+      (!config.campusReplay || index == 3 || index == 7))
     f.overlay = hud(game, width, height);
   else
     f.overlay.reset();

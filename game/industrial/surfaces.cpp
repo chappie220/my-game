@@ -112,11 +112,35 @@ Material timetable(const transport::Route &route) {
 Material display(Surface s) {
   bool instrument = s == Ready || s == Active || s == Alarm,
        led = s == Destination || s == Return;
-  Canvas c(1024, instrument || s == Module || s == Panel ? 576 : 128);
+  bool lab = s == Report || s == Reject || s == Verified;
+  Canvas c(1024, lab || instrument || s == Module || s == Panel ? 576 : 128);
   constexpr unsigned ink = 0x102632, ice = 0xe2e8e6;
   c.rect(0, 0, c.w, c.h, ink);
 
-  if (s == Module || s == Panel) {
+  if (lab) {
+    auto accent = s == Reject ? 0xff7357u : 0x44eacbu;
+    c.rect(0, 0, 1024, 96, 0x11566a);
+    c.text(U"B04   /   MATERIALS   AX17", 22, 50, 980, 52, ice);
+    c.text(U"TEST SIGNAL", 22, 169, 455, 44, ice);
+    c.text(U"06  CHANNELS", 22, 269, 455, 42, accent);
+    c.text(U"TOL    +/-50", 22, 369, 455, 42, ice);
+    for (int i = 0; i < 9; i++) {
+      c.rect(512, 132 + 36 * i, 465, 3, 0x315663);
+      c.rect(512 + i * 58, 132, 3, 288, 0x315663);
+    }
+    for (int i = 0; i < 450; i++) {
+      double u = (i - 224) / 62.;
+      c.rect(517 + i,
+             372 -
+                 int(212 * exp(-u * u) + 42 * exp(-5 * (u + 1.9) * (u + 1.9))),
+             5, 9, accent);
+    }
+    c.rect(0, 461, 1024, 115, 0x174558);
+    c.text(s == Verified ? U"REPORT   /   ACCEPTED"
+           : s == Reject ? U"OFFSET   /   RECHECK"
+                         : U"REFERENCE   /   1000",
+           20, 520, 980, 57, accent);
+  } else if (s == Module || s == Panel) {
     bool assembly = s == Module;
     c.rect(0, 0, 1024, 98, 0x195565);
     c.text(assembly ? U"A03   /   FINAL ASSEMBLY" : U"PLC   /   PROCESS UNIT",
@@ -205,6 +229,40 @@ Material relief(Surface s) {
            seam = std::min(std::abs(std::remainder(u, 1.)),
                            std::abs(std::remainder(v, 1.)));
     switch (s) {
+    case Stone:
+    case Wet: {
+      auto octave = [&](int freq, double x, double y) {
+        x *= freq;
+        y *= freq;
+        auto texel = [&](int col, int row) {
+          return geology::fraction(unsigned(col & (freq - 1)) +
+                                   unsigned(row & (freq - 1)) * 1024) -
+                 .5;
+        };
+        int col = int(floor(x)), row = int(floor(y));
+        double t = glm::smoothstep(0., 1., x - col),
+               slope = glm::smoothstep(0., 1., y - row);
+        return std::lerp(
+            std::lerp(texel(col, row), texel(col + 1, row), t),
+            std::lerp(texel(col, row + 1), texel(col + 1, row + 1), t), slope);
+      };
+      double broad = octave(4, u, v), vein = octave(8, u, v + .093 * broad);
+      double h = .73 * broad + .36 * vein;
+      double f = .47;
+      for (int k = 16; k <= 256; k *= 2) {
+        h += f * octave(k, u + .023 * vein, v + .019 * broad);
+        f *= .76;
+      }
+      return h - .39 * exp(-557 * vein * vein);
+    }
+    case Pool: {
+      double fold = sin(2 * pi * (2 * u + v)) +
+                    .47 * sin(2 * pi * (5 * u - 3 * v)) +
+                    .24 * cos(2 * pi * (11 * u + 4 * v));
+      double bed = sin(2 * pi * 9 * v + fold * 2.5);
+      return .16 * fold + .17 * bed - .52 * exp(-22 * bed * bed) +
+             .12 * sin(2 * pi * (31 * u + 23 * v) + fold * 7);
+    }
     case Tyre:
       return (1. - glm::smoothstep(.31, .36, d)) *
              (glm::smoothstep(.008, .022,
@@ -245,6 +303,8 @@ Material relief(Surface s) {
                                      : 220.) +
                      (s == Tyre ? 14 : 55) * h +
                      strength * (grain + .48 * wave);
+      if (s == Stone || s == Wet)
+        value = 176 + 95 * h + grain * 69 + wave * 35;
       if (s == Steel)
         value += 11 * std::sin(y * 16.);
       if (s == Wood)
@@ -261,9 +321,11 @@ Material relief(Surface s) {
             (s == Tyre ? 4. : 1.) *
                     (profile(u, v - step) - profile(u, v + step)) +
                 grain * .09,
-            s == Rib     ? .69
-            : s == Steel ? 3.
-                         : 1.});
+            s == Stone || s == Wet ? .58
+            : s == Pool            ? 2.8
+            : s == Rib             ? .69
+            : s == Steel           ? 3.
+                                   : 1.});
       for (int j = 0; j < 3; j++) {
         a->rgba[k + j] = byte(value + j);
         b->rgba[k + j] = byte((1 + norm[j]) * 127.5);
@@ -278,7 +340,12 @@ Material relief(Surface s) {
   m.ormMap = o;
   m.normalScale = m.albedoWeight = 1;
   m.metallic = s == Steel ? .56 : s == Rib || s == Weathered ? .32 : 0;
-  m.roughness = s == Steel ? .46 : s == Epoxy ? .39 : s == Rib ? .49 : .86;
+  m.roughness = s == Wet     ? .31
+                : s == Pool  ? .135
+                : s == Steel ? .46
+                : s == Epoxy ? .39
+                : s == Rib   ? .49
+                             : .86;
   return m;
 }
 Material material(Surface s) {
@@ -320,6 +387,9 @@ Material material(Surface s) {
   case Alarm:
   case Module:
   case Panel:
+  case Report:
+  case Reject:
+  case Verified:
   case Warning:
   case Plate:
     return display(s);

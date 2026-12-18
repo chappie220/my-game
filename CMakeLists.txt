@@ -264,16 +264,20 @@ if(BUILD_TESTING)
 endif()
 
 add_library(omg_industry
+    engine/geology/geology.cpp engine/geology/strata.cpp engine/geology/deposits.cpp engine/geology/groundwater.cpp
+    engine/underground/occupancy.cpp engine/underground/volume.cpp engine/underground/cave.cpp engine/underground/mine.cpp
+    engine/underground/laboratory.cpp engine/architecture/research.cpp
     engine/economy/piecework.cpp engine/employment/tasks.cpp
     engine/architecture/campus.cpp engine/industry/equipment.cpp
     engine/industry/robot.cpp engine/industry/line.cpp
     engine/transport/bus.cpp engine/architecture/workshop.cpp)
-target_link_libraries(omg_industry PUBLIC omg_settlement)
+target_link_libraries(omg_industry PUBLIC omg_settlement omg_hillside_core)
 target_compile_options(omg_industry PRIVATE -ffp-contract=off)
 target_link_libraries(omg_world_save PUBLIC omg_industry)
-add_library(omg_commute game/industrial/commute.cpp game/industrial/replay.cpp)
+add_library(omg_commute game/industrial/field.cpp game/industrial/commute.cpp game/industrial/replay.cpp)
 target_link_libraries(omg_commute PUBLIC omg_world_save)
 target_sources(omg_runtime PRIVATE
+    game/industrial/underground.cpp game/industrial/research.cpp
     game/industrial/equipment.cpp game/industrial/campus.cpp
     game/industrial/surfaces.cpp game/industrial/coach.cpp game/industrial/hall.cpp
     game/industrial/view.cpp game/industrial/rooms.cpp
@@ -307,6 +311,22 @@ if(BUILD_TESTING)
         "${PROJECT_SOURCE_DIR}/tests/campus_walk.py" $<TARGET_FILE:omg_runtime>
         "${CMAKE_BINARY_DIR}/campus-captures")
     set_tests_properties(runtime.m2_campus_walk PROPERTIES TIMEOUT 480 LABELS gpu RUN_SERIAL ON
+        ENVIRONMENT_MODIFICATION "DISPLAY=unset:;WAYLAND_DISPLAY=unset:;WAYLAND_SOCKET=unset:;XAUTHORITY=unset:;SDL_VIDEO_DRIVER=set:dummy;SDL_AUDIO_DRIVER=set:dummy")
+  endif()
+endif()
+
+if(BUILD_TESTING)
+  add_executable(omg_underground_tests tests/underground.cpp)
+  target_link_libraries(omg_underground_tests PRIVATE omg_commute)
+  foreach(case IN ITEMS geology.deposits_128seeds underground.occupancy_conflicts
+      underground.caves_and_dc_seams underground.mine_and_lab_careers)
+    add_test(NAME ${case} COMMAND omg_underground_tests ${case})
+  endforeach()
+  if(OMG_GRAPHICS_TESTS)
+    add_test(NAME runtime.m3_underground_walk COMMAND "${Python3_EXECUTABLE}"
+        "${PROJECT_SOURCE_DIR}/tests/underground_walk.py" $<TARGET_FILE:omg_runtime>
+        "${CMAKE_BINARY_DIR}/underground-captures")
+    set_tests_properties(runtime.m3_underground_walk PROPERTIES TIMEOUT 480 LABELS gpu RUN_SERIAL ON
         ENVIRONMENT_MODIFICATION "DISPLAY=unset:;WAYLAND_DISPLAY=unset:;WAYLAND_SOCKET=unset:;XAUTHORITY=unset:;SDL_VIDEO_DRIVER=set:dummy;SDL_AUDIO_DRIVER=set:dummy")
   endif()
 endif()

@@ -20,7 +20,8 @@ Commute::Commute(std::filesystem::path path)
                            "industrial campus unbuilt, reason " +
                            std::to_string(int(cause)));
                      })
-                 .value()) {
+                 .value()),
+      field(campus, survey, def_) {
   auto &s = world_.industrial.emplace();
   s.layout = survey.site.layout.id;
   s.home = site.rooms[0].building;
@@ -57,16 +58,30 @@ void Commute::reload() {
       s.line.service.water > p.water.served ||
       s.line.service.sewage > p.drain.served)
     throw std::invalid_argument("industrial survey or allocation mismatch");
+  for (auto [id, count] : s.mined)
+    if (id != field.mine.seam.id || count > field.mine.seam.tonnes)
+      throw std::invalid_argument("invalid ore delta");
+  auto &work = s.line.jobs.task;
+  auto drawn = field.mine.seam.tonnes - field.mine.seam.remaining(s.mined);
+  bool cartPending = work.owner == employment::Occupation::Miner &&
+                     work.active() && work.stage != Stage::Claimed;
+  if (drawn < s.line.jobs.careers[3].qualified + cartPending)
+    throw std::invalid_argument("missing mine depletion");
   if (!s.rider) {
     auto pos = Point(s.feet);
     auto q = campus.source.local(pos);
     bool yard = campus.contains(q);
+    if (s.lift.moving() && !field.lab.cabin(q - Point(field.lab.lobby)))
+      throw std::invalid_argument("lift attachment mismatch");
     auto &home = site.rooms[0];
     auto local = home.local(pos);
-    if (yard ? (!campus.clear(q, s.open[1]) ||
-                glm::distance(campus.world(q), s.feet) > 1.e-6)
-             : (!home.clear(local, s.open[0]) ||
-                glm::distance(home.world(local), s.feet) > 1.e-6))
+    if (auto z = field.ground(q, s.lift); z) {
+      if (std::abs(*z + campus.source.frame.origin.z - s.feet.z) > 1.e-6)
+        throw std::invalid_argument("invalid underground height");
+    } else if (yard ? (!campus.clear(q, s.open[1]) ||
+                       glm::distance(campus.world(q), s.feet) > 1.e-6)
+                    : (!home.clear(local, s.open[0]) ||
+                       glm::distance(home.world(local), s.feet) > 1.e-6))
       throw std::invalid_argument("invalid saved pedestrian position");
   }
   auto restored = s.line;
@@ -112,6 +127,8 @@ V Commute::facing() const {
 }
 unsigned Commute::nearest() const {
   auto p = Point(state().feet);
+  if (inField())
+    return 1;
   if (!state().rider && campus.contains(campus.source.local(p)))
     return 1;
   return glm::distance(p, site.bus.stops[1].platform) <
@@ -161,6 +178,10 @@ void Commute::operate(Command cmd) {
   auto &s = state();
   if (cmd == Command::Receipts) {
     showReceipts = !showReceipts;
+    return;
+  }
+  if (inField()) {
+    fieldAction(cmd);
     return;
   }
   if (cmd == Command::Career) {
@@ -319,6 +340,28 @@ void Commute::walk(Point delta) {
   auto &r = site.rooms[k];
   auto pos = Point(s.feet) + delta;
   auto q = r.local(pos);
+  if (k && q.x < -27) {
+    auto h = field.ground(q, s.lift);
+    if (!h)
+      return;
+    if (std::abs(campus.source.frame.origin.z + *h - s.feet.z) > .36)
+      return;
+    auto relative = q - Point(field.lab.lobby);
+    if (relative.x < -6.1 && relative.x > -12. && relative.y >= 4 &&
+        relative.y < 15 && s.lift.level <= 0) {
+      int level = (relative.x < -9.5 ? 0 : -1) - (relative.y >= 9.5);
+      s.lift = {level, level, field.lab.z(level)};
+    }
+    auto &task = s.line.jobs.task;
+    if (task.owner == employment::Occupation::Miner &&
+        task.stage == Stage::Running &&
+        (std::abs(q.x - field.mine.drift.portal.x) > 1.15 ||
+         q.y > field.mine.drift.portal.y + 28.5 ||
+         q.y < field.mine.drift.portal.y - 7.31))
+      return;
+    s.feet = r.frame.world({q, *h});
+    return;
+  }
   if (!(k ? campus.clear(q, s.open[1]) : r.clear(q, s.open[0])))
     return;
   if (k == 1) {
@@ -361,6 +404,10 @@ void Commute::step(Input input) {
       walk(.047 * delta / std::max(1., glm::length(delta)));
     if (input.action != Command::None)
       operate(input.action);
+  }
+  if (s.lift.moving()) {
+    s.lift.tick();
+    s.feet.z = campus.source.frame.origin.z + s.lift.height;
   }
   auto local = vehicle().local(s.feet);
   bool blocking = !s.rider && std::abs(local.x) < halfLength + .42 &&

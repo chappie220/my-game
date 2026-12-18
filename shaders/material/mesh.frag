@@ -384,6 +384,15 @@ void main() {
     vec4 albedoSample = texture(albedoMap, uv);
     vec4 orm = (maps & 4u) != 0u ? texture(ormMap,uv) : vec4(1.);
     vec3 mapped = texture(normalMap,uv).xyz * 2. - 1.;
+    if (tag==23) {
+        // Use object-space metre charts on overhangs and vertical strata.
+        vec3 p=vec3(texCoord,surfaceData.x-20.)*.39;
+        vec3 w=pow(abs(geom),vec3(4.));
+        w/=dot(w,vec3(1.));
+        albedoSample=w.x*texture(albedoMap,p.yz)+w.y*texture(albedoMap,p.xz)+w.z*texture(albedoMap,p.xy);
+        orm=w.x*texture(ormMap,p.yz)+w.y*texture(ormMap,p.xz)+w.z*texture(ormMap,p.xy);
+        mapped=2.*(w.x*texture(normalMap,p.yz).xyz+w.y*texture(normalMap,p.xz).xyz+w.z*texture(normalMap,p.xy).xyz)-1.;
+    }
     if (meadow || forest) {
         // A second, rotated chart interrupts repetitions in the litter.
         // Transform the horizontal normal components back to the first chart.
@@ -837,6 +846,9 @@ void main() {
         vec3 reflected=sampleSkyReflection(reflect(-V,N),scene.sky.xyz,L,s.rough);
         indirect=mix(indirect,reflected,mirror);
     }
+    // A sealed study volume supplies a local diffuse return, with no dome.
+    if (!climate && scene.sky.w == -1. && dot(scene.sky.xyz,scene.sky.xyz)==0.)
+        indirect=s.albedo*scene.fog.rgb;
     vec3 hdr = direct + indirect * (drawData.factors.x * orm.r);
     // Backlit instrument and destination panels modulate radiance by the printed mask.
     hdr += drawData.emissiveRough.rgb * (tag==22 ? albedoSample.rgb : vec3(1.));
