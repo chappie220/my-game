@@ -1,6 +1,8 @@
 #pragma once
 #include "engine/employment/maintenance.hpp"
+#include "engine/employment/waterfront.hpp"
 #include "engine/geology/deposits.hpp"
+#include "engine/industry/civilization.hpp"
 #include "engine/industry/line.hpp"
 #include "engine/transport/maritime.hpp"
 #include "engine/transport/passenger.hpp"
@@ -23,6 +25,8 @@ struct IndustrialState {
   transport::Mobility mobility;
   transport::Journey journey;
   transport::Voyage voyage;
+  industry::Civilization civilization;
+  employment::Waterfront worksite;
   energy::Controls controls;
   industry::SupplyChain chain;
   employment::ServiceOrder inspection;

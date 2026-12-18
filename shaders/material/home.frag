@@ -310,6 +310,55 @@ void main() {
     int type = int(round(-2.-surfaceData.x));
     // Integrate a welded security screen over the pixel footprint. A
     // distant panel converges to the covered area instead of broken wires.
+    if(type==31){
+        // Satin epoxy reflects the ceiling grid in the lab's metre chart.
+        vec2 q=uv+V.xy*(7.6/max(.085,V.z));
+        vec2 gap=abs(fract((q-vec2(169.65,15.82))/vec2(2.724,3.729)+.5)-.5);
+        float blur=.06+.24*pow(1.-abs(V.z),2.);
+        float lamp=(1.-smoothstep(.18-blur,.2+blur,gap.x))*(1.-smoothstep(.25-blur,.29+blur,gap.y));
+        float alpha=.153*lamp*(.79+noise2(uv*24.));
+        outColor=vec4(.62,.771,.834,alpha);
+        outSpecular=vec4(1.,0.,0.,alpha);
+        return;
+    }
+    if(type==29){
+        vec2 edge=abs(uv*2.-1.);
+        float alpha=.76*(1.-smoothstep(.36,1.,length(edge*edge)));
+        outColor=vec4(.004,.006,.009,alpha);
+        outSpecular=vec4(1.,0.,0.,alpha);
+        return;
+    }
+    if(type==30){
+        vec3 R=reflect(-V,faceforward(G,-V,G));
+        vec2 ceiling=world.xy+R.xy*(6.2-world.z)/max(.01,R.z);
+        vec2 gap=abs(fract(ceiling/vec2(2.724,3.729))-.5);
+        float strip=(1.-smoothstep(.15,.22,gap.x))*(1.-smoothstep(.25,.34,gap.y))*smoothstep(.12,.43,R.z);
+        float alpha=.062+.046*pow(1.-abs(dot(G,V)),5.)+.125*strip;
+        outColor=vec4(mix(vec3(.127,.275,.341),vec3(1.15,1.23,1.42),strip),alpha);
+        outSpecular=vec4(1.,0.,0.,alpha);
+        return;
+    }
+    if(type==28) {
+        // The clearcoat transmits the mirrored street pass through low spots.
+        // Coarse aggregate breaks up the water film between wheel paths.
+        float width=max(length(dFdx(uv)),length(dFdy(uv)));
+        float pore=grain(uv,103.,width)+grain(uv,41.,width);
+        float patchiness=noise2(uv*vec2(.27,.78))+.45*grain(uv,2.71,width)+.21*grain(uv,6.,width);
+        float track=abs(abs(uv.y)-4.25);
+        float pool=smoothstep(-.22,.32,patchiness+.12*pore+.13*cos(track*3.1));
+        float grazing=pow(1.-abs(V.z),3.);
+        float grains=grain(uv*vec2(1.2,3.6),6.,width);
+        pool=smoothstep(.512,.928,pool+.544*grains+.262*pore);
+        pool*=.56+.44*smoothstep(-.29,.28,noise2(uv*vec2(.98,1.784)));
+        float alpha=1.-(.009+.419*pool)*(.21+.79*grazing);
+        vec3 asphalt=vec3(.051,.059,.065)*(1.+.65*pore+.32*patchiness+.446*grains);
+        vec3 R=reflect(-V,vec3(0,0,1));
+        vec3 reflected=scene.sunColor.rgb*pow(max(0.,dot(L,R)),152.);
+        vec3 road=(asphalt*(.61+.61*L.z)+reflected*.62)*(.77+.38*pool);
+        outColor=vec4(road,alpha);
+        outSpecular=vec4(1.,0.,0.,alpha);
+        return;
+    }
     if (type==27) {
         vec2 d = abs(uv*2.-1.);
         float coverage=.74*(1.-smoothstep(.34,1.,length(d*d)));

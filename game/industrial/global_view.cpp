@@ -333,6 +333,12 @@ void drawGlobal(omg::Frame &f, const Commute &game, Models &models,
           V p{lot.center - Point(origin), 0};
           if (distance(p, eye) > 2490.)
             continue;
+          if (distance(p, eye) < 216 * game.fidelity.budget().detail) {
+            if (auto shell = models.transit->frontage(lot)) {
+              draw(*shell->first, at(p) * shell->second);
+              continue;
+            }
+          }
           const bool mill = lot.zone == Zone::Industrial;
           const bool tower = !mill && (lot.id % 3 == 0 || lot.height > 110);
           const int kind = mill ? 2 : int(lot.id % 2);
@@ -389,6 +395,19 @@ void drawGlobal(omg::Frame &f, const Commute &game, Models &models,
         draw(g.airportStop, field * at({1109., -139., 0}) * rotate(pi));
         for (auto p : air.skyline) {
           auto tr = field * at({p.x, p.y, 0});
+          if (distance(V(tr[3]), eye) < 210 * game.fidelity.budget().detail) {
+            transport::Plot lot{
+                {p.x, p.y},
+                {28, 30},
+                p.z,
+                Zone::Research,
+                city::derive(game.harbor.id, 823,
+                             unsigned(std::abs(p.x * 37 + p.y)))};
+            if (auto shell = models.transit->frontage(lot)) {
+              draw(*shell->first, tr * shell->second);
+              continue;
+            }
+          }
           if (p.z > 120)
             draw(rail.office, tr * scale({1.01, 1.07, p.z / 105.}));
           else

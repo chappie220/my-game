@@ -88,6 +88,14 @@ void Commute::reload() {
     auto local = home.local(pos);
     auto &ride = s.mobility.ride;
     auto &v = s.voyage;
+    if (employment::Waterfront::driving(work)) {
+      auto mount = Point(cityFrame().local(s.feet)) -
+                   Point(corridor.end(), platformY) -
+                   employment::Waterfront::origin;
+      if (distance(mount, s.worksite.vehicle(work.owner)) > 1.39 ||
+          v.aboard() || ride.aboard() || s.journey.aboard != Train::None)
+        throw std::invalid_argument("invalid freight vehicle attachment");
+    }
     if (v.flight.tick > air.duration ||
         (v.flight.running && v.flight.tick == air.duration) ||
         (!v.flight.running && v.flight.tick && v.flight.tick != air.duration) ||
@@ -136,8 +144,9 @@ void Commute::reload() {
   if (s.rider && glm::distance(s.feet, site.bus.pose(s.bus.leg, s.bus.distance)
                                            .world(s.rider->local)) > 1.e-6)
     throw std::invalid_argument("passenger attachment mismatch");
-  fast = outside = false;
+  fast = outside = tradeMap = craneView = false;
   world_ = std::move(*candidate);
+  logistics.through = state().tick;
   if (state().journey.aboard != Train::None &&
       !railReady(state().journey.aboard, 32))
     throw std::logic_error("rail stream failed to prime the saved envelope");
@@ -266,6 +275,10 @@ void Commute::operate(Command cmd) {
     return;
   }
   if (downtown()) {
+    if (inWaterfront()) {
+      civicCommand(cmd);
+      return;
+    }
     if (!voyageAction(cmd) && !railAction(cmd))
       transitAction(cmd);
     return;
@@ -583,7 +596,12 @@ void Commute::tick(Input input) {
     Point forward{std::cos(s.yaw), std::sin(s.yaw)};
     Point delta =
         input.forward * forward + input.side * Point(forward.y, -forward.x);
-    if (glm::length(delta) > 0)
+    if (employment::Waterfront::driving(s.line.jobs.task)) {
+      s.worksite.throttle(s.line.jobs.task, input.forward);
+      auto pos = employment::Waterfront::origin +
+                 s.worksite.vehicle(s.line.jobs.task.owner);
+      s.feet = cityFrame().world(V(pos + Point(corridor.end(), platformY), 0));
+    } else if (glm::length(delta) > 0)
       walk(.047 * delta / std::max(1., glm::length(delta)));
     if (input.action != Command::None)
       operate(input.action);
@@ -622,8 +640,12 @@ void Commute::tick(Input input) {
   l.service.intrusion =
       !s.rider && std::abs(q.x) < 3.2 && q.y >= 4.85 && q.y < 10.4;
   syncServices();
-  if ((s.tick + 1) % 120 == 0)
-    s.chain.advance(1, power());
+  if ((s.tick + 1) % 120 == 0) {
+    auto allocation = power();
+    s.chain.advance(1, allocation);
+    s.civilization.advance(s.chain, allocation, s.journey.freight,
+                           s.voyage.ship, air);
+  }
   l.refresh(site.plant);
   l.step();
   ++s.tick;

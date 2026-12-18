@@ -1042,6 +1042,28 @@ void main() {
         direct*=ao;
         indirect*=ao;
     }
+    if(tag==34){
+        // Curtain wall probe. Narrow flutes and slatted blinds pick up
+        // different portions of the reflected sky on each floor.
+        vec3 R=reflect(-V,N);
+        float pane=field2(floor(texCoord/vec2(2.,3.84))*.916);
+        float skyline=field2(vec2(floor(R.x*17.),2.2))*.16+.085;
+        vec3 sky=airHaze(R,L,0.);
+        float light=smoothstep(-.19,.23,L.z);
+        float edge=smoothstep(skyline-.018,skyline+.025,R.z);
+        // Opposite block seen through low-e coating, with separate panes
+        // registering slightly different sky and ceiling reflections.
+        float ribbon=fract((texCoord.y+R.z*25.)*.235);
+        float fin=fract((texCoord.x+R.x*24.)*.468);
+        float building=(1.-smoothstep(.05,.27,R.z))*(1.-smoothstep(.38,.46,abs(ribbon-.5)));
+        vec3 sill=mix(vec3(.076,.117,.152),vec3(.273,.281,.271),step(.913,fin));
+        sky=mix(sky,sill,.72*building);
+        float blind=.48+.5*cos(140.*texCoord.y)*resolved(23.*uvPixel.y);
+        vec3 outside=mix(vec3(.082,.148,.173),sky,edge);
+        vec3 room=vec3(.028,.061,.065)*(.58+.74*blind+pane);
+        indirect=room+outside*vec3(.51,.785,.739)*(.64+pane*.91)*(.18+1.2*light);
+        direct*=.09;
+    }
     if(tag==33){
         // The liner is lit by diffuse return from the reveal and the
         // recessed cabin light. Suppress direct light through the skin.

@@ -1,5 +1,6 @@
 #include "game/industrial/view.hpp"
 #include "engine/architecture/power_site.hpp"
+#include "game/industrial/civic_models.hpp"
 #include "game/industrial/global_models.hpp"
 #include "game/runtime/settlement_landscape.hpp"
 #include <format>
@@ -540,7 +541,13 @@ void drawScene(Frame &frame, const Commute &game, const Models &models,
 }
 void View::update(Frame &f, const Window &w, const FrameTiming &time,
                   float aspect, unsigned index) {
-  if (config.aviationReplay)
+  game.headless = config.headless;
+  game.fidelity.quality = world::Quality(config.cityQuality);
+  if (!config.headless)
+    game.fidelity.observe(time.variableDelta);
+  if (config.civilizationReplay)
+    game.civicLoop(index);
+  else if (config.aviationReplay)
     game.voyageLoop(index);
   else if (config.railReplay)
     game.railLoop(index);
@@ -626,13 +633,19 @@ void View::update(Frame &f, const Window &w, const FrameTiming &time,
       (game.downtown() || (game.inField() && game.position().x < -110 &&
                            game.position().y >= 24 && game.position().y < 28)))
     models.transit = std::make_unique<TransitModels>(game.network);
+  if (models.transit)
+    models.transit->beginStream(game.fidelity.budget());
   if (game.downtown()) {
     auto rail = game.state().journey.aboard;
     auto q = game.terminalPoint();
     bool global = game.state().voyage.aboard() ||
                   (game.urban().x > game.network.span &&
                    rail == transport::Train::None && (q.x > 446 || q.y > 166));
-    if (global) {
+    if (game.inWaterfront()) {
+      if (!models.civic)
+        models.civic = std::make_shared<CivicModels>();
+      drawCivic(f, game, models, aspect);
+    } else if (global) {
       if (!models.global)
         models.global = std::make_shared<GlobalModels>();
       if (!models.transit->rail)
@@ -664,9 +677,16 @@ void View::update(Frame &f, const Window &w, const FrameTiming &time,
     drawScene(f, game, models, aspect, config.campusReplay && index == 0);
   }
   auto [width, height] = w.pixels();
-  if (map && !config.hideHud)
+  if (game.showReceipts &&
+      employment::waterfront(game.state().line.jobs.task.owner) &&
+      !config.hideHud)
+    f.overlay = careers(game, width, height);
+  else if (game.inWaterfront() && game.tradeMap && !config.hideHud)
+    f.overlay = atlas(game, width, height);
+  else if (map && !config.hideHud)
     f.overlay = transitMap(game.network, f.viewProjection, width, height);
-  else if ((!config.aviationReplay || index == 7) &&
+  else if (!config.civilizationReplay &&
+           (!config.aviationReplay || index == 7) &&
            (!config.railReplay || index == 7) &&
            (!config.transitReplay || index == 0 || index == 7) &&
            (!config.energyReplay || index >= 3) && !config.hideHud &&

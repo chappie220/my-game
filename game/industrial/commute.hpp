@@ -3,6 +3,7 @@
 #include "engine/input/input.hpp"
 #include "engine/persistence/world_save.hpp"
 #include "engine/transport/network.hpp"
+#include "engine/world/fidelity.hpp"
 #include "engine/world/rail_stream.hpp"
 namespace omg::industrial {
 using transport::Point;
@@ -53,6 +54,19 @@ public:
   transport::HarborCity harbor;
   transport::AirRoute air;
   transport::SkyStream skyStream;
+  world::Controller fidelity;
+  world::Schedule logistics;
+  unsigned visitedTiers{};
+  void updateLogistics(std::uint64_t until, bool sync);
+  bool tradeMap{}, craneView{}, headless{};
+  Point waterfrontPoint() const {
+    return terminalPoint() - employment::Waterfront::origin;
+  }
+  bool inWaterfront() const;
+  void civicCommand(Command);
+  void civicLoop(unsigned);
+  double civicHour() const;
+  bool wet() const;
   bool fast{};
   transport::Frame travelFrame(const planet::IndustrialState &) const;
   std::optional<double> harborFloor(Point, const transport::Voyage &) const;

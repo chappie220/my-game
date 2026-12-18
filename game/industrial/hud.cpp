@@ -43,7 +43,44 @@ std::shared_ptr<Overlay> hud(const Commute &game, int width, int height) {
   bool expressReceipt = game.showReceipts &&
                         (pilot || task.owner == Occupation::HsrDriver) &&
                         task.stage == Settled;
-  if (expressReceipt) {
+  if (game.inWaterfront() && !game.showReceipts) {
+    auto p = game.waterfrontPoint();
+    rows = {"HARBOR  /  NORTH QUAY",
+            std::format("STREET {:.0f}   BAY {:.0f}", p.x, p.y)};
+    if (task.active() && waterfront(task.owner)) {
+      auto &route = order(task.owner);
+      auto i = Waterfront::station(task.stage);
+      auto delta = route.stations[i] - p;
+      rows.push_back(std::string(trade(task.owner).title) + "  " +
+                     money(task.quote.base));
+      constexpr std::array keys{"", "R", "F", "E", "F", "E", "F"};
+      rows.push_back(std::format("{}  {}", keys[unsigned(task.stage)],
+                                 task.stage == AwaitingInspection
+                                     ? "SIGN AND SUBMIT"
+                                     : route.operations[i]));
+      rows.push_back(std::format("DX {:+.1f}  DY {:+.1f}", delta.x, delta.y));
+      if (Waterfront::driving(task))
+        rows.push_back("W S  DRIVE / REVERSE");
+      rows.push_back(state.worksite.mismatch ? "O  CORRECT ERROR"
+                                             : "O  TEST DEFECT");
+      rows.push_back("J PAUSE   X CANCEL");
+      pauseRows(task.pauses);
+    } else if (auto job = Waterfront::offer(p)) {
+      bool truck = *job == Occupation::TruckDriver;
+      rows.push_back(std::string(trade(*job).title));
+      rows.push_back(
+          "E CLAIM  " +
+          money(truck ? freightQuote(state.worksite.cargo) : trade(*job).base));
+      if (truck)
+        rows.push_back("F CHANGE CARGO CLASS");
+    } else {
+      rows.insert(rows.end(),
+                  {"COURIER 0 10   FRAME 304 11", "ROBOT 183 20  LIFT 195 24",
+                   "TRUCK 211 -4", "TAB TRADE   SPACE OVERVIEW",
+                   "H L REST TO NIGHT / MORNING"});
+    }
+    rows.push_back(game.notice);
+  } else if (expressReceipt) {
     auto &jobs = line.jobs;
     auto &receipt = jobs.ledger.entries().at(jobs.key());
     auto &profile = jobs.careers[unsigned(task.owner)];

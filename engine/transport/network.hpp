@@ -2,6 +2,7 @@
 #include "engine/architecture/research.hpp"
 #include "engine/transport/intercity.hpp"
 #include "engine/transport/metro.hpp"
+namespace omg::architecture { struct Archetype; }
 namespace omg::transport {
 enum class Zone { Housing, Commerce, Industrial, Research, Energy, Gateway };
 struct District {
@@ -15,6 +16,7 @@ struct Plot {
   double height;
   Zone zone;
   Id id;
+  const architecture::Archetype& program() const;
 };
 struct HarborCity {
   Id id;

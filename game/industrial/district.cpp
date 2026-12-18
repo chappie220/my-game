@@ -397,8 +397,14 @@ void drawDistrict(Frame &f, const Commute &g, const Models &models,
       a = std::make_shared<std::vector<glm::mat4>>();
     for (auto &b : n.blocks) {
       double d = distance(b.center, Point(eye));
-      if (!overview && d > 1560)
+      if (!overview && d > g.fidelity.budget().range)
         continue;
+      if (!overview && d < 175 * g.fidelity.budget().detail) {
+        if (auto shell = m.frontage(b)) {
+          draw(*shell->first, at(V(b.center, 0)) * shell->second);
+          continue;
+        }
+      }
       int k = b.zone == transport::Zone::Industrial ||
                       b.zone == transport::Zone::Energy
                   ? 2

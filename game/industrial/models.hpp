@@ -122,6 +122,13 @@ struct TransitModels {
       land, stop, streetLights, backdrop, warehouse, planter;
   Model stationSigns[3], trainSigns[2];
   Model atlas[3], block[3], skyline[3], lineSigns[2], boards[12];
+  std::map<std::string_view, Model> facades;
+  std::size_t remainingBytes{};
+  void beginStream(world::Budget b) {
+    remainingBytes = std::size_t(b.uploadMiB) << 20;
+  }
+  std::optional<std::pair<const Model *, glm::dmat4>>
+  frontage(const transport::Plot &);
   void subway();
   void railway(const transport::Network &);
   void district(const transport::Network &);
@@ -130,6 +137,7 @@ struct TransitModels {
 struct Models {
   std::unique_ptr<TransitModels> transit;
   std::shared_ptr<struct GlobalModels> global;
+  std::shared_ptr<struct CivicModels> civic;
   Model otherSigns[5];
   Model stationShell, switchyard, turbine, controlRoom, pump, freight, scada[2],
       beacon[2];

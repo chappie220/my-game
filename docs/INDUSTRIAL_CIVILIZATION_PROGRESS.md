@@ -1,6 +1,8 @@
 # 写实工业文明、地下世界、公共交通与职业系统进度
 
-**M7 进度（2026-12-19，北京时间）**　港城 HBA 与海外山城 ALP 双向客运、W1 湾区渡轮、C1 海运和飞行员计件已经接入工业测区。选测 36/36 通过，8 张实机截图经过逐张复核。第 15 节记录操作、测量值、适用范围和限制。待用户验收。
+**M8 进度（2026-12-19，北京时间）**　113 种原型中已有 105 种进入运行时外观生成。三城联动 16 个行业，计件职业增至 15 个。全库 459/462 通过，3 项历史失败，跳过 0 项。图形 26/26、ASan 与 UBSan 选测 36/36 通过。CachyOS 与 GTX 1050 Ti 4GB 真机性能未验证。第 16 节记录核算口径、操作路径、实机画面和待验事项。
+
+**M7 历史进度**　港城 HBA 与海外山城 ALP 双向客运、W1 湾区渡轮、C1 海运和飞行员计件已经接入工业测区。选测 36/36 通过，8 张实机截图经过逐张复核。第 15 节记录操作、测量值、适用范围和限制。用户已验收。
 
 **M6 历史进度**　工业城和港城已通车。G101 和 K201 可以跨城乘坐，F2 运钢，H6 接驳港城滨水区。高铁司机完成一次合格交班的基价为 1200.00 元。选测 32/32 通过，详见第 14 节，用户已验收。
 
@@ -1161,3 +1163,159 @@ ctest --preset release --no-tests=error -j8 --output-on-failure -R '^(transport\
 | 交通方式 | 10 | 10 | 10 | 8 | 8 | 7 | 7 |
 
 沿用第 14.5 节的工业路线计数。机场航站楼和客运栈桥各算一种，栈桥按可步行登船计，候船房与海关办公楼未计入可进入建筑。航空与海运继续归入交通运输业。飞行员为第十个独立职业。新增客机、渡轮和货轮三种交通，前两种在端到端回放中完成行程。C1 有提单与装卸测试，未算作可登乘交通或玩家驾驶任务，机场巴士归入公交。
+
+## 16　M8 完整工业文明与长期运行
+
+北京时间 2026-12-19。M7 检查点为本地 main 的 `9f0ef9e4d5ba4223255788ebe665cd9541dfa6ce887c3f562c26d31aad7caef1`。只提交已验收的 M7。M8 留在工作区，未推送。
+
+### 16.1　M0–M8 核算
+
+| 阶段 | 已验证的交付 | 本轮复核 |
+|---|---|---|
+| M0 | 423 项历史基线及架构审计 | 与原始 JUnit 按用例名逐项比较，420 项通过和 3 项失败均未变化 |
+| M1 | 住宅、公交、自动化车间、机器人操作与计件账本 | 新增 8/8，外加原有 planet.world_save 通过 |
+| M2 | 六层园区、冲压与装配线、仓库、机加和食品厂 | 新增 6/6，含 128 种子园区检查 |
+| M3 | 17 种矿产、地下占用与洞穴、矿井、科研楼和 B1–B5 | 新增 5/5，含旧工业子段迁移 |
+| M4 | 8 类电源、供电与市政容量、产业链和两项技术工单 | 新增 4/4 |
+| M5 | 9.6 km 见方工业城、B1–B3、地铁、F1 与高铁站 | 新增 4/4 |
+| M6 | 港城、G101、K201、F2、预取及途中读档 | 新增 4/4 |
+| M7 | HBA 与 ALP、飞机、码头、渡轮、海运及飞行员 | 新增 4/4 |
+| M8 | 113 种原型、16 行业、三城贸易、五级精度、五项新职业 | 新增 4/4。目标机性能待验 |
+
+本轮新增用例指相对 M0 的 39 项。加上历史存档用例，工业路线常用回归集为 **40/40**。累计能力按两种口径列出，避免把工厂配方、建筑外壳和可玩地点混为一项。
+
+| 范围 | 已登记 | 已实现生成 | 已进入运行时 | 可进入 | 可交互 | 可完成任务 | 已通过测试 |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| M8 建筑原型库 | 113 | 113 | 105 | 1 | 1 | 1 | 113 |
+| 工业路线设施（续第 15.5 节） | 24 | 24 | 24 | 18 | 12 | 10 | 12 |
+| 16 个生产行业 | 16 | 16 | 16 | 6 | 4 | 4 | 16 |
+| 计件职业 | 15 | 15 | 15 | 15 | 15 | 15 | 15 |
+| 交通方式（沿用第 15.5 节，含两项有驾驶操作的作业车辆） | 12 | 12 | 12 | 8 | 10 | 9 | 9 |
+
+- 原型库的测试列是结构及功能生成验证。工业城与港城实测 105 种不同地上方案被地块引用。8 种地下原型仅生成和测试，旧版地铁与科研楼不充作其部署证明。普通近景只实例化建筑外壳、窗格、出入口、屋顶构件和竖向设施。七处重点模型中只计洁净室可进并能在室内交单。街边取件、签收或工地围挡旁检查不算进楼。历史设施列继续按独立可玩路线验收，两行建筑有交集，不能相加。
+- 生产行业按 16 类清单重新划分。可到场行业是采矿、能源、机械、汽车、食品及自动化，其中机械和食品未单列生产工单。研究、运输服务、快递和施工不与运输装备制造等混计。测试列覆盖配方实际产出，未声称每个行业都有实体可入工厂。
+- 叉车、货车采用第三人称跟车和受限作业路线，没有新增可在驾驶室内行走的交通方式。街边行人和车内人物是角色资产实例，不代表逐个模拟的常住人口。滨水街景中的接驳巴士仅做沿街展示，不能作为额外可乘线路。
+
+### 16.2　复现与操作
+
+```bash
+build/release/omg_runtime --planet --play --study industrial-city --city-quality high --world-save /tmp/omg-m8.world
+build/release/omg_runtime --settlement study-industrial-city --play --city-quality low --world-save /tmp/omg-m8.world
+# 自动路线使用新槽
+run=$(mktemp -d)
+build/release/omg_runtime --planet --play --study industrial-city --headless --validation --size 1280x720 \
+  --world-save "$run/replay.world" --city-quality high --civilization-replay --frames 8 \
+  --capture-sequence "$run/seq" --profile "$run/showcase.csv"
+```
+
+按第 14 节从工业城乘 G101 抵达港城。出闸后沿站前道路向东，到站区局部坐标约 (300,77) 后向北。滨水区原点位于站区 (300,180)，HUD 按街道 X、进深 Y 显示米数。Tab 查看货运图，空格切换分区俯瞰，Enter 查看签收单或账本。H 休息至 20:00，L 至次日或下一次 07:15。休息逐拍推进，不发工资。F5 保存，F2 恢复。
+
+| 职业 | 领取位置 | 验收路径 | 每个合格单元的基价 |
+|---|---|---|---:|
+| ConstructionWorker 建筑工人 | (304,11) | 同一工段依次查钢筋、锚固、支撑、跨段，X 依次为 304、311、317、324 | 180.00 |
+| AutomationEngineer 自动化工程师 | (183,20) | 从 (186,14) 进洁净室，四个工位 Y 为 20、25、30、35，完成隔离、调零、运行与比对 | 500.00 |
+| ForkliftOperator 叉车司机 | (195.25,24) | 驾驶到 Y=27 举托盘，送至 Y=37，核验 12 号位 | 50.00 |
+| TruckDriver 货车司机 | (211,−4) | 领取前 F 选货类，装车封签后向西行驶 210 米，在医院卸货签收 | 300.00 / 1200.00 / 3000.00 |
+| Courier 快递员 | (0,10) | 医院扫码核址，步行至 (55,10) 学院交件、签收 | 20.00 |
+
+按 E 领取、R 准备、F 测量或装载、E 执行、F 检查、E 签收。车辆用 W/S 沿作业通道前进或倒车。O 设置或排除偏差，拒收后返回第三点再按 F，沿用原实例。J 暂停或继续，X 放弃。未完单不直接切换。岗位以位置、操作顺序、车辆里程及偏差判定，校准和签收是模拟检查。货车按固定路线的货类预报价，无自由绕行计费。玩家工单不重复计入后台大宗贸易。
+
+### 16.3　实现与长期验证
+
+- **建筑**　`engine/architecture/archetypes.{hpp,cpp}` 定义体量、框架与屋面、围护、房间、机电管线和设备占位。住宅 14、商业 12、教育 10、医疗 7、公共服务 8、科研 10、工业 10、能源 10、物流 8、交通 10、市政 6、地下 8。去除名称、颜色与尺寸后，113 个体量/结构/屋顶/开间组合和 113 个有序设备三元组各自唯一。房间和管线按功能共享规则，验证服务接入及空间约束。128 个种子共生成 14,464 份方案，逐份逆序重建，检查地块、占位、门和走道。测试覆盖生成层，不推断多层寻路或真实管流。`engine/world/harbor.cpp`、`game/industrial/streetscape.cpp`、`district.cpp`、`global_view.cpp` 将地块分区映射至带缓存的近景外壳，港城七处重点模型另走手工参数化细节。
+- **产业与区域**　`engine/industry/civilization.cpp:14–154,295–431`。九种区域配置包括广州综合、深圳研发、东莞制造、佛山工业、珠海沿海、资源矿业、港口重工、农业镇、科研教育。三座活跃市场分别采用矿业、港口和科研教育配置，各自四个强项影响产量。工业城承担采矿、能源、钢铁、建材、机械、汽车与轨道装备。港城承担炼油、化塑橡胶、食品冷链、纺织、造纸和造船。海外城承担芯片电子、自动化、医药与器械、回收污水和航空制造。运输装备合并为一行业。其余六配置通过参数测试，未再生成六座城市。
+- **贸易**　24 种产品以吨当量核算。每 120 拍推进一次区域时钟，每 10 个模拟分钟轮换生产顺序。每品每城库容 24 吨，港区保留 12 吨钢供手动 C1。复用 M4 市场、供电与物料账户以及 M6/M7 运单，8 条合同在发出时锁价。货物出库转在途，仓满保持在途，结算按发到城对记现金。F2 回载芯片和橡胶，C1 运钢、塑料及机器人，A1 运芯片、器械及冷链品。定班合同按班图和航时汇总，未新增八组实体列车或飞机。三城库存、已售、在途、交货、生产消耗与净收支可反算核对。
+- **精度**　`engine/world/fidelity.{hpp,cpp}`、`game/industrial/voyage.cpp`。正向静止、无帧压的 High 档以 50、300、2000、20000 米为边界，五级批次为 1、2、5、15、60 拍。改变视向、速度、帧时会改变有效距离，50 米内优先保留细节。物流调度作用于自主返库和船运，在交接、产业交换及公开步进结束前结清。其余车辆继续复用原有班图与时钟。日常单拍以精确模拟为主，休息与快进可以跨拍批处理。没有复制远近两套库存。Low / Medium / High 初始范围 680 / 1160 / 1750 米，滨水阴影半径 58 / 92 / 152 米，普通立面新网格每帧限 24 / 48 / 96 MiB。此上限不涵盖角色、重点模型或整个 Vulkan 分配。交互模式才依据帧时调整，自动回放固定档位便于比较。
+- **长期运行**　`tests/civilization.cpp` 运行 8.81458 个模拟日，16 行业均产出，31,759 批，NPC 售出 19,596 吨当量。F2/C1/A1 分别交付 2,526 / 47 / 453 吨。公交 B2、B3 和地铁合计 38,816 个运行区段、1,377,078 人次区段。每次区域更新重算电力分配。保存中途贸易行、重新载入，经历 2,759 次切换及 378,090 次续算，最终与连续逐步运行完全一致。贸易对象固定 1,776 字节。测试进程第 1 日与结束时峰值均为 84,448 KiB。该观察不能证明无限期运行无泄漏，也不代表连续多天的图形进程压力测试。
+- **职业与存档**　`engine/employment/{tasks,waterfront}.*`、`engine/persistence/{industrial_state,industrial_codec}.hpp`、`world_save.cpp:223,291–294`。保留 OMG-WORLD-3，工业子段升为 industrial-city/8，追加完整职业进度、地区账、运单、车辆行程、货类及偏差。旧版外层 1/2 走原迁移。工业 /1–/7 用重建行布局和校验码验证，仍要求匹配同一生成布局。结算继续使用整数分、基点乘数、半值远离零及三元结算键。15 个职业独立记录 0/20/100/300/800/1500/3000/5000 门槛和考试。测试合计 300 份回执、21,040,000 分。全部岗位在共享合同层对照有无等待、两次拒收与十次重复提交。部分前 19 次用共享验收构建履历。另测 100 件一批只计一次 150.00、十批 1.2 倍计 1800.00、19→20 跨存档升级、8 小时闲置、六种断供和快进 4,344 拍。300 份回执不能视作 300 次全图形走单。
+- **实际路线**　`game/industrial/civic_replay.cpp` 用步行、乘车与操作输入往返，工地、洁净室、叉车、货车、快递依次结算。暂停返工、叉车载托、货车途中、雨后街道、回家账本均做存读档相等检查。首次入区五级访问掩码为 31。新槽总额依次 0、0、180、680、1050、1050、1050、1050 元，休息和乘车不生薪。第 08 图中只有这五个岗位实付，前十个履历为零。
+
+### 16.4　全库回归与消毒器
+
+在本地打包代码，构建、测试与渲染全部由按需启停的 Colab CPU High-RAM 执行。Ubuntu 24.04、8 vCPU、54,750,392,320 字节内存、GCC 14.2、Ninja、SDL3 3.2.8 dummy、Mesa llvmpipe（LLVM 20.1.2，256 位）、Vulkan 1.4.318。最终 Release 上传包 SHA-256 为 `f21b8b0a5978dab8a22e9e208dd950d9a3e5df7617ee970c2f01abfb84feb9a4`，779 个文件与本地逐文件比对一致。文档和构建目录不在包内。
+
+`build/colab-cache/run_m8_burst.sh` 使用 `trap '/root/.local/bin/colab stop -s omg-build || true' EXIT`。`quick` 用于视觉迭代，`asan` 用于独立消毒器验证，`full` 构建全库并依次运行三个互斥分区。每次结束查询会话，最终 `/root/.local/bin/colab sessions` 返回 `No active sessions found on server.`。完整脚本含 PCH、依赖恢复、JUnit 及日志回传，主要命令如下。
+
+```bash
+cmake --preset release -DCMAKE_CXX_COMPILER=g++-14 -DOMG_GRAPHICS_TESTS=ON -DCMAKE_CXX_FLAGS_RELEASE="-O1 -DNDEBUG -include /content/common.hpp"
+cmake --build --preset release -j8 -- -k 0
+export SDL_VIDEO_DRIVER=dummy SDL_AUDIO_DRIVER=dummy OMG_PROFILE_FRAMES=40
+ctest --preset release --no-tests=error -j8 --output-on-failure -LE gpu --output-junit /content/my-game/evidence/cpu.xml
+ctest --preset release --no-tests=error -j8 --output-on-failure -L gpu -R '^runtime\.(industrial_commute|m[2-8]_)' --output-junit /content/my-game/evidence/industrial.xml
+ctest --preset release --no-tests=error -j8 --output-on-failure -L gpu -E '^runtime\.(industrial_commute|m[2-8]_)' --output-junit /content/my-game/evidence/historic.xml
+
+cmake --preset asan -DCMAKE_CXX_COMPILER=g++-14 -DCMAKE_CXX_FLAGS_DEBUG="-O1 -g0 -fno-pie" -DCMAKE_EXE_LINKER_FLAGS="-no-pie"
+export ASAN_OPTIONS=detect_leaks=1:halt_on_error=1 UBSAN_OPTIONS=halt_on_error=1:print_stacktrace=1
+cmake --build --preset asan -j8 --target omg_civilization omg_aviation_tests omg_hsr_tests omg_transit_tests omg_energy_tests omg_underground_tests omg_campus_tests omg_industrial_tests omg_world_save_tests omg_archetypes_tests omg_civilization_tests omg_careers_tests -- -k 0
+ctest --test-dir build/asan -j4 --no-tests=error --output-on-failure -R '^(architecture\.|industrial\.|industry\.|economy\.|employment\.|energy\.|transport\.|geology\.|underground\.|civilization\.|planet\.world_save)' --output-junit /content/my-game/evidence/asan.xml
+```
+
+| 运行范围 | 总数 | 通过 | 失败 | 跳过 | 测试墙钟秒 |
+|---|---:|---:|---:|---:|---:|
+| Release 非 gpu | 436 | 433 | 3 | 0 | 703.16 |
+| Release 工业图形 M1–M8 | 8 | 8 | 0 | 0 | 714.90 |
+| Release 其他图形 | 18 | 18 | 0 | 0 | 1792.08 |
+| **Release 去重全库** | **462** | **459** | **3** | **0** | **3210.14** |
+| ASan + UBSan 独立选测 | 36 | 36 | 0 | 0 | 225.44 |
+
+- M8 四项均通过。`architecture.archetypes_100_12cats`、`civilization.sectors_16_multicity_trade`、`employment.all_15_piecework_matrix` 和 `runtime.m8_full_civilization` 分别对应 `tests/archetypes.cpp`、`civilization.cpp`、`careers.cpp` 和 `civilization_walk.py`。最后一项 232.49 秒，包含主回放及同槽 Low、High 分档测试。图形总计 26/26。`full.log` 记录 96 次核心与同步验证请求。`validation.log` 为空，未见 Vulkan 验证警告、错误或 VUID。
+- Release 的失败退出码已保留。与 `build/colab-cache/m0.GKbdAg/evidence/ctest.xml` 对照，原有 423 项同名且结果不变，新增 39 项通过。仍失败的是 `CityMorphology.FrontagesKeepFullConflictAndSightEnvelopeClear`、`HomeSession.StreetAndExposedSoilBothReachTheHillsideDoor` 和 `HomeSession.CrossTheOpenDoorAndWalkAroundTheShelfToAWindow`。未观察到新增失败。
+- `build/colab-cache/m8.jDHoJG/evidence/` 保存最终 Release 的日志、JUnit、CSV 与图像。`m8.eFjIdN/evidence/` 保存消毒器日志与 JUnit。消毒器覆盖 32 项相关单测及 4 项 civilization 命令行测试，无 ASan、泄漏或 UBSan 报告。该轮之后仅修改了 `game/industrial/{civic_view,civic_models,institutions}.cpp` 三个未链接到这些测试的图形文件。最终 Release 覆盖这些文件，消毒器没有覆盖 Vulkan 运行时。
+- 调试期间一次连接中断后增加保活并完整重跑，早期消毒器漏构建命令行程序的问题也已补建重测。汇总仅使用完整轮次，未用不同轮次的单项成功结果拼接通过率。
+
+### 16.5　参考图、实机画面与网格
+
+先用 image_gen 生成并检查 `build/reference-sheets/m8/civic_hospital_school_fire_ref.png` 和 `build/reference-sheets/m8/heavy_steel_shipyard_cleanroom_ref.png`，同名 .txt 记录提示词。参考图指导体量、立面凹凸、动线、材质和尺度，实机图来自 Vulkan 离屏回放。按 MengTo 高模、模块建筑、金属、纹理、室内和评分流程，逐图对照两张参考及前轮画面。重点调整了医院雨棚与门窗纵深、学院入口和消防车库的辨识度、工地与干船坞层次、洁净室机位、人物比例、夜间局部照明与湿路反射。
+
+以下为 `build/m8-previews/` 最终 1280×720 PNG。独立复评分依次为构图 /3、光照 /3、材质 /3、细节 /1。地图及账本按信息层次、对比度、界面表面与清晰度评估。分数是主观观感，图像与局限一并保留。最低 7.5，均分 8.4375。
+
+| 文件 | 四项分 | 总分 /10 | 可见三角形 | 逐图检查 |
+|---|---|---:|---:|---|
+| `01_civilization_3city_specialization_map.png` | 3 / 2.5 / 2.5 / 1 | 9 | 2,555,404 | 三城与运输关系可辨，示意图的点线旁注偏小 |
+| `02_civic_hospital_school_fire_district.png` | 2.5 / 2 / 2 / 1 | 7.5 | 4,213,476 | 急诊、学院、消防、救护车与行人同框，仍有重复窗格和立面拼缝 |
+| `03_heavy_steel_shipyard_construction.png` | 2.5 / 2.5 / 2 / 1 | 8 | 2,406,624 | 塔吊、钢构与船坞层次清楚，硬地偏空、混凝土过干净 |
+| `04_cleanroom_automation_and_forklift.png` | 3 / 2 / 2.5 / 1 | 8.5 | 1,319,512 | 玻璃、机械臂、操作屏与叉车完整，顶棚偏亮，阴影反差强 |
+| `05_freight_truck_and_courier_delivery.png` | 3 / 2.5 / 2 / 1 | 8.5 | 2,755,420 | 可见货车玻璃和签收信息，锈迹分布有重复 |
+| `06_night_city_and_transit_lighting.png` | 2.5 / 2.5 / 2 / 1 | 8 | 3,032,640 | 夜间灯光勾勒巴士和消防站，远处工业区较暗 |
+| `07_post_rain_wet_industrial_street.png` | 3 / 2.5 / 2.5 / 1 | 9 | 4,846,652 | 水膜打散实时镜像，路缘干湿过渡较硬 |
+| `08_all_15_careers_ledger_and_m1_regression.png` | 3 / 2.5 / 2.5 / 1 | 9 | 2,148,478 | B1、15 个职业、五笔收入与 1050.00 元可核，Enter 提示较紧 |
+
+`build/colab-cache/` 各轮子目录的 `evidence/` 保留原图。下表按 01–08 排列，观察者和机位变化会影响跨轮差值。
+
+| 目录 | 01 | 02 | 03 | 04 | 05 | 06 | 07 | 08 |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|
+| m8.NpcpKC | 8 | 4.5 | 5 | 4.5 | 5 | 5 | 5.5 | 8 |
+| m8.NIgObO | 8.5 | 5.5 | 7 | 7.5 | 7 | 6.5 | 7.5 | 9 |
+| m8.alfldL | 9 | 6.5 | 7 | 8 | 7.5 | 7.5 | 7.5 | 8.5 |
+| m8.OlIhpP | 9 | 6.5 | 7.5 | 7.5 | 8 | 7.5 | 8 | 9 |
+| m8.PbEAOi | 8.5 | 6.5 | 7.5 | 7.5 | 8 | 7.5 | 7.5 | 8.5 |
+| m8.gaDbKK 机位复查 | — | — | — | — | — | — | — | — |
+| m8.jDHoJG | 9 | 7.5 | 8 | 8.5 | 8.5 | 8 | 9 | 9 |
+
+`showcase.log` 的 `Civic meshes` 统计 17 组网格共 **3,185,524** 个三角形。医院 62,902，学院 65,642，消防站 196,078，钢厂 217,980，干船坞 194,810，工地 237,632，洁净室 86,184，岛台 16,716，叉车 60,796，货车 168,410，消防车 27,040，救护车 21,640，码头 146,798，滨水步道 1,049,916，停车区 14,628，人物 403,512，街道 214,840。这是局部资产统计。逐帧可见量还受其他资产、实例化、镜像和剔除影响，阴影另计。
+
+### 16.6　性能与待验边界
+
+同一场景存档、相同视角、1280×720、开启验证。`low.csv` 和 `high.csv` 各 40 帧，热样本仅排除第一帧。按 `frame_ms` 升序取第 ceil(p × N) 个值，平均 FPS 为 1000 除以平均帧时。样本少，P99 即最大值。`showcase.csv` 的 8 帧还包含跨城输入、存读档、休息快进和场景切换，不能用于推断连续行走帧率。
+
+| 样本 | P50 毫秒 | P95 毫秒 | P99 毫秒 | 平均 FPS | 进程峰值 RSS（KiB） |
+|---|---:|---:|---:|---:|---:|
+| Low 全 40 帧 | 1572.07 | 1655.84 | 18253.40 | 0.494 | 3,402,232 |
+| Low 热 39 帧 | 1572.07 | 1655.84 | 2711.39 | 0.623 | 同进程 |
+| High 全 40 帧 | 1956.85 | 2044.51 | 18276.10 | 0.417 | 3,539,716 |
+| High 热 39 帧 | 1956.85 | 2044.51 | 3081.99 | 0.502 | 同进程 |
+| High 8 幅回放 | 1663.48 | 21184.70 | 21184.70 | 0.227 | 3,571,764 |
+
+| 同槽指标 | Low | High |
+|---|---:|---:|
+| 每帧绘制调用 / 活跃模型提交 | 901 / 61 | 1305 / 61 |
+| 可见 / 阴影三角形 | 4,822,832 / 3,202,678 | 4,846,652 / 5,464,468 |
+| 街区流送首帧毫秒 | 3.386 | 13.696 |
+| 街区流送热帧 P50 / P95 毫秒 | 0.141 / 0.170 | 0.255 / 0.329 |
+| 首帧新增立面字节 | 2,253,120 | 9,509,064 |
+| 网格上传首帧 / 后续最大毫秒 | 168.008 / 0 | 214.258 / 0 |
+| device_local_bytes 峰值 | 772,339,288 | 839,480,400 |
+
+`active_entities` 统计滨水视图可见模型提交，排除镜像副本，不计全城后台 NPC。`stream_ms` 覆盖 CPU 地块筛选、普通外壳缓存填充与提交，不含完整磁盘和 GPU 等待。八帧主回放绘制调用 439–1551 次，七帧滨水模型提交 61–233 个，最后回到 B1。设备本地分配峰值 842,453,464 字节。软件设备上的分配计数不能代表独立显卡显存占用。
+
+**CachyOS + NVIDIA GTX 1050 Ti 4GB 原生测试未验证**。本次只能确认软件 Vulkan 路径，llvmpipe 未达交互帧率。Low 降低了远景、上传和阴影负担，湿路近景仍提交超过 480 万可见三角形。真机验收应先复测相同存档、持续行走和冷启动，再测显存峰值与长时间切区，重点检查步道绿化实例化、反射及阴影开销。雨后帧验证滨水街道清晨时段的水膜、镜像和光照，尚未将积水量接入全城连续降雨与蒸发。中档有预算参数和单测，未作独立帧时采样。
