@@ -1,4 +1,4 @@
-#include "game/industrial/models.hpp"
+#include "game/industrial/fabrication.hpp"
 namespace omg::industrial {
 namespace {
 using B = Tooling;
@@ -24,39 +24,129 @@ void hmi(B &b, V p) {
     b.tube(i == 0 ? red : i == 1 ? amber : silver, a, a - .041 * Y, .029);
   }
 }
-void hydraulic(B &b) {
-  b.box(navy, {0, 0, .34}, {5.45, 3.732, .68}, .062);
-  for (double s : {-1., 1.}) {
-    V p{2.186 * s, 0, 0};
-    b.box(paint, p + Z * 3.21, {.97, 3.625, 5.39}, .115);
-    for (double y : {-1.274, 1.274}) {
-      V q{1.505 * s, y, .668};
-      b.tube(silver, q, q + Z * 4.783, .147, 24);
-      for (double z : {.68, 2.77, 4.77})
-        b.tube(steel, {q.x, y, z}, {q.x, y, z + .314}, .23, 24);
-    }
-    for (int j = 0; j < 12; j++)
-      b.box(steel, p + V{0, -1.819, 1.07 + .357 * j}, {.529, .087, .062});
-    V ram{.806 * s, 0, 3.4};
-    b.tube(silver, ram, ram + Z * 2.33, .325, 26);
-    b.tube(charcoal, ram + 1.04 * Z, ram + 1.87 * Z, .482, 26);
-    if (s > 0)
-      for (double z : {5.56, 6.12})
-        b.tube(steel, {-2.55, -1.838, z}, {2.55, -1.838, z}, .031);
+constexpr Finish signalGreen{{.035, .581, .091}, Surface::Green};
+void pendant(B &b, V c, Surface display) {
+  using namespace shop;
+  b.box(enamel, c, {.724, .192, 1.042}, .043);
+  b.box(charcoal, c - .106 * Y, {.678, .058, .944}, .023);
+  b.panel(sheet(display), c + V(0, -.139, .185), .589 * X, .451 * Z);
+  for (int i = -4; i <= 4; i++)
+    for (int j = 0; j < 3; j++)
+      b.box(j       ? steel
+            : i < 0 ? blue
+                    : safety,
+            c + V(.068 * i, -.145, -.097 - .065 * j), {.057, .029, .045});
+  for (int i = 0; i < 4; i++) {
+    V q = c + V(.133 * i - .091, -.126, -.367);
+    b.tube(i == 0   ? lamp
+           : i == 1 ? signalGreen
+           : i == 2 ? red
+                    : edge,
+           q, q - .049 * Y, .042, 16);
   }
-  b.box(mint, {0, 0, 5.734}, {5.57, 3.667, 1.41}, .131);
-  b.box(steel, {0, 0, 6.559}, {4.521, 3.387, .312}, .045);
-  b.box(gold, {0, 0, 3.433}, {3.34, 3.159, 1.137}, .069);
-  for (int j = 0; j < 3; j++)
-    b.box(j == 1 ? steel : charcoal, {0, 0, .824 + j * .215},
-          {3.236, 2.115, .199}, .022);
-  for (int j = 0; j < 9; j++)
-    b.box(silver, {0, 0, 1.41 + j * .024}, {2.734, 1.932, .018});
-  for (int j = 0; j < 12; j++)
-    b.beam(black, {-1.57 + j * .26, -1.587, 2.925},
-           {-1.418 + j * .26, -1.587, 3.186}, .016, .117);
-  b.panel(sheet(Surface::Warning), {0, -1.593, 3.554}, 1.86 * X, .34 * Z);
-  hmi(b, {2.169, -1.906, 1.624});
+  V p = c + V(-.234, -.139, -.368);
+  b.tube(safety, p, p - .021 * Y, .086, 24);
+  b.tube(red, p - .022 * Y, p - .091 * Y, .058, 24);
+  b.tube(inox, c + .516 * Z, c + .664 * Z, .027);
+  for (int i = 0; i < 3; i++) {
+    V a = c + (.66 + i * .099) * Z;
+    b.tube(i == 0   ? signalGreen
+           : i == 1 ? gold
+                    : Finish{{.382, .011, .008}},
+           a, a + .091 * Z, .057, 20);
+  }
+}
+void hydraulic(B &b) {
+  using namespace shop;
+  Finish enamelGreen{{.129, .316, .276}, Surface::Enamel};
+  b.box(edge, {0, 0, .19}, {5.194, 3.721, .38}, .026);
+  b.box(enamelGreen, {0, 0, .58}, {5.038, 3.644, .672}, .039);
+  b.box(enamelGreen, {0, 0, 4.794}, {5.065, 3.475, 1.187}, .092);
+  b.box(mint, {0, 0, 4.251}, {5.323, 3.55, .214}, .038);
+  b.box(edge, {0, 0, 5.407}, {5.48, 3.749, .156}, .031);
+  for (int j = -3; j <= 3; j++) {
+    b.box(mint, {j * .718, -1.766, 4.781}, {.157, .173, .878}, .026);
+    b.box(mint, {j * .718, -1.8, .641}, {.096, .104, .542});
+  }
+  for (double s : {-1., 1.}) {
+    b.box(enamelGreen, {s * 2.296, .166, 2.677}, {.446, 1.751, 3.69}, .085);
+    for (double y : {-1.235, 1.235}) {
+      V q{s * 1.93, y, 0};
+      b.tube(inox, q + .782 * Z, q + 4.285 * Z, .185, 48);
+      for (double z : {.9, 2.953, 3.445, 4.053}) {
+        b.tube(edge, q + (z - .112) * Z, q + (z + .121) * Z, .283, 28);
+        flange(b, q + z * Z, Z, .368, 8);
+      }
+      b.tube(edge, q + 5.403 * Z, q + 5.874 * Z, .289, 6);
+      b.tube(inox, q + 5.746 * Z, q + 5.966 * Z, .185, 32);
+    }
+    V p{.876 * s, 0, 0};
+    b.tube(inox, p + 3.447 * Z, p + 4.234 * Z, .348, 40);
+    b.tube(enamelGreen, p + 5.393 * Z, p + 6.499 * Z, .499, 48);
+    for (double h : {5.61, 6.374})
+      flange(b, p + h * Z, Z, .588, 12);
+    for (double x : {-.22, .022, .261}) {
+      V a = p + V(x, -.347, 6.192), d = p + V(x, -1.471, 5.718);
+      hose(b, inox, a, p + V(x, -1.471, 6.823), d, .047);
+      b.tube(edge, d, d - .288 * Z, .056);
+    }
+    V post{s * 1.89, -1.712, .931};
+    b.box(safety, post + 1.381 * Z, {.145, .137, 2.76}, .015);
+    b.box(black, post + V(-.063 * s, -.066, 1.388), {.045, .033, 2.581});
+    for (int j = 0; j < 26; j++)
+      b.box(red, post + V(-.068 * s, -.087, .154 + .097 * j),
+            {.031, .013, .023});
+    for (double y : {-.88, -.59, -.3, .012}) {
+      V a{2.61 * s, y, .892};
+      b.tube(iron, a, a + 4.475 * Z, .059, 16);
+      for (double h : {.32, 1.831, 3.717})
+        b.box(steel, a + h * Z, {.185, .165, .081});
+    }
+    rail(b, {-2.61, s * 1.784, 5.457}, {2.61, s * 1.784, 5.457}, .957);
+    rail(b, {s * 2.61, -1.784, 5.457}, {s * 2.61, 1.784, 5.457}, .957);
+  }
+  ladder(b, {-2.376, -1.891, 0}, .557, 6.469);
+  b.box(enamelGreen, {0, 0, 3.214}, {4.44, 3.176, .631}, .047);
+  for (double z : {2.718, .99}) {
+    b.box(edge, {0, 0, z}, {3.225, 3.167, .297}, .037);
+    for (int j = -4; j <= 4; j++) {
+      auto p = V(.331 * j, -1.592, z);
+      b.tube(black, p, p - .054 * Y, .067, 6);
+      b.tube(inox, p - .049 * Y, p - .069 * Y, .037, 6);
+    }
+  }
+  for (double z : {1.298, 2.402}) {
+    b.box(inox, {0, 0, z}, {2.845, 2.672, .299}, .023);
+    for (double x : {-1.093, 1.093})
+      b.box(iron, {x, -1.348, z}, {.267, .132, .35}, .024);
+  }
+  b.box(edge, {0, 0, 1.469}, {2.523, 1.974, .096}, .027);
+  b.patch(inox, 38, 12, Z, [](double u, double v) {
+    return V{2.39 * u - 1.195, 2 * v - 1.,
+             1.511 + .184 * sin(pi * u) * sin(pi * v) +
+                 .068 * pow(sin(4 * pi * u), 4)};
+  });
+  for (int j = -5; j <= 5; j++)
+    b.beam(black, {j * .252, -1.595, 3.01}, {.128 + j * .252, -1.595, 3.39},
+           .046, .123);
+  b.box(safety, {0, -1.59, 3.2}, {2.93, .008, .388});
+  b.box(steel, {2.346, -1.611, .876}, {.156, .142, 1.68}, .019);
+  // Manifold block and service drops on the accessible side of the press.
+  b.box(edge, {2.617, -.872, 2.831}, {.198, 1.237, .389}, .028);
+  for (int j = 0; j < 4; j++) {
+    V tap{2.731, -1.304 + j * .289, 2.831};
+    b.tube(inox, tap - .137 * X, tap + .044 * X, .084, 6);
+    V end{2.61, -.88 + j * .29, 2.196};
+    hose(b, black, tap + .044 * X, tap + V(.028, 0, -.459), end, .038);
+    b.tube(inox, end - .065 * Z, end + .069 * Z, .073, 8);
+  }
+  for (int j = -6; j <= 6; j++)
+    for (double z : {4.375, 5.196}) {
+      V stud{j * .359, -1.752, z};
+      b.tube(edge, stud + .021 * Y, stud - .163 * Y, .042, 6);
+    }
+  b.panel(sheet(Surface::Warning), {1.627, -1.605, 3.206}, .422 * X, .102 * Z);
+  pendant(b, {2.329, -1.749, 1.931}, Surface::Panel);
 }
 void coil(B &b) {
   legs(b, {}, 1.28, .858, 1.3);
@@ -128,32 +218,88 @@ void body(B &b) {
   }
 }
 void mill(B &b) {
-  b.box(navy, {0, 0, .228}, {3.93, 2.97, .454}, .083);
-  b.box(pale, {0, .682, 1.681}, {3.889, 1.617, 2.54}, .105);
-  b.box(steel, {0, -.595, .72}, {3.76, 1.534, .559}, .051);
+  using namespace shop;
+  Finish white{{.697, .721, .698}, Surface::Enamel},
+      panel{{.033, .188, .236}, Surface::Enamel};
+  b.box(navy, {.249, 0, .194}, {3.49, 2.873, .388}, .042);
+  b.box(white, {.249, .84, 1.497}, {3.41, 1.191, 2.429}, .049);
+  b.box(white, {.249, -.598, .599}, {3.417, 1.703, .454}, .039);
+  b.box(steel, {.229, .223, 1.589}, {2.139, .089, 1.795});
   for (double s : {-1., 1.}) {
-    b.box(ivory, {1.486 * s, -.707, 1.696}, {.913, 1.475, 2.569}, .058);
-    b.box(paint, {s * .519, -1.401, 1.172}, {1.019, .114, .484}, .031);
-    b.box(paint, {s * .519, -1.401, 2.493}, {1.019, .114, .373}, .031);
-    for (double x : {.055, .978})
-      b.box(paint, {x * s, -1.401, 1.873}, {.104, .099, .976});
-    b.panel(glass, {.517 * s, -1.413, 1.87}, .851 * X, .962 * Z);
-    b.tube(steel, {s * .112, -1.492, 1.448}, {s * .112, -1.492, 2.176}, .033);
+    double x = .23 + 1.415 * s;
+    b.box(white, {x, -.493, 1.643}, {.574, 1.674, 2.086}, .057);
+    for (int i = 0; i < 2; i++) {
+      b.box(white, {x, -1.325, 1.203 + i * .962}, {.543, .091, .943}, .026);
+      for (int j = 0; j < 4; j++)
+        b.tube(steel, {x - .198 + .133 * j, -1.377, .849 + i * .961},
+               {x - .198 + .133 * j, -1.389, .849 + i * .961}, .015, 6);
+    }
+    b.box(steel, {x - .306 * s, -.613, 1.54}, {.046, 1.581, 1.843});
+    V door{.23 + s * .912, -1.337, 0};
+    for (double z : {.894, 2.344})
+      b.box(panel, door + z * Z, {.579, .124, .437}, .021);
+    for (double k : {-.25, .25})
+      b.box(panel, door + V(k, 0, 1.626), {.081, .117, 1.062}, .014);
+    b.panel(glass, door + 1.626 * Z, .42 * X, 1.096 * Z);
+    V p = door + V(-.184 * s, -.166, 1.19);
+    b.tube(inox, p, p + .75 * Z, .027, 20);
+    for (double z : {.021, .719})
+      b.tube(edge, p + z * Z, p + z * Z + .123 * Y, .031);
   }
-  b.box(charcoal, {0, -.749, 2.797}, {2.146, 1.37, .363}, .034);
-  b.box(lamp, {0, -.791, 2.594}, {1.56, .065, .032});
-  b.tube(steel, {0, -.63, 2.667}, {0, -.63, 1.922}, .229, 24);
-  b.tube(silver, {0, -.63, 1.925}, {0, -.63, 1.561}, .069, 24);
-  b.bend(blue, {.38, -.623, 2.351}, {.41, -.68, 1.618}, {.08, -.696, 1.604},
-         .032);
-  b.tube(orange, {.083, -.696, 1.604}, {0, -.698, 1.557}, .031);
-  for (int i = -4; i <= 4; i++)
-    b.box(silver, {.196 * i, -.644, 1.079}, {.167, .92, .153});
-  hmi(b, {1.473, -1.473, 1.793});
-  vents(b, {-1.476, -1.457, .882}, .587, 8);
-  b.box(charcoal, {0, -1.465, .42}, {2.55, .151, .287}, .048);
-  for (int j = -9; j <= 9; j++)
-    b.box(steel, {.128 * j, -1.544, .421}, {.084, .012, .197});
+  b.box(edge, {.23, -.605, 2.624}, {2.214, 1.664, .174}, .022);
+  b.box(lamp, {.23, -.992, 2.511}, {1.756, .129, .047}, .017);
+  b.box(steel, {.23, -.194, 2.695}, {1.021, 1.08, .513}, .039);
+  V tool{.23, -.729, 0};
+  b.box(navy, tool + 2.226 * Z, {.477, .498, .541}, .041);
+  for (int i = 0; i < 5; i++)
+    b.tube(inox, tool + Z * (2. - .066 * i), tool + Z * (2.081 - .066 * i),
+           .226 - .028 * i, 32);
+  b.tube(edge, tool + Z * 1.471, tool + Z * 1.782, .044, 20);
+  for (double s : {-1., 1.})
+    for (int i = 0; i < 11; i++) {
+      V p = tool +
+            V(s * (.341 + .089 * sin(i * .38)), -.011 * i, 2.066 - .049 * i);
+      b.tube(blue, p, p - .057 * Z, .041, 14);
+      if (i == 10)
+        b.tube(orange, p, p + V(-.138 * s, 0, -.067), .027);
+    }
+  V axis{-.618, -.509, 1.839};
+  b.tube(steel, axis - .074 * X, axis + .074 * X, .481, 40);
+  for (int j = 0; j < 14; j++) {
+    V n = radial(X, j * pi / 7), a = axis + n * .421;
+    b.tube(edge, a, a + n * .092, .059);
+    b.tube(inox, a + n * .093, a + n * .186, .023);
+  }
+  flange(b, tool + .94 * Z, Z, .514, 16);
+  b.tube(edge, tool + .819 * Z, tool + 1.016 * Z, .394, 48);
+  for (int j = -3; j <= 3; j++) {
+    double x = .103 * j;
+    b.box(inox, tool + V(x, 0, 1.043), {.084, 2 * sqrt(.155 - x * x), .062});
+  }
+  b.box(navy, tool + Z * 1.107, {.606, .436, .086}, .019);
+  for (double s : {-1., 1.})
+    b.box(steel, tool + V(.206 * s, 0, 1.207), {.124, .392, .131}, .013);
+  b.box(inox, tool + 1.26 * Z, {.291, .281, .257}, .03);
+  flange(b, tool + V(0, -.148, 1.288), -Y, .112, 6);
+  b.box(edge, {1.62, -1.237, 2.354}, {.531, .417, .149}, .024);
+  b.tube(steel, {1.65, -1.297, 1.648}, {1.65, -1.297, 2.389}, .074);
+  pendant(b, {1.574, -1.394, 1.721}, Surface::Axes);
+  b.panel(sheet(Surface::Warning), {-1.189, -1.378, 1.865}, .43 * X, .113 * Z);
+  b.box(black, {1.675, -1.422, .849}, {.151, .081, .392}, .029);
+  b.tube(inox, {1.675, -1.456, .948}, {1.675, -1.501, .948}, .054, 24);
+  for (int j = 0; j < 19; j++)
+    rim(b, black, {1.675, -1.446, .649 - .022 * j}, Z, .046, .012, 16);
+  hose(b, black, {1.675, -1.446, .244}, {1.675, -1.486, .091},
+       {1.482, -1.339, .19}, .017);
+  vents(b, {1.65, -1.393, .48}, .393, 5);
+  b.box(steel, {-.821, -1.457, .535}, {1.082, .163, .214}, .017);
+  V start{-1.192, -.32, .37}, end{-1.815, -.32, 1.228};
+  b.beam(navy, start, end, .668, .37);
+  b.tube(edge, start, end, .117, 28);
+  b.box(iron, {-1.788, -.32, 1.218}, {.396, .719, .319}, .022);
+  b.box(steel, {-1.688, -.32, .314}, {.563, 1.102, .56}, .048);
+  for (double y : {-.676, .029})
+    b.beam(steel, start + Y * y * .68, end + Y * y * .68, .041, .407);
 }
 void lathe(B &b) {
   b.box(mint, {0, 0, .521}, {3.926, 1.783, .882}, .089);
@@ -201,60 +347,200 @@ void rack(B &b) {
   }
 }
 void forklift(B &b) {
-  b.box(charcoal, {0, .717, .498}, {1.623, 2.576, .481}, .126);
-  b.box(gold, {0, 1.426, .923}, {1.699, 1.181, .927}, .264);
-  b.box(navy, {0, 1.578, 1.364}, {1.611, .784, .158}, .064);
-  vents(b, {0, 2.015, .757}, 1.038, 5);
-  b.box(charcoal, {0, .862, 1.118}, {.749, .715, .194}, .075);
-  b.box(black, {0, 1.166, 1.461}, {.741, .188, .752}, .086);
-  b.tube(steel, {0, .061, .759}, {0, .373, 1.414}, .047);
-  b.tube(rubber, {0, .371, 1.411}, {0, .37, 1.471}, .187, 20);
-  for (double s : {-1., 1.}) {
-    for (double y : {-.21, 1.51}) {
-      V p{.772 * s, y, .349};
-      b.tube(sheet(Surface::Tyre), p - X * .157, p + X * .157, .349, 32);
-      b.tube(silver, p + s * .159 * X, p + s * .171 * X, .216, 24);
-      b.tube(steel, p + s * .171 * X, p + s * .197 * X, .099, 16);
-      for (int i = 0; i < 6; i++) {
-        V q = p + .143 * (std::cos(i * pi / 3) * Y + std::sin(i * pi / 3) * Z);
-        b.tube(charcoal, q + .171 * s * X, q + .199 * s * X, .022, 6);
-      }
-    }
-    b.box(gold, {s * .7, .584, .734}, {.245, 1.843, .316}, .05);
-    for (double y : {-.059, 1.233})
-      b.beam(navy, {s * .702, y, .716}, {s * .641, y + .16, 2.234}, .095, .097);
-    b.box(steel, {s * .59, -.62, 1.495}, {.149, .153, 2.915});
-    b.box(silver, {s * .431, -.616, 1.199}, {.065, .074, 2.186});
-    b.box(charcoal, {s * .42, -1.479, .118}, {.131, 1.482, .087}, .017);
-    b.box(charcoal, {s * .42, -.804, .591}, {.127, .117, 1.012});
-    b.tube(lamp, {s * .548, .035, 2.126}, {s * .548, -.048, 2.126}, .078);
+  using namespace shop;
+  Finish yellow{{.984, .537, .014}, Surface::Enamel};
+  b.box(navy, {0, .566, .402}, {1.18, 2.15, .323}, .072);
+  b.box(yellow, {0, 1.343, .854}, {1.398, 1.174, .79}, .14);
+  // Wrap the iron counterweight around the rear steering axle.
+  b.patch(yellow, 52, 21, Y, [&](double u, double v) {
+    double a = pi * u;
+    return V{(.827 + .051 * sin(pi * v)) * cos(a),
+             1.318 + .815 * sin(a) + .053 * sin(pi * v), .467 + .862 * v};
+  });
+  b.box(charcoal, {0, 1.553, 1.293}, {1.467, .806, .159}, .074);
+  b.box(black, {0, .692, .756}, {1.13, 1.742, .368}, .054);
+  b.patch(rubber, 24, 24, Z, [](double u, double v) {
+    return V{.739 * (u - .5), .447 + .716 * v,
+             1.016 + .093 * pow(2 * u - 1, 4) + .058 * cos(2 * pi * v)};
+  });
+  b.box(black, {0, .816, .956}, {.746, .728, .12}, .047);
+  b.box(rubber, {0, 1.122, 1.371}, {.716, .147, .823}, .063);
+  b.patch(charcoal, 28, 18, -Y, [](double u, double v) {
+    return V{.758 * (u - .5) * (.915 + .15 * sin(pi * v)),
+             1.036 - .105 * pow(2 * u - 1, 4) + .041 * v, 1.061 + .661 * v};
+  });
+  b.tube(navy, {-.214, -.28, .756}, {-.214, .078, 1.39}, .068, 20);
+  V wheel{-.214, .078, 1.389}, axis = normalize(V(0, .48, .87));
+  rim(b, black, wheel, axis, .231, .022);
+  for (int i = 0; i < 3; i++)
+    b.tube(edge, wheel, wheel + .22 * radial(axis, i * 2 * pi / 3), .015);
+  for (int j = 0; j < 3; j++) {
+    V p{.319 + j * .09, .302, .907}, d = p + V(0, -.037 * j, .39 + .061 * j);
+    b.tube(inox, p, d, .015);
+    b.tube(black, d, d + .082 * Z, .033);
   }
-  b.box(gold, {0, .693, 2.316}, {1.561, 1.801, .165}, .077);
-  b.tube(amber, {.503, 1.27, 2.4}, {.503, 1.27, 2.571}, .069);
-  for (double z : {.424, .951, 2.852})
-    b.box(steel, {0, -.681, z}, {1.395, .133, .158});
-  b.tube(silver, {0, -.635, .22}, {0, -.635, 2.83}, .074);
-  b.panel(sheet(Surface::Warning), {0, -.755, .952}, .718 * X, .134 * Z);
+  for (double s : {-1., 1.}) {
+    for (double y : {-.172, 1.589}) {
+      V p{.786 * s, y, .356}, n = X * s;
+      b.patch(sheet(Surface::Tyre), 64, 18, -Y, [&](double u, double v) {
+        double a = 2 * pi * u;
+        return p + V((v - .5) * .314,
+                     cos(a) * (.344 - .029 * pow(2 * v - 1, 6)),
+                     sin(a) * (.344 - .029 * pow(2 * v - 1, 6)));
+      });
+      b.tube(rubber, p - .153 * X, p + .153 * X, .327, 48);
+      for (int j = 0; j < 32; j++) {
+        V a = radial(X, j * pi / 16);
+        for (double sign : {-1., 1.})
+          b.beam(rubber, p + .341 * a,
+                 p + .341 * a + .139 * X * sign + .033 * cross(X, a), .043,
+                 .033);
+      }
+      rim(b, rubber, p + .119 * n, n, .286, .047);
+      b.tube(edge, p + .155 * n, p + .179 * n, .226, 40);
+      rim(b, inox, p + .182 * n, n, .212, .013);
+      flange(b, p + .174 * n, n, .152, 8, steel);
+      b.tube(navy, p + .189 * n, p + .211 * n, .077, 20);
+      b.patch(yellow, 35, 3, Z, [&](double u, double v) {
+        double a = pi * (.061 + .875 * u);
+        return p + V((v - .5) * .392, .402 * cos(a), .404 * sin(a));
+      });
+    }
+    b.box(yellow, {s * .71, .735, .583}, {.252, .946, .581}, .055);
+    b.box(edge, {s * .794, .719, .789}, {.336, .812, .072}, .017);
+    for (int i = 0; i < 6; i++)
+      b.box(black, {s * .911, .407 + i * .113, .829}, {.076, .066, .017});
+    V a{s * .652, -.151, .789}, t{s * .652, .155, 2.298},
+        d{s * .652, 1.55, 2.298};
+    b.tube(edge, a, t, .064, 20);
+    hose(b, edge, t, t + .153 * Z, t + .19 * Y + .153 * Z, .064);
+    b.tube(edge, t + .19 * Y + .153 * Z, d - .165 * Y + .153 * Z, .064);
+    hose(b, edge, d - .165 * Y + .153 * Z, d + .153 * Z, d, .064);
+    b.tube(edge, d, d - 1.102 * Z, .064, 20);
+    b.box(red, {s * .556, 1.947, 1.213}, {.216, .052, .118}, .018);
+    b.box(navy, {s * .638, .053, 2.217}, {.244, .237, .182}, .042);
+    b.box(lamp, {s * .638, -.067, 2.217}, {.191, .021, .113}, .009);
+    for (double x : {.488, .612}) {
+      V c{s * x, -.651, 1.498};
+      b.box(edge, c, {.071, .163, 2.849});
+      for (double y : {-.087, .087})
+        b.box(steel, c + y * Y, {.127, .034, 2.856});
+    }
+    V jack{.386 * s, -.674, .266};
+    b.tube(charcoal, jack, jack + 1.62 * Z, .067, 22);
+    b.tube(inox, jack + 1.611 * Z, jack + 2.493 * Z, .041, 18);
+    b.tube(edge, {.552 * s, .473, .74}, {.571 * s, -.366, 1.121}, .075);
+    b.tube(inox, {.571 * s, -.366, 1.121}, {.601 * s, -.613, 1.23}, .046);
+    b.tube(navy, {s * .211, -.71, 2.701}, {s * .397, -.71, 2.701}, .126, 24);
+    for (int j = 0; j < 39; j++) {
+      V r{s * .292, -.833, .537 + j * .055};
+      for (double side : {-1., 1.})
+        b.box(j % 2 ? edge : steel, r + side * .018 * X, {.012, .031, .067});
+      b.tube(iron, r - .032 * X, r + .032 * X, .014, 8);
+    }
+    b.box(navy, {s * .447, -.94, .611}, {.119, .118, 1.069}, .018);
+    b.box(iron, {s * .447, -1.632, .126}, {.126, 1.226, .081}, .012);
+    b.box(edge, {s * .686, -.888, .846}, {.062, .085, 1.313});
+  }
+  for (int i = -3; i <= 3; i++)
+    b.box(edge, {i * .192, .852, 2.442}, {.075, 1.161, .081}, .019);
+  for (double y : {.317, 1.393})
+    b.box(edge, {0, y, 2.44}, {1.334, .099, .103}, .019);
+  b.tube(navy, {.531, 1.409, 2.47}, {.531, 1.409, 2.551}, .097);
+  b.tube(amber, {.531, 1.409, 2.551}, {.531, 1.409, 2.696}, .071, 20);
+  for (double z : {.364, .884, 1.463})
+    b.box(edge, {0, -.89, z}, {1.439, .096, .096}, .017);
+  for (int i = -4; i <= 4; i++)
+    b.box(steel, {i * .138, -.883, 1.168}, {.027, .046, .585});
+  for (double s : {-1., 1.}) {
+    b.panel(sheet(Surface::Warning), {.554 * s, -.76, 2.223}, .15 * X,
+            .092 * Z);
+    b.box(navy, {.558 * s, .84, 1.322}, {.113, .406, .095}, .037);
+    b.tube(edge, {.558 * s, .85, 1.336}, {.558 * s, .85, .744}, .033, 16);
+    b.tube(charcoal, {.682 * s, -.247, 1.577}, {.682 * s, -.247, 1.851}, .022);
+    b.tube(charcoal, {.682 * s, -.247, 1.786}, {.682 * s, -.568, 1.786}, .023);
+    b.box(black, {.682 * s, -.24, 1.68}, {.18, .066, .266}, .031);
+    b.box(inox, {.682 * s, -.206, 1.68}, {.153, .016, .227}, .007);
+  }
+  b.box(navy, {0, -.673, 2.891}, {1.351, .238, .123}, .024);
 }
 void vat(B &b) {
-  legs(b, {}, .761, .76, .728);
-  b.tube(silver, {0, 0, .671}, {0, 0, 3.701}, 1.166, 48);
-  for (double z : {.76, 1.91, 3.628})
-    b.tube(steel, {0, 0, z}, {0, 0, z + .075}, 1.19, 48);
-  b.patch(silver, 44, 12, Z, [](double u, double v) {
-    double a = pi * v * .497;
-    return V{1.166 * std::cos(a) * std::cos(u * pi * 2),
-             1.166 * std::cos(a) * std::sin(u * pi * 2),
-             3.701 + .41 * std::sin(a)};
-  });
-  b.tube(steel, 4.09 * Z, 4.391 * Z, .284, 24);
-  b.tube(blue, 4.385 * Z, 4.824 * Z, .208, 20);
-  b.tube(silver, {.675, 0, 3.642}, {.675, 0, 4.693}, .081);
-  b.bend(silver, {.675, 0, 4.693}, {.675, 0, 4.979}, {1.357, 0, 4.979}, .081);
-  b.tube(silver, {0, -1, 1.28}, {0, -1.474, 1.28}, .071);
-  b.tube(red, {0, -1.329, 1.29}, {0, -1.329, 1.639}, .036);
-  b.box(blue, {0, -1.181, 2.522}, {.526, .034, .413}, .016);
-  b.panel(sheet(Surface::Warning), {0, -1.201, 2.53}, .447 * X, .128 * Z);
+  using namespace shop;
+  for (double x : {-.68, .68})
+    for (double y : {-.66, .66}) {
+      V p{x, y, 0};
+      b.tube(inox, p, p + .994 * Z, .087, 20);
+      flange(b, p + .026 * Z, Z, .152, 6);
+    }
+  b.tube(inox, Z * .945, Z * 3.584, 1.101, 80);
+  dome(b, inox, Z * .964, 1.101, -.532);
+  dome(b, inox, Z * 3.566, 1.101, .49);
+  for (double z : {.981, 1.034, 3.49, 3.577})
+    rim(b, inox, z * Z, Z, 1.101, .021, 64);
+  b.tube(edge, .129 * Z, .47 * Z, .117, 24);
+  V n = normalize(V(.39, -.92, 0)), right = cross(Z, n);
+  V c = n * 1.173 + 2.01 * Z;
+  b.tube(inox, c - .249 * n, c, .437, 48);
+  flange(b, c, n, .506, 16);
+  b.tube(steel, c + .053 * n, c + .083 * n, .343, 48);
+  rim(b, inox, c + .088 * n, n, .339, .021);
+  b.tube(inox, c - .394 * right + .108 * n, c + .394 * right + .108 * n, .025);
+  for (double s : {-1., 1.}) {
+    V p = c + s * .402 * right + .103 * n;
+    b.tube(edge, p - .117 * Z, p + .117 * Z, .039);
+    b.tube(inox, {s * .458, 0, 3.966}, {s * .458, 0, 4.292}, .078, 20);
+  }
+  b.box(inox, {0, 0, 4.283}, {1.227, .479, .125}, .029);
+  flange(b, 4.19 * Z, Z, .219, 8);
+  b.tube(edge, 4.263 * Z, 4.512 * Z, .191, 28);
+  motor(b, {0, 0, 4.51}, .179, .447);
+  for (double z : {1.288, 3.287}) {
+    V q{1.08, -.774, z};
+    b.tube(inox, q - X * .476, q, .05);
+    flange(b, q, -Y, .091, 6);
+  }
+  b.tube(edge, {1.08, -.774, 1.278}, {1.08, -.774, 3.296}, .054, 20);
+  b.tube({{.188, .578, .58}, Surface::Glass}, {1.08, -.774, 1.34},
+         {1.08, -.774, 3.22}, .069, 20);
+  for (int j = 0; j < 20; j++)
+    b.box(ivory, {1.079, -.839, 1.421 + .091 * j},
+          {j % 5 ? .028 : .069, .019, .013});
+  ladder(b, {-1.059, -.727, 0}, .523, 4.38);
+  for (double y : {-.27, .02, .31}) {
+    b.box(steel, {-1.099, y, 3.672}, {.658, .239, .079});
+  }
+  rail(b, {-1.389, -.43, 3.72}, {-1.389, .49, 3.72}, .721, inox);
+  b.tube(inox, {.647, 0, 3.611}, {.647, 0, 4.708}, .069, 28);
+  hose(b, inox, {.647, 0, 4.708}, {.647, 0, 4.979}, {.984, 0, 4.979}, .069);
+  b.tube(inox, {.984, 0, 4.979}, {1.357, 0, 4.979}, .069);
+  for (double z : {3.957, 4.244, 4.607})
+    rim(b, edge, {.647, 0, z}, Z, .078, .014);
+  for (double s : {-1., 1.}) {
+    V p{.373 * s, -1.227, .669};
+    b.tube(inox, p, p + .684 * Y, .066, 24);
+    b.bend(inox, p, p - .117 * Y, p - .117 * Y - .123 * Z, .066);
+    b.tube(inox, p - .117 * Y - .122 * Z, p - .117 * Y - .537 * Z, .066, 24);
+    for (double k : {.152, .389})
+      flange(b, p - .117 * Y - k * Z, Z, .109, 6);
+    b.tube(edge, p - .117 * Y - .271 * Z, p - .226 * Y - .271 * Z, .036);
+    b.box(blue, p - .226 * Y - .271 * Z + .092 * s * X, {.236, .046, .049},
+          .01);
+  }
+  // Sanitary return with a low point drain and paired clamp ferrules.
+  V riser{-.69, -1.057, .888};
+  b.tube(inox, riser, riser + 1.68 * Z, .048, 24);
+  for (double z : {.14, 1.51}) {
+    V elbow = riser + z * Z;
+    b.tube(inox, elbow, elbow + .347 * Y, .046, 24);
+    b.tube(edge, elbow, elbow - .106 * Y, .076, 20);
+    for (double d : {-.042, .041})
+      rim(b, inox, elbow + d * Z, Z, .071, .013, 24);
+    b.box(blue, elbow - .131 * Y - .086 * X, {.232, .04, .042}, .009);
+  }
+  for (int i = 0; i < 5; i++)
+    rim(b, inox, riser + Z * (.36 + i * .222), Z, .053, .012, 24);
+  b.tube(inox, {-.409, -1.084, 2.99}, {-.409, -.925, 2.99}, .039, 18);
+  dial(b, {-.409, -1.094, 2.99}, .16, .58);
 }
 } // namespace
 Model equipment(industry::Machine kind) {

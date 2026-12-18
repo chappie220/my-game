@@ -1,4 +1,4 @@
-#include "game/industrial/models.hpp"
+#include "game/industrial/fabrication.hpp"
 namespace omg::industrial {
 namespace {
 using B = Tooling;
@@ -76,6 +76,8 @@ void experiment(B &b) {
       for (int i = 0; i < 8; i++)
         b.box(steel, p + V(.185 * s, -.312, .361 + .924 * i),
               {.716, .118, .089});
+      if (s < 0)
+        continue;
       b.box(orange, {0, y, 7.873}, {12.74, .863, .813}, .036);
       for (double z : {7.446, 8.288})
         b.box(gold, {0, y, z}, {12.69, 1.011, .109});
@@ -94,28 +96,211 @@ void experiment(B &b) {
       b.box(lamp, {s * 8.8, y, 8.28}, {.45, 2.733, .089});
     }
     bench(b, {s * 4.6, 18., 0});
+    for (int j = 0; j < 9; j++)
+      b.panel(glass, {s * 5.857, 5. + 2 * j, 5.128}, 1.935 * Y, 1.065 * Z);
+    for (int j = 0; j < 105; j++)
+      b.box(navy, {s * 6.386, 4. + .173 * j, 4.168}, {1.264, .046, .128});
+    for (double y : {5.5, 8.3, 11.1, 13.9, 16.7, 19.5})
+      b.box(lamp, {s * 7.136, y, 4.079}, {2.693, .188, .066});
   }
-  V p{0, 17., 0};
-  b.tube(navy, p, p + .53 * Z, 2.55, 48);
-  b.tube(silver, p + .51 * Z, p + 4.9 * Z, 1.734, 64);
-  for (int j = 0; j < 10; j++) {
-    double z = .644 + .459 * j;
-    b.tube(j % 3 ? steel : teal, p + z * Z, p + (z + .181) * Z, 1.94, 48);
-    b.tube(cyan, p + (z + .183) * Z, p + (z + .214) * Z, 1.89, 48);
+  using namespace shop;
+  V p{0, 17, 0};
+  b.tube(edge, p, p + .253 * Z, 2.52, 80);
+  for (double z : {.339, .631})
+    flange(b, p + Z * z, Z, .835, 12);
+  dome(b, inox, p + 1.32 * Z, 1.748, -.627);
+  b.tube(inox, p + 1.288 * Z, p + 4.807 * Z, 1.748, 96);
+  dome(b, inox, p + 4.79 * Z, 1.748, .91);
+  for (double z : {1.31, 4.815}) {
+    flange(b, p + z * Z, Z, 2.05, 40);
+    rim(b, black, p + z * Z, Z, 2.055, .024, 80);
+    rim(b, inox, p + (z - .146) * Z, Z, 2.048, .028, 80);
   }
-  for (int i = 0; i < 12; i++) {
-    double a = i * pi / 6;
-    V t = p + 2.06 * V(cos(a), sin(a), 0);
-    b.tube(navy, t + .26 * Z, t + 5.1 * Z, .089);
-    b.tube(silver, t + 4.82 * Z, t + 5.25 * Z, .151, 6);
+  for (int j = 0; j < 4; j++) {
+    V q = p + radial(Z, 1.571 * j + .318) * 2.144;
+    b.tube(inox, q + .235 * Z, q + 5.168 * Z, .132, 40);
+    for (double z : {.295, 1.06, 1.578, 4.52, 5.084}) {
+      b.tube(edge, q + Z * (z - .083), q + Z * (z + .083), .231, 32);
+      rim(b, inox, q + Z * (z + .081), Z, .211, .019);
+    }
+    b.tube(inox, q + 5.121 * Z, q + 5.348 * Z, .197, 8);
   }
-  b.tube(steel, p + 4.975 * Z, p + 5.204 * Z, 2.28, 56);
-  b.tube(blue, p + 5.206 * Z, p + 6.195 * Z, 1.117, 48);
-  for (double s : {-1., 1.}) {
-    b.tube(silver, p + V(s * .49, 0, 6.14), p + V(s * .49, 0, 7.8), .143);
-    b.bend(orange, p + V(s * 2, 0, 1.53), p + V(s * 3.92, 0, 1.53),
-           p + V(s * 3.92, 0, 0), .157);
+  for (int j = -1; j <= 1; j++) {
+    V n = radial(Z, -2.036 + j * .819);
+    double r = j ? .299 : .659;
+    V c = p + n * 2.025 + Z * (j ? 2.502 : 3.067);
+    b.tube(inox, c - .493 * n, c, r * .8, 56);
+    flange(b, c, n, r, j ? 10 : 16);
+    b.tube({{.014, .062, .074}, Surface::Coat}, c + n * (r * .101),
+           c + n * (r * .128), r * .686, 64);
+    rim(b, edge, c + .136 * r * n, n, .442 * r, .027 * r, 48);
+    b.tube(inox, c + .125 * r * n, c + .146 * r * n, .235 * r, 48);
+    for (double x : {-.296, .296})
+      b.tube(inox, c + .153 * r * n + x * r * cross(Z, n) - .49 * r * Z,
+             c + .153 * r * n + x * r * cross(Z, n) + .49 * r * Z, .027 * r,
+             16);
+
+    rim(b, inox, c + .124 * r * n, n, r * .657, .039 * r, 56);
+    auto across = cross(Z, n);
+    b.patch({{.086, .262, .285}, Surface::Glass}, 48, 12, n,
+            [&](double u, double v) {
+              double a = 2 * pi * u;
+              return c +
+                     (cos(a) * across + sin(a) * Z) *
+                         (.613 * r * (.001 + .999 * v)) +
+                     n * r * (.241 - .037 * v * v);
+            });
+    rim(b, inox, c + .194 * r * n, n, .624 * r, .03 * r, 56);
   }
+  flange(b, p + 5.66 * Z, Z, .654, 12);
+  motor(b, p + 5.731 * Z, .423, .82);
+  for (double side : {-1., 1.}) {
+    V skid = p + V(2.73 * side, -.764, 0);
+    b.box(edge, skid + .169 * Z, {.721, .991, .288}, .039);
+    for (double y : {-.39, .39}) {
+      auto a = skid + y * Y;
+      b.tube(inox, a + .26 * Z, a + 3.653 * Z, .079, 24);
+      for (double z : {.32, .744, 1.19, 2.85, 3.56})
+        flange(b, a + z * Z, Z, .139, 6);
+    }
+    for (double z : {1.128, 1.806, 2.726}) {
+      V end = skid - .36 * Y + Z * z;
+      b.tube(inox, end, end - 1.62 * side * X, .087, 24);
+      b.tube(edge, end, end - .24 * Y, .119, 20);
+      valve(b, end - .272 * Y, .184);
+    }
+    for (int j = 0; j < 2; j++) {
+      V a = skid + V(0, .39, 3.65 - .648 * j),
+        end = p + V(1.661 * side, -.417, 3.32 + .846 * j);
+      hose(b, inox, a, a + V(-.071 * side, -.24, 1.24 - .27 * j), end, .084,
+           true);
+    }
+    V q = skid + V(0, -.34, 3.53);
+    b.tube(inox, q - .527 * X, q + .527 * X, .057);
+    for (int i = -1; i <= 1; i++) {
+      V face = q + V(.457 * i, -.062, .267);
+      b.tube(steel, face + .062 * Y - .268 * Z, face + .062 * Y, .041);
+      dial(b, face, .191, .5 + .23 * side * i);
+    }
+    for (int i = 0; i < 2; i++) {
+      V rack{side * (6.238 + i * 1.284), 16.2, 0};
+      b.box(edge, rack + 1.405 * Z, {1.228, 1.072, 2.808}, .056);
+      for (int j = 0; j < 7; j++) {
+        V a = rack + V(0, -.55, .267 + j * .379);
+        b.box(j % 2 ? navy : steel, a, {1.137, .166, .36}, .017);
+        b.panel(sheet(j % 2 ? Surface::Active : Surface::Report), a - Y * .088,
+                .583 * X, .29 * Z);
+        for (double x : {-.45, .45})
+          b.tube(inox, a + x * X, a + x * X - Y * .147, .069, 18);
+      }
+    }
+  }
+}
+void arcade(B &b, int level, double face, double h) {
+  using namespace shop;
+  Finish sheetMetal{{.061, .085, .11}, Surface::Enamel};
+  for (int j = 0; j < 6; j++) {
+    double x = face * (2.562 + j * 1.884);
+    b.panel({{.082, .172, .214}, Surface::Glass}, {x, .11, h * .5}, 1.879 * X,
+            h * Z);
+    b.box(edge, {x - .942 * face, -.055, h * .5}, {.117, .337, h}, .011);
+    b.box(sheetMetal, {x, -.144, h - .346}, {1.871, .687, .829}, .017);
+    b.box(navy, {x, -.335, .167}, {1.875, .427, .336});
+    b.box(inox, {x, -.205, 2.863}, {1.886, .142, .077});
+    b.box(steel, {x, -.187, .438}, {1.881, .339, .074});
+    if (level != 0 || j > 1) {
+      for (int k = 0; k < 4; k++) {
+        double z = 3.034 + .175 * k;
+        b.box(steel, {x, -.524, z}, {1.868, .637, .057}, .009);
+        b.box(inox, {x, -.835, z}, {1.878, .039, .062});
+      }
+      for (double side : {-.77, .77})
+        b.box(navy, {x + side, -.61, 3.293}, {.048, .114, .76});
+    }
+    if (level && face < 0 && j < 3) {
+      // Wall-mounted specimen cases leave the stair approach clear.
+      b.box(navy, {x, 3.716, 2.045}, {1.857, .413, 3.433}, .032);
+      for (int tier = 0; tier < 4; tier++) {
+        double z = .922 + tier * .72;
+        b.box(wood, {x, 3.391, z}, {1.783, .42, .062});
+        b.box({{.977, .604, .272}, Surface::White}, {x, 3.204, z - .047},
+              {1.713, .041, .03});
+        for (int i = -2; i <= 2; i++) {
+          V base{x + .313 * i, 3.37, z + .031};
+          double sampleHeight = .28 + .19 * cos(i * 3.6 + tier + x);
+          b.tube(steel, base, base + sampleHeight * Z, .096, 20);
+          b.tube(inox, base + (sampleHeight - .056) * Z,
+                 base + sampleHeight * Z, .112, 20);
+        }
+      }
+    }
+    if (level && face > 0 && j % 2 == 1) {
+      b.box(navy, {x, 3.22, 1.744}, {1.876, .142, 3.488});
+      for (int n = 0; n < 10; n++)
+        b.box(wood, {x - .85 + .188 * n, 3.13, 1.743}, {.121, .071, 3.468});
+      b.box({{.97, .615, .288}, Surface::White}, {x, 3.055, 2.53},
+            {1.782, .064, .044});
+      b.box(wood, {x, 1.826, .83}, {1.569, .844, .079}, .019);
+      for (double t : {-.675, .675})
+        b.box(navy, {x + t, 1.826, .411}, {.053, .729, .822});
+      b.box(edge, {x, 1.72, 1.074}, {.123, .156, .468});
+      b.box(black, {x, 1.716, 1.38}, {.906, .114, .571}, .042);
+      b.box(navy, {x, 2.49, .474}, {.62, .56, .128}, .046);
+      b.box(navy, {x, 2.767, .825}, {.62, .128, .764}, .054);
+      b.tube(steel, {x, 2.5, 0}, {x, 2.5, .459}, .064);
+      b.box({{.922, .646, .334}, Surface::White}, {x, 2., 3.542},
+            {1.6, .111, .065});
+    }
+  }
+  for (double x : {1.665, 2.045, 2.415})
+    b.box(edge, {face * x, -.488, (h - .8) * .5}, {.083, .646, h - .8}, .012);
+  b.box(concrete, {12.367 * face, -.371, h * .5}, {1.532, .689, h}, .038);
+  b.box(navy, {face * 7., -.523, h - .76}, {11.71, .061, .098});
+  if (face > 0)
+    b.box(edge, {0, -.382, h - .342}, {3.292, .337, .821}, .018);
+  b.box(concrete, {face * 7., .693, h - .526}, {11.78, 1.487, .308});
+}
+void plaza(B &b) {
+  using namespace shop;
+  for (double side : {-1., 1.}) {
+    V c{8.28 * side, -3.825, 0};
+    b.box(concrete, c + .324 * Z, {7.249, 2.203, .64}, .045);
+    b.box({{.045, .031, .02}, Surface::Stone}, c + .649 * Z,
+          {6.926, 1.878, .039});
+    for (int i = 0; i < 84; i++) {
+      double x = 6.38 * (geology::fraction(i * 7) - .5),
+             y = 1.618 * (geology::fraction(31 + i * 13) - .5);
+      V p = c + V(x, y, .644);
+      for (int j = 0; j < 9; j++) {
+        double a = 2 * pi * geology::fraction(i * 7 + j * 81);
+        V n = radial(Z, a), across = cross(n, Z);
+        double l = (.32 + .86 * geology::fraction(i * 12 + j + 52)) *
+                   (1.22 + .58 * cos(1.38 * x + side));
+        Finish leaf{{.047 + .054 * sin(a) * sin(a), .121 + .106 * l, .043}};
+        b.patch(leaf, 2, 4, Z, [&](double u, double v) {
+          return p + n * v * v * .45 + Z * (l * v * (1.54 - v)) +
+                 across * (u - .5) * (.012 + .123 * sin(pi * v));
+        });
+      }
+    }
+    b.box(wood, c + V(0, -1.241, .506), {4.18, .492, .126}, .027);
+    for (double x : {-1.7, 1.7})
+      b.box(navy, c + V(x, -1.26, .25), {.112, .367, .5});
+    for (double x : {2.04, 3.693}) {
+      V p{x * side, -5.87, 0};
+      b.tube(inox, p, p + .994 * Z, .082, 24);
+      b.tube(lamp, p + .88 * Z, p + .949 * Z, .084, 24);
+      flange(b, p + .019 * Z, Z, .154, 6);
+    }
+  }
+  b.box(edge, {0, 4.235, 14.521}, {16.31, 6.11, 2.294}, .074);
+  for (int j = 0; j < 14; j++)
+    b.box(steel, {0, 1.092, 13.677 + .136 * j}, {16.37, .216, .079});
+  for (int j = -4; j <= 4; j++)
+    b.box(navy, {j * 2., 1.013, 14.543}, {.088, .266, 2.151});
+  b.box(inox, {0, 4.23, 15.732}, {16.61, 6.44, .162}, .037);
+  b.box(edge, {0, -.384, 13.586}, {26.77, .772, .507}, .041);
+  b.box(inox, {0, -.412, 13.856}, {26.847, .883, .061});
 }
 void storey(B &b, int level, double h) {
   bool above = level <= 0;
@@ -138,15 +323,8 @@ void storey(B &b, int level, double h) {
     for (double y : {7.89, 10.88})
       b.box(navy, {s * 1.56, y, h * .5}, {.278, .18, h});
     b.tube(silver, {s * 1.143, 10.895, 0}, {s * 1.143, 10.895, h}, .047);
-    if (above) {
-      for (int j = 0; j < 6; j++) {
-        double x = s * (1.614 + .949 + j * 1.884);
-        b.panel(glass, {x, 0, h * .5}, 1.884 * X, h * Z);
-        b.box(navy, {x - .942 * s, 0, h * .5}, {.083, .22, h});
-        b.box(silver, {x - .942 * s, -.119, h * .5}, {.047, .053, h});
-      }
-      b.box(concrete, {9.923 * s, -.31, h * .5}, {.983, .745, h}, .046);
-    }
+    if (above)
+      arcade(b, level, s, h);
     for (double y : {3., 7., 11., 15., 19., 21.56}) {
       b.box(navy, {s * 3.32, y, h - .34}, {4.986, .346, .15});
       b.box(lamp, {s * 3.32, y, h - .432}, {4.726, .285, .051});
@@ -165,7 +343,8 @@ void storey(B &b, int level, double h) {
   b.box(navy, {0, 11.02, h * .5}, {3.19, .117, h});
   b.box(steel, {0, 7.932, (h + 2.75) * .5}, {3.184, .228, h - 2.75});
   b.box(cyan, {0, 7.759, 2.846}, {2.86, .086, .063});
-  b.box(concrete, {0, -.107, h - .361}, {26.4, .701, .719}, .046);
+  if (!above)
+    b.box(concrete, {0, -.107, h - .361}, {26.4, .701, .719}, .046);
   if (!above)
     b.box(concrete, {0, 0, h * .5}, {26., .275, h});
   else if (level < 0)
@@ -198,6 +377,20 @@ void storey(B &b, int level, double h) {
     b.panel(sheet(Surface::Report), {9.23, 22.67, 2.13}, 3.92 * X, 2.11 * Z);
   }
   if (level == 0) {
+    // Reception return wall screens the far side of the open stair.
+    b.box(navy, {-6.21, 5.91, 1.933}, {4.78, .22, 3.866});
+    for (int i = 0; i < 26; i++)
+      b.box(wood, {-8.457 + i * .178, 5.765, 1.936}, {.124, .098, 3.868});
+    b.box(lamp, {-6.21, 5.699, 3.15}, {4.613, .091, .032});
+    b.panel(sheet(Surface::Report), {-6.21, 5.676, 1.842}, 3.4 * X, 1.914 * Z);
+    b.box(navy, {5.102, 7.213, 1.872}, {6.11, .263, 3.744}, .032);
+    for (int i = 0; i < 45; i++)
+      b.box(wood, {2.251 + i * .128, 7.036, 1.879}, {.093, .117, 3.747});
+    for (int i = 0; i < 7; i++)
+      b.tube(lamp, {-4.1 + i * 1.342, -1.987, 3.269},
+             {-4.1 + i * 1.342, -1.987, 3.319}, .112, 20);
+    b.box(steel, {6, 4.471, .21}, {3.614, .123, .191}, .023);
+    b.box(lamp, {6, 4.421, 1.087}, {3.627, .09, .041});
     b.box(enamel, {6, 5.13, .59}, {3.73, 1.263, 1.18}, .113);
     b.box(wood, {6, 5.13, 1.211}, {3.811, 1.271, .085}, .039);
     monitor(b, {6, 5.238, 1.708});
@@ -261,20 +454,25 @@ void storey(B &b, int level, double h) {
 } // namespace
 void Models::laboratory(const underground::Laboratory &lab) {
   B main;
+  plaza(main);
   main.box(navy, {0, 11.5, 13.38}, {26.753, 23.68, .349}, .048);
   for (double x : {-7., 7.}) {
     main.box(steel, {x, 14.5, 14.3}, {5.32, 4.44, 1.486}, .067);
     for (int j = 0; j < 9; j++)
       main.box(black, {x, 12.23, 13.798 + .136 * j}, {4.938, .072, .062});
   }
+  main.box(navy, {0, -.696, 8.45}, {9.73, .451, .755}, .026);
   institute = main.finish();
   institute.push_back(
-      placard(U"R01 MATERIALS RESEARCH", {0, -.495, 8.45}, 9.52 * X, .622));
+      placard(U"R01 MATERIALS RESEARCH", {0, -.929, 8.45}, 9.52 * X, .622));
   for (int i = -2; i <= 5; i++) {
     B b;
     storey(b, i, i == 3 ? 11. : 4.4);
     auto &m = levels[i + 2];
     m = b.finish();
+    if (i == 0)
+      m.push_back(
+          placard(U"R01 RECEPTION", {5.14, 6.959, 2.378}, 3.363 * X, .471));
     auto title = lab.labels[i + 2];
     std::string line = std::string(title).substr(0, 2) + "  " + (title + 3);
     m.push_back(placard(std::u32string(line.begin(), line.end()),

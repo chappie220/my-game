@@ -67,8 +67,8 @@ void Commute::walkthrough(unsigned index) {
       leave(wing);
     }
     enter(Stamping);
-    walk(campus.hall(Stamping).yard({0, .48}));
-    face({-.086, 1}, .182);
+    walk(campus.hall(Stamping).yard({1.02, 2.18}));
+    face({-.516, 1}, .213);
     break;
   case 3: {
     leave(Stamping);
@@ -87,20 +87,20 @@ void Commute::walkthrough(unsigned index) {
   case 4:
     leave(Assembly);
     enter(Warehouse);
-    walk(campus.hall(Warehouse).yard({-.48, .57}));
-    face({.223, 1}, .187);
+    walk(campus.hall(Warehouse).yard({-1.68, 3.114}));
+    face({.819, 1}, -.051);
     break;
   case 5:
     leave(Warehouse);
     enter(Machining);
-    walk(campus.hall(Machining).yard({1.56, 1.087}));
-    face({-.455, -1}, .105);
+    walk(campus.hall(Machining).yard({2.465, 1.19}));
+    face({-.531, -1}, .019);
     break;
   case 6:
     leave(Machining);
     enter(Food);
-    walk(campus.hall(Food).yard({.05, .581}));
-    face({.045, -1}, .096);
+    walk(campus.hall(Food).yard({-1.177, .851}));
+    face({.409, -1}, .159);
     break;
   case 7:
     leave(Food);

@@ -91,6 +91,11 @@ std::optional<double> Research::ground(Point q, const Lift &lift) const {
     return 0.;
   Point p = q - Point(lab.lobby);
   if (std::abs(p.x) < 13.3) {
+    if (std::abs(std::abs(p.x) - 8.28) < 3.9 && p.y > -5.65 && p.y < -2.48)
+      return {};
+    for (double post : {2.04, 3.693})
+      if (glm::distance(Point(std::abs(p.x), p.y), Point(post, -5.87)) < .35)
+        return {};
     if (p.y < 0)
       return 0.;
     return lab.ground(p, lift);
