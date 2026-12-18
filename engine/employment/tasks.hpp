@@ -12,7 +12,9 @@ enum class Occupation {
   BusDriver,
   AutomotiveAssembler,
   Miner,
-  LabResearcher
+  LabResearcher,
+  PowerPlantTechnician,
+  MechanicalTechnician
 };
 struct Trade {
   std::string_view title;
@@ -20,15 +22,23 @@ struct Trade {
   unsigned parts;
 };
 // Preserve the original occupation indices in world records.
-inline constexpr std::array<std::string_view, 5> catalog{
-    "IndustrialRobotOperator", "BusDriver", "AutomotiveAssembler", "Miner",
-    "LabResearcher"};
+inline constexpr std::array<std::string_view, 7> catalog{
+    "IndustrialRobotOperator", "BusDriver",
+    "AutomotiveAssembler",     "Miner",
+    "LabResearcher",           "PowerPlantTechnician",
+    "MechanicalTechnician"};
 inline constexpr Trade robotOperator{catalog[0], 15000, 100};
 inline constexpr Trade assembler{catalog[2], 10000, 1};
 inline constexpr Trade miner{catalog[3], 12000, 1},
-    researcher{catalog[4], 80000, 1};
+    researcher{catalog[4], 80000, 1}, powerTech{catalog[5], 25000, 1},
+    mechanic{catalog[6], 30000, 1};
+inline bool technician(Occupation o) {
+  return o == Occupation::PowerPlantTechnician ||
+         o == Occupation::MechanicalTechnician;
+}
 inline bool fieldWork(Occupation o) {
-  return o == Occupation::Miner || o == Occupation::LabResearcher;
+  return technician(o) || o == Occupation::Miner ||
+         o == Occupation::LabResearcher;
 }
 inline const Trade &trade(Occupation o) {
   switch (o) {
@@ -40,6 +50,10 @@ inline const Trade &trade(Occupation o) {
     return miner;
   case Occupation::LabResearcher:
     return researcher;
+  case Occupation::PowerPlantTechnician:
+    return powerTech;
+  case Occupation::MechanicalTechnician:
+    return mechanic;
   case Occupation::BusDriver:
     throw std::logic_error("driver has no production offer");
   }
@@ -85,7 +99,9 @@ enum class PauseReason {
   Full,
   Fault,
   Intrusion,
-  Shutdown
+  Shutdown,
+  Treatment,
+  Waste
 };
 constexpr unsigned bit(PauseReason r) { return 1u << unsigned(r); }
 struct Task {
@@ -104,7 +120,7 @@ struct Task {
 struct Employment {
   Id player{1}, nextSequence{1};
   Occupation occupation{Occupation::IndustrialRobotOperator};
-  std::array<Career, 5> careers{};
+  std::array<Career, catalog.size()> careers{};
   Task task;
   economy::Ledger ledger;
   bool switchTo(Occupation);

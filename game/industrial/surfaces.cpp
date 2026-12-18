@@ -109,6 +109,103 @@ Material timetable(const transport::Route &route) {
   m.emissive = Color(.48);
   return m;
 }
+Material gridDisplay(Surface s) {
+  Canvas c(1024, 576);
+  bool alarm = s == Trip;
+  unsigned live = alarm ? 0xff6644 : 0x32e6a3;
+  constexpr unsigned ice = 0xdaf4ff, yellow = 0xfad254, ink = 0x071729;
+  c.rect(0, 0, 1024, 576, ink);
+  c.rect(0, 0, 1024, 69, 0x153951);
+  c.text(s == DispatchLoad     ? U"CC 01    /    LOAD PROFILE"
+         : s == GeneratorPanel ? U"GT 01    /    TURBINE TRAIN"
+         : s == Trend          ? U"CC 01    /    TURBINE TREND"
+                               : U"220 kV    /    POWER DISPATCH",
+         13, 47, 695, 40, ice);
+  c.text(alarm                               ? U"SHEDDING"
+         : (s == Trend || s == DispatchLoad) ? U"HISTORY"
+                                             : U"ONLINE",
+         755, 46, 241, 33, live);
+  if (s == GeneratorPanel) {
+    constexpr std::array names{U"INLET", U"STEAM", U"EXHAUST", U"BEARING"};
+    for (int i = 0; i < 4; i++) {
+      int x = 143 + 246 * i;
+      for (int a = 0; a < 264; a++) {
+        double t = (a + 138) * pi / 180.;
+        unsigned marker = a > 211 ? 0xf06451 : a > 179 ? yellow : live;
+        for (int r = 82; r < 95; r++)
+          c.rect(x + int(r * cos(t)), 256 + int(r * sin(t)), 3, 3, marker);
+      }
+      double d = pi * (1.276 + .07 * i);
+      for (int r = 0; r < 75; r++)
+        c.rect(x + int(r * cos(d)), 256 + int(r * sin(d)), 6, 6, ice);
+      c.text(names[i], x - 106, 397, 212, 31, ice);
+      for (int j = 0; j < 10; j++)
+        c.rect(x - 83 + 17 * j, 431, 12, 34, j < i + 6 ? live : 0x315572);
+    }
+    c.text(U"GT-01      /      THERMAL MARGINS", 10, 548, 1000, 34, ice);
+  } else if (s == DispatchLoad) {
+    for (int i = 0; i < 7; i++)
+      c.rect(51, 106 + 61 * i, 922, 2, 0x234b61);
+    for (int j = 0; j < 24; j++) {
+      int x = 65 + j * 38;
+      int peak = int(95 + 145 * exp(-.062 * pow(j - 8, 2)) +
+                     178 * exp(-.124 * pow(j - 18, 2)));
+      int solar = int(74 * exp(-.053 * pow(j - 12, 2)));
+      c.rect(x, 472 - peak, 27, peak, 0x259aca);
+      c.rect(x, 470 - peak - solar, 27, solar, live);
+      c.rect(x, 451 - peak - solar, 28, 7, yellow);
+    }
+    c.text(U"00:00        06:00        12:00        18:00        24:00", 20,
+           543, 984, 28, ice);
+  } else if (s == Trend) {
+    for (int i = 0; i < 13; i++)
+      c.rect(50 + i * 77, 115, 2, 252, 0x234b61);
+    for (int i = 0; i < 7; i++)
+      c.rect(50, 115 + 42 * i, 926, 2, 0x234b61);
+    for (int x = 0; x < 920; x++) {
+      int y = int(283 - .144 * x + 23 * cos(.017 * x) + 11 * sin(.037 * x) +
+                  19 * geology::fraction(x));
+      c.rect(51 + x, y, 3, 6, yellow);
+      c.rect(51 + x, 332 - x / 13 + int(18 * sin(x * .044)), 3, 5, live);
+    }
+    for (int i = 0; i < 15; i++)
+      c.rect(53 + i * 62, 411, 35, 28 + int(58 * geology::fraction(i)),
+             i % 4 ? live : yellow);
+    c.text(U"GENERATOR    /    FEEDWATER     /    VIBRATION", 17, 552, 976, 26,
+           ice);
+  } else {
+    c.rect(39, 185, 946, 6, yellow);
+    c.rect(39, 211, 946, 4, 0x67cafa);
+    constexpr std::array names{U"GT-01", U"ST-02", U"PV",
+                               U"CITY",  U"RAIL",  U"M01"};
+    for (int i = 0; i < 6; i++) {
+      int x = 108 + 161 * i;
+      unsigned wire = alarm && (i == 5 || i == 0) ? live : 0x4de4ad;
+      c.text(names[i], x - 71, 128, 142, 31, ice);
+      c.rect(x - 2, 146, 5, 299, wire);
+      for (int y : {257, 362}) {
+        c.rect(x - 22, y - 22, 44, 44, wire);
+        c.rect(x - 16, y - 16, 32, 32, ink);
+        c.rect(x - 5, y - 12, 10, 25, wire);
+      }
+      for (int j = 0; j < 160; j++) {
+        double a = 2 * pi * j / 160;
+        c.rect(x + int(26 * cos(a)) - 2, 445 + int(26 * sin(a)) - 2, 5, 5,
+               wire);
+      }
+      c.text(i < 3 ? U"G" : U"T", x - 27, 456, 54, 27, ice);
+    }
+    c.rect(21, 501, 982, 2, 0x50778b);
+    c.text(alarm ? U"ALARM    /    INDUSTRIAL FEEDER OPEN"
+                 : U"NORTH BUS    /    SYNCHRONIZED",
+           16, 553, 988, 33, live);
+  }
+  Material m;
+  m.albedoMap = c.image;
+  m.albedoWeight = 1;
+  m.emissive = Color(1.12);
+  return m;
+}
 Material display(Surface s) {
   bool instrument = s == Ready || s == Active || s == Alarm,
        led = s == Destination || s == Return;
@@ -479,6 +576,12 @@ Material material(Surface s) {
   case Warning:
   case Plate:
     return display(s);
+  case Grid:
+  case Trip:
+  case Trend:
+  case DispatchLoad:
+  case GeneratorPanel:
+    return gridDisplay(s);
   default:
     return relief(s);
   }
@@ -516,6 +619,7 @@ Model Tooling::finish() {
       library.emplace(kind, material(kind));
     result.push_back({std::make_shared<Mesh>(std::move(m)), library.at(kind)});
   }
+  layers.clear();
   return result;
 }
 void Tooling::patch(Finish f, unsigned nu, unsigned nv, V out,

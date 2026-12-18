@@ -17,6 +17,7 @@ struct Stock {
 struct Supply {
   double power{}, water{}, sewage{};
   bool freight{}, fault{}, intrusion{}, shutdown{};
+  unsigned regional{};
   bool operator==(const Supply &) const = default;
 };
 enum class Action {
@@ -53,7 +54,8 @@ struct Line {
   int offsetMicrons{};
   static Line open(const city::Plant &);
   void refresh(const city::Plant &);
-  Result act(Action, const city::Plant &, unsigned quality = 10000);
+  Result act(Action, const city::Plant &, unsigned quality = 10000,
+             unsigned difficulty = 10000);
   void step();
   bool operator==(const Line &) const = default;
 };

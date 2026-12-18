@@ -1,4 +1,5 @@
 #include "game/industrial/view.hpp"
+#include "engine/architecture/power_site.hpp"
 #include "game/runtime/settlement_landscape.hpp"
 #include <format>
 #include <iostream>
@@ -18,6 +19,8 @@ View::View(const RuntimeConfig &c)
   // elevation grid remains the datum for the through road and bus.
   for (auto &v : ground->vertices) {
     auto q = campus.source.local(Point(v.position));
+    if (q.x < -168 && q.x > -264 && q.y > -43 && q.y <= 18)
+      v.position.z = float(campus.source.frame.origin.z - .25);
     if (q.x < -44 && q.x > -283 && q.y > 18 && q.y < 82) {
       double cut = .17;
       if (auto i = game.field.branch(q);
@@ -35,6 +38,8 @@ View::View(const RuntimeConfig &c)
   models.planting = city::plantStreets(s);
   std::erase_if(models.planting.trees, [&](auto &tree) {
     Point spot = campus.source.local(Point(tree.transform[3]));
+    if (spot.x < -176 && spot.x > -256 && spot.y > -33 && spot.y <= 19)
+      return true;
     if (spot.x < -27 && spot.x > -282 && spot.y > 19 && spot.y < 81)
       return true;
     if (campus.paved(campus.source.local(Point(tree.transform[3]))))
@@ -161,6 +166,41 @@ void drawScene(Frame &frame, const Commute &game, const Models &models,
       emit(campus.source.frame.world(p), strength, range);
       frame.lights.back().colorIntensity = {color, float(strength)};
     };
+    auto local = architecture::powerSite::local(pos);
+    if (!models.stationShell.empty() && daylight > 0 &&
+        std::abs(local.x) < 75 && local.y > -12) {
+      auto station = localYard * move({architecture::powerSite::origin, 0}) *
+                     glm::rotate(M(1), pi, Z);
+      draw(models.stationShell, station);
+      draw(models.switchyard, station);
+      draw(models.freight, station);
+      if (local.y > -4) {
+        draw(models.turbine, station);
+        draw(models.pump, station);
+        draw(models.beacon[s.controls.pumpFault], station);
+        draw(models.controlRoom, station);
+        draw(models.scada[game.power().balance.state != energy::State::Normal],
+             station);
+      }
+      if (game.atPower()) {
+        auto lum = [&](V p, double intensity, double range, Color color) {
+          shine(V(architecture::powerSite::origin - Point(p), p.z), intensity,
+                range, color);
+        };
+        for (double y : {22., 28., 36., 43.})
+          for (double x : {-18., -8.})
+            lum({x, y, 8.64}, 90., 14., {1, .89, .716});
+        for (double x : {-8., -3.})
+          for (double y : {37., 42.})
+            lum({x, y, 4.07}, 16., 7., {.796, .907, 1.});
+        lum({-3.42, 26.8, 3.48}, 12., 5., {1, .737, .422});
+        lum({-10.4, 24, 4.5}, 19., 7., {.51, .827, 1.});
+        lum({-3.1, 18.33, 5.08}, 39., 9., {1., .808, .612});
+        lum({18.66, 12.31, 7.68}, 141., 13., {1., .9, .77});
+        draw(models.road, localYard);
+        return;
+      }
+    }
     auto selected = field.branch(pos);
     if (daylight > 0)
       draw(models.road, localYard);
@@ -303,7 +343,11 @@ void drawScene(Frame &frame, const Commute &game, const Models &models,
           for (double station : {.186, .473, .814}) {
             auto source = h.yard({h.width * side, h.depth * station});
             light(campus.world(source) + Z * (h.height - 1.61),
-                  s.line.service.power ? 1.05 * h.height * h.height : 2.,
+                  s.line.service.power &&
+                          !(s.line.service.regional &
+                            employment::bit(employment::PauseReason::Power))
+                      ? 1.05 * h.height * h.height
+                      : 2.,
                   h.height * 1.43);
           }
       }
@@ -405,7 +449,12 @@ void drawScene(Frame &frame, const Commute &game, const Models &models,
     if (k) {
       for (double x : {-2.7, 2.7})
         for (double y : {2., 6., 10.})
-          light(r.frame.world({x, y, 4.692}), s.line.service.power ? 21 : 1.,
+          light(r.frame.world({x, y, 4.692}),
+                s.line.service.power &&
+                        !(s.line.service.regional &
+                          employment::bit(employment::PauseReason::Power))
+                    ? 21
+                    : 1.,
                 7.65);
     } else
       for (double y : {1.6, 4.3})
@@ -469,7 +518,9 @@ void drawScene(Frame &frame, const Commute &game, const Models &models,
 }
 void View::update(Frame &f, const Window &w, const FrameTiming &time,
                   float aspect, unsigned index) {
-  if (config.undergroundReplay)
+  if (config.energyReplay)
+    game.energyLoop(index);
+  else if (config.undergroundReplay)
     game.explore(index);
   else if (config.campusReplay)
     game.walkthrough(index);
@@ -523,9 +574,28 @@ void View::update(Frame &f, const Window &w, const FrameTiming &time,
     models.tunnels(game.field);
     models.laboratory(game.field.lab);
   }
+  if (game.inField() &&
+      std::abs(game.position().x - architecture::powerSite::origin.x) < 65 &&
+      game.position().y < 32 && models.stationShell.empty()) {
+    models.powerStation();
+    models.stockyard();
+    auto count = [](const Model &m) {
+      std::uint64_t n = 0;
+      for (auto &p : m)
+        n += p.mesh->indices.size() / 3;
+      return n;
+    };
+    std::clog << "[Plant meshes] shell=" << count(models.stationShell)
+              << " yard=" << count(models.switchyard)
+              << " train=" << count(models.turbine)
+              << " control=" << count(models.controlRoom)
+              << " pump=" << count(models.pump)
+              << " freight=" << count(models.freight) << '\n';
+  }
   drawScene(f, game, models, aspect, config.campusReplay && index == 0);
   auto [width, height] = w.pixels();
-  if (!config.hideHud && (!config.undergroundReplay || index == 7) &&
+  if ((!config.energyReplay || index >= 3) && !config.hideHud &&
+      (!config.undergroundReplay || index == 7) &&
       (!config.campusReplay || index == 3 || index == 7))
     f.overlay = hud(game, width, height);
   else

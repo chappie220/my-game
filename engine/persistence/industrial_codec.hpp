@@ -53,24 +53,33 @@ template <class IO, class State> void rows(IO &io, State &s, unsigned version) {
   auto &j = l.jobs;
   io.row(j.player, j.nextSequence);
   enumeration(io, j.occupation,
-              version == 3 ? Occupation::LabResearcher
-              : campus     ? Occupation::AutomotiveAssembler
-                           : Occupation::BusDriver);
-  for (unsigned i = 0; i < (version == 3 ? 5u : campus ? 3u : 2u); i++) {
+              version >= 4   ? Occupation::MechanicalTechnician
+              : version == 3 ? Occupation::LabResearcher
+              : campus       ? Occupation::AutomotiveAssembler
+                             : Occupation::BusDriver);
+  for (unsigned i = 0; i < (version >= 4   ? 7u
+                            : version == 3 ? 5u
+                            : campus       ? 3u
+                                           : 2u);
+       i++) {
     auto &c = j.careers[i];
     io.row(c.qualified, c.xp, c.exams);
   }
   auto &t = j.task;
   io.row(t.instance, t.unit, t.quote.base, t.quote.difficulty, t.quote.skill,
          t.retries, t.quality, t.pauses);
+  if constexpr (!write)
+    if (version < 4 && t.instance)
+      check(t.quote.difficulty == 10000);
   enumeration(io, t.stage, Stage::Abandoned);
   if (campus) {
     enumeration(io, t.owner,
-                version == 3 ? Occupation::LabResearcher
-                             : Occupation::AutomotiveAssembler);
+                version >= 4   ? Occupation::MechanicalTechnician
+                : version == 3 ? Occupation::LabResearcher
+                               : Occupation::AutomotiveAssembler);
     io.row(t.fasteners);
   }
-  if (version == 3) {
+  if (version >= 3) {
     io.row(s.lift.level, s.lift.target, s.lift.height, s.miscalibrated);
     if constexpr (write) {
       io.row(s.mined.size());
@@ -82,6 +91,27 @@ template <class IO, class State> void rows(IO &io, State &s, unsigned version) {
         io.row(id, count);
         check(id && count && s.mined.emplace(id, count).second);
       }
+  }
+  if (version >= 4) {
+    auto &c = s.controls;
+    io.row(c.brownout, c.pumpFault, c.waterCut, c.sewerCut, c.noTreatment,
+           c.wasteFull, c.freightCut, c.shutdown, u.regional);
+    io.row(s.inspection.readings[0], s.inspection.readings[1],
+           s.inspection.readings[2], s.inspection.failedTest);
+    auto &chain = s.chain;
+    io.row(chain.ticks, chain.playerOre, chain.pendingOre, chain.mineOpen,
+           chain.route.portal, chain.route.next, chain.market.demandBP);
+    for (unsigned i = 0; i < economy::goods; i++) {
+      auto &bin = chain.stock[i];
+      io.row(bin.available, bin.reserved, bin.inProgress, bin.inTransit,
+             bin.awaiting, bin.finished, bin.delivered, bin.scrap, bin.imported,
+             bin.produced, bin.consumed);
+      auto &truck = chain.route.trucks[i];
+      io.row(truck.id, truck.lots, truck.eta, truck.price);
+      auto &w = chain.work[i];
+      enumeration(io, w.phase, industry::BatchPhase::Inspection);
+      io.row(w.remaining, w.blockage);
+    }
   }
   if constexpr (write) {
     io.row(j.ledger.wallet(), j.ledger.payroll(), j.ledger.entries().size());
@@ -147,7 +177,8 @@ inline void validate(const IndustrialState &s) {
   for (double n : {u.power, u.water, u.sewage})
     check(n >= 0 && std::isfinite(n));
   check(l.part <= 2 && l.fixture <= 2 &&
-        (l.offsetMicrons == 0 || l.offsetMicrons == 90) && t.pauses < 1024);
+        (l.offsetMicrons == 0 || l.offsetMicrons == 90) && t.pauses < 4096 &&
+        u.regional < 4096);
   check(l.robot.tick <= industry::Robot::duration &&
         l.robot == industry::Robot::at(l.robot.tick));
   auto lift = s.lift;
@@ -158,14 +189,33 @@ inline void validate(const IndustrialState &s) {
   check(lift.height >= ends.first && lift.height <= ends.second);
   if (lift.moving())
     check(!s.rider);
+  check(s.chain.conserved() && s.chain.market.demandBP >= 5000 &&
+        s.chain.market.demandBP <= 20000 &&
+        s.chain.playerOre <= j.careers[3].qualified);
+  for (auto &w : s.chain.work)
+    check(w.blockage < 4096);
+  for (auto reading : s.inspection.readings)
+    check(reading <= 100000);
   if (t.owner == Occupation::Miner)
     check(t.stage != Stage::Rework && t.stage != Stage::Clamped && !t.retries);
   if (t.owner == Occupation::LabResearcher && t.stage == Stage::Settled)
     check(underground::scan(t.instance, s.miscalibrated).passes());
+  if (technician(t.owner) && t.active()) {
+    if (t.owner == Occupation::MechanicalTechnician)
+      check(s.controls.pumpFault);
+    const auto &log = s.inspection.readings;
+    if (t.stage != Stage::Claimed)
+      check(log[0]);
+    if (t.stage == Stage::Clamped || t.stage == Stage::Running ||
+        t.stage == Stage::AwaitingInspection)
+      check(log[1]);
+    if (t.stage == Stage::Running || t.stage == Stage::AwaitingInspection)
+      check(log[2]);
+  }
   bool field = fieldWork(t.owner);
   if (field)
     check(!a.reserved && !a.inProgress && !a.awaiting && !a.rework &&
-          !t.pauses && t.instance);
+          !(t.pauses & ~bit(PauseReason::Manual)) && t.instance);
   else
     check(a.reserved == (t.stage == Stage::Reserved) &&
           a.inProgress ==
@@ -191,7 +241,8 @@ inline void validate(const IndustrialState &s) {
     check(!t.fasteners);
   if (t.instance) {
     check(t.instance + 1 == j.nextSequence &&
-          t.quote.base == trade(t.owner).base && t.quote.difficulty == 10000);
+          t.quote.base == trade(t.owner).base && t.quote.difficulty >= 5000 &&
+          t.quote.difficulty <= 23000);
     Career atClaim = j.careers[unsigned(t.owner)];
     if (t.stage == Stage::Settled) {
       check(atClaim.qualified > 0);
@@ -217,10 +268,12 @@ inline void validate(const IndustrialState &s) {
   check(j.careers[0].qualified + j.careers[2].qualified ==
         a.finished + a.shipped);
   check(j.careers[0].qualified + j.careers[2].qualified +
-            j.careers[3].qualified + j.careers[4].qualified ==
+            j.careers[3].qualified + j.careers[4].qualified +
+            j.careers[5].qualified + j.careers[6].qualified ==
         units);
   check(units == a.finished + a.shipped + j.careers[3].qualified +
-                     j.careers[4].qualified &&
+                     j.careers[4].qualified + j.careers[5].qualified +
+                     j.careers[6].qualified &&
         !j.careers[1].qualified);
   if (!field && t.stage == Stage::Running)
     check(l.robot.tick < industry::Robot::duration && l.part &&

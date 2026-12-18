@@ -1,4 +1,5 @@
 #include "engine/architecture/research.hpp"
+#include "engine/architecture/power_site.hpp"
 namespace omg::architecture {
 using namespace underground;
 Research::Research(const Campus &c, const city::Snapshot &s,
@@ -32,6 +33,9 @@ Research::Research(const Campus &c, const city::Snapshot &s,
           std::abs(a.x + 33.) < 5 && std::abs(a.x - b.x) < .5)
         access = true;
     }
+  put(city::derive(c.plant, 734), Purpose::Foundation,
+      V(powerSite::origin - Point(39, 53), -1.),
+      V(powerSite::origin + Point(39, 0), 0.), 10);
   put(city::derive(c.plant, 733), Purpose::Utility, {-278, 22, -2.7},
       {-27, 23, -1.5}, 9);
   auto prospecting =
@@ -83,6 +87,8 @@ std::optional<unsigned> Research::branch(Point q) const {
   return {};
 }
 std::optional<double> Research::ground(Point q, const Lift &lift) const {
+  if (powerSite::contains(q))
+    return powerSite::clear(q) ? std::optional(0.) : std::nullopt;
   if (q.x > -27 || q.x < -279 || q.y < 21)
     return {};
   if (q.x > -45)

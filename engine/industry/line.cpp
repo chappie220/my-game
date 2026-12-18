@@ -19,7 +19,8 @@ void Line::refresh(const city::Plant &p) {
   auto &task = jobs.task;
   if (employment::fieldWork(task.owner))
     return;
-  unsigned reasons = task.pauses & bit(PauseReason::Manual);
+  unsigned reasons =
+      (task.pauses & bit(PauseReason::Manual)) | service.regional;
   auto add = [&](bool blocked, PauseReason reason) {
     if (blocked)
       reasons |= bit(reason);
@@ -35,7 +36,8 @@ void Line::refresh(const city::Plant &p) {
   add(stock.finished >= stock.capacity, PauseReason::Full);
   task.pauses = reasons;
 }
-Result Line::act(Action action, const city::Plant &p, unsigned quality) {
+Result Line::act(Action action, const city::Plant &p, unsigned quality,
+                 unsigned difficulty) {
   auto &t = jobs.task;
   auto &s = stock;
   refresh(p);
@@ -47,7 +49,7 @@ Result Line::act(Action action, const city::Plant &p, unsigned quality) {
   case Action::Claim:
     if (t.active() || jobs.occupation == employment::Occupation::BusDriver)
       return Result::WrongStage;
-    jobs.claim(10000);
+    jobs.claim(difficulty);
     part = fixture = 0;
     offsetMicrons = 0;
     robot = Robot::at(0);
@@ -58,18 +60,22 @@ Result Line::act(Action action, const city::Plant &p, unsigned quality) {
     t.pauses ^= bit(PauseReason::Manual);
     break;
   case Action::Deliver:
-    if (!service.freight || service.shutdown)
-      return Result::Blocked;
-    if (s.delivered >= UINT64_MAX - s.initial)
-      throw std::overflow_error("delivery counter");
-    ++s.delivered;
-    ++s.available;
-    break;
   case Action::Ship:
-    if (!service.freight || !s.finished || service.shutdown)
+    if (!service.freight || service.shutdown ||
+        (service.regional &
+         (bit(PauseReason::Freight) | bit(PauseReason::Shutdown))))
       return Result::Blocked;
-    --s.finished;
-    ++s.shipped;
+    if (action == Action::Deliver) {
+      if (s.delivered >= UINT64_MAX - s.initial)
+        throw std::overflow_error("delivery counter");
+      ++s.delivered;
+      ++s.available;
+    } else {
+      if (!s.finished)
+        return Result::Blocked;
+      --s.finished;
+      ++s.shipped;
+    }
     break;
   case Action::Abandon:
     if (!t.active())

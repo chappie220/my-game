@@ -65,15 +65,16 @@ Specification specification(Machine kind) {
 Operation operation(const Line &line) {
   using enum Operation;
   auto &t = line.jobs.task;
-  if (line.service.shutdown)
+  if (line.service.shutdown ||
+      (line.service.regional & bit(PauseReason::Shutdown)))
     return Stopped;
-  if (line.service.fault)
+  if (line.service.fault || (line.service.regional & bit(PauseReason::Fault)))
     return Fault;
   if (t.pauses & bit(PauseReason::Manual))
     return Maintenance;
   if (t.pauses & bit(PauseReason::Stockout))
     return Starved;
-  if (t.pauses)
+  if (t.pauses || line.service.regional)
     return Paused;
   return t.stage == Stage::Running ? Running : Idle;
 }
