@@ -27,6 +27,7 @@ enum class Surface {
   Glass,
   Wire,
   SolarGlass,
+  ScreenGlass,
   Weathered,
   Tyre,
   Concrete,
@@ -37,11 +38,20 @@ enum class Surface {
   Vinyl,
   Fabric,
   Wood,
+  TunnelLamp,
+  Headliner,
   White,
   Amber,
   Red,
   Green,
   Destination,
+  B2North,
+  B2South,
+  B3North,
+  B3South,
+  RailMap,
+  Kiosk,
+  RouteStrip,
   Return,
   Map,
   Sign,
@@ -100,7 +110,20 @@ struct Tooling {
 Piece placard(std::u32string_view, V center, V span, double height);
 Model equipment(industry::Machine);
 Model controls(int, Point, Surface);
+struct TransitModels {
+  Model concourse, stairs, entrance, gates, platform, psd, car, nose, trainDoor,
+      gangway, tunnel, locomotive, hopper, flat, ore, siding, hsr, land, stop,
+      streetLights, backdrop, warehouse, planter;
+  Model stationSigns[3], trainSigns[2];
+  Model atlas[3], block[3], skyline[3], lineSigns[2], boards[12];
+  void subway();
+  void railway(const transport::Network &);
+  void district(const transport::Network &);
+  explicit TransitModels(const transport::Network &);
+};
 struct Models {
+  std::unique_ptr<TransitModels> transit;
+  Model otherSigns[4];
   Model stationShell, switchyard, turbine, controlRoom, pump, freight, scada[2],
       beacon[2];
   void powerStation();
@@ -126,6 +149,10 @@ struct Models {
   void rooms(const Commute &);
   void cell(Tooling &, const architecture::Room &);
 };
+inline constexpr V mapEye{-612, -2092, 1364};
+std::shared_ptr<Overlay> transitMap(const transport::Network &,
+                                    const glm::mat4 &, int, int);
+void drawDistrict(Frame &, const Commute &, const Models &, float, bool);
 void drawScene(Frame &, const Commute &, const Models &, float aspect,
                bool overview);
 } // namespace omg::industrial

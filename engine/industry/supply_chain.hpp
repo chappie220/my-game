@@ -2,6 +2,7 @@
 #include "engine/economy/trade.hpp"
 #include "engine/energy/distribution.hpp"
 #include "engine/industry/line.hpp"
+#include "engine/transport/railway.hpp"
 #include <vector>
 namespace omg::industry {
 using economy::Good;
@@ -33,6 +34,7 @@ struct SupplyChain {
   std::array<Batch, economy::goods> work{};
   economy::TradeRoute route;
   economy::Market market;
+  transport::Railway rail;
   bool mineOpen{true};
   Id ticks{}, playerOre{}, pendingOre{};
   SupplyChain();

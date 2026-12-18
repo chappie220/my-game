@@ -208,7 +208,7 @@ Material gridDisplay(Surface s) {
 }
 Material display(Surface s) {
   bool instrument = s == Ready || s == Active || s == Alarm,
-       led = s == Destination || s == Return;
+       led = s == Destination || s == Return || (s >= B2North && s <= B3South);
   bool lab = s == Report || s == Reject || s == Verified;
   Canvas c(1024, lab || instrument || s == Module || s == Panel || s == Axes
                      ? 576
@@ -314,8 +314,13 @@ Material display(Surface s) {
     }
   } else if (led) {
     c.rect(0, 0, c.w, c.h, 0x090f13);
-    c.text(s == Destination ? U"B1  INDUSTRIAL PARK" : U"B1   RESIDENCE", 24,
-           68, 976, 105, 0xff992f);
+    c.text(s == B2North       ? U"B2   CENTRAL M1"
+           : s == B2South     ? U"B2   FOOD PARK"
+           : s == B3North     ? U"B3   HSR HUB"
+           : s == B3South     ? U"B3   POWER PARK"
+           : s == Destination ? U"B1  INDUSTRIAL PARK"
+                              : U"B1   RESIDENCE",
+           24, 68, 976, 105, 0xff992f);
     for (int y = 0; y < c.h; y++)
       for (int x = 0; x < c.w; x++)
         if (x % 5 == 0 || y % 5 == 0)
@@ -530,10 +535,66 @@ Material relief(Surface s) {
   }
   return m;
 }
+Material transitPanel(Surface s) {
+  bool strip = s == RouteStrip, kiosk = s == Kiosk;
+  Canvas c(1024, strip ? 128 : 1024);
+  constexpr unsigned white = 0xeaf4ed, ink = 0x122837, sea = 0x087c7b;
+  c.rect(0, 0, 1024, c.h, kiosk ? ink : white);
+  if (strip) {
+    c.rect(0, 0, 163, 128, sea);
+    c.text(U"M1", 10, 64, 144, 92, white);
+    c.rect(253, 54, 660, 10, sea);
+    for (int i = 0; i < 3; i++) {
+      int x = 253 + i * 330;
+      c.rect(x - 17, 42, 34, 34, sea);
+      c.rect(x - 9, 50, 18, 18, white);
+      c.text(std::array{U"WORKS", U"CENTRAL", U"HSR HUB"}[i], x - 104, 101, 208,
+             29, ink);
+    }
+  } else {
+    c.rect(0, 0, 1024, 148, sea);
+    c.text(kiosk ? U"M1    TICKETS" : U"M1    TRANSFER MAP", 34, 69, 933, 84,
+           white);
+    if (kiosk) {
+      for (int k = 0; k < 3; k++) {
+        c.rect(48, 210 + k * 199, 923, 163, 0x265774);
+        c.text(
+            std::array{U"01    WORKS", U"02    CENTRAL", U"03    HSR HUB"}[k],
+            92, 294 + k * 199, 819, 72, white);
+      }
+      c.rect(48, 836, 923, 129, 0xf1ac33);
+      c.text(U"TAP CARD    3.00", 60, 903, 900, 69, ink);
+    } else {
+      for (int k = 0; k < 8; k++) {
+        c.rect(52, 210 + 92 * k, 920, 4, 0xc5d4d6);
+        c.rect(90 + 118 * k, 181, 4, 757, 0xc5d4d6);
+      }
+      for (int x = 0; x < 780; x++) {
+        c.rect(106 + x, 342 + int(123 * sin(x * .009)), 12, 13, 0xd88823);
+        c.rect(106 + x, 557, 12, 17, sea);
+        c.rect(106 + x, 752 - int(256 * exp(-pow((x - 466.) / 187., 2))), 13,
+               12, 0xad3856);
+      }
+      for (int j = 0; j < 3; j++) {
+        c.rect(101 + j * 381, 536, 58, 58, ink);
+        c.rect(109 + j * 381, 544, 42, 42, white);
+        c.text(std::array{U"WORKS", U"CENTRAL", U"HSR HUB"}[j], 17 + j * 379,
+               642, 235, 48, ink);
+      }
+      c.text(U"B1    B2    B3     /    M1", 31, 954, 964, 44, ink);
+    }
+  }
+  Material m;
+  m.albedoMap = c.image;
+  m.albedoWeight = 1;
+  m.emissive = Color(strip ? 1.1 : .62);
+  return m;
+}
 Material material(Surface s) {
   Material m;
   switch (s) {
   case Wire:
+  case ScreenGlass:
   case SolarGlass:
   case Glass:
     m.model = Material::Model::Glass;
@@ -549,6 +610,12 @@ Material material(Surface s) {
   case Matte:
     m.roughness = .52;
     break;
+  case Headliner:
+    m.roughness = .831;
+    break;
+  case TunnelLamp:
+    m.emissive = {.472, .571, .628};
+    break;
   case White:
     m.emissive = {3.3, 3.1, 2.85};
     break;
@@ -561,6 +628,14 @@ Material material(Surface s) {
   case Red:
     m.emissive = {3, .015, .006};
     break;
+  case RailMap:
+  case Kiosk:
+  case RouteStrip:
+    return transitPanel(s);
+  case B2North:
+  case B2South:
+  case B3North:
+  case B3South:
   case Destination:
   case Return:
   case Sign:
@@ -638,8 +713,9 @@ void Tooling::patch(Finish f, unsigned nu, unsigned nv, V out,
       p.position = fn(u, v);
       p.uv = glm::vec2(u, v) * scale;
       p.albedo = f.c;
-      p.metalRough = f.kind == Wire         ? glm::vec2(-26, .5)
-                     : f.kind == SolarGlass ? glm::vec2(-27, .15)
+      p.metalRough = f.kind == Wire          ? glm::vec2(-26, .5)
+                     : f.kind == ScreenGlass ? glm::vec2(-28, .17)
+                     : f.kind == SolarGlass  ? glm::vec2(-27, .15)
                      : f.kind == Glass
                          ? city::home::finish(city::home::Finish::Glass, .17)
                          : glm::vec2(0, f.kind == Brushed       ? 24

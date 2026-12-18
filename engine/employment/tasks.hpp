@@ -14,7 +14,8 @@ enum class Occupation {
   Miner,
   LabResearcher,
   PowerPlantTechnician,
-  MechanicalTechnician
+  MechanicalTechnician,
+  MetroDriver
 };
 struct Trade {
   std::string_view title;
@@ -22,22 +23,26 @@ struct Trade {
   unsigned parts;
 };
 // Preserve the original occupation indices in world records.
-inline constexpr std::array<std::string_view, 7> catalog{
+inline constexpr std::array<std::string_view, 8> catalog{
     "IndustrialRobotOperator", "BusDriver",
     "AutomotiveAssembler",     "Miner",
     "LabResearcher",           "PowerPlantTechnician",
-    "MechanicalTechnician"};
+    "MechanicalTechnician",    "MetroDriver"};
 inline constexpr Trade robotOperator{catalog[0], 15000, 100};
 inline constexpr Trade assembler{catalog[2], 10000, 1};
 inline constexpr Trade miner{catalog[3], 12000, 1},
     researcher{catalog[4], 80000, 1}, powerTech{catalog[5], 25000, 1},
-    mechanic{catalog[6], 30000, 1};
+    mechanic{catalog[6], 30000, 1}, busDriver{catalog[1], 20000, 1},
+    metroDriver{catalog[7], 35000, 1};
+inline bool driver(Occupation o) {
+  return o == Occupation::BusDriver || o == Occupation::MetroDriver;
+}
 inline bool technician(Occupation o) {
   return o == Occupation::PowerPlantTechnician ||
          o == Occupation::MechanicalTechnician;
 }
 inline bool fieldWork(Occupation o) {
-  return technician(o) || o == Occupation::Miner ||
+  return driver(o) || technician(o) || o == Occupation::Miner ||
          o == Occupation::LabResearcher;
 }
 inline const Trade &trade(Occupation o) {
@@ -55,7 +60,9 @@ inline const Trade &trade(Occupation o) {
   case Occupation::MechanicalTechnician:
     return mechanic;
   case Occupation::BusDriver:
-    throw std::logic_error("driver has no production offer");
+    return busDriver;
+  case Occupation::MetroDriver:
+    return metroDriver;
   }
   throw std::logic_error("invalid occupation");
 }

@@ -26,7 +26,7 @@ with tempfile.TemporaryDirectory() as tmp:
     assert len(files) == 8 and result.stdout.count("[Underground] frame=") == 8
     assert "core and synchronization validation requested" in result.stdout
     assert "cents=92000 receipts=2" in result.stdout and "Rendered=8 " in result.stdout
-    assert slot.read_bytes().startswith(b"OMG-WORLD-3 ") and b"industrial-city/4" in slot.read_bytes()
+    assert slot.read_bytes().startswith(b"OMG-WORLD-3 ") and b"industrial-city/5" in slot.read_bytes()
     restart = subprocess.run(common + ["--settlement","study-industrial-city","--frames","1"],
         text=True,stdout=subprocess.PIPE,stderr=subprocess.STDOUT)
     print(restart.stdout)

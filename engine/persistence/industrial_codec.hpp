@@ -53,11 +53,13 @@ template <class IO, class State> void rows(IO &io, State &s, unsigned version) {
   auto &j = l.jobs;
   io.row(j.player, j.nextSequence);
   enumeration(io, j.occupation,
-              version >= 4   ? Occupation::MechanicalTechnician
+              version >= 5   ? Occupation::MetroDriver
+              : version >= 4 ? Occupation::MechanicalTechnician
               : version == 3 ? Occupation::LabResearcher
               : campus       ? Occupation::AutomotiveAssembler
                              : Occupation::BusDriver);
-  for (unsigned i = 0; i < (version >= 4   ? 7u
+  for (unsigned i = 0; i < (version >= 5   ? 8u
+                            : version >= 4 ? 7u
                             : version == 3 ? 5u
                             : campus       ? 3u
                                            : 2u);
@@ -74,7 +76,8 @@ template <class IO, class State> void rows(IO &io, State &s, unsigned version) {
   enumeration(io, t.stage, Stage::Abandoned);
   if (campus) {
     enumeration(io, t.owner,
-                version >= 4   ? Occupation::MechanicalTechnician
+                version >= 5   ? Occupation::MetroDriver
+                : version >= 4 ? Occupation::MechanicalTechnician
                 : version == 3 ? Occupation::LabResearcher
                                : Occupation::AutomotiveAssembler);
     io.row(t.fasteners);
@@ -112,6 +115,19 @@ template <class IO, class State> void rows(IO &io, State &s, unsigned version) {
       enumeration(io, w.phase, industry::BatchPhase::Inspection);
       io.row(w.remaining, w.blockage);
     }
+  }
+  if (version >= 5) {
+    auto &m = s.mobility;
+    auto &passenger = m.ride;
+    auto &d = m.duty;
+    auto &rail = s.chain.rail;
+    enumeration(io, passenger.line, transport::Service::Metro);
+    io.row(passenger.vehicle, passenger.car, passenger.local.x,
+           passenger.local.y, passenger.local.z);
+    enumeration(io, d.line, transport::Service::Metro);
+    io.row(d.start, d.legs, d.dispatched, m.delay2, m.delay3, m.delayM, m.card,
+           m.transfers, m.paid);
+    io.row(rail.tick, rail.manifest, rail.received, rail.delivered, rail.load);
   }
   if constexpr (write) {
     io.row(j.ledger.wallet(), j.ledger.payroll(), j.ledger.entries().size());
@@ -224,7 +240,25 @@ inline void validate(const IndustrialState &s) {
           a.rework == (t.stage == Stage::Rework));
   check(t.stage != Stage::Accepted &&
         (t.stage == Stage::Offered) == (t.instance == 0));
-  check(t.owner != Occupation::BusDriver);
+  auto &m = s.mobility;
+  auto &ride = m.ride;
+  auto &d = m.duty;
+  check(m.delay2 <= s.tick && m.delay3 <= s.tick && m.delayM <= s.tick &&
+        m.card <= 10000);
+  if (ride.aboard())
+    check(!s.rider && !s.crossing && transport::interior(ride) &&
+          ride.vehicle < (ride.line == transport::Service::Metro ? 1u : 2u));
+  else
+    check(ride == transport::Attachment{});
+  check(d.legs <= 2 && (d.start == 0 || d.start == 2));
+  if (driver(t.owner) && t.active()) {
+    check(ride.line == d.line && ride.aboard() && d.legs < 2 &&
+          (d.line == transport::Service::Metro) ==
+              (t.owner == Occupation::MetroDriver));
+    check((t.stage == Stage::Claimed && !d.dispatched && !d.legs) ||
+          t.stage == Stage::Running);
+  } else
+    check(!d.dispatched);
   if (t.active())
     check(j.occupation == t.owner);
   bool assembling = t.owner == Occupation::AutomotiveAssembler;
@@ -269,12 +303,13 @@ inline void validate(const IndustrialState &s) {
         a.finished + a.shipped);
   check(j.careers[0].qualified + j.careers[2].qualified +
             j.careers[3].qualified + j.careers[4].qualified +
-            j.careers[5].qualified + j.careers[6].qualified ==
+            j.careers[5].qualified + j.careers[6].qualified +
+            j.careers[1].qualified + j.careers[7].qualified ==
         units);
   check(units == a.finished + a.shipped + j.careers[3].qualified +
                      j.careers[4].qualified + j.careers[5].qualified +
-                     j.careers[6].qualified &&
-        !j.careers[1].qualified);
+                     j.careers[6].qualified + j.careers[1].qualified +
+                     j.careers[7].qualified);
   if (!field && t.stage == Stage::Running)
     check(l.robot.tick < industry::Robot::duration && l.part &&
           l.part == l.fixture);

@@ -30,7 +30,7 @@ void Employment::reject() {
   task.stage = Stage::Rework;
 }
 void Employment::claim(unsigned difficulty) {
-  if (task.active() || occupation == Occupation::BusDriver)
+  if (task.active())
     throw std::logic_error("invalid operator claim");
   if (nextSequence == UINT64_MAX)
     throw std::overflow_error("task sequence exhausted");

@@ -122,7 +122,7 @@ void migration(const std::filesystem::path &dir) {
   game.save();
   std::ifstream file(dir / "fresh");
   std::string data((std::istreambuf_iterator<char>(file)), {});
-  auto at = data.find("industrial-city/4\n");
+  auto at = data.find("industrial-city/5\n");
   CHECK(at != std::string::npos);
   auto start = data.find('\n', at) + 1;
   std::istringstream body(data.substr(start));
@@ -130,17 +130,23 @@ void migration(const std::filesystem::path &dir) {
   for (std::string line; std::getline(body, line);)
     rows.push_back(line + "\n");
   // Shared motion + inventory + six axes + player + trade precede careers.
-  CHECK(rows.size() == 37 + 4 * economy::goods);
-  for (unsigned ver : {1u, 2u, 3u}) {
+  CHECK(rows.size() == 43 + 4 * economy::goods);
+  for (unsigned ver : {1u, 2u, 3u, 4u}) {
     std::string old =
         data.substr(0, at) + "industrial-city/" + std::to_string(ver) + "\n";
-    for (unsigned i = 0; i < 19 + (ver == 3 ? 5u : ver + 1); i++)
+    for (unsigned i = 0; i < 19 + (ver == 4   ? 7u
+                                   : ver == 3 ? 5u
+                                              : ver + 1);
+         i++)
       old += rows.at(i);
-    old += rows.at(26) + rows.at(27);
+    old += rows.at(27) + rows.at(28);
     if (ver >= 2)
-      old += rows.at(28) + rows.at(29);
-    if (ver == 3)
-      old += rows.at(30) + rows.at(31);
+      old += rows.at(29) + rows.at(30);
+    if (ver >= 3)
+      old += rows.at(31) + rows.at(32);
+    if (ver == 4)
+      for (size_t k = 33; k < rows.size() - 7; k++)
+        old += rows.at(k);
     old += rows.at(rows.size() - 2);
     std::uint64_t hash = 14695981039346656037ULL;
     for (unsigned char ch : old)
