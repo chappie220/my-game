@@ -8,7 +8,8 @@ using enum Service;
 void Commute::transitWalk(Point target) {
   auto &s = state();
   for (int i = 0; i < 22000; i++) {
-    auto delta = s.journey.aboard != transport::Train::None
+    auto delta = s.voyage.aboard() ? target - Point(s.voyage.local)
+                 : s.journey.aboard != transport::Train::None
                      ? target - Point(s.journey.local)
                  : s.mobility.ride.aboard()
                      ? target - Point(s.mobility.ride.local)

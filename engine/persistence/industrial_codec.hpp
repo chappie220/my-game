@@ -53,13 +53,15 @@ template <class IO, class State> void rows(IO &io, State &s, unsigned version) {
   auto &j = l.jobs;
   io.row(j.player, j.nextSequence);
   enumeration(io, j.occupation,
-              version >= 6   ? Occupation::HsrDriver
+              version >= 7   ? Occupation::AirlinePilot
+              : version >= 6 ? Occupation::HsrDriver
               : version >= 5 ? Occupation::MetroDriver
               : version >= 4 ? Occupation::MechanicalTechnician
               : version == 3 ? Occupation::LabResearcher
               : campus       ? Occupation::AutomotiveAssembler
                              : Occupation::BusDriver);
-  for (unsigned i = 0; i < (version >= 6   ? 9u
+  for (unsigned i = 0; i < (version >= 7   ? 10u
+                            : version >= 6 ? 9u
                             : version >= 5 ? 8u
                             : version >= 4 ? 7u
                             : version == 3 ? 5u
@@ -78,7 +80,8 @@ template <class IO, class State> void rows(IO &io, State &s, unsigned version) {
   enumeration(io, t.stage, Stage::Abandoned);
   if (campus) {
     enumeration(io, t.owner,
-                version >= 6   ? Occupation::HsrDriver
+                version >= 7   ? Occupation::AirlinePilot
+                : version >= 6 ? Occupation::HsrDriver
                 : version >= 5 ? Occupation::MetroDriver
                 : version >= 4 ? Occupation::MechanicalTechnician
                 : version == 3 ? Occupation::LabResearcher
@@ -144,6 +147,18 @@ template <class IO, class State> void rows(IO &io, State &s, unsigned version) {
            run.fraction, run.governor);
     io.row(cargo.tick, cargo.waybill, cargo.received, cargo.exported,
            cargo.harborStock, cargo.load, cargo.staged);
+  }
+  if (version >= 7) {
+    auto &v = s.voyage;
+    auto &f = v.flight;
+    auto &p = f.pilot;
+    auto &ship = v.ship;
+    enumeration(io, v.mode, transport::Carrier::AlpineBus);
+    enumeration(io, v.pass, transport::Pass::Boarding);
+    io.row(v.vehicle, v.local.x, v.local.y, v.local.z, v.seated, v.cockpit);
+    io.row(f.tick, f.leg, f.running, p.assignment, p.relief, p.checks,
+           p.penalty);
+    io.row(ship.bill, ship.received, ship.elapsed, ship.delivered, ship.tons);
   }
   if constexpr (write) {
     io.row(j.ledger.wallet(), j.ledger.payroll(), j.ledger.entries().size());
@@ -257,6 +272,38 @@ inline void validate(const IndustrialState &s) {
   check(t.stage != Stage::Accepted &&
         (t.stage == Stage::Offered) == (t.instance == 0));
   auto &m = s.mobility;
+  auto &v = s.voyage;
+  auto &flight = v.flight;
+  auto &pilot = flight.pilot;
+  auto &ship = v.ship;
+  bool flying = v.mode == transport::Carrier::Aircraft;
+  check(flight.leg > 0 && flight.leg < UINT64_MAX && pilot.checks <= 15 &&
+        (!flight.running || flying) && (!flight.tick || flying));
+  check(ship.received <= ship.bill &&
+        ship.bill - ship.received == unsigned(ship.tons > 0) &&
+        ship.tons <= 12 && (!ship.elapsed || ship.bill) &&
+        ship.delivered >= ship.received &&
+        __uint128_t(ship.delivered) <= __uint128_t(ship.received) * 12);
+  check(!v.cockpit ||
+        (flying && !v.seated && v.local == transport::V(14.14, .421, 0)));
+  check(!v.seated ||
+        (flying && std::abs(v.local.y) == 1.43 && std::abs(v.local.x) <= 10));
+  if (v.aboard()) {
+    check(!s.rider && !m.ride.aboard() &&
+          s.journey.aboard == transport::Train::None && v.vehicle &&
+          v.local.z == (v.onBus() ? transport::floorZ : 0.));
+    if (!v.cockpit && !v.seated)
+      check(v.clear(city::Point(v.local)));
+  } else
+    check(!v.vehicle && v.local == transport::V{});
+  if (t.owner == Occupation::AirlinePilot && t.active()) {
+    check(flying && v.cockpit &&
+          (t.stage == Stage::Running || t.stage == Stage::Rework));
+    check((!pilot.relief || t.pauses) && pilot.penalty <= 631 &&
+          (t.stage == Stage::Rework ? pilot.assignment == 0 && !pilot.relief
+                                    : pilot.assignment == flight.leg));
+  } else
+    check(!v.cockpit && !pilot.assignment && !pilot.relief);
   auto &trip = s.journey;
   auto &run = trip.duty;
   auto &cargo = trip.freight;
@@ -264,7 +311,10 @@ inline void validate(const IndustrialState &s) {
   check(cargo.received <= cargo.waybill &&
         cargo.waybill - cargo.received == unsigned(cargo.load > 0) &&
         cargo.load <= 6 && cargo.exported >= cargo.load &&
-        cargo.exported - cargo.load == cargo.harborStock && cargo.staged <= 6 &&
+        __uint128_t(cargo.exported - cargo.load) ==
+            __uint128_t(cargo.harborStock) + s.voyage.ship.delivered +
+                s.voyage.ship.tons &&
+        cargo.staged <= 6 &&
         __uint128_t(cargo.exported) + cargo.staged <=
             s.chain.bin(economy::Good::Steel).delivered);
   check(run.fraction >= 0 && run.fraction < 1 && run.governor >= 240 &&
@@ -356,12 +406,13 @@ inline void validate(const IndustrialState &s) {
             j.careers[3].qualified + j.careers[4].qualified +
             j.careers[5].qualified + j.careers[6].qualified +
             j.careers[1].qualified + j.careers[7].qualified +
-            j.careers[8].qualified ==
+            j.careers[8].qualified + j.careers[9].qualified ==
         units);
   check(units == a.finished + a.shipped + j.careers[3].qualified +
                      j.careers[4].qualified + j.careers[5].qualified +
                      j.careers[6].qualified + j.careers[1].qualified +
-                     j.careers[7].qualified + j.careers[8].qualified);
+                     j.careers[7].qualified + j.careers[8].qualified +
+                     j.careers[9].qualified);
   if (!field && t.stage == Stage::Running)
     check(l.robot.tick < industry::Robot::duration && l.part &&
           l.part == l.fixture);

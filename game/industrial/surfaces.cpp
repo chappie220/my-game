@@ -1,5 +1,5 @@
 #include "engine/settlement/furnishing.hpp"
-#include "game/industrial/rail_models.hpp"
+#include "game/industrial/global_models.hpp"
 #include "game/runtime/home_hud_font.hpp"
 #include <algorithm>
 #include <cmath>
@@ -689,6 +689,98 @@ Material material(Surface s) {
   return m;
 }
 } // namespace
+Model flightScreens(const transport::FlightPose &m, unsigned checks) {
+  Canvas c(1920, 396);
+  constexpr unsigned white = 0xf6f7eb, green = 0x62eb94, cyan = 0x40d6f9,
+                     amberMark = 0xe7ac3c;
+  c.rect(0, 0, 1920, 396, 0x081117);
+  auto number = [](int v) {
+    auto s = std::to_string(v);
+    return std::u32string(s.begin(), s.end());
+  };
+  auto ring = [&](int x, int y, int radius, unsigned color) {
+    for (int i = 0; i < 460; i++) {
+      double a = i * pi / 230;
+      c.rect(x + int(radius * cos(a)), y + int(radius * sin(a)), 3, 3, color);
+    }
+  };
+  for (int i = 0; i < 5; ++i) {
+    int x = i * 384;
+    c.rect(x + 11, 13, 361, 372, 0x121e28);
+    if (i == 0 || i == 4) {
+      c.rect(x + 49, 61, 288, 123, 0x226dcc);
+      c.rect(x + 49, 184, 288, 144, 0x985428);
+      for (int d = -5; d <= 5; d++)
+        c.rect(x + 152, 182 + d * 18, 81, 3, white);
+      c.rect(x + 47, 181, 287, 4, white);
+      c.rect(x + 25, 165, 72, 49, 0x0a171d);
+      c.rect(x + 276, 165, 93, 49, 0x0a171d);
+      c.text(number(int(m.speed * 1.944)), x + 26, 193, 68, 28, green);
+      c.text(number(int(m.altitude * 3.281)), x + 278, 193, 86, 29, green);
+      c.text(U"SPEED   LOC   G/S", x + 11, 39, 354, 22, green);
+      c.text(U"QNH 1013", x + 29, 359, 316, 23, cyan);
+      for (int k = -1; k <= 1; k++)
+        c.rect(x + 171 + 69 * k, 194, 41, 8, amberMark);
+    } else if (i == 2) {
+      c.text(U"AUTO FLIGHT", x + 20, 42, 340, 28, cyan);
+      for (int a = 0; a < 2; a++)
+        for (int j = 0; j < 2; j++) {
+          int xx = x + 114 + j * 153, yy = 123 + a * 132;
+          ring(xx, yy, 57, white);
+          c.rect(xx - 2, yy - 47, 5, 38, green);
+          c.text(a ? U"641" : U"86.7", xx - 43, yy + 22, 91, 24, green);
+        }
+      c.text(m.gear == 1 ? U"GEAR DOWN" : U"GEAR UP", x + 7, 341, 370, 23,
+             green);
+      for (int a = 0; a < 4; a++)
+        c.rect(x + 49 + a * 78, 365, 57, 6,
+               checks & (1 << a) ? green : amberMark);
+    } else {
+      for (int r = 1; r <= 3; r++)
+        ring(x + 191, 199, 48 * r, 0x7dabbf);
+      c.rect(x + 189, 49, 5, 286, 0xd33bf7);
+      for (int j = 0; j < 7; j++)
+        c.rect(x + 113 + j * 22, 201, 9, 3, white);
+      c.rect(x + 164, 224, 57, 6, green);
+      c.rect(x + 189, 215, 5, 43, green);
+      c.text(m.body.axes[0].x > 0 ? U"ILS   RWY 09" : U"ILS   RWY 27", x + 23,
+             34, 337, 22, green);
+      c.text(U"ARC  20 NM", x + 22, 362, 337, 20, cyan);
+    }
+  }
+  Tooling b;
+  b.panel(sheet(Sign), {15.891, 0, .813}, -2.323 * Y, .426 * Z);
+  auto &mesh = b.layers.at(Sign);
+  mesh.finalize();
+  Material mat;
+  mat.albedoMap = c.image;
+  mat.albedoWeight = 1;
+  mat.emissive = Color(1.3);
+  Model result{{std::make_shared<Mesh>(std::move(mesh)), mat}};
+  for (int j = 0; j < 5; ++j) {
+    int x = 0;
+    Canvas control(360, 147);
+    control.rect(x, 0, 360, 147, 0x09131a);
+    control.text(
+        std::array{U"SPEED", U"HEADING", U"MODE", U"ALT FT", U"BARO"}[j], x, 36,
+        360, 38, 0xced8de);
+    control.text(std::array{number(int(m.speed * 1.944)),
+                            m.body.axes[0].x > 0 ? std::u32string(U"090")
+                                                 : std::u32string(U"270"),
+                            std::u32string(m.gear == 1 ? U"LAND" : U"NAV"),
+                            number(int(m.altitude * 3.281)),
+                            std::u32string(U"1013")}[j],
+                 x, 106, 360, 71, 0xffb047);
+    Tooling pilot;
+    pilot.panel(sheet(Sign), {15.705, (2 - j) * .498, 1.129}, -.207 * Y,
+                .094 * Z);
+    auto &displayMesh = pilot.layers.at(Sign);
+    displayMesh.finalize();
+    mat.albedoMap = control.image;
+    result.push_back({std::make_shared<Mesh>(std::move(displayMesh)), mat});
+  }
+  return result;
+}
 Model deskScreens(unsigned speed, unsigned limit, transport::Aspect aspect) {
   Model result;
   Canvas c(1536, 304);

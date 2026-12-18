@@ -273,16 +273,19 @@ add_library(omg_industry
     engine/economy/piecework.cpp engine/employment/tasks.cpp
     engine/architecture/campus.cpp engine/industry/equipment.cpp
     engine/industry/robot.cpp engine/industry/line.cpp
+    engine/transport/aviation.cpp engine/transport/maritime.cpp
     engine/transport/intercity.cpp engine/world/rail_stream.cpp engine/world/harbor.cpp
     engine/transport/network.cpp engine/transport/timetable.cpp engine/transport/passenger.cpp engine/transport/metro.cpp engine/transport/railway.cpp
     engine/transport/bus.cpp engine/architecture/workshop.cpp)
 target_link_libraries(omg_industry PUBLIC omg_settlement omg_hillside_core)
 target_compile_options(omg_industry PRIVATE -ffp-contract=off)
 target_link_libraries(omg_world_save PUBLIC omg_industry)
-add_library(omg_commute game/industrial/intercity.cpp game/industrial/rail_replay.cpp game/industrial/transit.cpp game/industrial/transit_replay.cpp
+add_library(omg_commute game/industrial/voyage.cpp game/industrial/voyage_replay.cpp
+    game/industrial/intercity.cpp game/industrial/rail_replay.cpp game/industrial/transit.cpp game/industrial/transit_replay.cpp
     game/industrial/energy.cpp game/industrial/field.cpp game/industrial/commute.cpp game/industrial/replay.cpp)
 target_link_libraries(omg_commute PUBLIC omg_world_save)
 target_sources(omg_runtime PRIVATE
+    game/industrial/airport.cpp game/industrial/airliner.cpp game/industrial/seaport.cpp game/industrial/global_view.cpp
     game/industrial/bullet.cpp game/industrial/corridor.cpp game/industrial/harbor.cpp
     game/industrial/transit_map.cpp game/industrial/district.cpp game/industrial/metro.cpp game/industrial/railway.cpp
     game/industrial/power_station.cpp game/industrial/stockyard.cpp game/industrial/fabrication.cpp game/industrial/underground.cpp game/industrial/research.cpp
@@ -380,6 +383,20 @@ if(BUILD_TESTING)
         "${PROJECT_SOURCE_DIR}/tests/hsr_walk.py" $<TARGET_FILE:omg_runtime>
         "${CMAKE_BINARY_DIR}/hsr-captures")
     set_tests_properties(runtime.m6_intercity_hsr PROPERTIES TIMEOUT 480 LABELS gpu RUN_SERIAL ON
+        ENVIRONMENT_MODIFICATION "DISPLAY=unset:;WAYLAND_DISPLAY=unset:;WAYLAND_SOCKET=unset:;XAUTHORITY=unset:;SDL_VIDEO_DRIVER=set:dummy;SDL_AUDIO_DRIVER=set:dummy")
+  endif()
+endif()
+if(BUILD_TESTING)
+  add_executable(omg_aviation_tests tests/aviation.cpp)
+  target_link_libraries(omg_aviation_tests PRIVATE omg_commute)
+  foreach(case IN ITEMS transport.aviation_and_flight transport.maritime_port_ferry employment.pilot_piecework)
+    add_test(NAME ${case} COMMAND omg_aviation_tests ${case})
+  endforeach()
+  if(OMG_GRAPHICS_TESTS)
+    add_test(NAME runtime.m7_aviation_maritime COMMAND "${Python3_EXECUTABLE}"
+        "${PROJECT_SOURCE_DIR}/tests/aviation_walk.py" $<TARGET_FILE:omg_runtime>
+        "${CMAKE_BINARY_DIR}/aviation-captures")
+    set_tests_properties(runtime.m7_aviation_maritime PROPERTIES TIMEOUT 480 LABELS gpu RUN_SERIAL ON
         ENVIRONMENT_MODIFICATION "DISPLAY=unset:;WAYLAND_DISPLAY=unset:;WAYLAND_SOCKET=unset:;XAUTHORITY=unset:;SDL_VIDEO_DRIVER=set:dummy;SDL_AUDIO_DRIVER=set:dummy")
   endif()
 endif()

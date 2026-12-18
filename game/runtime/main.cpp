@@ -31,7 +31,8 @@ omg::RuntimeConfig parse(int argc, char **argv) {
                 throw std::invalid_argument("expected one --study industrial-city");
             config.industrialCity=true;
         } else if (arg == "--industrial-replay" || arg == "--campus-replay" ||
-                   arg == "--underground-replay" || arg == "--energy-replay" || arg == "--transit-replay" || arg == "--hsr-replay") {
+                   arg == "--underground-replay" || arg == "--energy-replay" || arg == "--transit-replay" || arg == "--hsr-replay" || arg == "--aviation-replay") {
+            config.aviationReplay = arg == "--aviation-replay";
             config.railReplay = arg == "--hsr-replay";
             config.transitReplay = arg == "--transit-replay";
             config.energyReplay=arg=="--energy-replay";

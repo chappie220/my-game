@@ -129,6 +129,7 @@ struct TransitModels {
 };
 struct Models {
   std::unique_ptr<TransitModels> transit;
+  std::shared_ptr<struct GlobalModels> global;
   Model otherSigns[5];
   Model stationShell, switchyard, turbine, controlRoom, pump, freight, scada[2],
       beacon[2];

@@ -45,8 +45,9 @@ void Commute::railStep() {
   auto &s = state();
   auto &j = s.journey;
   bool ready = true;
-  if (j.aboard != None || (downtown() && !s.mobility.ride.aboard() &&
-                           std::abs(terminalPoint().x) < 350 && depth() > -.2))
+  if (j.aboard != None ||
+      (!s.voyage.aboard() && downtown() && !s.mobility.ride.aboard() &&
+       std::abs(terminalPoint().x) < 350 && depth() > -.2))
     ready = railReady(j.aboard, 2);
   if (j.aboard == K201 && !ready)
     ++j.localDelay;

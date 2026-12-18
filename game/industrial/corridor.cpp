@@ -398,6 +398,11 @@ void drawRail(omg::Frame &f, const Commute &g, const Models &models, V eye,
                false});
         }
       plaza.draw(f);
+      auto airport = at(location) * pose(g.air.bus(s.tick));
+      draw(models.bus, airport);
+      for (double sgn : {-1., 1.})
+        for (double wheel : axles)
+          draw(models.wheel, airport * at({wheel, sgn * 1.035, tyreRadius}));
       auto bus = pose(c.shuttle(s.tick));
       draw(rail.contact, bus);
       draw(models.bus, bus);

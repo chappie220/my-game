@@ -40,6 +40,7 @@ class Commute {
   void board();
   void operate(Command);
   void walk(Point);
+  void tick(Input);
 
 public:
   city::Snapshot survey;
@@ -50,6 +51,15 @@ public:
   transport::Network network;
   transport::Corridor corridor;
   transport::HarborCity harbor;
+  transport::AirRoute air;
+  transport::SkyStream skyStream;
+  bool fast{};
+  transport::Frame travelFrame(const planet::IndustrialState &) const;
+  std::optional<double> harborFloor(Point, const transport::Voyage &) const;
+  bool voyageAction(Command);
+  void voyageStep();
+  void voyageLoop(unsigned);
+  void returnHome();
   world::RailStream stream;
   bool outside{};
   Point terminalPoint() const;
