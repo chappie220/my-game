@@ -1,6 +1,6 @@
 # Oh My Game
 
-OMG 是以 C++23、SDL3 和 Vulkan 1.3 实现的独立引擎。当前可在程序化行星上从全球交通和农业网络进入多中心城市，按需生成街坊、住宅、公共空间与农田。
+OMG 是以 C++23 和 SDL3 实现的独立引擎。默认使用 Vulkan 1.3，Windows 还可选择[原生 Direct3D 12](#windows-原生-dx12)。当前可在程序化行星上从全球交通和农业网络进入多中心城市，按需生成街坊、住宅、公共空间与农田。
 
 ## 角色工作室
 
@@ -50,6 +50,22 @@ build/release/omg_runtime --headless --play --frames 1 --route ajar \
 ![行星运行时](docs/images/planet-globe.png)
 
 ![GTX 1050 Ti 上的 GPU 帧回读](docs/images/phase3.png)
+
+## Windows 原生 DX12
+
+在 x64 Developer PowerShell 中使用 CMake 3.25+、Ninja、支持 C++23 的近期 MSVC、Windows SDK 和 Python 3。准备 SDL3 3.2+、GLM、json-c、zlib、libpng 1.6+、GoogleTest 的 x64 Release 开发包。使用自定义安装目录时，配置命令加上 `-DCMAKE_PREFIX_PATH=依赖安装目录`。动态构建的依赖 DLL 要在可执行文件旁或 PATH 内。
+
+确保 PATH 中有 `glslc`、`spirv-val`、`spirv-dis`、`spirv-cross` 和 `dxc`。前四个可由 Vulkan SDK 提供。DX12 构建不链接 Vulkan，运行时只加载生成的 DXIL。多个 DXC 并存时，可用 `-DDXC="完整路径/dxc.exe"` 指定 Windows SDK 版本。
+
+```powershell
+cmake --preset dx12
+cmake --build --preset dx12
+ctest --preset dx12 --no-tests=error
+.\build\dx12\omg_runtime.exe --headless --frames 6 --capture build/dx12/scene.ppm
+.\build\dx12\omg_runtime.exe --play
+```
+
+最后一条启动交互窗口。设备需支持 Shader Model 6.0，预设中的 GPU 测试以无头方式运行，使用 Windows 可选功能“图形工具”中的 D3D12 调试层。自定义配置使用 `-DOMG_RHI=DX12`。仅构建运行时可关闭 `BUILD_TESTING` 并指定目标 `omg_runtime`。后端在构建时选定，建议与 Vulkan 使用不同构建目录。详见[渲染设计](docs/RENDERING.md#direct3d-12)。
 
 ## CachyOS 构建与运行
 

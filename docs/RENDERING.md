@@ -1,5 +1,16 @@
 # Phase 3 场景渲染
 
+## Direct3D 12
+
+[Windows 构建预设](../README.md#windows-原生-dx12)只在 Windows 上启用。默认配置继续选择 Vulkan。两者使用相同的 `Device::draw(Frame)`、相机、图执行顺序和资源转换。DX12 经 DXGI 枚举硬件，要求 D3D 特性级别至少 11_0 和 Shader Model 6.0。没有合适设备时显式报错。
+
+- **着色器**。构建先用现有 GLSL 工具链检查 17 个 SPIR-V 模块的接口，再由 [dx12_shaders.py](../tools/dx12_shaders.py) 校验清单散列、调用 SPIRV-Cross 和 DXC，生成 18 个 DXIL 文件。发丝边缘单独编译特化变体。只在顶点输出翻转裁剪空间 Y，深度保持 0 到 1。场景使用 b0，物体的 128 字节常量使用 b1，b2 补足 D3D 实例编号缺少的起始偏移。t1 到 t8 对应场景纹理和 HUD 原始缓冲，采样器使用相同编号。运行时从可执行文件旁的 `shaders` 读取 DXIL，修改后需重建、重启。
+- **场景**。D32 阴影与普通或反向深度、双 RGBA32F 附件、过渡覆盖、镂空、发丝、玻璃、后处理及 HUD 按帧图录制。材质使用三线性采样，首次驻留时 CPU 在线性空间生成 mip 链，奇数尺寸保留末行末列。当前最多同时绑定 128 组自定义纹理组合。网格上传到默认堆，小网格共享 512 KiB 页，较大网格独占缓冲。
+- **呈现和回读**。窗口路径使用双缓冲 flip-discard 交换链、sRGB 视图和垂直同步。离屏路径使用独立 sRGB 颜色附件。单条直接队列只保留一次在途提交，前一帧 fence 完成后才能重置命令分配器、重用描述符和缓冲或重建尺寸资源。截图按设备返回的行跨度读回，丢弃行尾填充和 alpha。常规 GPU 计时报告上一次提交的数据，首帧为 -1。场景显存统计不含输出、驱动私有内存和诊断回读。
+- **平台**。Win32 文件层用目录互斥量协调存档代际替换，用文件锁保护追加日志，临时文件写入并刷盘后在同目录发布。MSVC 的精确 128 位中间运算依赖当前 STL 的内部头 `__msvc_int128.hpp`，集中在 `engine/core/wide_integer.hpp`。升级工具集时需重验。Clang/GCC 支持原生 128 位整数的目标沿用编译器类型。
+
+`ctest --preset dx12` 只运行已构建的渲染图、可见性、网格区间、纹理和离屏图形用例。它不覆盖桌面呈现、HDR 显示输出、设备丢失恢复或所有 Linux 专用测试工具。Windows 工业城通勤回放在 CPU 选址阶段失败。验证结果与环境见[本次记录](../.agent-team/reports/dx12.md)。
+
 ## 自动化图形测试
 
 `omg_runtime --headless --frames 6 --validation --capture build/check.ppm` 在真实 Vulkan 设备或指定的软件驱动上运行。日志的 `offscreen 宽x高 target_bytes=…` 记录颜色附件分配，`Rendered` 记录成功帧数。交互路径继续报告 `Presented`。离屏设备筛选要求可读取、可写入的 RGBA8 sRGB 颜色附件，不要求 `VK_EXT_headless_surface` 或 `VK_KHR_swapchain`。提交时跳过获取和呈现信号量。回读前把附件从颜色写入转到传输读取布局，等待提交 fence 后读取暂存缓冲。下一次提交可丢弃上一次的颜色结果。时间戳和显存统计沿用相同的场景口径，离屏输出附件大小单独记录。
