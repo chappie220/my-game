@@ -1,3 +1,4 @@
+#include "engine/architecture/power_site.hpp"
 #include "game/industrial/view.hpp"
 #include "game/runtime/home_hud_font.hpp"
 #include <format>
@@ -30,6 +31,14 @@ std::shared_ptr<Overlay> hud(const Commute &game, int width, int height) {
   auto money = [](economy::Cents value) {
     return std::format("{}.{:02}", value / 100, value % 100);
   };
+  auto pauseRows = [&](unsigned causes) {
+    constexpr std::array reasons{
+        "MANUAL", "POWER", "WATER",     "SEWER",   "FREIGHT",      "NO STOCK",
+        "FULL",   "FAULT", "INTRUSION", "OFFLINE", "PRETREATMENT", "RECYCLING"};
+    for (unsigned i = 0; i < reasons.size(); ++i)
+      if (causes & (1u << i))
+        rows.push_back(std::string("PAUSE / ") + reasons[i]);
+  };
   if (game.showReceipts) {
     auto &jobs = line.jobs;
     auto &ledger = jobs.ledger;
@@ -43,7 +52,114 @@ std::shared_ptr<Overlay> hud(const Commute &game, int width, int height) {
           std::format("{} / {} / {}", key.task, key.unit,
                       r.reversed ? std::string("REVERSED") : money(r.credit)));
     }
+    for (unsigned n = 0; n < jobs.careers.size(); ++n)
+      if (jobs.careers[n].qualified)
+        rows.push_back(std::format("{:<21} LV {}  x{}", catalog[n],
+                                   jobs.careers[n].level(),
+                                   jobs.careers[n].qualified));
     rows.emplace_back("ENTER CLOSE");
+  } else if (game.atPower()) {
+    auto a = game.power();
+    auto &s = state;
+    auto &j = line.jobs;
+    auto p = architecture::powerSite::local(game.position());
+    auto at = game.station();
+    bool repairing = at == Station::Pump;
+    auto job = repairing ? Occupation::MechanicalTechnician
+                         : Occupation::PowerPlantTechnician;
+    auto &careerAt = j.careers[unsigned(job)];
+    auto stage = task.owner == job ? task.stage : Offered;
+    rows = {repairing ? "P-04 / FEED PUMP" : "NORTH / POWER DISTRICT",
+            std::format("GAS {:.1f}   PV {:.1f} MW", a.gas.outputMW,
+                        a.solar.outputMW),
+            std::format("220 / 35 KV    {:.1f} MW", a.balance.generated)};
+    if (a.balance.shortage > 0) {
+      rows.emplace_back(a.balance.generated ? "BROWNOUT / M01 PAUSED"
+                                            : "BLACKOUT");
+      rows.push_back(std::format("DEFICIT {:.1f} MW", a.balance.shortage));
+    }
+    if (p.x > 16) {
+      auto &b = s.chain.bin(economy::Good::Steel);
+      rows.emplace_back("REGIONAL FREIGHT");
+      rows.push_back(std::format("ORE CARTS {}  STEEL {} T", s.chain.playerOre,
+                                 b.produced));
+      rows.push_back(
+          std::format("ON HAND {}  INBOUND {}", b.available, b.inTransit));
+      rows.push_back(std::format("DISPATCHED {}", s.chain.route.next - 1));
+    } else {
+      rows.emplace_back(catalog[unsigned(job)]);
+      rows.push_back(std::format("LV {}  XP {}  OK {}", careerAt.level(),
+                                 careerAt.xp, careerAt.qualified));
+      auto item = repairing ? economy::Good::Spares : economy::Good::Fuel;
+      auto quote =
+          task.owner == job && task.active()
+              ? task.quote
+              : economy::Quote{trade(job).base,
+                               economy::offerBP(s.chain.market, item,
+                                                s.chain.bin(item).available),
+                               careerAt.skill()};
+      rows.push_back(std::format("{} / {}", labels.at(unsigned(stage)),
+                                 money(economy::piecework(quote, 10000))));
+      auto r =
+          task.owner == job ? s.inspection.readings : std::array<unsigned, 3>{};
+      if (repairing) {
+        rows.emplace_back(s.controls.pumpFault ? "FAULT / BEARING P-04"
+                                               : "PUMP RUNNING");
+        rows.push_back(
+            std::format("RMS {:.1f} -> {:.1f} MM/S", r[0] / 10., r[2] / 10.));
+        rows.push_back(
+            std::format("REWORK {} / SPARES {}", task.retries,
+                        s.chain.bin(economy::Good::Spares).available));
+        rows.emplace_back("V FAULT  TAB SELECT");
+        rows.emplace_back(stage == AwaitingInspection
+                              ? "E ACCEPT REPAIR"
+                              : "E DIAGNOSE / FIT / TEST");
+      } else {
+        rows.push_back(
+            std::format("LOG {:.1f} MW / {} L/H", r[0] / 100., r[1]));
+        rows.push_back(std::format("SAMPLE GT {:.1f} MW", r[2] / 100.));
+        constexpr std::array prompts{"TAB + E AT SWITCHYARD",
+                                     "E RECORD BUS",
+                                     "E COOLING / EAST",
+                                     "E TURBINE / HALL",
+                                     "E CONTROL / REPORT",
+                                     "E ACCEPT / RESTORE",
+                                     "E RECHECK",
+                                     "",
+                                     "CHECKLIST PAID",
+                                     "TAB + E AT SWITCHYARD"};
+        rows.emplace_back(prompts.at(unsigned(stage)));
+        if (at == Station::Control) {
+          rows.emplace_back("G GRID  H WATER  L SEWER");
+          rows.emplace_back("C FREIGHT  [ TREAT  ] WASTE");
+          rows.emplace_back("R MINE   F DEMAND");
+          rows.emplace_back("V STATION SHUTDOWN");
+        }
+      }
+      if (task.active())
+        rows.emplace_back(task.pauses ? "PAUSED / J RESUME"
+                                      : "J PAUSE  O TEST  X CANCEL");
+    }
+    if (s.controls.shutdown)
+      rows.emplace_back("STATION OFFLINE");
+    if (s.chain.market.demandBP != 10000)
+      rows.emplace_back("MARKET / HIGH DEMAND");
+    if (s.controls.waterCut)
+      rows.emplace_back("WATER CUT");
+    if (s.controls.sewerCut)
+      rows.emplace_back("SEWER FULL");
+    if (s.controls.noTreatment)
+      rows.emplace_back("PRETREATMENT OFFLINE");
+    if (s.controls.wasteFull)
+      rows.emplace_back("RECYCLING FULL");
+    if (s.controls.freightCut)
+      rows.emplace_back("FREIGHT BLOCKED");
+    if (!s.chain.mineOpen)
+      rows.emplace_back("ORE MINE STOPPED");
+    if (s.chain.work[unsigned(economy::Good::Steel)].blockage &
+        bit(PauseReason::Stockout))
+      rows.emplace_back("STEEL / INPUT SHORTAGE");
+    rows.push_back("BALANCE " + money(j.ledger.wallet()));
   } else if (game.inField()) {
     auto q = game.position();
     auto &f = game.field;
@@ -102,7 +218,8 @@ std::shared_ptr<Overlay> hud(const Commute &game, int width, int height) {
       rows.emplace_back(
           std::array{"K01 KARST", "K02 RIVER", "K03 BASALT"}.at(*i));
     else
-      rows = {"WEST FIELD ROAD", "LAB / IRON / KARST", "RIVER / BASALT"};
+      rows = {"WEST FIELD ROAD", "POWER SOUTH AT X -216", "LAB / IRON / KARST",
+              "RIVER / BASALT"};
   } else if (game.atAssembly()) {
     auto &jobs = line.jobs;
     auto &c = jobs.careers[unsigned(Occupation::AutomotiveAssembler)];
@@ -132,8 +249,8 @@ std::shared_ptr<Overlay> hud(const Commute &game, int width, int height) {
       if (stage == Settled)
         rows.push_back("UNIT PAID +" +
                        money(jobs.ledger.entries().at(jobs.key()).credit));
-      rows.emplace_back(task.pauses ? "PAUSED / CHECK UTILITIES"
-                                    : prompts.at(unsigned(stage)));
+      pauseRows(task.pauses | line.service.regional);
+      rows.emplace_back(prompts.at(unsigned(stage)));
       rows.emplace_back("J PAUSE  X ABANDON  F5 SAVE");
     }
   } else if (game.atPanel() &&
@@ -143,46 +260,53 @@ std::shared_ptr<Overlay> hud(const Commute &game, int width, int height) {
   } else if (game.atPanel()) {
     bool own = task.owner == Occupation::IndustrialRobotOperator;
     auto stage = own ? task.stage : Offered;
-    auto quote = own && task.instance ? task.quote : line.jobs.offer(10000);
-    rows = {"M01 / ROBOT OPERATOR",
-            std::format("LV {}   QUALIFIED {}   XP {}", career.level(),
-                        career.qualified, career.xp),
-            std::format("ORDER {} / {}", own ? task.instance : 0,
-                        labels.at(unsigned(stage))),
-            "1 BATCH / 100 PARTS",
-            std::format("BASE {}  EST {}", money(quote.base),
-                        money(economy::piecework(quote, 10000))),
-            std::format("PART {}  FIX {}  OFFSET {} UM", line.part,
-                        line.fixture, line.offsetMicrons),
-            std::format("CYCLE {}%   REWORK {}",
-                        line.robot.tick * 100 / industry::Robot::duration,
-                        task.retries),
-            std::format("QUALITY {}   LIMIT 50 UM", task.quality ? "PASS"
-                                                    : line.offsetMicrons > 50
-                                                        ? "FAIL"
-                                                        : "PENDING"),
-            std::format("RAW {}  HELD {}  WIP {}", stock.available,
-                        stock.reserved, stock.inProgress),
-            std::format("QC {}  REWORK {}  DONE {}", stock.awaiting,
-                        stock.rework, stock.finished),
-            std::format("SCRAP {}  SHIPPED {}", stock.scrap, stock.shipped),
-            std::format("GRID {} / FREIGHT {} / {}",
-                        line.service.power ? "ON" : "OFF",
-                        line.service.freight ? "ON" : "OFF",
-                        line.service.fault ? "FAULT" : "OK"),
-            std::format("LEDGER {}  WALLET {}",
-                        line.jobs.ledger.entries().size(),
-                        money(line.jobs.ledger.wallet()))};
+    auto next = line.jobs.offer(
+        economy::offerBP(state.chain.market, economy::Good::Machinery,
+                         state.chain.bin(economy::Good::Machinery).available));
+    auto quote = own && task.active() ? task.quote : next;
+    rows = {
+        "M01 / ROBOT OPERATOR",
+        std::format("LV {}   QUALIFIED {}   XP {}", career.level(),
+                    career.qualified, career.xp),
+        std::format("ORDER {} / {}", own ? task.instance : 0,
+                    labels.at(unsigned(stage))),
+        "1 BATCH / 100 PARTS",
+        std::format("BASE {}  EST {}", money(quote.base),
+                    money(economy::piecework(quote, 10000))),
+        std::format("PART {}  FIX {}  OFFSET {} UM", line.part, line.fixture,
+                    line.offsetMicrons),
+        std::format("CYCLE {}%   REWORK {}",
+                    line.robot.tick * 100 / industry::Robot::duration,
+                    task.retries),
+        std::format("QUALITY {}   LIMIT 50 UM", task.quality ? "PASS"
+                                                : line.offsetMicrons > 50
+                                                    ? "FAIL"
+                                                    : "PENDING"),
+        std::format("RAW {}  HELD {}  WIP {}", stock.available, stock.reserved,
+                    stock.inProgress),
+        std::format("QC {}  REWORK {}  DONE {}", stock.awaiting, stock.rework,
+                    stock.finished),
+        std::format("SCRAP {}  SHIPPED {}", stock.scrap, stock.shipped),
+        std::format("GRID {} / FREIGHT {} / {}",
+                    line.service.power &&
+                            !(line.service.regional & bit(PauseReason::Power))
+                        ? "ON"
+                        : "OFF",
+                    line.service.freight &&
+                            !(line.service.regional & bit(PauseReason::Freight))
+                        ? "ON"
+                        : "OFF",
+                    line.service.fault ||
+                            (line.service.regional & bit(PauseReason::Fault))
+                        ? "FAULT"
+                        : "OK"),
+        std::format("LEDGER {}  WALLET {}", line.jobs.ledger.entries().size(),
+                    money(line.jobs.ledger.wallet()))};
     if (own && task.stage == Settled)
       rows.push_back(
           "BATCH PAID  +" +
           money(line.jobs.ledger.entries().at(line.jobs.key()).credit));
-    constexpr std::array reasons{"MANUAL",    "POWER",    "WATER", "SEWER",
-                                 "FREIGHT",   "NO STOCK", "FULL",  "FAULT",
-                                 "INTRUSION", "OFFLINE"};
-    for (unsigned i = 0; i < reasons.size(); ++i)
-      if (task.pauses & (1u << i))
-        rows.push_back(std::string("PAUSE / ") + reasons[i]);
+    pauseRows(task.pauses | line.service.regional);
     rows.push_back(instructions.at(unsigned(stage)));
     if (task.active() && task.stage != Running)
       rows.emplace_back("J PAUSE   X ABANDON");
@@ -215,7 +339,7 @@ std::shared_ptr<Overlay> hud(const Commute &game, int width, int height) {
                         .yard(architecture::assemblyTerminal) -
                     q;
       rows[1] = std::format("A03 / ASSEMBLY {} M", int(glm::length(target)));
-      rows[2] = "WEST / LAB + MINE + CAVES";
+      rows[2] = "WEST / POWER + LAB + MINE";
     }
     if (line.service.intrusion)
       rows.emplace_back("SAFETY STOP / EXIT CELL");
@@ -234,9 +358,14 @@ std::shared_ptr<Overlay> hud(const Commute &game, int width, int height) {
   int scale = width >= 850 && height >= 550 ? 2 : 1;
   int step = scale * 11;
   int pw = std::min(width,
-                    (game.atPanel() || game.atAssembly() ? 204 : 169) * scale),
+                    (game.atPanel() || game.atAssembly() || game.showReceipts
+                         ? 204
+                         : 169) *
+                        scale),
       ph = std::min(height, step * int(rows.size()) + scale * 11);
   int x = std::min(22, width - pw), y = std::min(24, height - ph);
+  if (!game.showReceipts && game.atPower() && game.station() == Station::Pump)
+    x = width - pw - x;
   Overlay::Patch panel{unsigned(x), unsigned(y), unsigned(pw), unsigned(ph),
                        std::vector<std::uint32_t>(pw * ph, 0xe32a1e12)};
   for (int i = 0; i < ph; ++i)

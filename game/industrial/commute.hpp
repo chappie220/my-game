@@ -44,12 +44,20 @@ public:
   architecture::Site site;
   architecture::Campus campus;
   architecture::Research field;
+  energy::Distribution distribution;
+  energy::Allocation power() const;
+  void energyLoop(unsigned);
+  void dispatch(Command);
+  void syncServices();
+  std::optional<employment::Station> station() const;
+  bool atPower() const;
   void explore(unsigned);
   void fieldAction(Command);
   Point position() const { return campus.source.local(Point(state().feet)); }
   bool inField() const {
-    return !state().rider && position().x < -27 && position().y >= 21 &&
-           position().y < 82 && position().x >= -279;
+    return atPower() ||
+           (!state().rider && position().x < -27 && position().y >= 21 &&
+            position().y < 82 && position().x >= -279);
   }
   explicit Commute(std::filesystem::path);
   planet::IndustrialState &state() { return *world_.industrial; }

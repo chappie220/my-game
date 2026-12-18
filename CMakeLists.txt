@@ -264,6 +264,9 @@ if(BUILD_TESTING)
 endif()
 
 add_library(omg_industry
+    engine/energy/generation.cpp engine/energy/grid.cpp engine/energy/distribution.cpp
+    engine/economy/contracts.cpp engine/economy/market.cpp engine/economy/trade.cpp
+    engine/industry/supply_chain.cpp engine/employment/maintenance.cpp
     engine/geology/geology.cpp engine/geology/strata.cpp engine/geology/deposits.cpp engine/geology/groundwater.cpp
     engine/underground/occupancy.cpp engine/underground/volume.cpp engine/underground/cave.cpp engine/underground/mine.cpp
     engine/underground/laboratory.cpp engine/architecture/research.cpp
@@ -274,10 +277,10 @@ add_library(omg_industry
 target_link_libraries(omg_industry PUBLIC omg_settlement omg_hillside_core)
 target_compile_options(omg_industry PRIVATE -ffp-contract=off)
 target_link_libraries(omg_world_save PUBLIC omg_industry)
-add_library(omg_commute game/industrial/field.cpp game/industrial/commute.cpp game/industrial/replay.cpp)
+add_library(omg_commute game/industrial/energy.cpp game/industrial/field.cpp game/industrial/commute.cpp game/industrial/replay.cpp)
 target_link_libraries(omg_commute PUBLIC omg_world_save)
 target_sources(omg_runtime PRIVATE
-    game/industrial/fabrication.cpp game/industrial/underground.cpp game/industrial/research.cpp
+    game/industrial/power_station.cpp game/industrial/stockyard.cpp game/industrial/fabrication.cpp game/industrial/underground.cpp game/industrial/research.cpp
     game/industrial/equipment.cpp game/industrial/campus.cpp
     game/industrial/surfaces.cpp game/industrial/coach.cpp game/industrial/hall.cpp
     game/industrial/view.cpp game/industrial/rooms.cpp
@@ -327,6 +330,21 @@ if(BUILD_TESTING)
         "${PROJECT_SOURCE_DIR}/tests/underground_walk.py" $<TARGET_FILE:omg_runtime>
         "${CMAKE_BINARY_DIR}/underground-captures")
     set_tests_properties(runtime.m3_underground_walk PROPERTIES TIMEOUT 480 LABELS gpu RUN_SERIAL ON
+        ENVIRONMENT_MODIFICATION "DISPLAY=unset:;WAYLAND_DISPLAY=unset:;WAYLAND_SOCKET=unset:;XAUTHORITY=unset:;SDL_VIDEO_DRIVER=set:dummy;SDL_AUDIO_DRIVER=set:dummy")
+  endif()
+endif()
+
+if(BUILD_TESTING)
+  add_executable(omg_energy_tests tests/energy.cpp)
+  target_link_libraries(omg_energy_tests PRIVATE omg_commute)
+  foreach(case IN ITEMS energy.grid_and_plants industry.supply_chain_conservation employment.multi_career_m4)
+    add_test(NAME ${case} COMMAND omg_energy_tests ${case})
+  endforeach()
+  if(OMG_GRAPHICS_TESTS)
+    add_test(NAME runtime.m4_energy_supply_loop COMMAND "${Python3_EXECUTABLE}"
+        "${PROJECT_SOURCE_DIR}/tests/energy_walk.py" $<TARGET_FILE:omg_runtime>
+        "${CMAKE_BINARY_DIR}/energy-captures")
+    set_tests_properties(runtime.m4_energy_supply_loop PROPERTIES TIMEOUT 480 LABELS gpu RUN_SERIAL ON
         ENVIRONMENT_MODIFICATION "DISPLAY=unset:;WAYLAND_DISPLAY=unset:;WAYLAND_SOCKET=unset:;XAUTHORITY=unset:;SDL_VIDEO_DRIVER=set:dummy;SDL_AUDIO_DRIVER=set:dummy")
   endif()
 endif()

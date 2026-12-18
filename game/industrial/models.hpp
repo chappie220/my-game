@@ -51,6 +51,11 @@ enum class Surface {
   Module,
   Panel,
   Axes,
+  Grid,
+  Trip,
+  Trend,
+  DispatchLoad,
+  GeneratorPanel,
   Report,
   Reject,
   Verified,
@@ -96,6 +101,10 @@ Piece placard(std::u32string_view, V center, V span, double height);
 Model equipment(industry::Machine);
 Model controls(int, Point, Surface);
 struct Models {
+  Model stationShell, switchyard, turbine, controlRoom, pump, freight, scada[2],
+      beacon[2];
+  void powerStation();
+  void stockyard();
   Model report[3], liftDoor, road, head, cart, ore, liftCar, institute;
   std::array<Model, 4> rock;
   std::array<Model, 8> levels;

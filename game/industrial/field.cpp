@@ -22,12 +22,18 @@ void Commute::fieldAction(Command cmd) {
     }
     return;
   }
+  if (cmd == Pause && t.active() && employment::fieldWork(t.owner)) {
+    t.pauses ^= employment::bit(employment::PauseReason::Manual);
+    notice = t.pauses ? "PAUSED" : "RESUMED";
+    return;
+  }
   if (cmd == Abandon && t.active() && employment::fieldWork(t.owner)) {
     j.advance(Abandoned);
+    t.pauses = 0;
     notice = "ORDER CANCELLED";
     return;
   }
-  if (lift.moving())
+  if (lift.moving() || (t.active() && t.pauses))
     return;
   auto mine = q - Point(field.mine.drift.portal);
   bool face = std::abs(mine.x) < 1.55 && mine.y >= 26 && mine.y <= 28.5;
@@ -61,7 +67,9 @@ void Commute::fieldAction(Command cmd) {
       notice = "COLLECT CART AT FACE";
       return;
     }
-    j.claim(10000);
+    auto good = terminal ? economy::Good::Computers : economy::Good::Ore;
+    j.claim(
+        economy::offerBP(s.chain.market, good, s.chain.bin(good).available));
     s.miscalibrated = false;
     notice = "CLAIMED";
     return;
@@ -116,6 +124,8 @@ void Commute::fieldAction(Command cmd) {
       return;
     }
     auto receipt = j.accept(10000);
+    if (pad)
+      s.chain.deliverCart();
     if (!slot_.empty())
       save();
     notice = std::format("PAID +{}.{:02}", receipt.credit / 100,

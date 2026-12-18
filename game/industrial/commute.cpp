@@ -21,7 +21,8 @@ Commute::Commute(std::filesystem::path path)
                            std::to_string(int(cause)));
                      })
                  .value()),
-      field(campus, survey, def_) {
+      field(campus, survey, def_), distribution(energy::Distribution::connect(
+                                       survey.utilities, site.plant)) {
   auto &s = world_.industrial.emplace();
   s.layout = survey.site.layout.id;
   s.home = site.rooms[0].building;
@@ -85,6 +86,9 @@ void Commute::reload() {
       throw std::invalid_argument("invalid saved pedestrian position");
   }
   auto restored = s.line;
+  if (s.line.service.regional !=
+      distribution.run(site.plant, s.controls, s.chain.load()).reasons)
+    throw std::invalid_argument("inconsistent energy allocation");
   restored.refresh(p);
   if (restored.jobs.task.pauses != s.line.jobs.task.pauses)
     throw std::invalid_argument("inconsistent workshop pauses");
@@ -180,6 +184,10 @@ void Commute::operate(Command cmd) {
     showReceipts = !showReceipts;
     return;
   }
+  if (atPower()) {
+    dispatch(cmd);
+    return;
+  }
   if (inField()) {
     fieldAction(cmd);
     return;
@@ -187,12 +195,12 @@ void Commute::operate(Command cmd) {
   if (cmd == Command::Career) {
     using employment::Occupation;
     auto &jobs = s.line.jobs;
-    auto next = jobs.occupation == Occupation::IndustrialRobotOperator
-                    ? (atAssembly() ? Occupation::AutomotiveAssembler
-                                    : Occupation::BusDriver)
-                    : (jobs.occupation == Occupation::BusDriver && !atPanel()
-                           ? Occupation::AutomotiveAssembler
-                           : Occupation::IndustrialRobotOperator);
+    auto next = atAssembly() ? Occupation::AutomotiveAssembler
+                : jobs.occupation == Occupation::IndustrialRobotOperator
+                    ? Occupation::BusDriver
+                : jobs.occupation == Occupation::BusDriver && !atPanel()
+                    ? Occupation::AutomotiveAssembler
+                    : Occupation::IndustrialRobotOperator;
     if (!jobs.switchTo(next))
       notice = "FINISH OR ABANDON FIRST";
     else
@@ -244,7 +252,10 @@ void Commute::operate(Command cmd) {
   auto &u = l.service;
   auto &p = site.plant;
   auto doWork = [&](Action a) {
-    auto result = l.act(a, p);
+    auto commodity = assembly ? economy::Good::Cars : economy::Good::Machinery;
+    auto result = l.act(a, p, 10000,
+                        economy::offerBP(s.chain.market, commodity,
+                                         s.chain.bin(commodity).available));
     constexpr std::array messages{"OK",
                                   "CHECK TASK STEP",
                                   "FIXTURE MISMATCH",
@@ -272,9 +283,12 @@ void Commute::operate(Command cmd) {
   case Command::Fault:
     u.fault = !u.fault;
     break;
-  case Command::Deliver:
-    doWork(Action::Deliver);
+  case Command::Deliver: {
+    constexpr std::array messages{"STEEL RECEIVED", "STEEL OUT OF STOCK",
+                                  "DELIVERY BLOCKED"};
+    notice = messages.at(unsigned(s.chain.deliverSteel(l, p)));
     break;
+  }
   case Command::Ship:
     doWork(Action::Ship);
     break;
@@ -435,6 +449,9 @@ void Commute::step(Input input) {
   auto q = site.rooms[1].local(Point(s.feet));
   l.service.intrusion =
       !s.rider && std::abs(q.x) < 3.2 && q.y >= 4.85 && q.y < 10.4;
+  syncServices();
+  if ((s.tick + 1) % 120 == 0)
+    s.chain.advance(1, power());
   l.refresh(site.plant);
   l.step();
   ++s.tick;

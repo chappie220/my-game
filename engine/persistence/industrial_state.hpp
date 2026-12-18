@@ -1,4 +1,5 @@
 #pragma once
+#include "engine/employment/maintenance.hpp"
 #include "engine/geology/deposits.hpp"
 #include "engine/industry/line.hpp"
 #include "engine/transport/bus.hpp"
@@ -18,6 +19,9 @@ struct IndustrialState {
   geology::Depletion mined;
   underground::Lift lift;
   bool miscalibrated{};
+  energy::Controls controls;
+  industry::SupplyChain chain;
+  employment::ServiceOrder inspection;
   bool operator==(const IndustrialState &) const = default;
 };
 } // namespace omg::planet
