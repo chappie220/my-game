@@ -12,9 +12,22 @@ M transform(transport::Frame f) { return move(f.origin) * M(f.axes); }
 View::View(const RuntimeConfig &c)
     : config(c), game(c.worldSave), models(game) {
   auto &s = game.survey;
-  models.cityMeshes.push_back(city::surveySurface(s));
+  auto &campus = game.campus;
+  auto ground = city::surveySurface(s);
+  // Cut the two engineered pads into the visual survey. The original
+  // elevation grid remains the datum for the through road and bus.
+  for (auto &v : ground->vertices) {
+    auto q = campus.source.local(Point(v.position));
+    if (q.y >= -4.45 && q.y <= 56.75 &&
+        ((q.x > -28.65 && q.x < 28.65) || (q.x > 37.35 && q.x < 112.65)))
+      v.position.z = float(campus.source.frame.origin.z - .112);
+  }
+  ground->finalize();
+  models.cityMeshes.push_back(ground);
   models.planting = city::plantStreets(s);
   std::erase_if(models.planting.trees, [&](auto &tree) {
+    if (campus.paved(campus.source.local(Point(tree.transform[3]))))
+      return true;
     for (auto &room : game.site.rooms) {
       auto p = room.local(Point(tree.transform[3]));
       if (std::abs(p.x) < room.width * .5 + 1 && p.y >= -room.approach - 1 &&
@@ -23,6 +36,14 @@ View::View(const RuntimeConfig &c)
     }
     return false;
   });
+  for (auto q : campus.greenBuffer) {
+    auto m =
+        glm::translate(glm::mat4(1), glm::vec3(campus.world(q) - .114 * Z));
+    models.planting.trees.push_back(
+        {glm::scale(glm::rotate(m, 1.5707963f, glm::vec3(1, 0, 0)),
+                    glm::vec3(.647)),
+         false});
+  }
   auto add = [&](Mesh &mesh) {
     if (!mesh.indices.empty())
       models.cityMeshes.push_back(std::make_shared<Mesh>(std::move(mesh)));
@@ -37,7 +58,7 @@ View::View(const RuntimeConfig &c)
           std::make_shared<Mesh>(city::buildingMesh(b, true)));
 }
 void drawScene(Frame &frame, const Commute &game, const Models &models,
-               float aspect) {
+               float aspect, bool overview) {
   using MaterialModel = Material::Model;
   frame.setDepthPost(true);
   frame.draws.clear();
@@ -47,8 +68,15 @@ void drawScene(Frame &frame, const Commute &game, const Models &models,
   auto eye = game.eye();
   auto forward = game.facing();
   auto up = s.rider ? game.vehicle().axes[2] : V(0, 0, 1);
+  auto &campus = game.campus;
+  if (overview) {
+    eye = campus.source.frame.world({68, -46, 68});
+    forward = glm::normalize(campus.world({42, 19}) - eye);
+    up = Z;
+  }
   frame.eyeWorld = {};
-  auto projection = glm::perspectiveRH_ZO(1.06f, aspect, .037f, 1450.f);
+  auto projection = glm::perspectiveRH_ZO(overview ? 1.036f : 1.06f, aspect,
+                                          overview ? .87f : .049f, 1450.f);
   projection[1][1] *= -1;
   frame.viewProjection =
       projection *
@@ -58,11 +86,13 @@ void drawScene(Frame &frame, const Commute &game, const Models &models,
   frame.clear = {.36, .59, .82};
   frame.exposure = 1.16f;
   auto sun = glm::normalize(glm::vec3(-4, -3, 7));
-  auto shadow = glm::orthoRH_ZO(-29.f, 29.f, -29.f, 29.f, .3f, 140.f);
+  float radius = overview ? 117.f : 29.f;
+  auto shadow = glm::orthoRH_ZO(-radius, radius, -radius, radius, .3f,
+                                overview ? 391.f : 140.f);
   shadow[1][1] *= -1;
   frame.light = {sun,
-                 shadow *
-                     glm::lookAtRH(sun * 75.f, glm::vec3{}, glm::vec3{0, 0, 1}),
+                 shadow * glm::lookAtRH(sun * (overview ? 161.f : 75.f),
+                                        glm::vec3{}, glm::vec3{0, 0, 1}),
                  {1, .93, .84},
                  3.9};
   frame.visible = frame.culled = 0;
@@ -101,6 +131,90 @@ void drawScene(Frame &frame, const Commute &game, const Models &models,
          {float(range), float(range), p.z - float(range), p.z + .35f}});
     frame.volumes.emplace_back();
   };
+  using enum industry::Machine;
+  auto localYard = transform(campus.source.frame);
+  draw(models.campusYard, localYard);
+  for (auto &unit : campus.outdoor)
+    draw(models.equipmentModels.at(unit.type), localYard * move({unit.at, 0}));
+  for (double y : {7.814, 10.6, 13.396, 16.12})
+    draw(models.car, localYard * move({21, y, 0}));
+  auto q = campus.source.local(Point(eye));
+  auto op = industry::operation(s.line);
+  bool inside = false;
+  for (auto &h : campus.halls) {
+    auto location = h.local(q);
+    auto root = localYard * move({h.entrance, 0}) *
+                glm::rotate(M(1), h.direction < 0 ? pi : 0., Z);
+    if (h.program != architecture::Program::Welding) {
+      draw(models.halls[unsigned(h.program)], root);
+      if (std::abs(location.x) < h.width / 2 + 1 && location.y >= -1.8 &&
+          location.y <= h.depth) {
+        inside = true;
+        for (double side : {-.236, .236})
+          for (double station : {.186, .473, .814}) {
+            auto source = h.yard({h.width * side, h.depth * station});
+            light(campus.world(source) + Z * (h.height - 1.61),
+                  s.line.service.power ? 1.05 * h.height * h.height : 2.,
+                  h.height * 1.43);
+          }
+      }
+    }
+    if (overview || glm::distance(location, Point(0, h.depth * .5)) > 49.)
+      continue;
+    for (auto &unit : h.units) {
+      auto t = root * move({unit.at, .017});
+      if (unit.type == Station) {
+        auto status =
+            op == industry::Operation::Fault ||
+                    s.line.jobs.task.stage == employment::Stage::Rework
+                ? 2
+            : op == industry::Operation::Running ? 1
+                                                 : 0;
+        if (h.program == architecture::Program::Assembly) {
+          const auto &task = s.line.jobs.task;
+          draw(models.assemblyHmi[status], t);
+          if (task.owner == employment::Occupation::AutomotiveAssembler) {
+            auto plane =
+                t * move({0, .091, 1.405}) * glm::rotate(M(1), -.216, X);
+            for (unsigned j = 0; j < task.fasteners; ++j) {
+              V start{.836 * (340. / 1024 - .5), -.124,
+                      .468 * (.5 - (158. + 84 * j) / 576)};
+              draw(models.meter,
+                   plane * move(start) *
+                       glm::scale(M(1), V{.836 * 610 / 1024, 1, 1.55}));
+            }
+          }
+        } else {
+          draw(models.terminal[status],
+               t * move(-V(game.site.rooms[1].furniture[5].center, 0)));
+        }
+        continue;
+      }
+      if (unit.type == Pallet || unit.type == Tote) {
+        draw(models.load[unit.type == Pallet ? 0 : 2], t * move({0, 0, .307}));
+        continue;
+      }
+      draw(models.equipmentModels.at(unit.type), t);
+      if (unit.type == Welding) {
+        for (double side : {-1., 1.})
+          for (double x : {-1.73, 1.73}) {
+            auto stand = t * move({x, side * 2.125, 0}) *
+                         glm::rotate(M(1), side > 0 ? 0. : pi, Z);
+            double turn = (x < 0 ? 1. : -1.) * side * .282;
+            if (op == industry::Operation::Running)
+              turn += .183 * std::sin(double(s.tick) * .043);
+            auto robot =
+                industry::forward({turn, .338, 1.28, .05, 1.014, turn});
+            for (unsigned i = 0; i < 6; i++)
+              draw(models.link[i], stand * robot.links[i]);
+            for (double d : {-.15, .15})
+              draw(models.finger, stand * robot.links[5] * move({d, 0, .28}));
+          }
+      }
+      if (unit.type == Lift || unit.type == Carrier)
+        draw(models.car, t * move({0, 0, .875}));
+    }
+  }
   for (int k = 0; k < 2; k++) {
     auto &r = game.site.rooms[k];
     auto local = transform(r.frame);
@@ -137,6 +251,8 @@ void drawScene(Frame &frame, const Commute &game, const Models &models,
     }
     draw(models.doors[k], local * move({s.open[k] ? -1.75 : 0, .0, 0}));
     draw(models.stops[k], local * move({0, -r.approach, r.rise + .025}));
+    if (inside)
+      continue;
     if (k) {
       for (double x : {-2.7, 2.7})
         for (double y : {2., 6., 10.})
@@ -156,8 +272,10 @@ void drawScene(Frame &frame, const Commute &game, const Models &models,
   double jaw = .137 + .035 * (1. - robot.grip());
   for (double side : {-1., 1.})
     draw(models.finger, wrist * move({jaw * side, 0, 0}));
-  if (s.line.stock.reserved || s.line.stock.inProgress ||
-      s.line.stock.awaiting || s.line.stock.rework) {
+  if (s.line.jobs.task.owner ==
+          employment::Occupation::IndustrialRobotOperator &&
+      (s.line.stock.reserved || s.line.stock.inProgress ||
+       s.line.stock.awaiting || s.line.stock.rework)) {
     if (robot.holding())
       draw(models.part,
            wrist * glm::rotate(M(1), std::numbers::pi, V(1, 0, 0)));
@@ -202,7 +320,9 @@ void drawScene(Frame &frame, const Commute &game, const Models &models,
 }
 void View::update(Frame &f, const Window &w, const FrameTiming &time,
                   float aspect, unsigned index) {
-  if (config.industrialReplay)
+  if (config.campusReplay)
+    game.walkthrough(index);
+  else if (config.industrialReplay)
     game.replay(index);
   else {
     const auto &keys = w.input();
@@ -246,10 +366,12 @@ void View::update(Frame &f, const Window &w, const FrameTiming &time,
       pending.action = None;
     }
   }
-  drawScene(f, game, models, aspect);
+  drawScene(f, game, models, aspect, config.campusReplay && index == 0);
   auto [width, height] = w.pixels();
-  if (!config.hideHud)
+  if (!config.hideHud && (!config.campusReplay || index == 3 || index == 7))
     f.overlay = hud(game, width, height);
+  else
+    f.overlay.reset();
   if (config.headless)
     std::clog << std::format("[Industrial] frame={} visible={} culled={}\n",
                              index, f.visible, f.culled);

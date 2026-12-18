@@ -112,11 +112,31 @@ Material timetable(const transport::Route &route) {
 Material display(Surface s) {
   bool instrument = s == Ready || s == Active || s == Alarm,
        led = s == Destination || s == Return;
-  Canvas c(1024, instrument ? 576 : 128);
+  Canvas c(1024, instrument || s == Module || s == Panel ? 576 : 128);
   constexpr unsigned ink = 0x102632, ice = 0xe2e8e6;
   c.rect(0, 0, c.w, c.h, ink);
 
-  if (instrument) {
+  if (s == Module || s == Panel) {
+    bool assembly = s == Module;
+    c.rect(0, 0, 1024, 98, 0x195565);
+    c.text(assembly ? U"A03   /   FINAL ASSEMBLY" : U"PLC   /   PROCESS UNIT",
+           12, 50, 794, 50, ice);
+    c.text(U"01", 840, 50, 160, 51, 0x43efa2);
+    for (int i = 0; i < 4; i++) {
+      int y = 158 + i * 84;
+      c.text(assembly ? std::u32string(U"JOINT  0") + char32_t('1' + i)
+                      : std::u32string(std::array{U"DRIVE", U"SENSOR", U"GUARD",
+                                                  U"INTERLOCK"}[i]),
+             24, y, 276, 39, ice);
+      c.rect(340, y - 19, 610, 38, 0x324e60);
+      if (!assembly)
+        c.rect(340, y - 19, 34, 38, 0x43efa2);
+    }
+    c.rect(0, 475, 1024, 101, 0x235463);
+    c.text(assembly ? U"MODULE   /   FASTENER SEQUENCE"
+                    : U"LOCAL   /   SERVICE",
+           14, 526, 996, 41, ice);
+  } else if (instrument) {
     unsigned accent = s == Active ? 0x43efa2 : s == Alarm ? 0xff583a : 0xffba39;
     c.rect(0, 0, 1024, 90, 0x195565);
     c.text(U"M01    /    ROBOT CONTROL", 12, 46, 658, 45, ice);
@@ -171,7 +191,9 @@ Material display(Surface s) {
   Material m;
   m.albedoMap = c.image;
   m.albedoWeight = 1;
-  m.emissive = Color(led ? 2.4 : instrument ? .87 : .28);
+  m.emissive = Color(led                                         ? 2.4
+                     : (instrument || s == Module || s == Panel) ? .87
+                                                                 : .28);
   return m;
 }
 Material relief(Surface s) {
@@ -296,6 +318,8 @@ Material material(Surface s) {
   case Ready:
   case Active:
   case Alarm:
+  case Module:
+  case Panel:
   case Warning:
   case Plate:
     return display(s);
@@ -305,6 +329,22 @@ Material material(Surface s) {
   return m;
 }
 } // namespace
+Piece placard(std::u32string_view title, V center, V span, double height) {
+  Canvas c(1024, 128);
+  c.rect(0, 0, 1024, 128, 0x132d39);
+  c.rect(0, 0, 163, 128, 0x0e7a76);
+  c.text(title.substr(0, 3), 6, 66, 151, 82, 0xffffff);
+  c.text(title.substr(4), 185, 66, 817, 76, 0xf3f1df);
+  Tooling b;
+  b.panel(sheet(Surface::Sign), center, span, height * Z);
+  auto &m = b.layers.at(Surface::Sign);
+  m.finalize();
+  Material mat;
+  mat.albedoMap = c.image;
+  mat.albedoWeight = 1;
+  mat.emissive = Color(.38);
+  return {std::make_shared<Mesh>(std::move(m)), mat};
+}
 Piece Tooling::routePanel(const transport::Route &route) {
   auto node = layers.extract(Map);
   auto &m = node.mapped();

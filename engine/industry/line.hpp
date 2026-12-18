@@ -30,6 +30,7 @@ enum class Action {
   SelectPart,
   SelectFixture,
   Offset,
+  Tighten,
   Deliver,
   Ship
 };

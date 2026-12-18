@@ -1,5 +1,5 @@
 #pragma once
-#include "engine/architecture/workshop.hpp"
+#include "engine/architecture/campus.hpp"
 #include "engine/input/input.hpp"
 #include "engine/persistence/world_save.hpp"
 namespace omg::industrial {
@@ -42,6 +42,7 @@ class Commute {
 public:
   city::Snapshot survey;
   architecture::Site site;
+  architecture::Campus campus;
   explicit Commute(std::filesystem::path);
   planet::IndustrialState &state() { return *world_.industrial; }
   const planet::IndustrialState &state() const { return *world_.industrial; }
@@ -49,6 +50,8 @@ public:
   V eye() const;
   V facing() const;
   bool atPanel() const;
+  bool atAssembly() const;
+  void walkthrough(unsigned);
   unsigned nearest() const;
   void step(Input);
   void save();

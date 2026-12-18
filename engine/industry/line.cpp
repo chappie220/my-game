@@ -41,8 +41,7 @@ Result Line::act(Action action, const city::Plant &p, unsigned quality) {
     return Result::Duplicate;
   switch (action) {
   case Action::Claim:
-    if (t.active() ||
-        jobs.occupation != employment::Occupation::IndustrialRobotOperator)
+    if (t.active() || jobs.occupation == employment::Occupation::BusDriver)
       return Result::WrongStage;
     jobs.claim(10000);
     part = fixture = 0;
@@ -115,6 +114,7 @@ Result Line::act(Action action, const city::Plant &p, unsigned quality) {
     else
       --s.reserved;
     ++s.inProgress;
+    t.fasteners = 0;
     jobs.advance(Stage::Clamped);
     robot = Robot::at(0);
     break;
@@ -124,6 +124,18 @@ Result Line::act(Action action, const city::Plant &p, unsigned quality) {
     if (t.pauses)
       return Result::Blocked;
     jobs.advance(Stage::Running);
+    break;
+  case Action::Tighten:
+    if (t.stage != Stage::Running ||
+        t.owner != employment::Occupation::AutomotiveAssembler)
+      return Result::WrongStage;
+    if (t.pauses)
+      return Result::Blocked;
+    if (++t.fasteners == 4) {
+      --s.inProgress;
+      ++s.awaiting;
+      jobs.advance(Stage::AwaitingInspection);
+    }
     break;
   case Action::Submit:
     if (t.stage != Stage::AwaitingInspection)
@@ -148,7 +160,8 @@ Result Line::act(Action action, const city::Plant &p, unsigned quality) {
 }
 void Line::step() {
   auto &t = jobs.task;
-  if (t.stage != Stage::Running || t.pauses)
+  if (t.stage != Stage::Running || t.pauses ||
+      t.owner == employment::Occupation::AutomotiveAssembler)
     return;
   robot = Robot::at(robot.tick + 1);
   if (robot.tick == Robot::duration) {

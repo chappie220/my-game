@@ -265,6 +265,7 @@ endif()
 
 add_library(omg_industry
     engine/economy/piecework.cpp engine/employment/tasks.cpp
+    engine/architecture/campus.cpp engine/industry/equipment.cpp
     engine/industry/robot.cpp engine/industry/line.cpp
     engine/transport/bus.cpp engine/architecture/workshop.cpp)
 target_link_libraries(omg_industry PUBLIC omg_settlement)
@@ -273,6 +274,7 @@ target_link_libraries(omg_world_save PUBLIC omg_industry)
 add_library(omg_commute game/industrial/commute.cpp game/industrial/replay.cpp)
 target_link_libraries(omg_commute PUBLIC omg_world_save)
 target_sources(omg_runtime PRIVATE
+    game/industrial/equipment.cpp game/industrial/campus.cpp
     game/industrial/surfaces.cpp game/industrial/coach.cpp game/industrial/hall.cpp
     game/industrial/view.cpp game/industrial/rooms.cpp
     game/industrial/machines.cpp game/industrial/hud.cpp)
@@ -289,6 +291,22 @@ if(BUILD_TESTING)
         "${PROJECT_SOURCE_DIR}/tests/industrial_commute.py" $<TARGET_FILE:omg_runtime>
         "${CMAKE_BINARY_DIR}/industrial-captures")
     set_tests_properties(runtime.industrial_commute PROPERTIES TIMEOUT 480 LABELS gpu RUN_SERIAL ON
+        ENVIRONMENT_MODIFICATION "DISPLAY=unset:;WAYLAND_DISPLAY=unset:;WAYLAND_SOCKET=unset:;XAUTHORITY=unset:;SDL_VIDEO_DRIVER=set:dummy;SDL_AUDIO_DRIVER=set:dummy")
+  endif()
+endif()
+
+if(BUILD_TESTING)
+  add_executable(omg_campus_tests tests/campus.cpp)
+  target_link_libraries(omg_campus_tests PRIVATE omg_commute)
+  foreach(case IN ITEMS architecture.campus_generation architecture.invariants_128seeds
+      architecture.weathering_styles industry.equipment_library employment.multi_occupation)
+    add_test(NAME ${case} COMMAND omg_campus_tests ${case})
+  endforeach()
+  if(OMG_GRAPHICS_TESTS)
+    add_test(NAME runtime.m2_campus_walk COMMAND "${Python3_EXECUTABLE}"
+        "${PROJECT_SOURCE_DIR}/tests/campus_walk.py" $<TARGET_FILE:omg_runtime>
+        "${CMAKE_BINARY_DIR}/campus-captures")
+    set_tests_properties(runtime.m2_campus_walk PROPERTIES TIMEOUT 480 LABELS gpu RUN_SERIAL ON
         ENVIRONMENT_MODIFICATION "DISPLAY=unset:;WAYLAND_DISPLAY=unset:;WAYLAND_SOCKET=unset:;XAUTHORITY=unset:;SDL_VIDEO_DRIVER=set:dummy;SDL_AUDIO_DRIVER=set:dummy")
   endif()
 endif()

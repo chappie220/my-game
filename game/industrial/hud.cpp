@@ -44,15 +44,52 @@ std::shared_ptr<Overlay> hud(const Commute &game, int width, int height) {
                       r.reversed ? std::string("REVERSED") : money(r.credit)));
     }
     rows.emplace_back("ENTER CLOSE");
-  } else if (game.atPanel() && line.jobs.occupation == Occupation::BusDriver) {
-    rows = {"BUS DRIVER / NO OFFERS", "TAB TO ROBOT OPERATOR"};
+  } else if (game.atAssembly()) {
+    auto &jobs = line.jobs;
+    auto &c = jobs.careers[unsigned(Occupation::AutomotiveAssembler)];
+    bool current = task.owner == Occupation::AutomotiveAssembler;
+    auto stage = current ? task.stage : Offered;
+    constexpr std::array prompts{"E CLAIM UNIT",       "R KIT / E RESERVE",
+                                 "F SOCKET / E LOCK",  "E START",
+                                 "E TORQUE NEXT BOLT", "E INSPECT / SUBMIT",
+                                 "O RESET / E LOCK",   "ACCEPTED",
+                                 "E NEXT UNIT",        "E NEW UNIT"};
+    rows = {"A03 / FINAL ASSEMBLY", "AutomotiveAssembler",
+            std::format("LV {}   XP {}   OK {}", c.level(), c.xp, c.qualified),
+            "1 MODULE / BASE 100.00"};
+    if (jobs.occupation != Occupation::AutomotiveAssembler)
+      rows.emplace_back("TAB SELECT ASSEMBLER");
+    else {
+      rows.push_back(std::format("ORDER {} / {}", current ? task.instance : 0,
+                                 labels.at(unsigned(stage))));
+      rows.push_back(std::format(
+          "KIT {}  SOCKET {}  BOLTS {}/4", current ? line.part : 0,
+          current ? line.fixture : 0, current ? task.fasteners : 0));
+      rows.push_back(std::format("OFFSET {} UM / LIMIT 50",
+                                 current ? line.offsetMicrons : 0));
+      rows.push_back(std::format("WALLET {}   PAID {}",
+                                 money(jobs.ledger.wallet()),
+                                 jobs.ledger.entries().size()));
+      if (stage == Settled)
+        rows.push_back("UNIT PAID +" +
+                       money(jobs.ledger.entries().at(jobs.key()).credit));
+      rows.emplace_back(task.pauses ? "PAUSED / CHECK UTILITIES"
+                                    : prompts.at(unsigned(stage)));
+      rows.emplace_back("J PAUSE  X ABANDON  F5 SAVE");
+    }
+  } else if (game.atPanel() &&
+             line.jobs.occupation != Occupation::IndustrialRobotOperator) {
+    rows = {std::string(catalog[unsigned(line.jobs.occupation)]),
+            "TAB TO ROBOT OPERATOR"};
   } else if (game.atPanel()) {
-    auto quote = task.instance ? task.quote : line.jobs.offer(10000);
+    bool own = task.owner == Occupation::IndustrialRobotOperator;
+    auto stage = own ? task.stage : Offered;
+    auto quote = own && task.instance ? task.quote : line.jobs.offer(10000);
     rows = {"M01 / ROBOT OPERATOR",
             std::format("LV {}   QUALIFIED {}   XP {}", career.level(),
                         career.qualified, career.xp),
-            std::format("ORDER {} / {}", task.instance,
-                        labels.at(unsigned(task.stage))),
+            std::format("ORDER {} / {}", own ? task.instance : 0,
+                        labels.at(unsigned(stage))),
             "1 BATCH / 100 PARTS",
             std::format("BASE {}  EST {}", money(quote.base),
                         money(economy::piecework(quote, 10000))),
@@ -77,7 +114,7 @@ std::shared_ptr<Overlay> hud(const Commute &game, int width, int height) {
             std::format("LEDGER {}  WALLET {}",
                         line.jobs.ledger.entries().size(),
                         money(line.jobs.ledger.wallet()))};
-    if (task.stage == Settled)
+    if (own && task.stage == Settled)
       rows.push_back(
           "BATCH PAID  +" +
           money(line.jobs.ledger.entries().at(line.jobs.key()).credit));
@@ -87,7 +124,7 @@ std::shared_ptr<Overlay> hud(const Commute &game, int width, int height) {
     for (unsigned i = 0; i < reasons.size(); ++i)
       if (task.pauses & (1u << i))
         rows.push_back(std::string("PAUSE / ") + reasons[i]);
-    rows.push_back(instructions.at(unsigned(task.stage)));
+    rows.push_back(instructions.at(unsigned(stage)));
     if (task.active() && task.stage != Running)
       rows.emplace_back("J PAUSE   X ABANDON");
     rows.emplace_back("ENTER LEDGER   F5 SAVE");
@@ -106,13 +143,29 @@ std::shared_ptr<Overlay> hud(const Commute &game, int width, int height) {
                         int(std::ceil(distance))),
             std::format("NEXT BUS / {} S",
                         int(std::ceil(bus.eta(game.site.bus, k))))};
+    if (k && q.y > 1 && !game.atPanel()) {
+      for (auto &h : game.campus.halls) {
+        auto p = h.local(q);
+        if (p.y > 0 && p.y < h.depth && std::abs(p.x) < h.width / 2)
+          rows[0] = std::array{
+              "M01 / BODY IN WHITE", "P02 / PRESS SHOP", "A03 / FINAL ASSEMBLY",
+              "W04 / LOGISTICS",     "R05 / OFFICE",     "E06 / MAINTENANCE",
+              "C07 / MACHINING",     "F08 / COLD CHAIN"}[unsigned(h.program)];
+      }
+      auto target = game.campus.hall(architecture::Program::Assembly)
+                        .yard(architecture::assemblyTerminal) -
+                    q;
+      rows[1] = std::format("A03 / ASSEMBLY {} M", int(glm::length(target)));
+      rows[2] = "FOLLOW GREEN WALKWAY";
+    }
     if (line.service.intrusion)
       rows.emplace_back("SAFETY STOP / EXIT CELL");
     if (glm::length(q) < 1.48)
       rows.emplace_back("E SLIDE DOOR");
     else if (distance < 1.38)
       rows.emplace_back("E BOARD AT OPEN DOOR");
-    else if (k && q.y > 0)
+    else if (k && q.y > 0 && q.y < game.site.rooms[1].depth &&
+             std::abs(q.x) < game.site.rooms[1].width / 2)
       rows.emplace_back("WALK TO CELL 06");
     else
       rows.emplace_back("WASD WALK / E USE");
@@ -121,7 +174,8 @@ std::shared_ptr<Overlay> hud(const Commute &game, int width, int height) {
     rows.push_back(game.notice);
   int scale = width >= 850 && height >= 550 ? 2 : 1;
   int step = scale * 11;
-  int pw = std::min(width, (game.atPanel() ? 204 : 169) * scale),
+  int pw = std::min(width,
+                    (game.atPanel() || game.atAssembly() ? 204 : 169) * scale),
       ph = std::min(height, step * int(rows.size()) + scale * 11);
   int x = std::min(22, width - pw), y = std::min(24, height - ph);
   Overlay::Patch panel{unsigned(x), unsigned(y), unsigned(pw), unsigned(ph),

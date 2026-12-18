@@ -1,8 +1,8 @@
 # 写实工业文明、地下世界、公共交通与职业系统进度
 
-**当前进度（2026-12-18，北京时间）**　M1 已在 `omg_runtime` 跑通住宅出发、乘 B1、进厂、拒收返工、单次结薪和返程入户。视觉重建后 8 项 M1 和 8 项相关回归全部通过，Vulkan 验证无错误或警告。重建前全量 431 项中 428 项通过，3 项失败与 M0 一致。启动与操作见第 7.1 节，当前场址、图片和存档限制见第 8 节。
+**当前进度（2026-12-18，北京时间）**　M2 已接入工业测区。实机回放从住宅乘 B1 到厂，完成机器人操作与汽车装配，累计 250.00 元、两笔回执，返程入户。M2 新增 6 项、M1 原有 8 项全部通过。全量 437 项通过 434 项，3 项失败与 M0、M1 相同。操作、复测、八张图及覆盖边界见第 9 节。
 
-第 1–3 节保留 M0 提交的原始审计和行号，第 4–6 节记录设计约定、阶段目标和最初蓝图。第 7 节保留初版 M1 的记录。第 8 节更新涉及画面、车体及选址的内容。后续阶段尚未验收。
+第 1–3 节保留 M0 提交的原始审计和行号，第 4–6 节记录设计约定、阶段目标和最初蓝图。第 7 节保留初版 M1 的记录。第 8 节更新涉及画面、车体及选址的内容。第 9 节记录 M2，M3–M8 尚未验收。
 
 **M0 历史结论**　现有测区能给厂房分配水、电、排水并判定设计小时能否投运。厂房室内被显式排除，投运记录没有驱动工件、派工或发薪。都市街道上的公交与轨道标志用于规划。首条可玩路线应从同一份实测聚落快照打通住宅、道路、站台、车厢与车间，再用一次可恢复的验收交易证明库存和工资一致。
 
@@ -483,3 +483,108 @@ build/release/omg_runtime --planet --play --study industrial-city \
 | 08_return_bus_home.png | 16291 | 477.912 | 已返家，门扇收起，边柜未穿门，可见铺装、站台和车轮 |
 
 图片为运行时无头抓帧。八个视角未见明显门楣共面条纹或轮胎穿板。与照片相比，车漆环境反射、贴地阴影、材料老化和街区背景仍较简化。静帧不能排除其他角度或连续运动中的闪烁。没有新增可派工职业、交通种类或建筑类别，第 7.5 节计数不变。
+
+## 9　M2 写实建筑与工业园生成（2026-12-18）
+
+M0 与验收后的 M1 共同保存在本地 main 的一个检查点 `4c3c382a6cbc6738af6339f6d83d725c531764ab758cc8a049e24675c9110739`。M2 保留为工作区增量。下列结果取自该增量的 Release 构建。
+
+### 9.1　如何玩第二份工作
+
+任选一个入口。两者使用相同的测区与存档，住宅、班车、厂房和投运 Plant 的身份沿用第 8.1 节。
+
+```sh
+build/release/omg_runtime --planet --play --study industrial-city --world-save build/m2-city.world
+build/release/omg_runtime --settlement study-industrial-city --play --world-save build/m2-city.world
+```
+
+1. 按第 7.1 节坐 B1 到 WORKS。M01 滑门后的机器人单仍为每批 100 件、基价 150.00 元。可以直接去总装，也可先完成 M01。切换前须交单或按 X 放弃未完工单。
+2. 从 M01 门前沿绿色通道走到 GATE 01 玻璃门卫室，沿主通道过斑马线，进 A03 FINAL ASSEMBLY。靠近总装屏，按 Tab 选择 AutomotiveAssembler。回到 M01 可用 Tab 转回 IndustrialRobotOperator。
+3. E 领单，R 选套件，E 预留，F 选同号套筒，E 锁定，E 开工。逐次按 E 紧固四个连接点，主屏依次点亮。四点完成后再按 E 提交验收。四次紧固合计一个模块，基价 100.00 元。J 暂停，F5 存档，F2 读档。锁定前按 O 注入 90 μm 偏差可测试拒收，返工校正后需重新紧固。
+4. 验收即记账，可以立刻坐车回家。两种职业独立累计合格数、XP、等级和考试记录，使用同一个钱包。没有计时工资、待机收入或考勤要求。
+
+### 9.2　生成、运行时与存档
+
+| 层次 | 实现与取舍 |
+|---|---|
+| 体量与场址 | `engine/architecture/campus.{hpp,cpp}` 的 `generateCampus` 以真实投运厂房的局部坐标系定位两个街坊，保留中间道路。在现有测区上按种子变化入口、尺寸、高度、屋顶与维修间养护状态。检查投运、装卸、基底、道路、占地、高差和设备净距，失败通过 `Unbuilt` 报告原因 |
+| 结构 | `Hall` 组合 `city::Building`、`FramePlan`、`city::Envelope`、`city::home::Plan`、`Services` 和设备清单。钢架跨度、柱截面、基础、办公楼板与楼梯核随用途生成。M01 复用原壳体和原有操作间 |
+| 围护 | `game/industrial/campus.cpp` 生成女儿墙、双坡、锯齿采光、阶梯高跨四种屋面及高窗、门楣、雨水管、装卸门、缓冲件和屋面设备。区域 `StylePack` 设定香洲沿海、广州制造、旧工业区、现代园区的板材颜色、檐带、窗比、屋面、养护与植栽间隔 |
+| 空间 | 先按设备占地、检修边距和高度求新厂房的尺寸下限，再围合房间。人员入口与货门分开。`Campus::clear/height/path` 与 `game/industrial/commute.cpp` 共用地坪、坡道、入口和障碍物。硬化地、停车位、门卫室、变配电围栏、物流门与货车回转区在同一坐标系。`game/industrial/view.cpp` 处理地表、移除硬化面内树木、补种边缘绿带 |
+| 机电 | 钢桁架下的风管、线槽、灯具、桥吊、配电与消防设备按大厅生成。灯光读取供电状态。复用 `engine/settlement/industry.*` 的 Plant、供需和货运信息，整个测区共享 M1 产线库存，没有另算三套市政容量 |
+| 设备、标识与老化 | `engine/industry/equipment.*` 定义 26 种设备及配套物的尺寸、端口、检修距，从产线和联锁区分 Stopped、Idle、Running、Starved、Paused、Fault、Maintenance。`game/industrial/{equipment,machines,surfaces,view}.cpp` 和 `models.hpp` 复用曲面、圆角、PBR 材质、字体纹理、六轴正运动学与香洲车模。Modern、New、Standard、Aged、WellMaintained、Neglected、Renovating、Inactive 分别给出窗下径流、墙脚溅污和货门轮迹参数 |
+
+| 原型 | 建筑与可观察差异 |
+|---|---|
+| AutomotivePlant | M01 原操作间后方增加焊装单元。P02 高跨冲压与焊装有卷料、压机、传送辊、桥吊、护网与多机械臂。A03 配车身吊架、整车举升位、车轮及车门备料、检测架和总装工位。W04 有高架货位、托盘、周转箱与叉车。R05 是两层办公配套楼，含工位、更衣及用餐区。E06 维修间配置车床、机柜、空压机，室外另设变压器和配电围栏 |
+| MachiningPlant | C07 的锯齿采光顶、带窗加工中心、冷却喷嘴、车床、输送与量检位，外部有棒料架 |
+| ColdChain | F08 的浅色保温板、卫生罐、管路、包装带、封闭冷库门及室外冷凝设备 |
+
+`engine/employment/tasks.*`、`engine/industry/line.*`、`game/industrial/{commute,hud,replay}.cpp` 使用工单所属职业和紧固进度。机器人按固定步推进，装配必须由输入推进。共用第 7 节的报价、返工、库存守恒与幂等结算键。`engine/persistence/{world_save.cpp,industrial_codec.hpp}` 保持 `OMG-WORLD-3`，写入 `industrial-city/2`，保留读取 `industrial-city/1` 的两份职业记录及原机器人任务语义。读档核对职业、阶段、紧固数、报价、合格数、库存和回执。旧程序无法读取新增子记录。
+
+### 9.3　复测与证据
+
+本地准备好源码后运行 `bash build/colab-cache/run_m2_burst.sh full`。脚本给 omg-build 设置 EXIT 自停。Colab CPU High-RAM 的 8 vCPU、54,750,392,320 B 内存、GCC 14、SDL3 dummy、Mesa llvmpipe（LLVM 20.1.2，Vulkan 1.4.318）完成 400/400 构建步骤。退出后 `/root/.local/bin/colab sessions` 回报无活动会话。
+
+```sh
+cmake --preset release -DCMAKE_CXX_COMPILER=g++-14 -DOMG_GRAPHICS_TESTS=ON
+cmake --build --preset release -j 8 -- -k 0
+ctest --preset release --no-tests=error -j 8 --output-on-failure --output-junit /content/my-game/evidence/ctest.xml
+```
+
+`CMakeLists.txt` 注册 `tests/campus.cpp` 的五个 CPU 目标和 `tests/campus_walk.py` 的一个离屏目标。预检 15/15，耗时 57.80 s，未重复计入全量。全量用时 1431.74 s，20 项 gpu 标签全部通过。两条工业回放开启 Vulkan 核心及同步验证，日志检出 0 错误、0 警告。GCC 在原有商铺 `furnishStore` 排序代码上报数组边界警告，未修改该模块。
+
+| 全量分组 | 通过 | 失败 | 跳过 | 证据 |
+|---|---:|---:|---:|---|
+| M2 | 6 | 0 | 0 | architecture.campus_generation、architecture.invariants_128seeds、architecture.weathering_styles、industry.equipment_library、employment.multi_occupation、runtime.m2_campus_walk |
+| M1 | 8 | 0 | 0 | 第 7.3 节的八个原目标，含 runtime.industrial_commute |
+| M0 其余原目标 | 420 | 3 | 0 | 对比 M0 和 M1 的 JUnit，未缺少旧用例，三项失败名称一致 |
+| 合计 | 434 | 3 | 0 | 共 437 项，CTest 因三项原有失败返回非零 |
+
+三项分别为 `CityMorphology.FrontagesKeepFullConflictAndSightEnvelopeClear`、`HomeSession.StreetAndExposedSoilBothReachTheHillsideDoor`、`HomeSession.CrossTheOpenDoorAndWalkAroundTheShelfToAWindow`。
+
+- 同一制造业测区上使用 0–127 共 128 个园区种子。另一份独立快照反转建筑、工厂与道路边顺序，在异步线程重建。128/128 方案一致，产生 128 组不同尺寸组合。核对楼间隔离、设备与墙面及相互间检修距、绿带避让，按不大于 7.7 cm 的步长检查 1024 条站点至室内目标路径。货车以 6 × 2.38 m 车身采样，128 次经半径 6 m 回转后倒向 W04 的检查通过。生成测试另覆盖未投运、缺装卸位和基底尺寸不符。
+- 双职业测试回家读档后空转 216000 步，仍为两笔工资。继续装配至 20 个合格模块，钱包 215000 分，装配 Lv.2、200 XP，机器人操作仍为 Lv.1。重复提交不增薪。
+- 本地证据在 `build/colab-cache/m2.MlGkgc/evidence/`，含 preflight.xml、ctest.xml、LastTest.log、validation.log、两套回放日志、profile.csv 和 PNG。对照目录为 `m0.GKbdAg`、`m1.cCLbAM`。已逐字节核对上传包中的 664 个文件和回传的八张 M2 图片。
+
+### 9.4　图形回放与逐帧检查
+
+回放使用独立新槽。第一帧以高位观察相机看园区，角色仍在厂站。步行、进门、工作、存读档与返程通过同一套操作指令完成。沿途进入 R05 和 E06 首层，A03 紧固两点后保存再读档，返程前再次读档。测试另用 settlement 入口重启同一世界。
+
+```sh
+build/release/omg_runtime --planet --play --study industrial-city --campus-replay \
+  --headless --validation --frames 8 --size 1280x720 --capture-sequence build/campus-seq \
+  --profile build/campus.csv --world-save build/m2-replay.world
+```
+
+| 本地 build/m2-previews/（1280×720） | tick | frame_ms | 逐图复核 |
+|---|---:|---:|---|
+| 01_campus_overview.png | 4828 | 4412.060 | 两个街坊、中间道路、斑马线、绿色步道、停车区、货门与回转线。高处雾化较强 |
+| 02_automotive_campus_entrance.png | 5369 | 438.867 | 玻璃门岗、读卡器、员工门和主标识清楚。前景栏杆遮住部分副牌 |
+| 03_stamping_and_welding_hall.png | 11504 | 642.909 | 钢卷与压机、右侧机械臂、车身、护网、桥吊和风管同框。M01 返工后已入账 15000 分 |
+| 04_final_assembly_hall.png | 13167 | 599.896 | 举升和吊挂车位可见。A03 实体屏四点完成，HUD 显示本单 100.00、累计 250.00、两笔回执 |
+| 05_highbay_warehouse_forklift.png | 14389 | 548.065 | 货架、托盘和叉车分离，门架和两支货叉可辨 |
+| 06_machining_plant_cnc.png | 15663 | 643.799 | 锯齿采光、旧厂板材、加工中心滑门、主轴及冷却喷嘴可见 |
+| 07_food_coldchain_and_aging.png | 16787 | 491.668 | 与 06 对照，浅色保温板、罐体、管路、冷库门和包装带可辨。老化对比跨两帧 |
+| 08_m1_commute_regression.png | 24250 | 560.874 | 住宅内回望 B1，门框、站台、车轮可见，往返完成。M01 内外景另见同轮 evidence 下 04–07 |
+
+最终两个回放的 16 张图均已查看。迭代中调整了叉车检修净距、相机距离、总装车位附近构件、冷库标识及总装屏。最终静帧未见明显穿墙、悬空、门楣共面条纹或黑屏。静帧无法证明任意视角及连续运动中均无闪烁。
+
+| 全量轮离屏回放 | CTest 秒 | 日志 mean_wall_ms | CSV 帧中位 ms | 峰值 RSS KiB | 设备本地峰值 B | 每帧绘制 |
+|---|---:|---:|---:|---:|---:|---:|
+| runtime.m2_campus_walk | 17.12 | 1044.592 | 580.385 | 1407912 | 255428416 | 232–609 |
+| runtime.industrial_commute | 17.48 | 1053.278 | 598.030 | 1457108 | 252806976 | 115–641 |
+
+八帧含首次上传和跨帧模拟。园区 CSV 的 frame_ms 均值 1042.267 ms，离屏初始化 1602.71 ms。软件光栅与短回放不能推断 GTX 1050 Ti 4 GB 的实时帧率，新增建筑和设备提高了内存及绘制开销。
+
+### 9.5　能力计数与范围
+
+| 范围 | 已登记 | 已实现生成 | 已进入运行时 | 可进入 | 可交互 | 可完成任务 | 已通过测试 |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| 建筑 | 9 | 9 | 9 | 9 | 3 | 3 | 3 |
+| 行业 | 3 | 3 | 3 | 3 | 1 | 1 | 1 |
+| 职业 | 3 | 2 | 2 | 2 | 2 | 2 | 2 |
+| 交通方式 | 4 | 3 | 3 | 3 | 3 | 3 | 2 |
+
+沿用第 7.5 节的端到端任务口径。住宅加八座园区建筑均已步行进出，交互和任务验证只计住宅、M01、A03。M01 归入汽车制造，同一行业的两种工单只计一个行业。机械加工、冷链已有可进入场景，尚无独立派工。司机只登记。叉车模型不计为可驾驶交通工具。
+
+**边界**　128 个种子变化的是同一测区的园区方案，未覆盖 128 个不同城市。检查基于设计包围体、采样路径和静态净距，未验证每个设备端口的可达性、动态货车调度或逐三角形碰撞。叉车、桥吊、冷库与多数辅助设备用于展示。叉车和检修空间依靠标线与净距预留。办公楼二层及楼梯有几何，当前可步行范围限首层。场地仍在工业 study 内，未扩展为跨区流送的工业城市。

@@ -7,8 +7,8 @@ bool Employment::switchTo(Occupation next) {
   return true;
 }
 economy::Quote Employment::offer(unsigned difficulty) const {
-  return {robotOperator.base, difficulty,
-          careers[unsigned(Occupation::IndustrialRobotOperator)].skill()};
+  return {trade(occupation).base, difficulty,
+          careers[unsigned(occupation)].skill()};
 }
 void Employment::advance(Stage next) {
   auto current = task.stage;
@@ -30,11 +30,13 @@ void Employment::reject() {
   task.stage = Stage::Rework;
 }
 void Employment::claim(unsigned difficulty) {
-  if (task.active() || occupation != Occupation::IndustrialRobotOperator)
+  if (task.active() || occupation == Occupation::BusDriver)
     throw std::logic_error("invalid operator claim");
   if (nextSequence == UINT64_MAX)
     throw std::overflow_error("task sequence exhausted");
-  task = {nextSequence++, 1, offer(difficulty), Stage::Claimed};
+  task = {nextSequence, 1, offer(difficulty), Stage::Claimed};
+  task.owner = occupation;
+  ++nextSequence;
 }
 const economy::Receipt &Employment::accept(unsigned quality) {
   if (task.stage == Stage::Settled)
