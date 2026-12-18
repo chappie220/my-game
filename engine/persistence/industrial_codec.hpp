@@ -14,7 +14,7 @@ void enumeration(IO &io, T &value, std::remove_const_t<T> last) {
   else
     value = T(io.count(unsigned(last)));
 }
-template <class IO, class State> void rows(IO &io, State &s) {
+template <class IO, class State> void rows(IO &io, State &s, bool campus) {
   using namespace employment;
   constexpr bool write = std::is_const_v<State>;
   auto vec = [&](auto &v) { io.row(v.x, v.y, v.z); };
@@ -51,13 +51,20 @@ template <class IO, class State> void rows(IO &io, State &s) {
     io.row(angle);
   auto &j = l.jobs;
   io.row(j.player, j.nextSequence);
-  enumeration(io, j.occupation, Occupation::BusDriver);
-  for (auto &c : j.careers)
+  enumeration(io, j.occupation,
+              campus ? Occupation::AutomotiveAssembler : Occupation::BusDriver);
+  for (unsigned i = 0; i < (campus ? 3u : 2u); i++) {
+    auto &c = j.careers[i];
     io.row(c.qualified, c.xp, c.exams);
+  }
   auto &t = j.task;
   io.row(t.instance, t.unit, t.quote.base, t.quote.difficulty, t.quote.skill,
          t.retries, t.quality, t.pauses);
   enumeration(io, t.stage, Stage::Abandoned);
+  if (campus) {
+    enumeration(io, t.owner, Occupation::AutomotiveAssembler);
+    io.row(t.fasteners);
+  }
   if constexpr (write) {
     io.row(j.ledger.wallet(), j.ledger.payroll(), j.ledger.entries().size());
     for (auto &[key, entry] : j.ledger.entries())
@@ -132,12 +139,25 @@ inline void validate(const IndustrialState &s) {
         a.rework == (t.stage == Stage::Rework));
   check(t.stage != Stage::Accepted &&
         (t.stage == Stage::Offered) == (t.instance == 0));
+  check(t.owner != Occupation::BusDriver);
   if (t.active())
-    check(j.occupation == Occupation::IndustrialRobotOperator);
+    check(j.occupation == t.owner);
+  bool assembling = t.owner == Occupation::AutomotiveAssembler;
+  if (assembling) {
+    check(l.robot.tick == 0 && t.fasteners <= 4);
+    if (t.stage == Stage::Running)
+      check(t.fasteners < 4);
+    else if (t.stage == Stage::Rework || t.stage == Stage::Settled ||
+             t.stage == Stage::AwaitingInspection)
+      check(t.fasteners == 4);
+    else if (t.stage != Stage::Abandoned)
+      check(!t.fasteners);
+  } else
+    check(!t.fasteners);
   if (t.instance) {
     check(t.instance + 1 == j.nextSequence &&
-          t.quote.base == robotOperator.base && t.quote.difficulty == 10000);
-    Career atClaim = j.careers[0];
+          t.quote.base == trade(t.owner).base && t.quote.difficulty == 10000);
+    Career atClaim = j.careers[unsigned(t.owner)];
     if (t.stage == Stage::Settled) {
       check(atClaim.qualified > 0);
       --atClaim.qualified;
@@ -156,18 +176,21 @@ inline void validate(const IndustrialState &s) {
     check(!t.quality);
   for (auto &career : j.careers)
     check(career.exams <= 255);
-  check(j.careers[0].qualified == a.finished + a.shipped);
+  auto units = j.ledger.entries().size();
+  check(j.careers[2].qualified <= units &&
+        j.careers[0].qualified == units - j.careers[2].qualified);
+  check(units == a.finished + a.shipped && !j.careers[1].qualified);
   if (t.stage == Stage::Running)
     check(l.robot.tick < industry::Robot::duration && l.part &&
           l.part == l.fixture);
   if (t.stage == Stage::AwaitingInspection || t.stage == Stage::Rework ||
       t.stage == Stage::Settled)
-    check(l.robot.tick == industry::Robot::duration);
+    check(assembling || l.robot.tick == industry::Robot::duration);
   check((t.stage == Stage::Settled) == j.ledger.entries().contains(j.key()));
   if (t.stage == Stage::Settled)
     check(t.quality && j.ledger.entries().at(j.key()).credit ==
                            economy::piecework(t.quote, t.quality));
-  check(j.careers[0].qualified == j.ledger.entries().size() &&
-        j.careers[0].xp == 10 * j.careers[0].qualified);
+  for (auto &c : j.careers)
+    check(c.xp == 10 * c.qualified);
 }
 } // namespace omg::planet::industrial_codec

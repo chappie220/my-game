@@ -99,7 +99,8 @@ Model cargo(int type) {
   }
   return b.finish();
 }
-Model controls(int state, Point center) {
+} // namespace
+Model controls(int state, Point center, Surface screen) {
   Tooling b;
   V p{center, 0};
   b.box(steel, p + .062 * Z, {.874, .562, .124}, .032);
@@ -116,9 +117,7 @@ Model controls(int state, Point center) {
   b.box(charcoal, c, {.984, .189, .642}, .048, rot);
   b.box(steel, c - .099 * n, {.913, .021, .549}, .01, rot);
   b.box(black, c - .113 * n, {.896, .016, .526}, .007, rot);
-  b.panel(
-      sheet(std::array{Surface::Ready, Surface::Active, Surface::Alarm}[state]),
-      c - .122 * n, .836 * X, .468 * up);
+  b.panel(sheet(screen), c - .122 * n, .836 * X, .468 * up);
   b.box(charcoal, p + Z * 1.036, {1.012, .655, .142}, .056);
   b.box(steel, p + V{0, -.179, 1.103}, {.925, .247, .027}, .013);
   for (int i = 0; i < 5; i++) {
@@ -149,8 +148,7 @@ Model controls(int state, Point center) {
   b.box(black, grip + Y * .073, {.291, .142, .16}, .037);
   b.box(gold, grip, {.219, .116, .405}, .052, rot);
   b.box(charcoal, grip - n * .052, {.187, .047, .361}, .022, rot);
-  b.panel(sheet(Surface::Ready), grip - n * .078 + up * .077, .16 * X,
-          .11 * up);
+  b.panel(sheet(screen), grip - n * .078 + up * .077, .16 * X, .11 * up);
   for (int i = 0; i < 12; i++) {
     V q = grip - n * .077 + (.038 * (i % 4) - .057) * X -
           (.036 * (i / 4) + .019) * up;
@@ -167,7 +165,6 @@ Model controls(int state, Point center) {
          grip - .321 * X - .851 * Z, .012);
   return b.finish();
 }
-} // namespace
 Models::Models(const Commute &game) {
   rooms(game);
   vehicle();
@@ -175,7 +172,10 @@ Models::Models(const Commute &game) {
     link[i] = linkMesh(i);
   for (int i = 0; i < 3; i++) {
     load[i] = cargo(i);
-    terminal[i] = controls(i, game.site.rooms[1].furniture[5].center);
+    assemblyHmi[i] = controls(i, {}, Surface::Module);
+    terminal[i] = controls(
+        i, game.site.rooms[1].furniture[5].center,
+        std::array{Surface::Ready, Surface::Active, Surface::Alarm}[i]);
   }
   Tooling gauge;
   gauge.panel({{.017, .673, .523}}, X * .5, X, .017 * Z);
@@ -203,5 +203,6 @@ Models::Models(const Commute &game) {
     for (int i = -2; i <= 2; i++)
       billet.box(steel, {.032 * i, .087 * s, -.112}, {.011, .032, .012}, .003);
   part = billet.finish();
+  campusModels(game.campus);
 }
 } // namespace omg::industrial

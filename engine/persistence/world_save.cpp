@@ -220,8 +220,8 @@ std::string encode(const WorldSave &s, const std::string &prefix, Id &digest) {
         weatherRow(w, state.target);
     }
     if (s.industrial) {
-        w.data += "industrial-city/1\n";
-        industrial_codec::rows(w, *s.industrial);
+        w.data += "industrial-city/2\n";
+        industrial_codec::rows(w, *s.industrial, true);
     } else w.data += "planet\n";
     digest = checksum(w.data);
     w.row(digest);
@@ -288,9 +288,10 @@ WorldSave decode(std::string_view payload, Id digest, unsigned version) {
         }
     }
     if (version == 3 && r.data != "planet\n") {
-        require(r.data.starts_with("industrial-city/1\n"), "unknown world study");
+        const bool campus = r.data.starts_with("industrial-city/2\n");
+        require(campus || r.data.starts_with("industrial-city/1\n"), "unknown world study");
         r.data.remove_prefix(std::string_view("industrial-city/1\n").size());
-        industrial_codec::rows(r, s.industrial.emplace());
+        industrial_codec::rows(r, s.industrial.emplace(), campus);
     } else if (version == 3) r.data.remove_prefix(r.data.size());
     require(r.data.empty(), "trailing world data");
     validate(s);

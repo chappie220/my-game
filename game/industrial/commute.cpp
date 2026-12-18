@@ -12,7 +12,15 @@ double angle(double a) { return std::remainder(a, 2 * std::numbers::pi); }
 } // namespace
 Commute::Commute(std::filesystem::path path)
     : slot_(std::move(path)), survey(architecture::manufacturing()),
-      site(architecture::select(survey)) {
+      site(architecture::select(survey)),
+      campus(architecture::generateCampus(survey, site, survey.site.layout.id)
+                 .or_else(
+                     [](architecture::Unbuilt cause) -> architecture::Proposal {
+                       throw std::runtime_error(
+                           "industrial campus unbuilt, reason " +
+                           std::to_string(int(cause)));
+                     })
+                 .value()) {
   auto &s = world_.industrial.emplace();
   s.layout = survey.site.layout.id;
   s.home = site.rooms[0].building;
@@ -51,14 +59,14 @@ void Commute::reload() {
     throw std::invalid_argument("industrial survey or allocation mismatch");
   if (!s.rider) {
     auto pos = Point(s.feet);
-    unsigned k = glm::distance(pos, site.bus.stops[0].platform) >
-                         glm::distance(pos, site.bus.stops[1].platform)
-                     ? 1
-                     : 0;
-    auto &room = site.rooms[k];
-    auto q = room.local(pos);
-    if (!room.clear(q, s.open[k]) ||
-        glm::distance(room.world(q), s.feet) > 1.e-6)
+    auto q = campus.source.local(pos);
+    bool yard = campus.contains(q);
+    auto &home = site.rooms[0];
+    auto local = home.local(pos);
+    if (yard ? (!campus.clear(q, s.open[1]) ||
+                glm::distance(campus.world(q), s.feet) > 1.e-6)
+             : (!home.clear(local, s.open[0]) ||
+                glm::distance(home.world(local), s.feet) > 1.e-6))
       throw std::invalid_argument("invalid saved pedestrian position");
   }
   auto restored = s.line;
@@ -104,6 +112,8 @@ V Commute::facing() const {
 }
 unsigned Commute::nearest() const {
   auto p = Point(state().feet);
+  if (!state().rider && campus.contains(campus.source.local(p)))
+    return 1;
   return glm::distance(p, site.bus.stops[1].platform) <
                  glm::distance(p, site.bus.stops[0].platform)
              ? 1
@@ -113,6 +123,12 @@ bool Commute::atPanel() const {
   return !state().rider &&
          glm::distance(site.rooms[1].local(Point(state().feet)),
                        architecture::operatorPoint) < 1.15;
+}
+bool Commute::atAssembly() const {
+  auto q = campus.hall(architecture::Program::Assembly)
+               .local(campus.source.local(Point(state().feet)));
+  return !state().rider &&
+         glm::distance(q, architecture::assemblyTerminal) < 1.81;
 }
 void Commute::board() {
   auto &s = state();
@@ -150,14 +166,16 @@ void Commute::operate(Command cmd) {
   if (cmd == Command::Career) {
     using employment::Occupation;
     auto &jobs = s.line.jobs;
-    Occupation next = jobs.occupation == Occupation::BusDriver
-                          ? Occupation::IndustrialRobotOperator
-                          : Occupation::BusDriver;
+    auto next = jobs.occupation == Occupation::IndustrialRobotOperator
+                    ? (atAssembly() ? Occupation::AutomotiveAssembler
+                                    : Occupation::BusDriver)
+                    : (jobs.occupation == Occupation::BusDriver && !atPanel()
+                           ? Occupation::AutomotiveAssembler
+                           : Occupation::IndustrialRobotOperator);
     if (!jobs.switchTo(next))
       notice = "FINISH OR ABANDON FIRST";
     else
-      notice = next == Occupation::BusDriver ? "DRIVER / NO OFFERS"
-                                             : "ROBOT OPERATOR";
+      notice = std::string(employment::catalog[unsigned(next)]);
     return;
   }
   if (cmd == Command::Seat && s.rider) {
@@ -190,13 +208,16 @@ void Commute::operate(Command cmd) {
       return;
     }
   }
-  if (!atPanel()) {
+  bool assembly = atAssembly();
+  if (!atPanel() && !assembly) {
     notice = "MOVE CLOSER";
     return;
   }
   auto &l = s.line;
-  if (l.jobs.occupation != employment::Occupation::IndustrialRobotOperator) {
-    notice = "TAB / SELECT OPERATOR";
+  if (l.jobs.occupation !=
+      (assembly ? employment::Occupation::AutomotiveAssembler
+                : employment::Occupation::IndustrialRobotOperator)) {
+    notice = assembly ? "TAB / SELECT ASSEMBLER" : "TAB / SELECT OPERATOR";
     return;
   }
   auto &u = l.service;
@@ -267,7 +288,10 @@ void Commute::operate(Command cmd) {
       doWork(Action::Submit);
       break;
     case Stage::Running:
-      notice = "CYCLE ACTIVE";
+      if (assembly)
+        doWork(Action::Tighten);
+      else
+        notice = "CYCLE ACTIVE";
       break;
     case Stage::Settled:
     case Stage::Offered:
@@ -295,7 +319,7 @@ void Commute::walk(Point delta) {
   auto &r = site.rooms[k];
   auto pos = Point(s.feet) + delta;
   auto q = r.local(pos);
-  if (!r.clear(q, s.open[k]))
+  if (!(k ? campus.clear(q, s.open[1]) : r.clear(q, s.open[0])))
     return;
   if (k == 1) {
     auto pose = industry::forward(s.line.robot.angles);
@@ -303,7 +327,7 @@ void Commute::walk(Point delta) {
       if (pose.intersects(V(q, z) - architecture::base, .25))
         return;
   }
-  auto feet = r.world(q);
+  auto feet = k ? campus.world(q) : r.world(q);
   auto local = vehicle().local(feet);
   if (std::abs(local.x) < halfLength + .25 &&
       std::abs(local.y) < halfWidth + .25)

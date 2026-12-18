@@ -30,7 +30,8 @@ omg::RuntimeConfig parse(int argc, char **argv) {
             if(config.industrialCity || i+1==argc || std::string_view(argv[++i])!="industrial-city")
                 throw std::invalid_argument("expected one --study industrial-city");
             config.industrialCity=true;
-        } else if(arg=="--industrial-replay"){
+        } else if(arg=="--industrial-replay" || arg=="--campus-replay"){
+            config.campusReplay=arg=="--campus-replay";
             if(config.industrialReplay) throw std::invalid_argument("duplicate --industrial-replay");
             config.industrialReplay=true;
         } else if(arg=="--character-asset") {

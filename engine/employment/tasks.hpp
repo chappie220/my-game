@@ -7,16 +7,32 @@
 #include <string_view>
 namespace omg::employment {
 using economy::Id;
-enum class Occupation { IndustrialRobotOperator, BusDriver };
+enum class Occupation {
+  IndustrialRobotOperator,
+  BusDriver,
+  AutomotiveAssembler
+};
 struct Trade {
   std::string_view title;
   economy::Cents base;
   unsigned parts;
 };
-// Only the production trade has an offer in the first playable route.
-inline constexpr std::array<std::string_view, 2> catalog{
-    "IndustrialRobotOperator", "BusDriver"};
+// Preserve the original occupation indices in world records.
+inline constexpr std::array<std::string_view, 3> catalog{
+    "IndustrialRobotOperator", "BusDriver", "AutomotiveAssembler"};
 inline constexpr Trade robotOperator{catalog[0], 15000, 100};
+inline constexpr Trade assembler{catalog[2], 10000, 1};
+inline const Trade &trade(Occupation o) {
+  switch (o) {
+  case Occupation::IndustrialRobotOperator:
+    return robotOperator;
+  case Occupation::AutomotiveAssembler:
+    return assembler;
+  case Occupation::BusDriver:
+    throw std::logic_error("driver has no production offer");
+  }
+  throw std::logic_error("invalid occupation");
+}
 inline constexpr std::array<unsigned, 8> thresholds{0,   20,   100,  300,
                                                     800, 1500, 3000, 5000};
 struct Career {
@@ -65,6 +81,8 @@ struct Task {
   economy::Quote quote{};
   Stage stage{Stage::Offered};
   unsigned retries{}, quality{}, pauses{};
+  Occupation owner{Occupation::IndustrialRobotOperator};
+  unsigned fasteners{};
   bool active() const {
     return stage != Stage::Offered && stage != Stage::Settled &&
            stage != Stage::Abandoned;
@@ -74,7 +92,7 @@ struct Task {
 struct Employment {
   Id player{1}, nextSequence{1};
   Occupation occupation{Occupation::IndustrialRobotOperator};
-  std::array<Career, 2> careers{};
+  std::array<Career, 3> careers{};
   Task task;
   economy::Ledger ledger;
   bool switchTo(Occupation);

@@ -39,6 +39,8 @@ enum class Surface {
   Ready,
   Active,
   Alarm,
+  Module,
+  Panel,
   Warning,
   Plate
 };
@@ -77,7 +79,15 @@ struct Tooling {
   void beam(Finish, V a, V b, double width, double depth);
   void bend(Finish, V a, V b, V c, double radius);
 };
+Piece placard(std::u32string_view, V center, V span, double height);
+Model equipment(industry::Machine);
+Model controls(int, Point, Surface);
 struct Models {
+  Model campusYard, car, assemblyHmi[3];
+  std::array<Model, 8> halls;
+  std::map<industry::Machine, Model> equipmentModels;
+  void campusModels(const architecture::Campus &);
+
   city::Planting planting;
   std::vector<Part> cityMeshes;
   Part furniture;
@@ -89,5 +99,6 @@ struct Models {
   void rooms(const Commute &);
   void cell(Tooling &, const architecture::Room &);
 };
-void drawScene(Frame &, const Commute &, const Models &, float aspect);
+void drawScene(Frame &, const Commute &, const Models &, float aspect,
+               bool overview);
 } // namespace omg::industrial
