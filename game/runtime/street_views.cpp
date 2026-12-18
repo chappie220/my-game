@@ -1,4 +1,5 @@
 #include "game/runtime/street_views.hpp"
+#include "game/runtime/street_furniture.hpp"
 #include "game/settlement/planet_roam.hpp"
 #include <algorithm>
 #include <cmath>
@@ -8,7 +9,7 @@
 
 namespace omg::settlement::walkable {
 namespace {
-// Both inspection views use the district roadway, clear of the parked cars.
+// Inspection views use the district roadway, clear of the parked cars.
 std::optional<Point> streetEye(const PlanetRoam &roam,double x,double y,double height) {
     const auto ground=roam.drive(float(x),float(y));
     if(!ground || roam.blocked({x,y,0.})) return std::nullopt;
@@ -17,6 +18,31 @@ std::optional<Point> streetEye(const PlanetRoam &roam,double x,double y,double h
             return std::nullopt;
     return Point{x,y,*ground+height};
 }
+}
+
+StreetShot skyShot(std::span<const StreetProp> props,const PlanetRoam &roam,double westYaw) {
+    // Face the setting sun independently of the survey road's bearing.
+    // Rank clear lanes by the projected position of a real lamp head.
+    std::optional<StreetShot> best;
+    double score=std::numeric_limits<double>::infinity();
+    const double dx=std::cos(westYaw),dy=std::sin(westYaw);
+    for(const auto &lamp:props) {
+        if(lamp.mesh!=PropMesh::Lamp) continue;
+        for(double y:{-.45,-2.2,2.2}) for(double x=-34.;x<=36.;x+=1.) {
+            const double u=lamp.center.x-x;
+            const double v=lamp.center.y-std::copysign(lensReach,lamp.center.y)-y;
+            const double depth=u*dx+v*dy,offset=u*dy-v*dx;
+            if(depth<4. || depth>15.) continue;
+            const double rank=std::abs(depth-7.)+.65*std::abs(std::abs(offset)-4.)+.17*(x+34.)+.71*std::abs(y+.45);
+            if(rank>=score) continue;
+            const auto eye=streetEye(roam,x,y,1.75);
+            if(!eye) continue;
+            best=StreetShot{*eye,{eye->x+dx,eye->y+dy,eye->z+.47},1.255f};
+            score=rank;
+        }
+    }
+    if(!best) throw std::logic_error("sky inspection requires a lamp visible from a clear lane");
+    return *best;
 }
 
 StreetShot facadeShot(const Plan &plan,const PlanetRoam &roam) {

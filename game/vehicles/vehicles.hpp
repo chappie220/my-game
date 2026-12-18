@@ -16,6 +16,11 @@ struct Vehicle {
     Model model=Model::electric;
     float x=0,y=0,z=0,yaw=0,speed=0,steer=0,pitch=0,roll=0;
 };
+struct RoadWeather { float wetness{}, snow{}, glaze{}, windX{}, windY{}; };
+inline float grip(RoadWeather road) {
+    return std::min({std::lerp(1.f,.72f,road.wetness),std::lerp(1.f,.48f,road.snow),
+                     std::lerp(1.f,.22f,road.glaze)});
+}
 struct Input { float throttle=0,turn=0; bool handbrake=false; };
 struct Obb { float x,y,z,yaw,hx,hy,hz; };
 inline Obb bounds(const Vehicle& v) {
@@ -63,27 +68,41 @@ bool support(Vehicle& v,Ground&& ground) {
 // Small swept substeps keep contact stable near door jambs and thin street props.
 // Ground must return an empty optional outside the public drivable surface.
 template<class Ground,class Occupied>
-bool tick(Vehicle& v,Input in,float dt,Ground&& ground,Occupied&& occupied) {
+bool tick(Vehicle& v,Input in,float dt,Ground&& ground,Occupied&& occupied,RoadWeather road={}) {
+    if(!(road.wetness>=0 && road.wetness<=1 && road.snow>=0 && road.snow<=1 &&
+         road.glaze>=0 && road.glaze<=1 && std::isfinite(road.windX) && std::isfinite(road.windY)))
+        throw std::invalid_argument("invalid road weather");
+    const float mu=grip(road);
     if(!(dt>0.f&&dt<=.10f)||!std::isfinite(in.throttle)||!std::isfinite(in.turn))
         throw std::invalid_argument("invalid vehicle step");
     auto p=spec(v.model);
     int n=std::max(1,static_cast<int>(std::ceil(dt*200.f)));
     float h=dt/static_cast<float>(n);
+    // Sample intent once per input tick. A braking command must not
+    // turn into reverse throttle during the remaining contact substeps.
+    const float gas=std::clamp(in.throttle,-1.f,1.f);
+    const bool braking=gas*v.speed<0.f;
+    const float drive=mu*gas*(braking?7.5f:p.accel);
     for(int i=0;i<n;++i) {
         Vehicle next=v;
-        const float gas=std::clamp(in.throttle,-1.f,1.f);
-        const bool opposite=gas*v.speed<-.01f;
-        float drive=gas*(opposite?7.5f:p.accel);
-        float rolling=.6f+.052f*v.speed*v.speed+(in.handbrake?10.f:0.f);
+        // Dynamic pressure on the side panel, with tyre resistance at low speed.
+        const float c=std::cos(v.yaw),s=std::sin(v.yaw);
+        const float cross=c*road.windY-s*road.windX;
+        const float gust=std::copysign(std::max(0.f,std::abs(cross)-10.f),cross);
+        const float force=.613f*p.length*p.height*gust*std::abs(gust);
+        const float slip=force/1550.f*std::min(1.f,std::abs(v.speed)/6.f)/mu;
+        const float head=std::max(0.f,-std::copysign(1.f,v.speed)*(c*road.windX+s*road.windY));
+        const float drag=.00032f*(head*(head+2.f*std::abs(v.speed))+.5f*gust*gust);
+        float rolling=.6f+.052f*v.speed*v.speed+(in.handbrake?10.f*mu:0.f)+drag;
         float speed=v.speed+drive*h;
         speed=std::copysign(std::max(0.f,std::abs(speed)-rolling*h),speed);
-        if(opposite&&speed*v.speed<0) speed=0;
+        if(braking && speed*gas>0.f) speed=0.f;
         next.speed=std::clamp(speed,-4.f,p.top);
         float desired=std::clamp(in.turn,-1.f,1.f)*.55f/(1.f+.086f*std::abs(next.speed));
         next.steer=v.steer+std::clamp(desired-v.steer,-2.7f*h,2.7f*h);
-        float dyaw=next.speed*std::tan(next.steer)/p.base*h;
-        next.x+=std::cos(v.yaw+dyaw*.5f)*next.speed*h;
-        next.y+=std::sin(v.yaw+dyaw*.5f)*next.speed*h;
+        float dyaw=(mu*next.speed*std::tan(next.steer)+.12f*slip)/p.base*h;
+        next.x+=std::cos(v.yaw+dyaw*.5f)*next.speed*h-s*.23f*slip*h;
+        next.y+=std::sin(v.yaw+dyaw*.5f)*next.speed*h+c*.23f*slip*h;
         next.yaw=std::remainder(v.yaw+dyaw,6.28318530718f);
         if(!support(next,ground)||std::abs(next.z-v.z)>.24f||occupied(bounds(next))) {
             v.speed=0;

@@ -8,6 +8,7 @@
 #include <cmath>
 #include <numbers>
 #include <span>
+#include <stdexcept>
 
 namespace omg::city::home {
 namespace {
@@ -221,6 +222,7 @@ std::vector<float> synthesize(const DoorCue &cue) {
 
 struct DoorAudio::Impl {
   audio::Mixer mixer;
+  WeatherAudio weather;
   std::atomic_bool failed{};
   bool initialized{SDL_InitSubSystem(SDL_INIT_AUDIO)};
   SDL_AudioStream *stream{};
@@ -235,7 +237,7 @@ struct DoorAudio::Impl {
     std::array<float, 1024> scratch;
     while (frames > 0) {
       auto count = std::min(frames, scratch.size() / 2);
-      self.mixer.mix(std::span(scratch).first(2 * count));
+      self.mixer.mix(std::span(scratch).first(2 * count), &self.weather);
       if (!SDL_PutAudioStreamData(output, scratch.data(),
                                   int(count * stride))) {
         self.failed = true;
@@ -245,7 +247,9 @@ struct DoorAudio::Impl {
     }
   }
 
-  Impl() {
+  explicit Impl(const std::filesystem::path &directory)
+      : weather(directory.empty() ? WeatherAudioMode::ProceduralOnly
+                                  : WeatherAudioMode::HybridFoley, directory) {
     if (!initialized)
       return;
     constexpr SDL_AudioSpec format{SDL_AUDIO_F32, 2, sampleRate};
@@ -266,9 +270,25 @@ struct DoorAudio::Impl {
   }
 };
 
-DoorAudio::DoorAudio() : impl_(std::make_unique<Impl>()) {}
+DoorAudio::DoorAudio(const std::filesystem::path &directory)
+    : impl_(std::make_unique<Impl>(directory)) {}
 DoorAudio::~DoorAudio() = default;
 bool DoorAudio::available() const { return impl_->stream && !impl_->failed; }
+
+void DoorAudio::update(const WeatherAcousticFrame &frame) {
+  if (!available())
+    return;
+  if (!SDL_LockAudioStream(impl_->stream))
+    throw std::runtime_error(SDL_GetError());
+  try {
+    impl_->weather.update(frame);
+  } catch (...) {
+    SDL_UnlockAudioStream(impl_->stream);
+    throw;
+  }
+  if (!SDL_UnlockAudioStream(impl_->stream))
+    throw std::runtime_error(SDL_GetError());
+}
 
 void DoorAudio::play(const DoorCue &cue) {
   if (!available())

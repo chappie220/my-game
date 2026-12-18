@@ -4,14 +4,14 @@
 
 使用静态索引三角形。每个 Vertex 包含局部位置、法线、线性 RGB 顶点色、历史 metalRough 通道、UV 和带手性符号的切线。当前金属度、粗糙度取材质实例值。发布给渲染线程前调用 `Mesh::finalize()` 检查索引、子集范围与切线基，计算局部 AABB。子集的 first、count 按索引个数计量，materialSlot 选择调用者提供的实例。未声明子集时自动使用完整索引范围和槽 0。
 
-当前共用一种金属度与粗糙度工作流，`Material` 保存每次绘制的参数。baseColor、metallic、roughness、ao、albedoWeight 均在 [0,1] 内。线性 emissive 与 normalScale 为有限非负数。标准网格可选用 [TextureImage](../engine/renderer/texture.hpp)，按行紧密存储 RGBA8。材质持有只读共享快照。发布后要替换像素，应创建新快照，不能通过其他可写引用修改原图。尺寸非零且字节数必须精确匹配。clamp 为真时使用边缘钳制，否则重复。
+当前共用一种金属度与粗糙度工作流，`Material` 保存每次绘制的参数。baseColor、metallic、roughness、ao、albedoWeight 均在 [0,1] 内。线性 emissive 与 normalScale 为有限非负数。标准网格可选用 [TextureImage](../engine/renderer/texture.hpp)，按行紧密存储 RGBA8 或线性 RGBA32F，二者只使用一个数组。材质持有只读共享快照。发布后要替换像素，应创建新快照，不能通过其他可写引用修改原图。尺寸非零且字节数必须精确匹配。clamp 为真时使用边缘钳制，否则重复。
 
 | 字段 | 采样约定 |
 |---|---|
-| albedoMap | srgb 选择硬件颜色解码，A 始终线性。显式贴图默认全权重，非零 albedoWeight 可调节混合比例。空贴图仍按原权重使用程序化地砖 |
+| albedoMap | srgb 标记源编码。RGBA8 使用硬件颜色解码，16 位 PNG 在导入时线性化至浮点，A 始终线性。显式贴图默认全权重，非零 albedoWeight 可调节混合比例。空贴图仍按原权重使用程序化地砖 |
 | normalMap | 线性切线空间法线，normalScale 缩放 XY。默认 0，使用法线图时通常设为 1。空贴图保留共享地砖法线 |
 | ormMap | 线性 R、G、B 分别乘环境遮蔽、粗糙度和金属度。A 为皮肤扩散强度。空贴图保留标量和原有皮肤光照 |
-| alphaCutoff | [0,1] 内的有限值，0 禁用裁剪。正值从 albedoMap 的 A 读取覆盖率，使用带深度写入的哈希裁剪 |
+| alphaCutoff | [0,1] 内的有限值，0 禁用裁剪。正值从 albedoMap 的 A 读取覆盖率，普通网格使用带深度写入的哈希裁剪，人物发片另有不写深度的边缘混合 |
 
 上述贴图和裁剪用于 Material::Model::Standard。室内与玻璃另有材质方程，其专用通道不接受这些参数。材质接口接收解码后的字节，不包含图片文件解码器。
 

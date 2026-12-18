@@ -1,10 +1,13 @@
 #version 450
 #include "common/scene.glsl"
 #include "common/film.glsl"
+#define OMG_SKY_PASS
+#include "lighting/atmosphere.glsl"
 #include "common/walk_coverage.glsl"
 
 layout(set = 0, binding = 4) uniform sampler2D hdrImage;
 layout(set = 0, binding = 6) uniform sampler2D depthImage;
+layout(set = 0, binding = 8) uniform sampler2D specularImage;
 layout(location = 0) out vec4 outColor;
 
 // Right, down and forward are the camera axes after Vulkan's Y flip.
@@ -104,9 +107,17 @@ float filterVisibility(ivec2 px, float value, float z, float pixel) {
     weight *= 1.-smoothstep(.12,.36,abs(delta));
     return value+.31*dot(weight,delta);
 }
-vec3 skyRadiance(vec2 ray) {
+vec3 viewRay(vec2 ray) {
     mat3 axes = transpose(mat3(scene.viewProjection));
-    vec3 view = normalize(normalize(axes[0])*ray.x + normalize(axes[1])*ray.y + normalize(axes[2]));
+    return normalize(normalize(axes[0])*ray.x + normalize(axes[1])*ray.y + normalize(axes[2]));
+}
+vec3 skyRadiance(vec2 ray) {
+    vec3 view=viewRay(ray);
+    if (planetary()) return atmosphericView(view,vec3(0.),0.);
+    if(scene.sky.w< -1.5) {
+        vec2 offset=ray*vec2(4.15,5.1)-vec2(.24,.11);
+        return scene.fog.rgb*(.24+1.89*exp(-dot(offset,offset)));
+    }
     float h = max(.0,dot(view,scene.sky.xyz));
     float alignment = clamp(dot(view,scene.lightDirection.xyz),0.,1.);
     float horizon = exp2(-6.*h);
@@ -127,8 +138,15 @@ vec3 composite(vec4 s,vec3 sky) {
     // its reflection even though it does not contribute a depth sample.
     return s.rgb + sky*max(0.,1.-s.a);
 }
+vec3 compositeAt(ivec2 p,vec4 s,vec3 sky) {
+    // MAX preserves the material tag behind hair but underestimates
+    // overlapping strands against sky. Only empty-background fragments
+    // can have fractional alpha. Their auxiliary R holds total coverage.
+    if (s.a>0. && s.a<1.) s.a=texelFetch(specularImage,p,0).r;
+    return composite(s,sky);
+}
 vec3 sampleColor(ivec2 p,vec3 sky) {
-    return composite(texelFetch(hdrImage,p,0),sky);
+    return compositeAt(p,texelFetch(hdrImage,p,0),sky);
 }
 // Estimate coverage from both endpoints of a high-contrast edge, measuring
 // luminance in roughly perceptual space. Flat areas never enter this search.
@@ -149,7 +167,9 @@ float endPoint(ivec2 px,ivec2 stepDir,ivec2 across,float mid,float threshold,
     }
     return 16.;
 }
-float airMix(Lens lens,float depth,float z) {
+float airMix(Lens lens,float depth,float z,vec2 ray) {
+    if (planetary() && !sheltered() && depth<1. && !lens.ortho)
+        return fogOpacity(z*length(vec3(ray,1.)),dot(viewRay(ray),scene.sky.xyz),scene.weatherSurface.w);
     return lens.ortho || depth>=1. ? 0. : 1.-exp2(-.0018*max(0.,z-8.));
 }
 // Reconstruct the two sides of a coverage transition separately, in the
@@ -166,8 +186,9 @@ vec4 transitionColor(ivec2 px,ivec2 limit,vec3 sky,Lens lens,float ao,
             // A gap between shell samples can see a different block through
             // the glass. Resolve its fog at its own depth, not the shell's.
             float depth=texelFetch(depthImage,q,0).r;
-            float mist=airMix(lens,depth,linearZ(lens,depth));
-            vec3 color=film(mix(composite(tap,sky)*ao,scene.fog.rgb,mist));
+            vec2 ray=(vec2(q)-.5*vec2(limit))*lens.pitch;
+            float mist=airMix(lens,depth,linearZ(lens,depth),ray);
+            vec3 color=film(mix(compositeAt(q,tap,sky)*ao,scene.fog.rgb,mist));
             float weight=float((2-abs(i))*(2-abs(j)));
             vec4 sampleSum=vec4(sqrt(color),1.)*weight;
             if (shellSample(tap.a)) {
@@ -193,14 +214,23 @@ vec4 transitionColor(ivec2 px,ivec2 limit,vec3 sky,Lens lens,float ao,
 }
 // Three concentric diffusion lobes in metres. The centre retains most of
 // the short-wavelength response. Normalize each channel over accepted taps.
-vec3 diffuseSkin(vec4 center, Lens lens, ivec2 px, ivec2 limit, float z) {
-    const float radiusM[3] = float[3](.0008, .0020, .0038);
-    const vec3 energy[3] = vec3[3](vec3(.22,.21,.16), vec3(.23,.095,.024), vec3(.15,.025,.006));
+vec4 diffuseSkin(vec4 center, Lens lens, ivec2 px, ivec2 limit, float z) {
+    const float radiusM[3] = float[3](.0008, .0022, .0059);
+    const vec3 energy[3] = vec3[3](vec3(.22,.21,.16), vec3(.26,.105,.028), vec3(.12,.015,.002));
     vec2 pitch = lens.pitch * (lens.ortho ? 1. : z);
     float mask = skinWeight(center.a);
-    if (mask == 0. || min(pitch.x,pitch.y) > 2.*radiusM[2]) return center.rgb;
+    if (mask == 0. || min(pitch.x,pitch.y) > 2.*radiusM[2]) return vec4(center.rgb,0.);
+    // Full radiance is retained for non-skin consumers. Remove the surface
+    // lobe at both ends of every tap and restore the original centre once.
+    vec4 sharp=texelFetch(specularImage,px,0);
+    // With a fringe over skin, auxiliary RGB is no longer a reflection.
+    // Keep the composited center, but still integrate root contacts below.
+    bool coveredByHair=sharp.a>0.;
+    vec3 diffuse=coveredByHair ? center.rgb : max(center.rgb-sharp.rgb,vec3(0.));
+    float roots=0.;
     vec3 weight = vec3(.40,.67,.81);
-    vec3 sum = center.rgb * weight;
+    vec3 sum = diffuse * weight;
+    vec3 local=diffuse/max(length(diffuse),.0001);
     const mat2 turn = mat2(.5,.8660254,-.8660254,.5);
     vec2 dir = vec2(1.,0.);
     for (int ring=0; ring<3; ++ring) {
@@ -210,28 +240,81 @@ vec3 diffuseSkin(vec4 center, Lens lens, ivec2 px, ivec2 limit, float z) {
             dir = turn*dir;
             if (any(lessThan(q,ivec2(0))) || any(greaterThan(q,limit))) continue;
             vec4 tap = texelFetch(hdrImage,q,0);
-            if (!skinSample(tap.a)) continue;
+            if (tap.a==strandTag) {
+                // The opaque bundle casts a shadow already, so reduce
+                // duplicate contact occlusion on the adjacent scalp.
+                float gap=z-linearZ(lens,texelFetch(depthImage,q,0).r);
+                roots+=smoothstep(0.,.001,gap)*(1.-smoothstep(.024,.052,gap));
+            }
+            // Fringe pixels still need the contact correction above.
+            if (coveredByHair || !skinSample(tap.a)) continue;
             float dz = abs(linearZ(lens,texelFetch(depthImage,q,0).r) - z);
-            if (dz >= .006) continue;
-            vec3 w = energy[ring] * (skinWeight(tap.a)*(1.-smoothstep(.001,.006,dz))/6.);
+            if (dz >= .0038) continue;
+            vec4 highlight=texelFetch(specularImage,q,0);
+            if (highlight.a>0.) continue;
+            tap.rgb=max(tap.rgb-highlight.rgb,vec3(0.));
+            // Reject strong chromatic edges even on nearly coplanar lips.
+            vec3 chroma=tap.rgb/max(length(tap.rgb),.0001);
+            float gate=(1.-smoothstep(.12,.37,length(chroma-local)))*(1.-smoothstep(.0009,.0038,dz));
+            vec3 w=energy[ring]*(skinWeight(tap.a)*gate/6.);
             weight += w;
             sum += tap.rgb*w;
         }
         dir = mat2(.8660254,.5,-.5,.8660254)*dir;
     }
-    return mix(center.rgb,sum/weight,mask);
+    vec3 result=coveredByHair ? center.rgb : sharp.rgb+mix(diffuse,sum/weight,mask);
+    return vec4(result,smoothstep(0.,5.,roots));
+}
+
+#include "postprocess/puddle.glsl"
+#include "postprocess/windshield.glsl"
+
+// Clip the scattering segment against the first opaque surface. Lamp
+// cones use the actual street fixture positions and beam directions.
+vec3 lampMist(vec3 ray,float end) {
+    if(!planetary() || sheltered() || scene.weatherMotion.w<=0.) return vec3(0.);
+    float density=.018+.092*smoothstep(.0007,.014,scene.fogLightning.x);
+    vec3 glow=vec3(0.);
+    for(int i=0;i<int(scene.settings.y);++i) {
+        LocalLight lamp=scene.lights[i];
+        if(lamp.directionOuter.w!=.39) continue;
+        vec3 center=lamp.positionRange.xyz-scene.eye.xyz;
+        float t=dot(center,ray);
+        vec3 offset=t*ray-center;
+        float d2=dot(offset,offset);
+        if(t<0. || t>end+8. || d2>100.) continue;
+        float halo=exp(-2.4*sqrt(d2))*smoothstep(-.1,.24,end-t);
+        float a=max(0.,t-8.), b=min(end,t+8.);
+        float sum=0.;
+        for(int j=0;j<8;++j) {
+            vec3 r=ray*mix(a,b,(float(j)+.5)/8.)-center;
+            float rr=dot(r,r);
+            float cone=dot(r,lamp.directionOuter.xyz)*inversesqrt(max(.0001,rr));
+            sum+=smoothstep(lamp.directionOuter.w,lamp.params.x,cone)/(1.+rr);
+        }
+        glow+=lamp.colorIntensity.rgb*(lamp.colorIntensity.w/185.)*density
+              *(halo*4.6+sum*(b-a)/8.)*exp(-t*scene.fogLightning.x);
+    }
+    return glow;
 }
 
 vec3 resolve(ivec2 px,ivec2 limit,vec3 sky,Lens lens,float ao,float mist,float z) {
     float density=ao*(1.-mist);
-    vec3 air=scene.fog.rgb*mist;
+    vec2 ray=(vec2(px)-.5*vec2(limit))*lens.pitch;
+    vec3 air=scene.fog.rgb*mist+lampMist(viewRay(ray),z*length(vec3(ray,1.)));
     vec4 center = texelFetch(hdrImage,px,0);
+    if (planetary() && (scene.weatherSurface.x>0. || scene.weatherMotion.z>0.) && !lens.ortho &&
+        (wetCoat(center.a) || center.a==detailTag)) {
+        vec4 wet=wetEdge(center,lens,px,limit,z,density,air);
+        if (wet.a>0.) return wet.rgb;
+    }
     if (skinSample(center.a) || center.a==strandTag) {
         // Resolve subpixel cutouts after diffusion. Average only across
         // nearby hair/skin boundaries so distant silhouettes stay sharp.
         bool strand = center.a==strandTag;
-        vec3 base = strand ? center.rgb : diffuseSkin(center,lens,px,limit,z);
-        vec3 display = sqrt(film(base*density+air));
+        vec4 tissue = strand ? vec4(center.rgb,0.) : diffuseSkin(center,lens,px,limit,z);
+        density=mix(density,1.-mist,.92*tissue.a);
+        vec3 display = sqrt(film(tissue.rgb*density+air));
         vec3 correction = vec3(0.);
         for(int i=-1; i<=1; ++i)
             for(int j=-1; j<=1; ++j) {
@@ -243,17 +326,22 @@ vec3 resolve(ivec2 px,ivec2 limit,vec3 sky,Lens lens,float ao,float mist,float z
                 float dz = abs(linearZ(lens,texelFetch(depthImage,q,0).r)-z);
                 bool layers = strand && tap.a==strandTag;
                 float reach = layers ? .045 : .022;
-                float weight = (i*j==0 ? .117 : .049)*(1.-smoothstep(.008,reach,dz));
+                float weight = (i*j==0 ? .074 : .032)*(1.-smoothstep(.008,reach,dz));
                 correction += weight*(sqrt(film(tap.rgb*density+air))-display);
             }
         display += correction;
         return display*display;
     }
-    vec3 c = film(composite(center,sky)*density+air);
+    vec3 c = film(compositeAt(px,center,sky)*density+air);
     vec4 transition = vec4(0.);
     if (transitionSample(center.a))
         transition = transitionColor(px,limit,sky,lens,ao,center.a,c);
     if (transition.a>=1.) return transition.rgb;
+    // In dense mist the central ray and an adjacent silhouette can have
+    // entirely different optical depths. Do not reuse the centre's fog
+    // for a foreground neighbour during the edge search.
+    if (planetary() && !sheltered() && scene.fogLightning.x>.002)
+        return mix(c,transition.rgb,transition.a);
     vec3 n = film(sampleColor(max(px-ivec2(0,1),ivec2(0)),sky)*density+air);
     vec3 s = film(sampleColor(min(px+ivec2(0,1),limit),sky)*density+air);
     vec3 w = film(sampleColor(max(px-ivec2(1,0),ivec2(0)),sky)*density+air);
@@ -311,8 +399,8 @@ vec3 equidistant(vec2 coord, ivec2 size, vec3 sky, Lens lens) {
             ivec2 q = clamp(p+ivec2(i-1,j-1),ivec2(0),size-1);
             vec4 tap = texelFetch(hdrImage,q,0);
             if (skinSample(tap.a))
-                tap.rgb = diffuseSkin(tap,lens,q,size-1,linearZ(lens,texelFetch(depthImage,q,0).r));
-            result += composite(tap,sky)*(x[i]*y[j]);
+                tap.rgb = diffuseSkin(tap,lens,q,size-1,linearZ(lens,texelFetch(depthImage,q,0).r)).rgb;
+            result += compositeAt(q,tap,sky)*(x[i]*y[j]);
         }
     return result;
 }
@@ -340,8 +428,17 @@ void main() {
     float visibilityFactor = depth<1. ? visibility(lens,px,size-1,ray,z) : 1.;
     if (halfAngle<=0.)
         visibilityFactor = filterVisibility(lane,visibilityFactor,z,lens.pitch.y*(lens.ortho ? 1. : z));
-    float mist = airMix(lens,depth,z);
-    vec3 sky = lens.ortho ? vec3(0.) : skyRadiance(ray);
+    float mist = airMix(lens,depth,z,ray);
+    // The edge filter samples the sky across silhouettes. Dilate the
+    // background mask by one pixel before skipping fully covered regions.
+    bool needSky=!lens.ortho;
+    if(planetary() && depth<1. && halfAngle<=0.) {
+        needSky=false;
+        for(int j=-1;j<=1;++j)
+            for(int i=-1;i<=1;++i)
+                if(texelFetch(depthImage,clamp(px+ivec2(i,j),ivec2(0),size-1),0).r>=1.) needSky=true;
+    }
+    vec3 sky = needSky ? skyRadiance(ray) : vec3(0.);
     vec3 color;
     if (halfAngle>0.) {
         vec3 radiance = mix(equidistant(coord,size,sky,lens)*visibilityFactor,scene.fog.rgb,mist);
@@ -349,6 +446,7 @@ void main() {
         color = film(radiance*max(optical,0.));
     } else {
         color = resolve(px,size-1,sky,lens,visibilityFactor,mist,z);
+        if(scene.cockpitWeather.x>0.) color=windshield(color,ray,z,lens,vec2(size));
     }
     outColor=vec4(color,1.);
 }

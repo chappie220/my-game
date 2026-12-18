@@ -511,10 +511,15 @@ void View::appendTo(Frame &frame,const glm::mat4 &placement,bool inside) {
         frame.draws.push_back(std::move(d));
     }
     frame.culled+=local.culled;
-    if(inside) {
+    const float power=inside ? 1.f : frame.atmosphere.weatherMotion.w;
+    if(power>0.f) {
         if(frame.volumes.empty()) frame.volumes.resize(frame.lights.size());
+        // Share the outdoor budget among neighbouring shop fronts.
+        const auto limit=inside ? 16u : std::min<std::size_t>(16,frame.lights.size()+4);
         for(auto l:local.lights) {
-            if(frame.lights.size()>=16) break;
+            if(frame.lights.size()>=limit) break;
+            l.colorIntensity.w*=power;
+            if(!inside) l.colorIntensity*=glm::vec4(1.f,.76f,.51f,1.f);
             auto at=placement*glm::vec4(glm::vec3(l.positionRange),1.f);
             l.positionRange={glm::vec3(at),l.positionRange.w};
             const glm::mat3 basis(placement);

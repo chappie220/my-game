@@ -11,6 +11,10 @@
 #include <utility>
 
 namespace omg::settlement::walkable {
+glm::vec3 diffuserEmission(float demand) {
+    return glm::vec3{1.f,.77f,.49f}*(.23f+5.2f*demand);
+}
+
 namespace {
 using V=glm::vec3;
 constexpr V up{0,0,1}, across{1,0,0}, road{0,-1,0};
@@ -147,7 +151,7 @@ void lamp(Model &steel,Model &alloy,Model &lens) {
     }
     // The dark visor wraps the optical tray. A narrow gasket separates
     // each LED bank from the cast shell.
-    const V center{0,-reach-.377f,z-.138f};
+    const V center{0,-float(lensReach),float(lensHeight)+.028f};
     steel.box(center,{.139f,.243f,.025f},iron);
     for (int i=-1;i<=1;++i)
         lens.box(center+V{.083f*i,0,-.028f},{.038f,.217f,.006f},{1.f,.93f,.78f});

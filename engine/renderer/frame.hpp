@@ -66,6 +66,22 @@ struct Draw {
     // Local transforms shared by opaque and shadow passes. Null is one identity.
     // Callers submit separate draws for transparent items that require sorting.
     std::shared_ptr<const std::vector<glm::mat4>> instances{};
+    bool strandFringe{}; // Partial coverage only, after depth-writing cards.
+};
+
+// Planetary directions and velocities are in the same frame as the sun.
+// All-zero disables atmospheric rendering for studios and standalone views.
+struct Atmosphere {
+    glm::vec4 moonDirection{};  // direction, illuminated fraction
+    glm::vec4 cloudParams{};    // thickness (m), darkness, cirrus fraction, convection
+    glm::vec4 windPlanet{};     // wind (m/s), planet radius (m)
+    // UNORM8 pairs (wet/snow, frost/hail, dust/urban), clearance (m).
+    // Bit 16 on the third lane marks a sheltered camera.
+    glm::vec4 weatherSurface{};
+    glm::vec4 fogLightning{};   // extinction (/m), scale height (m), flash intensity, turbidity
+    glm::vec4 weatherMotion{};  // seconds, rain (mm/h), glaze, city light demand
+    glm::vec4 starBasis{};      // rotation axis, simulation hour
+    glm::vec4 cockpitWeather{}; // profile + streak velocity (0 off), wiper Hz, cycle phase, streak travel (m)
 };
 
 struct Frame {
@@ -86,7 +102,8 @@ struct Frame {
     std::vector<std::shared_ptr<const Mesh>> residentMeshes;
     float reverseNear{}, altitude{};
     glm::vec3 materialOrigin{};
-    glm::vec4 fog{}, sky{};
+    glm::vec4 fog{}, sky{}; // planetary w components hold aurora activity and cloud cover
+    Atmosphere atmosphere{};
     // Camera-relative center and radius in metres. Inside and outside draw
     // intervals feather into each other across the outer part of the sphere.
     glm::vec4 blendSphere{};

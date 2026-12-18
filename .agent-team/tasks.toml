@@ -1290,3 +1290,200 @@ evidence = ".agent-team/reports/glazing.md，实窗与代理材质、阳台开�
 [task.gate.performance]
 result = "passed"
 evidence = ".agent-team/reports/glazing.md，同机位软件渲染单帧计时与适用限制"
+
+[[task]]
+id = "OMG-WEATHER-001"
+title = "统一星球物理大气、双层云与十八种天气第一阶段"
+team = "Rendering"
+owner = "studio-cto"
+implementer = "studio-cto"
+input = "6376fa70 与已批准的第一阶段计划"
+output = "环境内核、统一运行时、场景光照与回读证据"
+paths = ["engine/environment","engine/renderer","engine/rhi/vulkan","game/runtime","shaders","tests/atmosphere.cpp","docs","CMakeLists.txt","tools/shader_build.py",".agent-team"]
+depends = []
+acceptance = ["晴空无强制云、十八种天气与日月测试", "地面和轨道共享大气", "Colab 验证与十二张回读"]
+branch = "main"
+candidate = "59ebf21863450ad7e191d01886b44f5802df947384f02e391204a20abf6b17ef"
+status = "Blocked"
+blocker = "两次授权 Colab 实例均已停止。第二轮脚本漏建输出目录，修订版尚缺完整回归与目视复核。"
+
+[task.gate.build]
+result = "passed"
+evidence = ".agent-team/reports/weather-phase1.md，修订版 GCC 14 Release 全目标及 17 个模块，测试花括号文本调整除外"
+
+[task.gate.test]
+result = "unverified"
+by = "test-engineer"
+evidence = ".agent-team/reports/weather-phase1.md，独立数值核对、首轮 394/397 CPU 和四项 Vulkan 通过，三项基准失败已复现。第二轮环境与聚落专项通过，回读中断"
+
+[task.gate.review]
+result = "passed"
+by = "independent-code-reviewer"
+evidence = ".agent-team/reports/weather-phase1.md，复核修订版室内、独立场景、天体、云影与灯具"
+
+[task.gate.static]
+result = "passed"
+evidence = ".agent-team/reports/weather-phase1.md，Git 空白、GLSL 和 SPIR-V 校验"
+
+[task.gate.interface]
+result = "passed"
+evidence = ".agent-team/reports/weather-phase1.md，ABI 13 的 CPU 偏移、反射和打包值复算"
+
+[task.gate.performance]
+result = "unverified"
+evidence = ".agent-team/reports/weather-phase1.md，首轮同机位单帧对照，修订后未测"
+
+[[task]]
+id = "OMG-WEATHER-002"
+title = "天气二期与黄昏玻璃修复"
+team = "Rendering"
+owner = "studio-cto"
+implementer = "studio-cto"
+input = "6376fa70 及当前一期工作区"
+output = "二期降水、材质、灯光和大气"
+paths = ["engine/renderer","engine/rhi/vulkan","engine/settlement/glazing.hpp","game/runtime","game/settlement/walkable_targets.cmake","shaders","tests/weather_fx.cpp","docs/RENDERING.md","docs/PBR_IMPLEMENTATION.md","tools/shader_build.py","CMakeLists.txt",".agent-team"]
+depends = []
+acceptance = ["室内遮蔽与十八种天气测试", "Colab 回归和十四张回读"]
+branch = "main"
+candidate = "9516e6586c5ba47b866124552e66c5618f97b6f9df517f16be1fcadfc8f58c31"
+status = "Completed"
+
+[task.gate.build]
+result = "passed"
+evidence = ".agent-team/reports/weather-phase2.md，GCC 14 Release 全目标，17 个 SPIR-V 模块通过"
+
+[task.gate.test]
+result = "passed"
+by = "test-engineer"
+evidence = ".agent-team/reports/weather-phase2.md，独立数值复算，Colab 环境、聚落、核心 CPU 与四项 Vulkan 回归，十四张回读与风摆对照"
+
+[task.gate.review]
+result = "passed"
+by = "independent-code-reviewer"
+evidence = ".agent-team/reports/weather-phase2.md，两轮复审及确定性修正核对"
+
+[task.gate.static]
+result = "passed"
+evidence = ".agent-team/reports/weather-phase2.md，空白诊断、警告核对与 Vulkan 验证扫描"
+
+[task.gate.interface]
+result = "passed"
+evidence = ".agent-team/reports/weather-phase2.md，ABI 14 反射、CPU 静态断言、阴影输入与变换复核"
+
+[task.gate.performance]
+result = "passed"
+evidence = ".agent-team/reports/weather-phase2.md，同机位回读及四帧风摆记录，软件渲染首帧成本明显，未测独显"
+
+[[task]]
+id = "OMG-WEATHER-003"
+title = "天气三期与黑冰反射抗锯齿"
+team = "Rendering"
+owner = "studio-cto"
+implementer = "studio-cto"
+input = "6376fa70 及二期工作区"
+output = "连续气象、存档、驾驶、声场与回读"
+paths = ["engine","game","shaders","assets/audio/weather","tools","tests","docs","CMakeLists.txt",".agent-team"]
+depends = ["OMG-WEATHER-002"]
+acceptance = ["演替及存档、车辆、声学测试", "Colab 渲染及音频验收"]
+branch = "main"
+candidate = "efd0a3ca4b362da12f0fbaf3a0df1169f2b7cdbc4a7c023644222cb4a5d61dcd"
+status = "Completed"
+
+[task.gate.build]
+result = "passed"
+evidence = ".agent-team/reports/weather-phase3.md，GCC 14.2 Release 与 17 个 SPIR-V 模块"
+
+[task.gate.test]
+result = "passed"
+by = "test-engineer"
+evidence = ".agent-team/reports/weather-phase3.md，独立复核音频频谱、延迟、提示词和 ABI，Colab 54 项 CTest 和七张回读"
+
+[task.gate.review]
+result = "passed"
+by = "independent-code-reviewer"
+evidence = ".agent-team/reports/weather-phase3.md，时钟、生命周期、存档与覆冰修复复审"
+
+[task.gate.static]
+result = "passed"
+evidence = ".agent-team/reports/weather-phase3.md，空白、警告与 Vulkan 验证检查"
+
+[task.gate.interface]
+result = "passed"
+evidence = ".agent-team/reports/weather-phase3.md，ABI 15、OMG-WORLD-2 和旧档迁移、PCM 边界"
+
+[task.gate.performance]
+result = "passed"
+evidence = ".agent-team/reports/weather-phase3.md，单帧开销、反射采样上限和固定声部预算，未测独显"
+
+[[task]]
+id = "OMG-HUMAN-004"
+title = "人物纤维覆盖、眼肤光学与影棚回读（含第二轮）"
+team = "Rendering"
+owner = "studio-cto"
+implementer = "studio-cto"
+input = "6376fa70 与天气三期工作区"
+output = "CC0 人物重烘焙、角色与渲染改动、九个机位"
+paths = ["engine/renderer/render_graph.hpp","engine/renderer/texture.hpp","engine/rhi/vulkan/context.cpp","engine/rhi/vulkan/scene_bindings.hpp","engine/rhi/vulkan/scene_resources.hpp","engine/rhi/vulkan/scene_textures.hpp","engine/rhi/vulkan/transient_images.hpp","tests/test_render_graph.cpp","docs/GPU_RESOURCE_LIFECYCLE.md","docs/RENDERING.md","docs/RHI_DESIGN.md","docs/PBR_IMPLEMENTATION.md","docs/MATERIAL_SYSTEM.md","docs/XIANGZHOU_PLAYABLE.md","game/character","game/runtime/walkable_view.cpp","game/runtime/main.cpp","game/runtime/planet_session.cpp","engine/resources/gltf_character.cpp","tests/gltf_character.cpp","tests/texture_pbr_pipeline.cpp",".agent-team/reports/human-001.md","tools/shader_build.py","game/xiangzhou/presentation.cpp","game/xiangzhou/presentation.hpp","engine/renderer/frame.hpp","engine/rhi/vulkan/scene_pipeline.hpp","engine/rhi/vulkan/scene_gpu.cpp","shaders","tools/bake_character_assets.py","tools/character_maps.py","tests/xiangzhou_character.cpp","assets/character"]
+depends = ["OMG-WEATHER-003"]
+acceptance = ["固定来源与 GLB 摘要", "Colab Release、SPIR-V、角色与场景回归、九图目视"]
+branch = "main"
+candidate = "9773f1518c1dd9d89b0f50747f7e37b0b0de61edbafbc414b9511985c07c5a29"
+status = "Blocked"
+blocker = "近景发束及口周仍有人工痕迹，三项既有 CPU 失败在第一轮源码上复现。详见 .agent-team/reports/human-001.md。"
+
+[[task]]
+id = "OMG-HUMAN-005"
+title = "2B 扫描注册、眼部湿层、发束与影棚"
+team = "Rendering"
+owner = "studio-cto"
+implementer = "studio-cto"
+input = "6376fa70 与天气三期及人物第二轮工作区"
+output = "真实扫描转移工具与人物 GLB、预览及验证记录"
+paths = ["tools/wrap_real_scans.py","tools/bake_character_assets.py","tools/character_maps.py","shaders","assets/character","game/runtime/walkable_view.cpp","game/character/model.cpp","tests/xiangzhou_character.cpp","tools/shader_build.py","docs/RENDERING.md","docs/XIANGZHOU_PLAYABLE.md",".agent-team/reports/human-005.md"]
+depends = ["OMG-WEATHER-003"]
+acceptance = ["可重复烘焙与授权", "Colab 回归与十一张回读"]
+branch = "main"
+candidate = "eca3ca4ce4e4ff9fb59384207581f61e014a89ac0545ce97df3c3db79af0f43a"
+status = "Blocked"
+blocker = "11 张回读中长发、眼神、口周仍可看出模型痕迹。三项既有非人物 CPU 回归未通过。见 .agent-team/reports/human-005.md。"
+
+[[task]]
+id = "OMG-HUMAN-006"
+title = "2B 眉眼、骨相、发型和室外颈部阴影修订"
+team = "Rendering"
+owner = "studio-cto"
+implementer = "studio-cto"
+input = "2B 交付 GLB 51c6984a 与三期天气工作树"
+output = "角色、着色器、同机位回读和验证报告"
+paths = ["tools/wrap_real_scans.py","tools/bake_character_assets.py","tools/character_maps.py","game/character/model.cpp","shaders","assets/character","docs/RENDERING.md","tests/xiangzhou_character.cpp","tests/texture_pbr_pipeline.cpp","engine/rhi/vulkan/scene_pipeline.hpp","tools/shader_build.py",".agent-team/reports/human-006.md"]
+depends = ["OMG-WEATHER-003"]
+acceptance = ["眉发颜色一致和虹膜层次", "骨相、发型、室外颈影和 0.4 mm 对称性", "确定性重烘焙、Colab Release 与 11 图"]
+branch = "main"
+candidate = "d1b1e4a4478c3461cddd8fa2da5d197bcee2b690fa471026dab8a0241455417d"
+status = "Completed"
+
+[task.gate.build]
+result = "passed"
+evidence = ".agent-team/reports/human-006.md，375 步 Release，17 个 SPIR-V"
+
+[task.gate.test]
+result = "passed"
+by = "test-engineer"
+evidence = ".agent-team/reports/human-006.md，独立复核 60 项目标测试、11 张原图和两次烘焙"
+
+[task.gate.review]
+result = "passed"
+by = "independent-code-reviewer"
+evidence = ".agent-team/reports/human-006.md，复核双附件合成、形变与户外阴影"
+
+[task.gate.static]
+result = "passed"
+evidence = ".agent-team/reports/human-006.md，Git 空白、Studio、Vulkan 验证，既有商店编译器警告"
+
+[task.gate.interface]
+result = "passed"
+evidence = ".agent-team/reports/human-006.md，45 关节、17 形变、ABI 19"
+
+[task.gate.performance]
+result = "passed"
+evidence = ".agent-team/reports/human-006.md，同机位网格字节、绘制与过滤采样数"

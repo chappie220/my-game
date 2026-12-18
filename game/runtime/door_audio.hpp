@@ -1,5 +1,6 @@
 #pragma once
 #include "game/gameplay/door_event.hpp"
+#include "game/runtime/weather_audio.hpp"
 
 #include <cstdint>
 #include <memory>
@@ -24,7 +25,8 @@ class DoorAudio {
   std::unique_ptr<Impl> impl_;
 
 public:
-  DoorAudio();
+  explicit DoorAudio(const std::filesystem::path &weatherDirectory = {});
+  void update(const WeatherAcousticFrame &);
   ~DoorAudio();
   bool available() const;
   void play(const DoorCue &);

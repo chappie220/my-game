@@ -1,3 +1,4 @@
+#include "lighting/atmosphere.glsl"
 const float pi = 3.14159265;
 
 struct Surface {
@@ -57,12 +58,19 @@ vec3 automotiveSky(vec3 N, vec3 V, vec3 up, vec3 haze, vec3 sun, float rough) {
     float sunSide = pow(max(dot(R,sun),0.),6.);
     vec3 radiance = mix(haze*vec3(.23,.35,.61), haze*1.76, exp(-3.4*max(0.,elevation)));
     radiance += haze*sunSide*.59;
+    if(planetary()) radiance=sampleSkyReflection(R,up,sun,rough);
     vec3 ground = vec3(.042,.048,.037)*smoothstep(-.85,.02,elevation);
     return mix(ground,radiance,sky);
 }
 
 // Analytic studio illumination for evaluating the HDR and roughness response.
-vec3 environment(Surface s, vec3 N, vec3 V) {
+struct Lighting {
+    vec3 diffuse;
+    vec3 reflection;
+};
+vec3 combined(Lighting light) { return light.diffuse+light.reflection; }
+
+Lighting environment(Surface s, vec3 N, vec3 V) {
     vec3 R = reflect(-V, N);
     vec3 sky = vec3(.26, .36, .48), ground = vec3(.048, .042, .04);
     vec3 ambient = mix(ground, sky, .5 + .5 * N.y);
@@ -72,21 +80,27 @@ vec3 environment(Surface s, vec3 N, vec3 V) {
     float alignment = max(dot(R, unitVector(vec3(1., .7, -.6))), 0.);
     reflected += vec3(4., 4.4, 5.) * pow(alignment, 140. / lobe) / lobe;
     vec3 F = fresnel(s.f0, dot(N, V));
-    return ambient * s.albedo * (1. - s.metal) * (1. - F) + reflected * F;
+    return Lighting(ambient * s.albedo * (1. - s.metal) * (1. - F), reflected * F);
 }
 
 // Diffuse sky and ground irradiance, with the horizon broadened by roughness.
 // The local vertical and horizon radiance come from the same frame as the sky.
-vec3 outdoorEnvironment(Surface s, vec3 N, vec3 V, vec3 up, vec3 haze) {
+Lighting outdoorEnvironment(Surface s, vec3 N, vec3 V, vec3 up, vec3 haze) {
     vec3 ground = vec3(.091,.082,.070);
     float height = dot(reflect(-V,N),up);
     vec3 sky = mix(haze*vec3(.12,.27,.62),haze,exp(-4.6*max(0.,height)));
     vec3 ambient = mix(ground,haze*vec3(.30,.36,.44),.5+.5*dot(N,up));
+    if(planetary() && !sheltered()) {
+        sky=sampleSkyReflection(reflect(-V,N),up,scene.lightDirection.xyz,s.rough);
+        float day=smoothstep(-.17,.34,dot(up,scene.lightDirection.xyz));
+        ground*=mix(.08,1.,day);
+        vec3 dome=mix(haze*vec3(.22,.34,.56),haze*.48,scene.sky.w);
+        ambient=mix(ground,dome,.5+.5*dot(N,up));
+    }
     float blur = .015+.66*s.rough*s.rough;
     vec3 reflected = mix(ground,sky,smoothstep(-blur,blur,height));
     vec3 F = fresnel(s.f0,dot(N,V));
-    return ambient*s.albedo*(1.-s.metal)*(1.-F)
-           + reflected*F*(1.-.75*s.rough);
+    return Lighting(ambient*s.albedo*(1.-s.metal)*(1.-F),reflected*F*(1.-.75*s.rough));
 }
 
 // The ground reference in outdoorEnvironment is calibrated at midday.
@@ -98,42 +112,84 @@ vec3 walkIndirect(vec3 indirect, vec3 albedo, vec3 haze, float sunHeight) {
 
 // The avatar uses the standard mesh pipeline. Other surfaces, including the
 // interior shader, retain their original metallic-roughness response.
-float hairLobe(vec3 T,vec3 N,vec3 H,float shift,float exponent) {
-    float h=dot(unitVector(T+shift*N),H);
-    return pow(max(0.,1.-h*h),exponent*.5);
+// Approximate Marschner R, TT and TRT with separate longitudinal
+// Gaussians and azimuthal distributions in the fibre's normal plane.
+// Use sin(theta_h) as the angular distance near each narrow maximum.
+vec3 fibreScatter(vec3 albedo,vec3 T,vec3 V,vec3 L,float coverage) {
+    float si=clamp(dot(T,L),-1.,1.), so=clamp(dot(T,V),-1.,1.);
+    float ci=sqrt(1.-si*si), co=sqrt(1.-so*so);
+    float cosPhi=clamp(dot(L-si*T,V-so*T)/max(.0001,ci*co),-1.,1.);
+    float cosHalf=sqrt(.5+.5*cosPhi);
+    float cosDiff=sqrt(clamp(.5+.5*(ci*co+si*so),0.,1.));
+    float halfSin=(si+so)/max(.0001,2.*cosDiff);
+    vec3 d=(halfSin-vec3(-.085,.043,.17))/vec3(.107,.075,.172);
+    vec3 longitudinal=exp(-.5*d*d);
+    float F=.046+.954*pow(1.-cosHalf*cosDiff,5.);
+    // Effective index for a tilted cylinder with eta = 1.55. The
+    // transmitted ray travels farther through pigment at grazing angles.
+    float invEta=cosDiff*inversesqrt(1.4025+cosDiff*cosDiff);
+    vec3 path=pow(albedo,vec3(.42*inversesqrt(1.-invEta*invEta)));
+    float pass=(1.-F)*(1.-F);
+    float R=.19*F*cosHalf*longitudinal.x;
+    vec3 TT=.22*longitudinal.y*exp(-4.7*(1.+cosPhi))*path;
+    vec3 TRT=1.9*pass*F*longitudinal.z*exp(-1.6*(1.-cosPhi))*path*path;
+    return ci*mix(.17,1.,coverage)*(R+TT+TRT);
 }
-vec3 characterScatter(Surface s,vec3 N,vec3 V,vec3 L,vec3 T,int tag,float param,float sss) {
+// Diffuse transmission enters the skin kernel. The surface lobes
+// and fine vellus scatter retain the original pixel footprint.
+Lighting skinLight(Surface s,vec3 N,vec3 V,vec3 L,float lip,float sss) {
+    float cosine=dot(N,L), nl=max(0.,cosine);
+    vec3 w=sss*(vec3(.286,.174,.114)+lip*vec3(.05,.035,.025));
+    vec3 wrap=max(vec3(0.),cosine+w)/((1.+w)*(1.+w));
+    vec3 diffuse=s.albedo*(1.-s.f0)*wrap/pi;
+    float nv=clamp(dot(N,V),0.,1.);
+    float thin=smoothstep(.59,.98,sss);
+    float forward=pow(max(0.,dot(-L,V)),3.);
+    vec3 transmission=sss*sqrt(s.albedo)*vec3(.098,.033,.013)
+        *max(-cosine,0.)*(.09+thin*(.48+.62*forward));
+    vec3 vellus=vec3(1.,.96,.91)*pow(1.-nv,4.5)*(.012*nl+.017*forward);
+    float sebum=1.-smoothstep(.47,.555,s.rough);
+    Surface oil=Surface(vec3(0.),s.f0,0.,.32);
+    s.albedo=vec3(0.);
+    s.rough=max(.50,s.rough);
+    vec3 spec=mix(scatter(s,N,V,L),scatter(oil,N,V,L),.078*sebum);
+    return Lighting(diffuse+transmission,.80*spec+vellus);
+}
+vec3 characterScatter(Surface s,vec3 N,vec3 V,vec3 L,vec3 T,int tag,float param) {
     float cosine=dot(N,L), nl=max(cosine,0.);
-    if (tag==4) {
-        // Spectral diffusion approximation: red light travels farther through
-        // tissue. Normalize each wrapped cosine over the sphere.
-        float lip=max(param,0.);
-        vec3 w=sss*(vec3(.34,.16,.095)+lip*vec3(.12,.045,.02));
-        vec3 wrap=max(vec3(0.),cosine+w)/((1.+w)*(1.+w));
-        vec3 diffuse=s.albedo*(1.-s.f0)*wrap/pi;
-        vec3 transmission=sss*s.albedo*vec3(.12,.025,.009)*pow(max(-cosine,0.),2.);
-        Surface oil=Surface(vec3(0),s.f0,0.,.27);
-        s.albedo=vec3(0);
-        return diffuse+transmission+mix(scatter(s,N,V,L),scatter(oil,N,V,L),.055+.13*lip);
-    }
     if (tag==6) {
-        vec3 H=unitVector(L+V);
-        float glint=hairLobe(T,N,H,.075,108.);
-        float scatterBand=hairLobe(T,N,H,-.16,32.);
-        float facing=smoothstep(-.05,.45,cosine);
-        vec3 spec=vec3(.013)*glint+.033*sqrt(s.albedo)*scatterBand;
-        // Scale glints with fibre pigment to avoid a flat white strip on
-        // dark roots. Short brow fibres have a softer secondary lobe.
-        float pigment=sqrt(max(s.albedo.r,max(s.albedo.g,s.albedo.b)));
-        return .85*s.albedo*(.08+nl)/pi+spec*facing*mix(.29,.8,param)*smoothstep(.015,.16,pigment);
+        float axial=dot(T,L);
+        float cylinder=sqrt(max(0.,1.-axial*axial));
+        vec3 diffuse=s.albedo*(.27*cylinder+.59*nl)/pi;
+        // Opaque support sheets have a single tangent across the entire
+        // crown. Evaluate the directional lobes on the resolved locks only.
+        if (param<0.) return diffuse;
+        return diffuse+fibreScatter(s.albedo,T,V,L,clamp(param,0.,1.));
+    }
+    if (tag==5) {
+        vec3 reflection=reflect(-V,N);
+        float angle2=2.*max(0.,1.-dot(reflection,L));
+        float glint=31.*exp(-angle2*117.)+1.6*exp(-angle2*18.);
+        if(scene.sky.w< -1.5) {
+            // Finite rectangular emitter in the plane perpendicular to L.
+            vec3 right=unitVector(cross(L,scene.sky.xyz));
+            vec2 p=abs(vec2(dot(reflection,right),dot(reflection,cross(right,L))));
+            vec2 edge=smoothstep(vec2(.098,.129),vec2(.147,.18),p);
+            glint=34.*(1.-edge.x)*(1.-edge.y)*step(.9,dot(reflection,L));
+        }
+        if (param<0.) {
+            // Wet concave meniscus. Integrate a softer reflected strip
+            // along the lid for a source wider than the liquid profile.
+            float nv=clamp(dot(N,V),0.,1.);
+            float strip=exp(-angle2/(5.*s.rough));
+            vec3 film=fresnel(vec3(.0204),nv);
+            // The inner margin is shaded by the lower lid. The tear film
+            // itself contributes a reflection, not bright diffuse sclera.
+            return .47*s.albedo*nl/pi+film*nl*(glint+4.1*strip);
+        }
+        return s.albedo*nl/pi+s.f0*nl*glint;
     }
     vec3 radiance=scatter(s,N,V,L);
-    if (tag==5) {
-        // Integrate the narrow reflection of a finite emitter over the
-        // cornea. Even a subpixel GGX peak should leave a stable catchlight.
-        float angle2=2.*max(0.,1.-dot(reflect(-V,N),L));
-        radiance+=s.f0*nl*(86.*exp(-angle2*126.)+1.8*exp(-angle2*20.));
-    }
     if (tag==7) {
         float fuzz=pow(1.-clamp(dot(N,V),0.,1.),4.);
         radiance+=sqrt(s.albedo)*(.17*fuzz*nl);

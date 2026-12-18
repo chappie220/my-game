@@ -41,8 +41,8 @@ cmake --build --preset release
 
 - 使用米制、右手系、Y 向上、正 Z 朝前。先烘焙网格节点变换。单个 GLB 含 JSON、BIN，一个内嵌缓冲区。所有 mesh 各读取一次，只支持 TRIANGLES。文件限 128 MiB，JSON 限 4 MiB，累计解码数据预算 384 MiB，最多 256 个 primitive，PNG 最大边 4096。外部 URI、必需扩展、压缩网格、动画片段、任意层级骨架和透明混合均不属于角色驱动接口。
 - `POSITION` 为必需的 float VEC3，纹理要求 `TEXCOORD_0`。支持 `NORMAL`、`TANGENT`、`COLOR_0` 和可选索引。形变的 `POSITION` 和可选 `NORMAL` 是 float VEC3 位移，支持稀疏 accessor。每个 mesh 的 `extras.targetNames` 按 targets 顺序排列。未知控制保持零权重。CPU 在绑定空间叠加形变，再按权重蒙皮。蒙皮后按面积累积顶点法线，跨 UV 分割点平滑，按 UV 图表重建正交切线。
-- 材质使用 metallic-roughness，基色为 sRGB，法线、ORM 为线性。内嵌 PNG 按 UV 边缘钳制。ORM+SSS 共图时应将同一纹理同时绑定到 `occlusionTexture` 和 `metallicRoughnessTexture`。分图时尺寸须一致。透明发片使用 `MASK` 和正的 `alphaCutoff`。不支持用顶点 alpha 改变遮罩。
-- 可选材质 `extras.surfaceTag` 为 4 皮肤、5 眼、6 毛发、7 布料、8 皮革。材质 `extras.group` 选择 `skin`、`eyes`、`brows`、`lashes`、`top`、`trousers`、`shoes`、`hair0` 至 `hair5`、`beard1` 至 `beard3`。无须时不提交胡须。未分组网格始终可见。眼色调节依赖 MakeHuman 双眼图集的虹膜位置。
+- 材质使用 metallic-roughness，基色为 sRGB，法线、ORM 为线性。内嵌 PNG 按 UV 边缘钳制。16 位图解码到 RGBA32F。ORM+SSS 共图时应将同一纹理同时绑定到 `occlusionTexture` 和 `metallicRoughnessTexture`。分图时尺寸须一致。透明发片使用 `MASK` 和正的 `alphaCutoff`。毛发标签 6 支持以顶点 alpha 调节遮罩。
+- 可选材质 `extras.surfaceTag` 为 4 皮肤、5 眼、6 毛发、7 布料、8 皮革。材质 `extras.group` 选择 `skin`、`eyes`、`eye_occlusion`、`tearline`、`brows`、`lashes`、`top`、`trousers`、`shoes`、`hair0` 至 `hair5`、`beard1` 至 `beard3`。无须时不提交胡须。未分组网格始终可见。眼色调节依赖 MakeHuman 双眼图集的虹膜位置。标签 5 的遮蔽壳以 `COLOR_0.r` 给出透光率。泪线和遮蔽壳随眼球一起接收眼色和形变。
 - 内置人物采用 45 个平移关节，共用一个单位变换父节点。前 13 个依次为 pelvis、neck、head，左侧和右侧各按 shoulder、elbow、upper-leg、knee、ankle 排列。接着为左手、右手，各有手腕和拇指至小指每指三节，从近端向远端排列。腕部索引为 13、29。旧的 13 关节自定义人物保留原姿态。每顶点一组 `JOINTS_0`、`WEIGHTS_0`。可选 `skins[0].extras.jointMorphs` 按形变名映射到同序的关节平移增量数组。站姿从 hm08 A 姿态放下双臂，步态与行走距离同步，驾车时按座椅姿态调整。根据形变后的掌面计算屈曲轴，腕部角度和各指弯曲程度随步态及坐姿改变。布料、发丝与手部均未做实时接触求解。
 
 用以下命令检查固定机位。脚本使用 Pillow 将原始 PPM 无损转成 PNG，输出在 `/tmp`。除街景外，机位使用固定的预览草稿，适合对比不同烘焙结果。
@@ -54,4 +54,4 @@ build/release/omg_runtime --settlement study-xiangzhou --play --headless --frame
   --character-asset assets/character/human.glb --capture build/portrait.ppm
 ```
 
-机位名为 `front`、`three-quarter`、`female`、`bust`、`full` 和 `street`。
+脚本默认机位为 `front`、`three-quarter`、`female`、`bust`、`full` 和 `street`。影棚还可用 `creator`、`beard` 和 `skin-macro`。显示创建器时去掉 `--no-hud`。户外特写使用 `--planet --weather clear --hour 9 --xiangzhou-view sun-portrait` 替换聚落与机位参数。

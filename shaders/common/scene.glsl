@@ -24,6 +24,15 @@ layout(std140, set = 0, binding = 0) uniform Scene {
     vec4 fog;
     vec4 sky;
     vec4 blendSphere;
+    vec4 moonDirection;
+    vec4 cloudParams;
+    vec4 windPlanet;
+    vec4 weatherSurface;
+    vec4 fogLightning;
+    vec4 weatherMotion;
+    vec4 starBasis;
+    vec4 cockpitWeather;
     LocalLight lights[16];
     LightVolume volumes[16];
 } scene;
+float weatherSeconds() { return scene.weatherMotion.x; }

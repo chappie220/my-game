@@ -7,12 +7,13 @@
 #include <stdexcept>
 
 namespace omg::scene_detail {
-enum class Variant { Standard, Cutout, CutoutReverse, CutoutShadow, Interior, InteriorTransition, Glass, Overlay, DepthPost };
+enum class Variant { Standard, Cutout, CutoutReverse, CutoutShadow, StrandFringe, Interior, InteriorTransition, Glass, Overlay, DepthPost };
 inline VkPipeline makePipeline(VkDevice device, VkPipelineLayout layout, VkFormat color, PassId pass,
                                bool reverse = false, bool transition = false,
                                Variant variant = Variant::Standard) {
     const bool overlay = variant == Variant::Overlay;
     const bool glass = variant == Variant::Glass;
+    const bool fringe = variant == Variant::StrandFringe;
     const bool tone = pass == PassId::Tone;
     const bool triangle = pass == PassId::Triangle || tone;
     static_assert(sizeof(Vertex) == 68 && offsetof(Vertex, tangent) == 52);
@@ -28,7 +29,7 @@ inline VkPipeline makePipeline(VkDevice device, VkPipelineLayout layout, VkForma
     std::optional<Shader> fragment;
     if (cutoutShadow)
         fragment.emplace(device, "shadow_cutout.frag.spv");
-    else if (variant == Variant::Cutout || variant == Variant::CutoutReverse)
+    else if (fringe || variant == Variant::Cutout || variant == Variant::CutoutReverse)
         fragment.emplace(device, "mesh_cutout.frag.spv");
     else if (overlay)
         fragment.emplace(device, "overlay.frag.spv");
@@ -47,10 +48,15 @@ inline VkPipeline makePipeline(VkDevice device, VkPipelineLayout layout, VkForma
     stages[0].stage = VK_SHADER_STAGE_VERTEX_BIT;
     stages[0].module = vertex.module;
     stages[0].pName = "main";
+    // The same cutout module serves opaque cores and translucent tips.
+    const VkBool32 enableFringe = VK_TRUE;
+    const VkSpecializationMapEntry entry{0, 0, sizeof(enableFringe)};
+    const VkSpecializationInfo spec{1, &entry, sizeof(enableFringe), &enableFringe};
     if (fragment) {
         stages[1] = stages[0];
         stages[1].stage = VK_SHADER_STAGE_FRAGMENT_BIT;
         stages[1].module = fragment->module;
+        if (fringe) stages[1].pSpecializationInfo = &spec;
     }
     const std::array bindings{
         VkVertexInputBindingDescription{0, sizeof(Vertex), VK_VERTEX_INPUT_RATE_VERTEX},
@@ -68,7 +74,7 @@ inline VkPipeline makePipeline(VkDevice device, VkPipelineLayout layout, VkForma
         VkVertexInputAttributeDescription{5, 0, VK_FORMAT_R32G32B32A32_SFLOAT, offsetof(Vertex, tangent)},
         instanceAttr(0), instanceAttr(1), instanceAttr(2), instanceAttr(3)};
     const std::array shadowAttrs{attrs.front(), instanceAttr(0), instanceAttr(1),
-                                instanceAttr(2), instanceAttr(3), attrs[4]};
+                                instanceAttr(2), instanceAttr(3), attrs[3], attrs[4]};
     VkPipelineVertexInputStateCreateInfo input{};
     input.sType = VK_STRUCTURE_TYPE_PIPELINE_VERTEX_INPUT_STATE_CREATE_INFO;
     if (!triangle) {
@@ -103,13 +109,16 @@ inline VkPipeline makePipeline(VkDevice device, VkPipelineLayout layout, VkForma
     VkPipelineDepthStencilStateCreateInfo depth{};
     depth.sType = VK_STRUCTURE_TYPE_PIPELINE_DEPTH_STENCIL_STATE_CREATE_INFO;
     depth.depthTestEnable = !triangle;
-    depth.depthWriteEnable = !triangle && !glass;
+    depth.depthWriteEnable = !triangle && !glass && !fringe;
     depth.depthCompareOp = reverse ? VK_COMPARE_OP_GREATER : VK_COMPARE_OP_LESS;
     VkPipelineColorBlendAttachmentState blendAttachment{};
     blendAttachment.colorWriteMask = VK_COLOR_COMPONENT_R_BIT | VK_COLOR_COMPONENT_G_BIT |
                                      VK_COLOR_COMPONENT_B_BIT | VK_COLOR_COMPONENT_A_BIT;
-    if (glass || overlay) {
+    if (glass || overlay || fringe) {
         blendAttachment.blendEnable = VK_TRUE;
+        // Keep underlying HDR material tags out of the puddle range,
+        // even with overlapping wisps. Auxiliary R integrates sky coverage.
+        if (fringe) blendAttachment.alphaBlendOp = VK_BLEND_OP_MAX;
         blendAttachment.srcColorBlendFactor = VK_BLEND_FACTOR_SRC_ALPHA;
         blendAttachment.dstColorBlendFactor = VK_BLEND_FACTOR_ONE_MINUS_SRC_ALPHA;
         blendAttachment.srcAlphaBlendFactor = VK_BLEND_FACTOR_ONE;
@@ -117,12 +126,15 @@ inline VkPipeline makePipeline(VkDevice device, VkPipelineLayout layout, VkForma
     }
     VkPipelineColorBlendStateCreateInfo blend{};
     blend.sType = VK_STRUCTURE_TYPE_PIPELINE_COLOR_BLEND_STATE_CREATE_INFO;
-    blend.attachmentCount = shadow ? 0u : 1u;
-    blend.pAttachments = &blendAttachment;
+    // The first alpha retains material tags, the second marks hair coverage.
+    const std::array blendStates{blendAttachment, blendAttachment};
+    const std::array colorFormats{color, color};
+    blend.attachmentCount = shadow ? 0u : pass == PassId::Opaque ? 2u : 1u;
+    blend.pAttachments = blendStates.data();
     VkPipelineRenderingCreateInfo formats{};
     formats.sType = VK_STRUCTURE_TYPE_PIPELINE_RENDERING_CREATE_INFO;
     formats.colorAttachmentCount = blend.attachmentCount;
-    formats.pColorAttachmentFormats = &color;
+    formats.pColorAttachmentFormats = colorFormats.data();
     formats.depthAttachmentFormat = triangle ? VK_FORMAT_UNDEFINED : VK_FORMAT_D32_SFLOAT;
     VkGraphicsPipelineCreateInfo pipeline{};
     pipeline.sType = VK_STRUCTURE_TYPE_GRAPHICS_PIPELINE_CREATE_INFO;
@@ -147,22 +159,22 @@ inline VkPipeline makePipeline(VkDevice device, VkPipelineLayout layout, VkForma
 
 #include <iostream>
 namespace omg::scene_detail {
-constexpr auto hdrFormat = VK_FORMAT_R16G16B16A16_SFLOAT;
 struct Pipelines {
     VkDevice device;
     VkPipeline triangle{}, opaque{}, reversed{}, shadow{}, tone{};
     VkPipeline transition{}, transitionReverse{}, transitionShadow{};
-    VkPipeline cutout{}, cutoutReverse{}, cutoutShadow{};
+    VkPipeline cutout{}, cutoutReverse{}, cutoutShadow{}, strandFringe{};
     VkPipeline interior{}, interiorTransition{}, glazing{}, overlay{}, walkTone{};
     explicit Pipelines(VkDevice dev) : device(dev) {}
     Pipelines(const Pipelines &) = delete;
     ~Pipelines() {
         for (auto p : {triangle, opaque, reversed, shadow, tone, transition, transitionReverse, transitionShadow,
-                       cutout, cutoutReverse, cutoutShadow, interior, interiorTransition, glazing, overlay, walkTone})
+                       cutout, cutoutReverse, cutoutShadow, strandFringe, interior, interiorTransition, glazing, overlay, walkTone})
             vkDestroyPipeline(device, p, nullptr);
     }
     VkPipeline &optionalPipeline(Variant variant) {
         switch (variant) {
+        case Variant::StrandFringe: return strandFringe;
         case Variant::Cutout: return cutout;
         case Variant::CutoutReverse: return cutoutReverse;
         case Variant::CutoutShadow: return cutoutShadow;
@@ -195,7 +207,7 @@ struct Pipelines {
         next.transition = makePipeline(device, layout, hdrFormat, PassId::Opaque, false, true);
         next.transitionReverse = makePipeline(device, layout, hdrFormat, PassId::Opaque, true, true);
         next.transitionShadow = makePipeline(device, layout, format, PassId::Shadow, false, true);
-        for (auto variant : {Variant::Cutout, Variant::CutoutReverse, Variant::CutoutShadow}) {
+        for (auto variant : {Variant::Cutout, Variant::CutoutReverse, Variant::CutoutShadow, Variant::StrandFringe}) {
             if (optionalPipeline(variant)) next.ensure(layout, format, variant);
         }
         if (interior) next.ensure(layout, format, Variant::Interior);
@@ -203,6 +215,7 @@ struct Pipelines {
         if (glazing) next.ensure(layout, format, Variant::Glass);
         if (overlay) next.ensure(layout, format, Variant::Overlay);
         if (walkTone) next.ensure(layout, format, Variant::DepthPost);
+        std::swap(strandFringe, next.strandFringe);
         std::swap(cutout, next.cutout);
         std::swap(cutoutReverse, next.cutoutReverse);
         std::swap(cutoutShadow, next.cutoutShadow);

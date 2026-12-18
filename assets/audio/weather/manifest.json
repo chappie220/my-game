@@ -1,0 +1,162 @@
+{
+  "model": "declare-lab/TangoFlux",
+  "revision": "367005e963cb3a9fb2e03a46104d7de23e34ceea",
+  "code": "164420faa2b3f8a28bb013ccde7006422a616fc7",
+  "steps": 50,
+  "guidance": 4.5,
+  "license": "Non-commercial research only; see https://huggingface.co/declare-lab/TangoFlux#license",
+  "sample_rate": 48000,
+  "stems": [
+    {
+      "file": "rain_asphalt_bed.wav",
+      "seed": 74821,
+      "loop": true,
+      "seconds": 8,
+      "prompt": "steady continuous fine water spray falling onto wet coarse asphalt pavement from twenty meters away, wide open outdoor acoustic, even broadband texture, no thunder, no wind gusts, no voices",
+      "rms_dbfs": -22.00000069477847,
+      "peak_dbfs": -8.965348988726259,
+      "crc32": 1024157988,
+      "take": [
+        0.32,
+        2.85,
+        0.31,
+        170
+      ]
+    },
+    {
+      "file": "rain_puddle_drops.wav",
+      "seed": 74822,
+      "loop": true,
+      "seconds": 8,
+      "prompt": "sparse individual water droplets splashing irregularly into shallow puddles on rough asphalt, crisp liquid plinks and tiny surface splashes, close dry recording, no wind, no thunder",
+      "rms_dbfs": -29.221228905999293,
+      "peak_dbfs": -1.0120569079282231,
+      "crc32": 3741109932,
+      "take": [
+        0.03,
+        3.92,
+        0.48,
+        350
+      ]
+    },
+    {
+      "file": "rain_glass_pane.wav",
+      "seed": 74823,
+      "loop": true,
+      "seconds": 8,
+      "prompt": "steady small water drops tapping softly against a thick tempered glass storefront window from indoors, subtle hollow glass resonance, dry close stereo recording, no music, no voices",
+      "rms_dbfs": -24.419221505543472,
+      "peak_dbfs": -1.0120569079282231,
+      "crc32": 3539736120,
+      "take": [
+        0.15,
+        4.55,
+        0.31,
+        380
+      ]
+    },
+    {
+      "file": "rain_car_roof_metal.wav",
+      "seed": 74824,
+      "loop": true,
+      "seconds": 8,
+      "prompt": "steady raindrops drumming rapidly on a thin painted sheet-steel car roof panel heard from inside a closed upholstered cabin, damped metallic patter, dry interior recording",
+      "rms_dbfs": -22.831066102947943,
+      "peak_dbfs": -1.0120569079282231,
+      "crc32": 3738472725,
+      "take": null
+    },
+    {
+      "file": "hail_impacts_dry.wav",
+      "seed": 74825,
+      "loop": false,
+      "seconds": 6,
+      "prompt": "hard marble-sized solid ice pellets bouncing, striking, and clattering sharply against wet concrete slabs and tempered glass panes, crisp brittle high-frequency impacts, dry close recording",
+      "rms_dbfs": -22.474802322315703,
+      "peak_dbfs": -1.0120569079282231,
+      "crc32": 770713653,
+      "take": null
+    },
+    {
+      "file": "wind_air_rush.wav",
+      "seed": 74826,
+      "loop": true,
+      "seconds": 8,
+      "prompt": "strong turbulent outdoor airflow rushing smoothly through open air with gentle low-frequency pressure fluctuations, airy broadband pink-like rush, no whistling, no rain, no voices",
+      "rms_dbfs": -21.999999869757904,
+      "peak_dbfs": -10.033721604515698,
+      "crc32": 792519588,
+      "take": [
+        0.3,
+        5.95,
+        0.72,
+        35
+      ]
+    },
+    {
+      "file": "wind_frame_whistle.wav",
+      "seed": 74827,
+      "loop": true,
+      "seconds": 8,
+      "prompt": "fast air stream squeezing and whistling softly past narrow aluminum window frames and sharp concrete building edges, subtle breathy resonant howl, dry recording, no music",
+      "rms_dbfs": -22.000000713151586,
+      "peak_dbfs": -7.254672477066184,
+      "crc32": 1550315161,
+      "take": [
+        2.98,
+        4.26,
+        0.42,
+        180
+      ]
+    },
+    {
+      "file": "grit_sand_glass.wav",
+      "seed": 74828,
+      "loop": true,
+      "seconds": 8,
+      "prompt": "fine dry quartz sand grains and tiny ice crystals blown rapidly against glass window panes and rough concrete walls, continuous crisp granular scraping and hissing friction, dry recording",
+      "rms_dbfs": -21.999999684096167,
+      "peak_dbfs": -1.2953965239524325,
+      "crc32": 2429556654,
+      "take": [
+        3.5,
+        7.85,
+        0.067,
+        1750
+      ]
+    },
+    {
+      "file": "thunder_crack_close.wav",
+      "seed": 74829,
+      "loop": false,
+      "seconds": 4,
+      "prompt": "sharp high-voltage electrical arc crack followed immediately by a single dry percussive air shockwave snap in open air, crisp transient onset, no rain, no background hiss",
+      "rms_dbfs": -31.57065196282742,
+      "peak_dbfs": -1.0120569079282231,
+      "crc32": 2715635069,
+      "take": null
+    },
+    {
+      "file": "thunder_rumble_far.wav",
+      "seed": 74830,
+      "loop": false,
+      "seconds": 8,
+      "prompt": "deep low-frequency sub-bass thunder pressure wave rolling and reverberating slowly between distant concrete buildings, 30 Hz to 140 Hz deep atmospheric rumble, no rain, no wind",
+      "rms_dbfs": -19.99999939721173,
+      "peak_dbfs": -8.870622491918233,
+      "crc32": 3024014921,
+      "take": null
+    },
+    {
+      "file": "wiper_rubber_glass.wav",
+      "seed": 74831,
+      "loop": false,
+      "seconds": 2,
+      "prompt": "soft flexible rubber windshield wiper blade gliding smoothly across wet glass with faint damped rubber-on-water friction and quiet electric servo hum, close car interior recording",
+      "rms_dbfs": -19.999998366780666,
+      "peak_dbfs": -7.944365732653811,
+      "crc32": 3280080721,
+      "take": null
+    }
+  ]
+}

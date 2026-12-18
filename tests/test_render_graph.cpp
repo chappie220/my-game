@@ -29,7 +29,7 @@ TEST(RenderGraph, SceneTransitionsFollowProducerAndConsumer) {
     EXPECT_EQ(shadow[0].before, GraphAccess::Undefined);
     EXPECT_EQ(shadow[0].after, GraphAccess::DepthWrite);
     auto opaque = graph.transitions(PassId::Opaque);
-    ASSERT_EQ(opaque.size(), 3u);
+    ASSERT_EQ(opaque.size(), 4u);
     EXPECT_EQ(opaque[0].resource, Depth);
     EXPECT_EQ(opaque[0].after, GraphAccess::DepthWrite);
     EXPECT_EQ(opaque[1].resource, ShadowMap);
@@ -37,6 +37,10 @@ TEST(RenderGraph, SceneTransitionsFollowProducerAndConsumer) {
     EXPECT_EQ(opaque[1].after, GraphAccess::Sampled);
     EXPECT_EQ(opaque[2].resource, Hdr);
     EXPECT_EQ(opaque[2].after, GraphAccess::ColorWrite);
+    EXPECT_EQ(opaque[3].resource, SkinSpecular);
+    EXPECT_EQ(opaque[3].after, GraphAccess::ColorWrite);
+    EXPECT_NE(graph.lifetime(Hdr).slot, graph.lifetime(SkinSpecular).slot);
+    EXPECT_EQ(graph.lifetime(SkinSpecular).last, 1u);
     auto tone = graph.transitions(PassId::Tone);
     ASSERT_EQ(tone.size(), 2u);
     EXPECT_EQ(tone[0].resource, Color);
@@ -68,7 +72,11 @@ TEST(RenderGraph, WalkingPostExtendsDepthWithoutChangingPhysicalSlots) {
     for (auto image : sceneResources)
         EXPECT_EQ(graph.lifetime(image.resource).slot, ordinary.lifetime(image.resource).slot);
     const auto tone = graph.transitions(PassId::Tone);
-    ASSERT_EQ(tone.size(), 3u);
+    ASSERT_EQ(tone.size(), 4u);
+    EXPECT_EQ(tone[3].resource, SkinSpecular);
+    EXPECT_EQ(tone[3].before, GraphAccess::ColorWrite);
+    EXPECT_EQ(tone[3].after, GraphAccess::Sampled);
+    EXPECT_EQ(graph.lifetime(SkinSpecular).last, 2u);
     EXPECT_EQ(tone[1].resource, Depth);
     EXPECT_EQ(tone[1].before, GraphAccess::DepthWrite);
     EXPECT_EQ(tone[1].after, GraphAccess::Sampled);
@@ -114,7 +122,7 @@ TEST(RenderGraph, ImportsPruningAndSideEffects) {
 }
 
 TEST(RenderGraph, ReusesOnlyDisjointCompatibleTransientImagesAndKeepsPriorAccess) {
-    constexpr auto other = static_cast<RenderResource>(16);
+    constexpr auto other = static_cast<RenderResource>(32);
     const std::array resources{
         ResourceDescription{Hdr, GraphImage::WindowHdr}, ResourceDescription{Depth, GraphImage::WindowHdr},
         ResourceDescription{other, GraphImage::WindowHdr}, ResourceDescription{Color, GraphImage::Display}};
@@ -138,7 +146,7 @@ TEST(RenderGraph, ReusesOnlyDisjointCompatibleTransientImagesAndKeepsPriorAccess
 
 TEST(RenderGraph, RejectsConflictsAndUndeclaredImages) {
     const std::array alias{PassDescription{PassId::Triangle, Color, Color}};
-    const std::array missing{PassDescription{PassId::Tone, 0, 16}};
+    const std::array missing{PassDescription{PassId::Tone, 0, 32}};
     const std::array duplicate{PassDescription{PassId::Tone, 0, Hdr},
                                PassDescription{PassId::Tone, Hdr, Color}};
     EXPECT_THROW((void)RenderGraph{alias}, std::invalid_argument);

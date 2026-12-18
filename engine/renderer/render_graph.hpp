@@ -14,7 +14,7 @@
 namespace omg {
 // Each bit is one immutable version. New versions may use additional one-bit IDs.
 enum class PassId { Triangle, Shadow, Opaque, Tone };
-enum RenderResource : std::uint32_t { Color = 1, Depth = 2, ShadowMap = 4, Hdr = 8 };
+enum RenderResource : std::uint32_t { Color = 1, Depth = 2, ShadowMap = 4, Hdr = 8, SkinSpecular = 16 };
 enum class GraphAccess { Undefined, DepthWrite, ColorWrite, Sampled };
 // Each class denotes one exact format, extent, usage and sample count.
 enum class GraphImage { Display, WindowDepth, ShadowDepth, WindowHdr };
@@ -26,7 +26,8 @@ struct ResourceDescription {
 inline constexpr std::array sceneResources{ResourceDescription{Color, GraphImage::Display},
                                            ResourceDescription{Depth, GraphImage::WindowDepth},
                                            ResourceDescription{ShadowMap, GraphImage::ShadowDepth},
-                                           ResourceDescription{Hdr, GraphImage::WindowHdr}};
+                                           ResourceDescription{Hdr, GraphImage::WindowHdr},
+                                           ResourceDescription{SkinSpecular, GraphImage::WindowHdr}};
 
 struct PassDescription {
     PassId id;
@@ -225,9 +226,9 @@ class RenderGraph {
 };
 
 inline RenderGraph makeSceneGraph(bool triangle, bool depthPost = false) {
-    const std::uint32_t inputs = Hdr | (depthPost ? std::uint32_t(Depth) : 0u);
+    const std::uint32_t inputs = Hdr | (depthPost ? std::uint32_t(Depth | SkinSpecular) : 0u);
     const std::array scene{PassDescription{PassId::Tone, inputs, Color},
-                           PassDescription{PassId::Opaque, ShadowMap, Hdr | Depth},
+                           PassDescription{PassId::Opaque, ShadowMap, Hdr | SkinSpecular | Depth},
                            PassDescription{PassId::Shadow, 0, ShadowMap}};
     constexpr std::array calibration{PassDescription{PassId::Triangle, 0, Color}};
     return triangle ? RenderGraph{calibration, sceneResources, Color}

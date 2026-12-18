@@ -1,4 +1,5 @@
 #include "context.hpp"
+#include "scene_resources.hpp"
 
 #include <SDL3/SDL_vulkan.h>
 #include <algorithm>
@@ -58,9 +59,14 @@ std::optional<Candidate> inspect(VkPhysicalDevice adapter, VkSurfaceKHR surface)
     if (!features.dynamicRendering) return reject("dynamic rendering unavailable");
     if (!features.synchronization2) return reject("Synchronization2 unavailable");
     VkFormatProperties hdr{};
-    vkGetPhysicalDeviceFormatProperties(adapter, VK_FORMAT_R16G16B16A16_SFLOAT, &hdr);
-    constexpr auto hdrFlags = VK_FORMAT_FEATURE_COLOR_ATTACHMENT_BIT | VK_FORMAT_FEATURE_SAMPLED_IMAGE_BIT;
-    if ((hdr.optimalTilingFeatures & hdrFlags) != hdrFlags) return reject("sampleable HDR target unavailable");
+    vkGetPhysicalDeviceFormatProperties(adapter, scene_detail::hdrFormat, &hdr);
+    constexpr VkFormatFeatureFlags hdrFlags =
+        VK_FORMAT_FEATURE_COLOR_ATTACHMENT_BIT | VK_FORMAT_FEATURE_COLOR_ATTACHMENT_BLEND_BIT |
+        VK_FORMAT_FEATURE_SAMPLED_IMAGE_BIT | VK_FORMAT_FEATURE_SAMPLED_IMAGE_FILTER_LINEAR_BIT |
+        VK_FORMAT_FEATURE_BLIT_SRC_BIT | VK_FORMAT_FEATURE_BLIT_DST_BIT |
+        VK_FORMAT_FEATURE_TRANSFER_SRC_BIT | VK_FORMAT_FEATURE_TRANSFER_DST_BIT;
+    if ((hdr.optimalTilingFeatures & hdrFlags) != hdrFlags)
+        return reject("RGBA32F attachment blending, sampling and mip blits required");
     VkFormatProperties depth{};
     vkGetPhysicalDeviceFormatProperties(adapter, VK_FORMAT_D32_SFLOAT, &depth);
     constexpr VkFormatFeatureFlags requiredDepth = VK_FORMAT_FEATURE_DEPTH_STENCIL_ATTACHMENT_BIT |

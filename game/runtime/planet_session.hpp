@@ -28,7 +28,7 @@ class Session {
     };
     const RuntimeConfig &config_;
     Mode mode_{Mode::OrbitFlight};
-    double lift_{};
+    double lift_{}, districtGlow_{};
     bool departing_{};
     std::optional<Landing> landing_;
     std::optional<settlement::walkable::View> district_;

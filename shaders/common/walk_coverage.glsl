@@ -6,7 +6,7 @@ const float shellTag = 4.;
 bool shellSample(float a) { return a > shellTag-.5 && a <= shellTag+1.; }
 bool transitionSample(float a) { return a > 0. && a != detailTag && a <= shellTag+1.; }
 
-// RGBA16F carries 128 mask steps in [512,576]. Even the clearest glass
+// RGBA32F preserves the skin mask in [512,576]. Even the clearest glass
 // (.177 opacity) drops the tag below 512. Two .89-opacity panes still
 // leave it above the transition range, so glazed skin resolves as solid.
 // 480 remains distinct from the skin interval even behind a .177 pane.

@@ -20,7 +20,7 @@ using namespace scene_detail;
 // Fully opaque furniture and walls can reject hidden fragments before
 // evaluating the room lights. Only fades and glass need the coverage test.
 Variant interiorVariant(const Draw &draw) {
-    if (draw.material.model == Material::Model::Glass)
+    if (draw.material.blended())
         return Variant::Glass;
     return draw.coverage.full() ? Variant::Interior : Variant::InteriorTransition;
 }
@@ -110,7 +110,7 @@ struct SceneGpu::Impl {
     void barrier(VkCommandBuffer cmd, GraphTransition t) {
         if (t.resource == Color)
             return; // swapchain acquire and export belong to Device.
-        bool z = t.resource != Hdr;
+        const bool z = t.resource == ShadowMap || t.resource == Depth;
         const auto &image = images.get(t.resource);
         auto from = accessFor(t.before, z), to = accessFor(t.after, z);
         transition(cmd, image.handle, z ? VK_IMAGE_ASPECT_DEPTH_BIT : VK_IMAGE_ASPECT_COLOR_BIT,
@@ -155,8 +155,8 @@ struct SceneGpu::Impl {
                  {tileSampler, orm.view, layout}}};
     }
     void update(VkDescriptorSet set, const MaterialImages &maps) {
-        bindings.update(set, uniforms, shadowSampler, maps, images.get(ShadowMap), images.get(Hdr),
-                        images.get(Depth));
+        bindings.update(set, uniforms, shadowSampler, clampSampler, maps, images.get(ShadowMap), images.get(Hdr),
+                        images.get(Depth), images.get(SkinSpecular));
     }
 
     void renderPass(VkCommandBuffer cmd, PassId pass, VkImageView target, const Frame &frame,
@@ -180,16 +180,23 @@ struct SceneGpu::Impl {
         colorInfo.imageLayout = VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL;
         colorInfo.loadOp = VK_ATTACHMENT_LOAD_OP_CLEAR;
         colorInfo.storeOp = VK_ATTACHMENT_STORE_OP_STORE;
-        colorInfo.clearValue.color = {{frame.clear.x, frame.clear.y, frame.clear.z, frame.fog.w>0.f ? 0.f : 1.f}};
+        colorInfo.clearValue.color = {{frame.clear.x, frame.clear.y, frame.clear.z,
+                                      frame.atmosphere.windPlanet.w > 0.f || frame.fog.w > 0.f ? 0.f : 1.f}};
         // Clear to transparent black for atmospheric sky compositing behind glass.
         if (frame.depthPost() && !frame.orthographic)
             colorInfo.clearValue.color = {};
+        std::array colors{colorInfo, colorInfo};
+        if (pass == PassId::Opaque) {
+            colors[1].imageView = images.get(SkinSpecular).view;
+            colors[1].clearValue.color = {};
+            if (!frame.depthPost()) colors[1].storeOp = VK_ATTACHMENT_STORE_OP_DONT_CARE;
+        }
         VkRenderingInfo info{};
         info.sType = VK_STRUCTURE_TYPE_RENDERING_INFO;
         info.renderArea = {{0, 0}, size};
         info.layerCount = 1;
-        info.colorAttachmentCount = shadowPass ? 0u : 1u;
-        info.pColorAttachments = &colorInfo;
+        info.colorAttachmentCount = shadowPass ? 0u : pass == PassId::Opaque ? 2u : 1u;
+        info.pColorAttachments = colors.data();
         info.pDepthAttachment = useDepth ? &depthInfo : nullptr;
         vkCmdBeginRendering(cmd, &info);
         const VkViewport viewport{0, 0, static_cast<float>(size.width), static_cast<float>(size.height),
@@ -219,7 +226,8 @@ struct SceneGpu::Impl {
                 const auto &m = draw.material;
                 const bool cutout = m.alphaCutoff > 0.f;
                 if (cutout)
-                    pipeline = shadowPass ? pipelines.cutoutShadow
+                    pipeline = draw.strandFringe ? pipelines.strandFringe
+                               : shadowPass ? pipelines.cutoutShadow
                                : frame.reverseNear > 0 ? pipelines.cutoutReverse : pipelines.cutout;
                 else if (!shadowPass && m.model != Material::Model::Standard)
                     pipeline = pipelines.optionalPipeline(interiorVariant(draw));
@@ -348,7 +356,7 @@ struct SceneGpu::Impl {
                 {frame.light.color, frame.altitude},
                 {frame.exposure, float(frame.lights.size()),
                  frame.orthographic ? 1.f : -frame.equidistantHalfAngle,
-                 frame.reverseNear}, frame.fog, frame.sky, frame.blendSphere,
+                 frame.reverseNear}, frame.fog, frame.sky, frame.blendSphere, frame.atmosphere,
                 {}, {}};
             std::ranges::copy(frame.lights, u.lights);
             std::ranges::copy(frame.volumes, u.volumes);
@@ -395,18 +403,18 @@ struct SceneGpu::Impl {
                 if (draw.material.textured())
                     textures.use(adapter, device, cmd, draw.material);
                 if (draw.material.alphaCutoff > 0.f) {
-                    if (draw.visible)
+                    if (draw.strandFringe) {
+                        pipelines.ensure(bindings.layout, format, Variant::StrandFringe);
+                    } else if (draw.visible)
                         pipelines.ensure(bindings.layout, format,
                                          frame.reverseNear > 0 ? Variant::CutoutReverse : Variant::Cutout);
                     if (draw.castsShadow && frame.shadows)
                         pipelines.ensure(bindings.layout, format, Variant::CutoutShadow);
                 }
                 if (draw.material.model != Material::Model::Standard) {
-                    const bool glass = draw.material.model == Material::Model::Glass;
-                    if (frame.reverseNear > 0 || (glass && draw.castsShadow))
+                    const bool blended = draw.material.blended();
+                    if (frame.reverseNear > 0 || (blended && draw.castsShadow))
                         throw std::invalid_argument("unsupported interior draw");
-                    if (glass && !pipelines.glazing)
-                        blend(hdrFormat);
                     if (draw.visible)
                         pipelines.ensure(bindings.layout, format, interiorVariant(draw));
                 }

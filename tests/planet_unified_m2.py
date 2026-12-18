@@ -37,7 +37,7 @@ def render(slot, *args, frames=1):
 def restart(slot, grounded, indoor=False):
     first = slot.read_bytes()
     lines = first.decode().splitlines()
-    assert lines[0].startswith("OMG-WORLD-1 ")
+    assert lines[0].startswith("OMG-WORLD-2 ")
     pose = lines[1].split()
     assert pose[0] == "1" and int(pose[8]) == grounded
     assert len(lines[2].split()) == 28  # appearance, active quest and three counters

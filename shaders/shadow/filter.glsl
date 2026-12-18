@@ -9,14 +9,14 @@ float compareQuad(vec2 center, vec2 x, vec2 y, float receiver) {
 }
 #endif
 
-float visibility(vec4 lightSpace, float cosine) {
+float biasedVisibility(vec4 lightSpace, float bias) {
     if (scene.eye.w == 0. || lightSpace.w <= .00001)
         return 1.;
     vec3 ndc = lightSpace.xyz / lightSpace.w;
     vec2 uv = ndc.xy * .5 + .5;
     if (any(lessThan(uv, vec2(0))) || any(greaterThan(uv, vec2(1))) || ndc.z <= 0 || ndc.z >= 1)
         return 1.;
-    float receiver = ndc.z - max(.00008, .0008 * (1. - cosine));
+    float receiver = ndc.z - bias;
 #if PCF_RADIUS == 1
     // A sliding 3x3 box overlaps four columns and rows. Gather disjoint
     // 2x2 quads about exact texel boundaries, independent of UV rounding.
@@ -36,7 +36,7 @@ float visibility(vec4 lightSpace, float cosine) {
     float value = float(receiver <= textureLod(shadowMap, uv, 0.).r);
 #endif
     float strength = scene.eye.w;
-    if ((scene.sky.w < -.5 || scene.settings.w > 0.) && scene.settings.z <= 0.) {
+    if ((scene.sky.w < -.5 || planetary() || scene.settings.w > 0.) && scene.settings.z <= 0.) {
         // The local shadow map follows the eye. Fade its border in
         // light space before a receiver leaves the finite projection.
         float edge = max(abs(ndc.x), abs(ndc.y));
@@ -44,4 +44,8 @@ float visibility(vec4 lightSpace, float cosine) {
         strength *= smoothstep(0., .05, min(ndc.z, 1.-ndc.z));
     }
     return mix(1., value, strength);
+}
+
+float visibility(vec4 lightSpace, float cosine) {
+    return biasedVisibility(lightSpace,max(.00008,.0008*(1.-cosine)));
 }

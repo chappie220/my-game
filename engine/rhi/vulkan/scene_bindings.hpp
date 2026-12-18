@@ -6,6 +6,7 @@ namespace omg::scene_detail {
 struct Uniforms {
     glm::mat4 camera, lightProjection;
     glm::vec4 eye, lightDirection, sunColor, settings, fog, sky, blendSphere;
+    Atmosphere atmosphere;
     LocalLight lights[16];
     LightVolume volumes[16];
 };
@@ -14,11 +15,16 @@ struct ObjectData {
     glm::vec4 baseMetal, emissiveRough, factors;
     glm::uvec4 climate;
 };
-static_assert(offsetof(Uniforms, lights) == 240 && sizeof(LocalLight) == 64);
-static_assert(offsetof(Uniforms, volumes) == 1264 && sizeof(LightVolume) == 208 &&
+static_assert(offsetof(Uniforms, atmosphere) == 240 && sizeof(Atmosphere) == 128 &&
+              offsetof(Atmosphere, moonDirection) == 0 && offsetof(Atmosphere, cloudParams) == 16 &&
+              offsetof(Atmosphere, windPlanet) == 32 && offsetof(Atmosphere, weatherSurface) == 48 &&
+              offsetof(Atmosphere, fogLightning) == 64 && offsetof(Atmosphere, weatherMotion) == 80 &&
+              offsetof(Atmosphere, starBasis) == 96 && offsetof(Atmosphere, cockpitWeather) == 112);
+static_assert(offsetof(Uniforms, lights) == 368 && sizeof(LocalLight) == 64);
+static_assert(offsetof(Uniforms, volumes) == 1392 && sizeof(LightVolume) == 208 &&
               offsetof(LightVolume, heights) == 112 && offsetof(LightVolume, doorway) == 144 &&
               offsetof(LightVolume, leaf) == 160 && offsetof(LightVolume, reveal) == 176 &&
-              offsetof(LightVolume, adjacent) == 192 && sizeof(Uniforms) == 4592);
+              offsetof(LightVolume, adjacent) == 192 && sizeof(Uniforms) == 4720);
 static_assert(sizeof(ObjectData) == 128 && offsetof(ObjectData, climate) == 112);
 constexpr auto objectStages = VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT;
 
@@ -41,16 +47,15 @@ struct Bindings {
         vkDestroyDescriptorSetLayout(device, descriptorLayout, nullptr);
     }
     void create() {
-        std::array<VkDescriptorSetLayoutBinding, 8> bindings{};
+        std::array<VkDescriptorSetLayoutBinding, 9> bindings{};
         bindings[0] = {0, VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER, 1, objectStages, nullptr};
         for (unsigned i = 1; i < 5; ++i)
             bindings[i] = {i, VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, 1, VK_SHADER_STAGE_FRAGMENT_BIT,
                            nullptr};
         bindings[5] = {5, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, 1, VK_SHADER_STAGE_FRAGMENT_BIT, nullptr};
-        bindings[6] = {6, VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, 1, VK_SHADER_STAGE_FRAGMENT_BIT,
-                       nullptr};
-        bindings[7] = {7, VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, 1, VK_SHADER_STAGE_FRAGMENT_BIT,
-                       nullptr};
+        for (unsigned i = 6; i < bindings.size(); ++i)
+            bindings[i] = {i, VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, 1, VK_SHADER_STAGE_FRAGMENT_BIT,
+                           nullptr};
         VkDescriptorSetLayoutCreateInfo set{};
         set.sType = VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO;
         set.bindingCount = bindings.size();
@@ -59,7 +64,7 @@ struct Bindings {
               "create descriptor set layout");
         constexpr unsigned count = 1 + maxMaterials;
         const VkDescriptorPoolSize sizes[] = {{VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER, count},
-                                              {VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, 6 * count},
+                                              {VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, 7 * count},
                                               {VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, count}};
         VkDescriptorPoolCreateInfo pi{};
         pi.sType = VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO;
@@ -103,16 +108,18 @@ struct Bindings {
         write.pBufferInfo = &storage;
         vkUpdateDescriptorSets(device, 1, &write, 0, nullptr);
     }
-    void update(VkDescriptorSet dst, const Buffer &uniforms, VkSampler nearest, const MaterialImages &maps,
-                const Image &shadow, const Image &hdr, const Image &depth) {
+    void update(VkDescriptorSet dst, const Buffer &uniforms, VkSampler nearest, VkSampler linear,
+                const MaterialImages &maps,
+                const Image &shadow, const Image &hdr, const Image &depth, const Image &specular) {
         VkDescriptorBufferInfo buffer{uniforms.handle, 0, sizeof(Uniforms)};
         const VkDescriptorImageInfo images[] = {
             maps[0],
             {nearest, shadow.view, VK_IMAGE_LAYOUT_DEPTH_STENCIL_READ_ONLY_OPTIMAL},
             maps[1],
-            {nearest, hdr.view, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL},
-            {nearest, depth.view, VK_IMAGE_LAYOUT_DEPTH_STENCIL_READ_ONLY_OPTIMAL}, maps[2]};
-        constexpr std::array<unsigned, 7> slots{0, 1, 2, 3, 4, 6, 7}; // 5 belongs to the sparse overlay
+            {linear, hdr.view, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL},
+            {nearest, depth.view, VK_IMAGE_LAYOUT_DEPTH_STENCIL_READ_ONLY_OPTIMAL}, maps[2],
+            {nearest, specular.view, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL}};
+        constexpr std::array<unsigned, 8> slots{0, 1, 2, 3, 4, 6, 7, 8}; // 5 belongs to the sparse overlay
         std::array<VkWriteDescriptorSet, slots.size()> writes{};
         for (unsigned i = 0; i < writes.size(); ++i) {
             auto &w = writes[i];

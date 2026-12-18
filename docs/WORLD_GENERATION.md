@@ -19,7 +19,7 @@ build/release/omg_runtime --headless --planet --route walk --frames 150 --planet
 
 | 参数 | 可选值 |
 |---|---|
-| --site | globe、equator、high、north、south、edge、corner、mountain、canyon、plateau、plain、coast、walk、ridge、gorge、forest |
+| --site | globe、equator、high、aurora、north、south、edge、corner、mountain、canyon、plateau、plain、coast、walk、ridge、gorge、forest |
 | --route | fixed 为自由控制，walk、fast、turn、down、up、cross、churn 为固定测试轨迹 |
 
 ![跨面地形](images/planet-edge.png)
@@ -46,7 +46,32 @@ build/release/omg_runtime --headless --planet --route walk --frames 150 --planet
 
 ## 动态环境
 
-[Phase 5 环境模拟](ENVIRONMENT.md)在固定分辨率上读取本页的可再生地表，耦合天气、流域、土壤、植物和室内。--planet 默认采用固定光照，近景自然物读取模拟气候。--environment 30 让光照和地表材质也使用推进 30 小时的环境。--environment-log 保存环境时钟和外部事件，与探测位置检查点分离。
+[Phase 5 环境模拟](ENVIRONMENT.md)在固定分辨率上读取本页的可再生地表，耦合天气、流域、土壤、植物和室内。`--planet` 与 `--planet --play` 共用环境时钟、太阳、月亮和天气快照。`--environment 30` 指定预演 30 个环境小时。`--environment-log` 保存环境时钟和外部事件，与探测位置检查点分离。
+
+### 第一期日月和天气
+
+`--hour` 接受 0 到 24 的当地太阳时，24 与 0 等价。运行时根据初始站点经度，将环境时钟向前推进到该时刻，之后继续按模拟倍率运行。太阳方向沿用行星倾角、自转与公转模型。`moonlight` 把 29.530588 天的朔望周期叠加到太阳黄经，以春分点为降交点，轨道相对黄道倾斜 5.145°。初始相位为 0.24 周，亮面比例由日月方向夹角计算。模型采用圆轨道，未求解轨道进动、月面视差或食相。
+
+`--weather auto` 是默认设置。每个环境小时，`World` 更新气温、地表温度、相对湿度、气压、云量、降水与风。渲染帧从相机所在气候格读取最近发布的状态，以当前太阳高度参与霜冻判定。分区与地形 LOD 无关。指定预设时，`weatherPreset` 替换这次观测，保留当地盛行风方向，按海拔和温度折算气压，未改写模拟水量、热量或存档。预设用于复现场景，不能据此推断当地气候中每种天气的发生频率。
+
+| 天气 | `--weather` 取值 | 自动判定与单位 |
+|---|---|---|
+| 晴空、阴天 | `clear`、`overcast` | 普通无降水天气按云量 0.03 区分。零星云到阴天共用后一类，保留实测云量。晴天预设的低云和卷云均为零 |
+| 小雨、中雨、大雨、暴雨、大暴雨 | `light-rain`、`moderate-rain`、`heavy-rain`、`rainstorm`、`extreme-rainstorm` | 一小时液态水当量以 2.5、7.5、20、50 mm/h 分级 |
+| 雷阵雨、冰雹 | `thunderstorm`、`hail` | 以地气温差、降水和风速估计对流。强对流可产生闪电，冰雹时按水当量将降水分为 55% 雹和 45% 雨 |
+| 小雪、中雪、大雪、暴雪 | `light-snow`、`moderate-snow`、`heavy-snow`、`blizzard` | 零下降水以 0.5、1.5 mm/h 分级，大雪且风速达到 15 m/s 时判为暴雪 |
+| 冻雨、霜冻 | `freezing-rain`、`frost` | 自动冻雨以 0 至 3 °C 的空气覆盖零下地表近似浅暖层，预设直接给出过冷雨滴条件。霜冻要求弱风、低太阳高度和地表达到霜点 |
+| 大风、大雾、沙尘暴 | `gale`、`fog`、`sandstorm` | 无降水时风速达到 17 m/s 判为大风。弱风且湿度至少 93% 可起雾。干燥、未冻结的富沙陆地风速达到 13 m/s 时优先判沙尘暴 |
+
+这些分级是游戏内单层气柱的诊断近似。快照按降水相态和气溶胶累加消光，以 2% 对比度阈值计算能见距离。极光潜势来自纬度，运行时按聚落位置补入光污染强度。双层云、日月和空中透视见[渲染说明](RENDERING.md)。湿润、雪、霜、雹和覆冰是目标值，独立于水文模块的实际水雪库存。第一期没有新增三维雨雪粒子、地表累积动力学或车辆抓地力变化。
+
+可按以下命令在无窗口模式下取得同一街景或高纬天空的首个就绪帧。
+
+```bash
+build/release/omg_runtime --headless --planet --play --xiangzhou-view sky --weather clear --hour 13 --frames 1 --capture build/noon.ppm
+build/release/omg_runtime --headless --planet --play --xiangzhou-view sky --weather light-rain --hour 17.8 --frames 1 --capture build/sunset.ppm
+build/release/omg_runtime --headless --planet --site aurora --weather clear --hour 22 --frames 1 --capture build/aurora.ppm
+```
 
 ## 地表聚落
 

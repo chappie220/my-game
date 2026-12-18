@@ -8,10 +8,12 @@
 namespace omg::city { struct Graph; struct Pavement; }
 namespace omg::settlement::walkable {
 class PlanetRoam;
+inline constexpr double lensReach=armReach+.377, lensHeight=lampHeight-.316;
 std::vector<StreetProp> surveyedStreetProps(const Plan &,std::uint64_t seed,
         const PlanetRoam &,const city::Graph &,const city::Pavement &);
 // Cut only the upper paving slabs. The caller finalizes the resulting mesh.
 void cutTreePits(Mesh &, std::span<const StreetProp>, const glm::mat4 &toStreet);
-// Returns the diffuser batch, whose emission follows solar elevation.
+glm::vec3 diffuserEmission(float demand);
+// Returns the diffuser batch for weather and twilight control.
 std::size_t appendStreetFixtures(std::vector<Draw> &, std::span<const StreetProp>);
 }

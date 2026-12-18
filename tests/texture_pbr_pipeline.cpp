@@ -26,6 +26,17 @@ TEST(TextureContract, DimensionsAndByteCount) {
         EXPECT_THROW(invalid.validate(), std::invalid_argument);
 }
 
+TEST(TextureContract, FloatSheetsKeepOneTightlyPackedPayload) {
+    TextureImage image{1, 1, true, true, {}, {.00001f, .25f, .5f, 1.f}};
+    EXPECT_NO_THROW(image.validate());
+    EXPECT_EQ(image.bytes().size(), 16u);
+    image.rgba.resize(4);
+    EXPECT_THROW(image.validate(), std::invalid_argument);
+    image.rgba.clear();
+    image.rgba32f.pop_back();
+    EXPECT_THROW(image.validate(), std::invalid_argument);
+}
+
 using Pixel = std::array<std::uint8_t, 4>;
 auto solid(Pixel color) {
     return std::make_shared<const TextureImage>(TextureImage{1, 1, false, true, {color.begin(), color.end()}});
@@ -166,6 +177,55 @@ TEST_F(TexturePipeline, ThinStrandsHaveStableRootsAndGaps) {
     }
 }
 
+TEST_F(TexturePipeline, GroomFringeBlendsOnceBehindOpaqueDepth) {
+    submit(quad(0), Material{{.36f,.36f,.36f}});
+    auto bare = capture();
+    auto card = quad(.02f,6);
+    for (auto &vertex : card->vertices) vertex.metalRough.x = 3.f;
+    Material hair;
+    hair.alphaCutoff = .5f;
+    hair.albedoMap = solid({24,18,12,128});
+    submit(card,hair);
+    EXPECT_EQ(capture().at(128), bare.at(128));
+    submit(card,hair);
+    frame.draws.back().strandFringe = true;
+    auto half = capture();
+    EXPECT_LT(half.at(128), bare.at(128)-10);
+    frame.draws[1].material.albedoMap = frame.draws[2].material.albedoMap = solid({24,18,12,255});
+    EXPECT_LT(capture().at(128), half.at(128)-10);
+    frame.draws[1].material.albedoMap = frame.draws[2].material.albedoMap = solid({24,18,12,128});
+    frame.draws.front().mesh = quad(.03f);
+    EXPECT_EQ(capture().at(128), bare.at(128));
+}
+
+TEST_F(TexturePipeline, OverlappingFringesAccumulateSkyCoverage) {
+    frame.orthographic = false;
+    frame.setDepthPost(true);
+    frame.sky = {0,1,0,-2};
+    frame.fog = {.4f,.4f,.4f,0};
+    frame.viewProjection = glm::perspectiveRH_ZO(.06f,1.f,.1f,2.f) *
+                           glm::lookAtRH(frame.eyeWorld,glm::vec3(0),glm::vec3(0,1,0));
+    auto card=quad(0,6);
+    for(auto& v:card->vertices) v.metalRough.x=3.f;
+    Material hair;
+    hair.alphaCutoff=.5f;
+    hair.albedoMap=solid({18,12,9,128});
+    submit(card,hair);
+    frame.draws.back().strandFringe=true;
+    const auto one=capture();
+    for(int i=0;i<2;++i) {
+        submit(card,hair);
+        frame.draws.back().strandFringe=true;
+    }
+    const auto three=capture();
+    // Three half-covered fibres should expose one eighth of the sky.
+    frame.draws.resize(1);
+    frame.draws.front().material.albedoMap=solid({18,12,9,224});
+    const auto equivalent=capture();
+    EXPECT_LT(three.at(128),one.at(128)-20);
+    for(unsigned c=0;c<3;++c) EXPECT_NEAR(three.at(128,c),equivalent.at(128,c),1);
+}
+
 TEST_F(TexturePipeline, MapsHashShadowAndEviction) {
     submit(quad(0), Material{{.32f,.32f,.32f}});
     const auto bare = capture();
@@ -229,6 +289,61 @@ TEST_F(TexturePipeline, MapsHashShadowAndEviction) {
     ASSERT_TRUE(device->draw(frame));
     EXPECT_TRUE(lease.expired());
     EXPECT_EQ(device->stats().deviceLocalBytes, baseline);
+}
+
+TEST_F(TexturePipeline, SkinDiffusionPreservesIsolatedSpecularPeak) {
+    frame.setDepthPost(true);
+    frame.shadows = false;
+    // Black albedo isolates the interface reflection. A four-pixel-wide
+    // facet must stay sharp even with the full diffusion mask.
+    auto normal = std::make_shared<TextureImage>();
+    normal->width = normal->height = 64;
+    normal->clamp = true;
+    for (unsigned y = 0; y < 64; ++y)
+        for (unsigned x = 0; x < 64; ++x) {
+            const float nx = x == 32 ? .5f : .9f;
+            const float nz = x == 32 ? 1.f : .8f;
+            normal->rgba32f.insert(normal->rgba32f.end(), {nx,.5f,nz,1.f});
+        }
+    Material skin;
+    skin.baseColor = glm::vec3(0.f);
+    skin.normalMap = normal;
+    skin.normalScale = 1.f;
+    skin.ormMap = solid({255,255,0,0});
+    submit(quad(0,4),skin);
+    auto sharp = capture();
+    frame.draws.front().material.ormMap = solid({255,255,0,255});
+    auto scattered = capture();
+    EXPECT_GT(sharp.at(130),sharp.at(116)+12);
+    for (unsigned x = 112; x < 148; ++x)
+        EXPECT_NEAR(sharp.at(x),scattered.at(x),1);
+}
+
+TEST_F(TexturePipeline, SkinDiffusionRespectsOverlappingFringes) {
+    frame.setDepthPost(true);
+    frame.light.intensity = 0;
+    Material skin;
+    skin.ao = 0;
+    skin.emissive = glm::vec3(.58f);
+    skin.ormMap = solid({255,255,0,0});
+    submit(quad(0,4),skin);
+    Material hair;
+    hair.alphaCutoff = .5f;
+    hair.albedoMap = solid({12,12,12,128});
+    // Two half-opacity strands should leave a quarter of this uniform
+    // surface exposed, even where the diffusion disk reaches bare skin.
+    for (float z : {.001f,.002f}) {
+        auto card = quad(z,6,.016f,.032f);
+        for (auto &v : card->vertices) v.metalRough.x = 3.f;
+        submit(card,hair);
+        frame.draws.back().strandFringe = true;
+    }
+    auto reference = capture();
+    EXPECT_GT(reference.at(120),reference.at(136)+20);
+    frame.draws.front().material.ormMap = solid({255,255,0,255});
+    auto diffused = capture();
+    for (unsigned x = 108; x < 148; ++x)
+        EXPECT_NEAR(reference.at(x),diffused.at(x),1);
 }
 
 TEST_F(TexturePipeline, SkinDiffusionIsSpectralAndBilateral) {

@@ -3,6 +3,7 @@
 #include "engine/logging/log.hpp"
 #include "game/runtime/surface_maps.hpp"
 #include "engine/settlement/approach.hpp"
+#include <algorithm>
 #include <format>
 
 namespace omg::settlement::walkable {
@@ -129,6 +130,11 @@ bool PlanetCity::approach(Point feet,Point facing,env::Outdoor outside) {
 }
 void PlanetCity::step(city::home::Intent in,double dt,env::Outdoor outside,double seconds) {
     homes_->stepPlanet(in,dt,outside,seconds);
+}
+double PlanetCity::opening() const {
+    const auto& state=homes_->session().homes.at(homes_->nearby());
+    // Only exterior apertures contribute. The entry is always door zero.
+    return std::ranges::any_of(state.windows,[](bool open){return open;}) ? 1. : state.doors.front();
 }
 bool PlanetCity::leaving() const {
     return !homes_->nearby() || homes_->activePlan().levels.empty();

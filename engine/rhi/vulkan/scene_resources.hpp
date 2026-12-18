@@ -13,6 +13,8 @@
 #include <vulkan/vulkan.h>
 
 namespace omg::scene_detail {
+inline constexpr VkFormat hdrFormat = VK_FORMAT_R32G32B32A32_SFLOAT;
+
 inline void check(VkResult result, const char *operation) {
     if (result != VK_SUCCESS)
         throw std::runtime_error(std::string(operation) + " (VkResult " + std::to_string(result) + ")");

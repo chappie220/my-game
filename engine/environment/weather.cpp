@@ -56,6 +56,28 @@ Sun sunlight(const Orbit &o, double hours, const Cell &c, double horizon) {
         throw std::invalid_argument("invalid solar site");
     return insolation(o, star(o, hours), c, horizon);
 }
+Moon moonlight(const Orbit &o, double hours, const Cell &c) {
+    if (!validSite(c))
+        throw std::invalid_argument("invalid lunar site");
+    const D sun = star(o, hours);
+    constexpr double synodicHours = 29.530588 * 24.;
+    constexpr double inclination = 5.145 * pi / 180.;
+    constexpr double epoch = .24;
+    const double cycles = epoch + std::remainder(hours, synodicHours) / synodicHours;
+    const double phase = cycles - std::floor(cycles);
+
+    // Circular orbit with descending node at the equinox. Convert ecliptic
+    // longitude to the same rotating equatorial frame as star().
+    const double year = 24. * o.yearDays;
+    const double longitude = 2. * pi * std::remainder(hours, year) / year;
+    const double lunar = longitude + 2. * pi * phase;
+    const double ra = std::atan2(std::cos(o.tilt) * std::sin(longitude), std::cos(longitude));
+    const double spin = ra + 2. * pi * std::remainder(hours, o.rotationHours) / o.rotationHours;
+    const double x = std::cos(lunar), z = -std::cos(o.tilt - inclination) * std::sin(lunar);
+    const D direction{x * std::cos(spin) - z * std::sin(spin), std::sin(o.tilt - inclination) * std::sin(lunar),
+                      x * std::sin(spin) + z * std::cos(spin)};
+    return {direction, phase, fraction(.5 * (1. - glm::dot(direction, sun)))};
+}
 void weather(std::span<Cell> cells, const Orbit &o, double hours, Budget &budget) {
     const D sun = star(o, hours);
     std::vector<Step> s;
