@@ -1,4 +1,4 @@
-target_sources(omg_runtime PRIVATE game/runtime/walkable_view.cpp
+target_sources(omg_runtime PRIVATE game/runtime/walkable_view.cpp game/runtime/weather_fx.cpp
   game/runtime/street_furniture.cpp game/runtime/tree_pits.cpp game/runtime/street_views.cpp
   game/settlement/walkable_plan.cpp game/settlement/walkable_facade.cpp game/settlement/walkable_terrain.cpp
   game/settlement/walkable_walk.cpp game/settlement/walkable_props.cpp)
@@ -41,7 +41,7 @@ if(BUILD_TESTING AND OMG_GRAPHICS_TESTS)
 endif()
 
 find_package(PNG 1.6 REQUIRED)
-find_package(json-c CONFIG REQUIRED)
+target_compile_definitions(omg_runtime PRIVATE OMG_WEATHER_DIR="${PROJECT_SOURCE_DIR}/assets/audio/weather")
 add_library(omg_gltf_character engine/resources/gltf_character.cpp)
 target_link_libraries(omg_gltf_character PUBLIC omg_options glm::glm PRIVATE PNG::PNG json-c::json-c)
 add_library(omg_character game/character/creator.cpp game/character/model.cpp)

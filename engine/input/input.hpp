@@ -28,6 +28,7 @@ enum class Key : std::uint16_t {
     s = 22,
     v = 25,
     w = 26,
+    x = 27,
     enter = 40,
     escape = 41,
     backspace = 42,

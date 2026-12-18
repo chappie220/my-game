@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <bit>
 #include <cmath>
+#include <csetjmp>
 #include <cstring>
 #include <fstream>
 #include <json-c/json.h>
@@ -253,6 +254,74 @@ struct Reader {
     GltfCharacter read();
 };
 
+// glTF determines the transfer function by texture role. Use the native
+// PNG reader to preserve 16-bit data, straight alpha and raw ORM channels.
+// All owners live outside the libpng setjmp frame, including the row table.
+struct PngReader {
+    Bytes input;
+    png_structp png = png_create_read_struct(PNG_LIBPNG_VER_STRING, nullptr, nullptr, nullptr);
+    png_infop info{};
+    std::vector<png_bytep> rows;
+    std::vector<std::uint16_t> samples;
+
+    explicit PngReader(Bytes bytes) : input(bytes) {}
+    PngReader(const PngReader&) = delete;
+    ~PngReader() { png_destroy_read_struct(&png, &info, nullptr); }
+
+    static void readBytes(png_structp ctx, png_bytep dest, png_size_t size) {
+        auto& data = *static_cast<Bytes*>(png_get_io_ptr(ctx));
+        if (size > data.size()) png_error(ctx, "truncated PNG");
+        std::memcpy(dest, data.data(), size);
+        data = data.subspan(size);
+    }
+
+    void decode(Reader& reader, TextureImage& image) {
+        if (!png) throw std::bad_alloc();
+        if (setjmp(png_jmpbuf(png))) fail("invalid embedded PNG");
+        info = png_create_info_struct(png);
+        if (!info) throw std::bad_alloc();
+        png_set_user_limits(png, 4096, 4096);
+        png_set_read_fn(png, &input, readBytes);
+        png_read_info(png, info);
+        image.width = png_get_image_width(png, info);
+        image.height = png_get_image_height(png, info);
+        const bool high = png_get_bit_depth(png, info) == 16;
+        const auto color = png_get_color_type(png, info);
+        png_set_expand(png);
+        if (!(color & PNG_COLOR_MASK_COLOR)) png_set_gray_to_rgb(png);
+        if (!(color & PNG_COLOR_MASK_ALPHA) && !png_get_valid(png, info, PNG_INFO_tRNS))
+            png_set_add_alpha(png, high ? 65535 : 255, PNG_FILLER_AFTER);
+        if constexpr (std::endian::native == std::endian::little)
+            if (high) png_set_swap(png);
+        png_set_interlace_handling(png);
+        png_read_update_info(png, info);
+
+        const std::size_t count = image.width * image.height * 4;
+        reader.charge(count, high ? sizeof(float) : 1);
+        const auto scratch = image.height * sizeof(png_bytep) + (high ? count * sizeof(std::uint16_t) : 0);
+        reader.charge(scratch, 1);
+        if (high) samples.resize(count);
+        else image.rgba.resize(count);
+        auto start = high ? reinterpret_cast<png_bytep>(samples.data()) : image.rgba.data();
+        rows.resize(image.height);
+        const auto stride = png_get_rowbytes(png, info);
+        for (unsigned row = 0; row < image.height; ++row) rows[row] = start + row * stride;
+        png_read_image(png, rows.data());
+        png_read_end(png, nullptr);
+        require(input.empty(), "trailing PNG data");
+        if (high) {
+            image.rgba32f.resize(count);
+            for (std::size_t i = 0; i < count; ++i) {
+                float x = samples[i] / 65535.f;
+                if (image.srgb && i % 4 != 3)
+                    x = x <= .04045f ? x / 12.92f : std::pow((x + .055f) / 1.055f, 2.4f);
+                image.rgba32f[i] = x;
+            }
+        }
+        reader.remaining += scratch;
+    }
+};
+
 Image Reader::texture(Json info, bool srgb) {
     require(!integer(info, "texCoord"), "only TEXCOORD_0 supported");
     auto ref = item(field(root, "textures"), number(field(info, "index")));
@@ -264,24 +333,10 @@ Image Reader::texture(Json info, bool srgb) {
             "expected embedded PNG");
     auto data = view(field(obj, "bufferView"));
     require(!data.stride, "interleaved PNG data");
-    // png_image_finish_read can finish after IDAT, before the stream terminator.
-    constexpr std::uint8_t end[]{0,0,0,0, 'I','E','N','D', 174,66,96,130};
-    require(data.bytes.size() >= sizeof(end) && std::ranges::equal(data.bytes.last(sizeof(end)), end),
-            "truncated PNG or trailing data");
-    png_image png{};
-    png.version = PNG_IMAGE_VERSION;
-    std::unique_ptr<png_image, decltype(&png_image_free)> cleanup(&png, png_image_free);
-    if (!png_image_begin_read_from_memory(&png, data.bytes.data(), data.bytes.size())) fail(png.message);
-    require(png.width <= 4096 && png.height <= 4096, "PNG exceeds character sheet limit");
-    png.format = PNG_FORMAT_RGBA;
-    charge(png.width * png.height, 4);
     auto image = std::make_shared<TextureImage>();
-    image->width = png.width;
-    image->height = png.height;
     image->srgb = srgb;
     image->clamp = true;
-    image->rgba.resize(PNG_IMAGE_SIZE(png));
-    if (!png_image_finish_read(&png, nullptr, image->rgba.data(), 0, nullptr)) fail(png.message);
+    PngReader(data.bytes).decode(*this, *image);
     images.emplace(key, image);
     return image;
 }
@@ -330,12 +385,32 @@ void Reader::material(GltfPrimitive& p, Json obj) {
     if (ao != m.ormMap || strength != 1.f) {
         const auto& sheet = m.ormMap ? m.ormMap : ao;
         if (ao) require(ao->width == sheet->width && ao->height == sheet->height, "AO size mismatch");
-        charge(sheet->rgba.size(), 1);
-        auto merged = std::make_shared<TextureImage>(*sheet);
-        for (std::size_t i = 0; i < merged->rgba.size(); i += 4) {
-            merged->rgba[i] = ao ? static_cast<std::uint8_t>(std::lround(
-                std::lerp(255.f, float(ao->rgba[i]), strength))) : 255;
-            if (!m.ormMap) merged->rgba[i+1] = merged->rgba[i+2] = 255;
+        const bool high = sheet->floating() || (ao && ao->floating());
+        const std::size_t count = sheet->width * sheet->height * 4;
+        charge(count, high ? sizeof(float) : 1);
+        auto merged = std::make_shared<TextureImage>();
+        merged->width = sheet->width;
+        merged->height = sheet->height;
+        merged->clamp = true;
+        if (high) {
+            auto channel = [](const TextureImage& t, std::size_t i) {
+                return t.floating() ? t.rgba32f[i] : t.rgba[i] / 255.f;
+            };
+            auto& dst = merged->rgba32f;
+            dst.resize(count);
+            for (std::size_t i = 0; i < count; i += 4) {
+                dst[i] = ao ? std::lerp(1.f, channel(*ao, i), strength) : 1.f;
+                dst[i+1] = m.ormMap ? channel(*sheet, i+1) : 1.f;
+                dst[i+2] = m.ormMap ? channel(*sheet, i+2) : 1.f;
+                dst[i+3] = channel(*sheet, i+3);
+            }
+        } else {
+            merged->rgba = sheet->rgba;
+            for (std::size_t i = 0; i < count; i += 4) {
+                merged->rgba[i] = ao ? static_cast<std::uint8_t>(std::lround(
+                    std::lerp(255.f, float(ao->rgba[i]), strength))) : 255;
+                if (!m.ormMap) merged->rgba[i+1] = merged->rgba[i+2] = 255;
+            }
         }
         m.ormMap = merged;
     }
@@ -347,10 +422,15 @@ void Reader::material(GltfPrimitive& p, Json obj) {
             require(m.albedoMap && m.alphaCutoff >= 0 && m.alphaCutoff <= 1,
                     "MASK requires an albedo sheet and cutoff in [0,1]");
             if (alpha != 1.f) {
-                charge(m.albedoMap->rgba.size(), 1);
+                charge(m.albedoMap->bytes().size(), 1);
                 auto scaled = std::make_shared<TextureImage>(*m.albedoMap);
-                for (std::size_t i = 3; i < scaled->rgba.size(); i += 4)
-                    scaled->rgba[i] = static_cast<std::uint8_t>(std::lround(scaled->rgba[i] * alpha));
+                if (scaled->floating()) {
+                    for (std::size_t i = 3; i < scaled->rgba32f.size(); i += 4)
+                        scaled->rgba32f[i] *= alpha;
+                } else {
+                    for (std::size_t i = 3; i < scaled->rgba.size(); i += 4)
+                        scaled->rgba[i] = static_cast<std::uint8_t>(std::lround(scaled->rgba[i] * alpha));
+                }
                 m.albedoMap = scaled;
             }
         }
@@ -381,7 +461,7 @@ GltfPrimitive Reader::primitive(Json source) {
     for (unsigned i = 0; i < count; ++i) {
         auto& vertex = p.vertices[i];
         vertex.position = positions.vec(i);
-        vertex.metalRough = {0.f, float(p.surfaceTag)};
+        vertex.metalRough = {p.surfaceTag==6 ? 1.f : 0.f, float(p.surfaceTag)};
         p.weld.push_back(points.try_emplace(vertex.position, i).first->second);
     }
     if (auto normal = member(attributes, "NORMAL")) {
@@ -417,7 +497,8 @@ GltfPrimitive Reader::primitive(Json source) {
             require(glm::all(glm::greaterThanEqual(rgb, glm::vec3(0))) &&
                     glm::all(glm::lessThanEqual(rgb, glm::vec3(1))) && alpha >= 0 && alpha <= 1,
                     "COLOR_0 outside [0,1]");
-            require(!p.material.alphaCutoff || alpha == 1.f, "MASK does not support vertex alpha");
+            if (p.surfaceTag==6) p.vertices[i].metalRough.x = alpha;
+            else require(!p.material.alphaCutoff || alpha == 1.f, "vertex alpha requires a strand mask");
             p.vertices[i].albedo = rgb;
         }
     }

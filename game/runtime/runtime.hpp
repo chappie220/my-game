@@ -8,6 +8,7 @@
 #include <optional>
 
 namespace omg {
+namespace env { enum class WeatherKind : std::uint8_t; }
 struct RuntimeConfig {
     dit::Effort aiEffort{dit::Effort::High};
     bool hillsideHouse{}, housePlay{};
@@ -41,7 +42,11 @@ struct RuntimeConfig {
     std::filesystem::path cityChanges, cityPlan;
     bool planet{}, planetPlay{}, tileDebug{}, environment{}, terrainOnly{};
     unsigned worldLayer{};
+    bool stormToRainbow{};
+    std::string weatherAudioDemo;
     unsigned weatherHours{30},weatherSpeed{1};
+    std::optional<env::WeatherKind> weather; // Empty samples the planetary climate.
+    std::optional<double> planetSolarHour;
     std::filesystem::path environmentLog;
     std::string site{"globe"}, route{"fixed"};
     std::uint64_t seed{74821};

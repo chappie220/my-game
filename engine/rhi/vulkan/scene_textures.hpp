@@ -81,26 +81,35 @@ class SceneTextures {
         if (!inserted) return;
         item.source = source;
         const VkExtent2D size{source->width, source->height};
-        const auto format = source->srgb ? VK_FORMAT_R8G8B8A8_SRGB : VK_FORMAT_R8G8B8A8_UNORM;
-        VkFormatProperties caps{};
-        vkGetPhysicalDeviceFormatProperties(adapter, format, &caps);
-        constexpr VkFormatFeatureFlags required = VK_FORMAT_FEATURE_BLIT_SRC_BIT |
-            VK_FORMAT_FEATURE_BLIT_DST_BIT | VK_FORMAT_FEATURE_SAMPLED_IMAGE_FILTER_LINEAR_BIT;
-        const bool blit = (caps.optimalTilingFeatures & required) == required;
-        const auto levels = blit ? std::bit_width(std::max(size.width, size.height)) : 1u;
-        if (!blit)
-            std::clog << "[Vulkan] format " << format << " lacks linear blit, using one mip level\n";
+        const auto format = source->floating() ? hdrFormat
+                            : source->srgb ? VK_FORMAT_R8G8B8A8_SRGB : VK_FORMAT_R8G8B8A8_UNORM;
+        // Device selection requires filtered float blits for HDR skin.
+        auto levels = std::bit_width(std::max(size.width, size.height));
+        if (!source->floating()) {
+            VkFormatProperties caps{};
+            vkGetPhysicalDeviceFormatProperties(adapter, format, &caps);
+            constexpr VkFormatFeatureFlags required = VK_FORMAT_FEATURE_BLIT_SRC_BIT |
+                VK_FORMAT_FEATURE_BLIT_DST_BIT | VK_FORMAT_FEATURE_SAMPLED_IMAGE_FILTER_LINEAR_BIT;
+            if ((caps.optimalTilingFeatures & required) != required) {
+                levels = 1;
+                std::clog << "[Vulkan] format " << format << " lacks linear blit, using one mip level\n";
+            }
+        }
         VkPhysicalDeviceProperties properties;
         vkGetPhysicalDeviceProperties(adapter, &properties);
         if (std::max(size.width, size.height) > properties.limits.maxImageDimension2D)
             throw std::invalid_argument("texture exceeds device image dimensions");
         VkImageUsageFlags usage = VK_IMAGE_USAGE_TRANSFER_DST_BIT | VK_IMAGE_USAGE_SAMPLED_BIT;
-        if (blit) usage |= VK_IMAGE_USAGE_TRANSFER_SRC_BIT;
+        if (levels > 1) usage |= VK_IMAGE_USAGE_TRANSFER_SRC_BIT;
         item.image.create(adapter, device, format, size, usage, VK_IMAGE_ASPECT_COLOR_BIT, levels);
         item.staging = std::make_unique<Buffer>();
-        item.staging->create(adapter, device, source->rgba.size(), VK_BUFFER_USAGE_TRANSFER_SRC_BIT,
-                             source->rgba.data());
+        const auto pixels = source->bytes();
+        item.staging->create(adapter, device, pixels.size(), VK_BUFFER_USAGE_TRANSFER_SRC_BIT, pixels.data());
         uploadTexture(cmd, item.image, *item.staging, size, levels);
+        if (source->floating())
+            std::clog << "[Vulkan] texture VK_FORMAT_R32G32B32A32_SFLOAT " << size.width << 'x'
+                      << size.height << " levels=" << levels << " bytes=" << pixels.size()
+                      << " source_srgb=" << source->srgb << '\n';
     }
 
   public:

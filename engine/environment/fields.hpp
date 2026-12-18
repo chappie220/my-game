@@ -11,6 +11,10 @@ struct Sun {
     D direction{};
     double elevation{}, azimuth{}, daylightHours{}, irradiance{};
 };
+struct Moon {
+    D direction{};
+    double phase{}, illumination{}; // cycles from new moon, illuminated fraction
+};
 enum class Soil { sand, clay, loam, rocky, frozen, organic };
 struct Cell {
     planet::Tile tile{};
@@ -34,6 +38,7 @@ struct Budget {
     double oceanEvap{}, oceanRain{}, discharge{}, sedimentExport{}; // cumulative kg
 };
 Sun sunlight(const Orbit &, double hours, const Cell &, double horizon = 0);
+Moon moonlight(const Orbit &, double hours, const Cell &);
 void weather(std::span<Cell>, const Orbit &, double hours, Budget &);
 void drainage(std::span<Cell>);
 void hydrology(std::span<Cell>, uint64_t hour, Budget &);

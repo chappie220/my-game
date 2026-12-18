@@ -64,7 +64,7 @@ std::shared_ptr<const Mesh> palm(bool near) {
       const V p = (6.44f*v-.28f)*up + (.2f-.08f*v)*n + V(.32f*v*v,0,0);
       if (i && j)
         quad(unsigned(m->vertices.size())-sides-2, sides+1);
-      m->vertices.push_back({p,n,V(.92f),{0,.8f},{u,5*v},{glm::cross(up,n),1}});
+      m->vertices.push_back({p,n,V(.92f),{0,.8125f},{u,5*v},{glm::cross(up,n),1}});
     }
   }
   const auto shaft = unsigned(m->indices.size());

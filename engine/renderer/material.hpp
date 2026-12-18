@@ -14,12 +14,13 @@ struct Material {
     float metallic{}, roughness{.5f}, ao{1}, normalScale{}, albedoWeight{};
 
     // Fitted glazing is submitted after opaque geometry and never writes depth.
-    enum class Model { Standard, Interior, Glass };
+    enum class Model { Standard, Interior, Glass, Weather };
     Model model{};
 
     std::shared_ptr<const TextureImage> albedoMap{}, normalMap{}, ormMap{}; // AO, roughness, metal, skin mask
     float alphaCutoff{};
 
+    bool blended() const { return model == Model::Glass || model == Model::Weather; }
     bool textured() const { return albedoMap || normalMap || ormMap; }
 
     void validate() const {

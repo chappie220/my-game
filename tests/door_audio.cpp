@@ -4,7 +4,9 @@
 #include <SDL3/SDL_hints.h>
 #include <SDL3/SDL_init.h>
 #include <array>
+#include <chrono>
 #include <cmath>
+#include <fstream>
 #include <gtest/gtest.h>
 #include <limits>
 #include <span>
@@ -185,6 +187,150 @@ TEST_F(DoorPlayback, MissingBackendDoesNotPreventPlay) {
   ASSERT_FALSE(audio.available());
   audio.play({Kind::Swing});
   EXPECT_EQ(SDL_WasInit(SDL_INIT_AUDIO), 0u);
+}
+
+TEST(WeatherAudio, ThunderPropagatesAt343MetresPerSecondAndArrivesInOrder) {
+  WeatherAudio sound(WeatherAudioMode::ProceduralOnly);
+  WeatherAcousticFrame f{};
+  f.lightning = Thunder{686.f, -1.f};
+  sound.update(f);
+  f.lightning = Thunder{343.f, 1.f};
+  sound.update(f);
+  audio::Mixer mixer;
+  std::vector<float> samples(2 * audio::sampleRate);
+  mixer.mix(samples, &sound);
+  EXPECT_EQ(energy(samples, 0) + energy(samples, 1), 0.);
+  mixer.mix(samples, &sound);
+  EXPECT_EQ(energy(samples, 0), 0.);
+  EXPECT_NE(samples[1], 0.f);
+  EXPECT_GT(energy(samples, 1), 1.);
+  mixer.mix(samples, &sound);
+  EXPECT_NE(samples[0], 0.f);
+  EXPECT_GT(energy(samples, 0), 1.);
+  EXPECT_TRUE(std::ranges::all_of(samples, [](float x) { return std::abs(x) < .94f; }));
+}
+
+TEST(WeatherAudio, ClosingDoorSuppressesHighBandMoreThanLowBand) {
+  auto bands = [](float opening) {
+    WeatherAudio sound(WeatherAudioMode::ProceduralOnly);
+    WeatherAcousticFrame f{};
+    f.rainRate = 41.f;
+    f.windSpeed = 17.f;
+    f.inside = true;
+    f.opening = opening;
+    sound.update(f);
+    std::vector<float> samples(2 * audio::sampleRate);
+    audio::Mixer{}.mix(samples, &sound);
+    double lp{}, prev{}, low{}, high{};
+    for (std::size_t n = audio::sampleRate; n < samples.size(); n += 2) {
+      lp += .027 * (samples[n] - lp);
+      low += lp * lp;
+      double diff = samples[n] - prev;
+      high += diff * diff;
+      prev = samples[n];
+    }
+    return std::pair{high, low};
+  };
+  auto [closedHigh, closedLow] = bands(0.f);
+  auto [openHigh, openLow] = bands(1.f);
+  EXPECT_GT(closedLow, .01);
+  EXPECT_LT(closedHigh / openHigh, .1 * closedLow / openLow);
+  EXPECT_GT(openLow, closedLow);
+}
+
+TEST(WeatherAudio, SharedMixerIsIndependentOfCallbackSize) {
+  WeatherAudio a(WeatherAudioMode::ProceduralOnly), b(WeatherAudioMode::ProceduralOnly);
+  WeatherAcousticFrame f{};
+  f.rainRate = 45.f;
+  f.windSpeed = 18.f;
+  f.hailRate = 15.f;
+  f.wiping = f.cabin = true;
+  f.lightning = Thunder{22.f, -.44f};
+  a.update(f);
+  b.update(f);
+  audio::Mixer ma, mb;
+  auto clip = synthesize({Kind::Latch, 11, true});
+  auto copy = clip;
+  ASSERT_TRUE(ma.start(clip));
+  ASSERT_TRUE(mb.start(copy));
+  std::vector<float> x(48000), y(48000);
+  ma.mix(x, &a);
+  for (auto rest = std::span(y); !rest.empty();) {
+    auto count = std::min<std::size_t>(rest.size(), 434);
+    mb.mix(rest.first(count), &b);
+    rest = rest.subspan(count);
+  }
+  EXPECT_EQ(x, y);
+  EXPECT_GT(energy(x, 0), 1.);
+  EXPECT_TRUE(std::ranges::all_of(x, [](float v) { return std::abs(v) < .94f; }));
+}
+
+#ifdef OMG_TEST_WEATHER_DIR
+TEST(WeatherAudio, HybridFlashWaitsForTheWavefront) {
+  WeatherAudio track(WeatherAudioMode::HybridFoley, OMG_TEST_WEATHER_DIR);
+  WeatherAcousticFrame frame;
+  frame.lightning = Thunder{1372.f, .68f};
+  track.update(frame);
+  std::vector<float> samples(2 * 5 * audio::sampleRate);
+  audio::Mixer mix;
+  mix.mix(samples, &track);
+  auto first = std::ranges::find_if(samples, [](float x) { return std::abs(x) > 1.e-6f; });
+  auto arrival = (first - samples.begin()) / 2;
+  EXPECT_GE(arrival, 192000);
+  EXPECT_LT(arrival, 192240);
+  EXPECT_GT(energy(samples, 1), 4. * energy(samples, 0));
+  EXPECT_TRUE(std::ranges::all_of(samples, [](float x) { return std::abs(x) < .94f; }));
+}
+#endif
+
+class WeatherAudioFiles : public testing::Test {
+protected:
+  std::filesystem::path dir;
+  void SetUp() override {
+    dir = std::filesystem::temp_directory_path() /
+          ("omg-weather-" + std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()));
+    ASSERT_TRUE(std::filesystem::create_directory(dir));
+  }
+  void TearDown() override { std::filesystem::remove_all(dir); }
+};
+
+TEST_F(WeatherAudioFiles, CorruptManifestOrWrongRateFailsBeforePlayback) {
+  auto load = [&] { WeatherAudio track(WeatherAudioMode::HybridFoley, dir); };
+  std::ofstream(dir / "manifest.json") << "{\"sample_rate\": 48000,";
+  EXPECT_THROW(load(), std::runtime_error);
+  std::ofstream manifest(dir / "manifest.json");
+  manifest << R"({"model":"fixture","revision":"test","license":"test","sample_rate":48000,"stems":[)"
+           << R"({"file":"rain_asphalt_bed.wav","loop":true,"prompt":"test","seed":12,"crc32":0,"rms_dbfs":-20,"peak_dbfs":-3})";
+  for (int i = 1; i < 11; ++i) manifest << ",{}";
+  manifest << "]}\n";
+  manifest.close();
+  std::string header("RIFF\x24\x70\x17\0WAVEfmt \x10\0\0\0\1\0\2\0\x44\xac\0\0"
+                     "\x10\xb1\2\0\4\0\x10\0" "data\0\x70\x17\0", 44);
+  std::ofstream(dir / "rain_asphalt_bed.wav", std::ios::binary)
+      << header << std::string(8 * 48000 * 4, '\0');
+  try {
+    load();
+    FAIL() << "Expected wrong rate failure";
+  } catch (const std::runtime_error &error) {
+    EXPECT_NE(std::string(error.what()).find("48 kHz"), std::string::npos);
+  }
+}
+
+TEST_F(WeatherAudioFiles, OfflinePcmIsDeterministicAndPreservesFlashDelay) {
+  WeatherAcousticFrame f{};
+  f.lightning = Thunder{343.f, 0.f};
+  auto capture = [&](const char *file) {
+    captureWeatherAudio(dir / file, {}, f, WeatherDemo::Scene);
+    std::ifstream in(dir / file, std::ios::binary);
+    return std::string(std::istreambuf_iterator<char>(in), {});
+  };
+  auto pcm = capture("first.wav");
+  ASSERT_EQ(pcm.size(), 12u * 48000u * 4u + 44u);
+  EXPECT_EQ(pcm.substr(0, 4), "RIFF");
+  EXPECT_EQ(pcm.substr(22, 6), std::string("\2\0\x80\xbb\0\0", 6));
+  EXPECT_EQ(pcm.find_first_not_of('\0', 44), 44u + 48000u * 4u);
+  EXPECT_TRUE(pcm == capture("second.wav"));
+  EXPECT_THROW(capture("first.wav"), std::ios_base::failure);
 }
 } // namespace
 } // namespace omg::city::home

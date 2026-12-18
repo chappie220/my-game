@@ -1,4 +1,5 @@
 #pragma once
+#include "game/runtime/weather_audio.hpp"
 
 #include <algorithm>
 #include <array>
@@ -34,7 +35,7 @@ public:
 
   // Interleaved stereo. Fill a short final read with silence without
   // releasing any storage on the device thread.
-  void mix(std::span<float> output) noexcept {
+  void mix(std::span<float> output, WeatherAudio *weather = nullptr) noexcept {
     std::ranges::fill(output, 0.f);
     output = output.first(output.size() - output.size() % 2);
     for (auto &v : voices_) {
@@ -43,6 +44,8 @@ public:
         output[i] += v.samples[v.cursor + i];
       v.cursor += count;
     }
+    if (weather)
+      weather->add(output);
     // Leave normal levels untouched. Soften only coincident loud transients.
     for (auto &v : output)
       if (float excess = std::abs(v) - .68f; excess > 0.f)

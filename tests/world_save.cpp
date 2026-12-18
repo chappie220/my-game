@@ -40,6 +40,13 @@ void replace(const fs::path &path, const std::string &data) {
     out.close();
 }
 
+std::string signedPayload(std::string payload) {
+    std::uint64_t hash = 14695981039346656037ULL;
+    for (unsigned char c : payload)
+        hash = (hash ^ c) * 1099511628211ULL;
+    return payload + std::to_string(hash) + "\n";
+}
+
 void equal(const WorldSave &a, const WorldSave &b) {
     const auto &x = a.expedition, &y = b.expedition;
     check(x.revision == y.revision && x.up == y.up && x.heading == y.heading &&
@@ -47,6 +54,21 @@ void equal(const WorldSave &a, const WorldSave &b) {
           a.sourceChecksum == b.sourceChecksum, "expedition or time changed");
     check(a.profile == b.profile && a.quests == b.quests && a.thirdPerson == b.thirdPerson &&
           a.grounded == b.grounded && bool(a.district) == bool(b.district), "player or mode changed");
+    check(bool(a.weather) == bool(b.weather), "weather presence changed");
+    if (a.weather) {
+        const auto &m = *a.weather, &n = *b.weather;
+        const auto snapshot = [](const env::WeatherSnapshot &w) {
+            return std::tie(w.kind, w.cloudCover, w.cloudThickness, w.darkness, w.cirrusCover,
+                            w.convection, w.rainRate, w.snowRate, w.hailRate, w.lightningRate,
+                            w.visibility, w.fogDensity, w.fogHeight, w.dust, w.turbidity,
+                            w.wetness, w.snowCover, w.frostCover, w.hailCover, w.glazeCover,
+                            w.wind, w.temperature, w.surfaceTemperature, w.humidity, w.pressure,
+                            w.aurora, w.lightPollution);
+        };
+        check(snapshot(m.current) == snapshot(n.current) && snapshot(m.target) == snapshot(n.target) &&
+              m.transport.cycles == n.transport.cycles && m.transport.windTravel == n.transport.windTravel &&
+              m.trend == n.trend && m.elapsedSeconds == n.elapsedSeconds, "weather changed");
+    }
     if (!a.district)
         return;
     const auto &p = *a.district, &q = *b.district;
@@ -98,8 +120,26 @@ int main() {
     s.thirdPerson = true;
     commit();
     const auto flight = bytes(path);
-    check(flight.starts_with("OMG-WORLD-1 ") && !fs::exists(prev), "invalid initial generation");
+    check(flight.starts_with("OMG-WORLD-2 ") && !fs::exists(prev), "invalid initial generation");
 
+    // Strip the v2 optional-weather flag, then sign the v1 payload independently.
+    auto legacy = flight.substr(0, flight.rfind('\n', flight.size() - 2) - 1);
+    legacy.replace(0, 12, "OMG-WORLD-1 ");
+    const auto old = directory.path / "old";
+    replace(old, signedPayload(legacy));
+    auto migrated = loadWorld(old, def).value();
+    check(!migrated.weather && bytes(old) == signedPayload(legacy), "migration modified the original");
+    saveWorld(old, def, migrated);
+    check(bytes(old).starts_with("OMG-WORLD-2 ") && bytes(old.string() + ".prev") == signedPayload(legacy),
+          "migration lost backup");
+    replace(old, "damaged");
+    check(loadWorld(old, def)->recovered, "legacy recovery failed");
+
+    env::Cell cell;
+    cell.up = s.expedition.up;
+    env::WeatherEvolution weather(env::weatherPreset(env::WeatherKind::freezingRain, cell));
+    weather.step(env::weatherPreset(env::WeatherKind::clear, cell), 3.25, 240.);
+    s.weather = weather.state();
     s.grounded = true;
     s.expedition.altitude = 1.75;
     auto &d = s.district.emplace();
@@ -143,7 +183,7 @@ int main() {
     rejects([&] { loadWorld(path, other); });
     rejects([&] { saveWorld(path, other, s); });
     rejects([&] { saveWorld(path, def, core); });
-    replace(path, "OMG-WORLD-2 future\n");
+    replace(path, "OMG-WORLD-3 future\n");
     rejects([&] { loadWorld(path, def); });
     rejects([&] { saveWorld(path, def, s); });
     check(bytes(prev) == backup, "incompatible save rotated backup");
@@ -180,6 +220,10 @@ int main() {
         rejects([&] { saveWorld(path, def, candidate); });
         check(bytes(path) == intact && bytes(prev) == backup, "invalid save changed a generation");
     };
+    invalid([](auto &v) { v.weather->current.wetness = 1.1; });
+    invalid([](auto &v) { v.weather->current.snowCover = -.01; });
+    invalid([](auto &v) { v.weather->target.pressure = std::numeric_limits<double>::infinity(); });
+    invalid([](auto &v) { v.weather->current.wind.y = std::numeric_limits<double>::quiet_NaN(); });
     invalid([](auto &v) { v.profile.values[0] = 500; });
     invalid([](auto &v) { v.quests.steps[1] = 3; });
     invalid([](auto &v) { v.expedition.up = {}; });
@@ -191,11 +235,12 @@ int main() {
 
     // A valid checksum must not make malformed input trustworthy.
     auto payload = intact.substr(0, intact.rfind('\n', intact.size() - 2) + 1);
+    auto damaged = payload;
+    damaged.replace(damaged.rfind(' ', damaged.size() - 2) + 1, 1, "2");
+    replace(path, signedPayload(damaged));
+    rejects([&] { loadWorld(path, def); });
     payload.replace(payload.find('\n') + 1, 1, "-1");
-    std::uint64_t hash = 14695981039346656037ULL;
-    for (unsigned char c : payload)
-        hash = (hash ^ c) * 1099511628211ULL;
-    replace(path, payload + std::to_string(hash) + "\n");
+    replace(path, signedPayload(payload));
     rejects([&] { loadWorld(path, def); });
     replace(path, "bad");
     replace(prev, "bad");

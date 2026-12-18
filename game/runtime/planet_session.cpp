@@ -23,7 +23,10 @@ const std::map<std::string, Site> sites{
     {"north", {{0, 1, 0}, 2200000}},
     {"south", {{0, -1, 0}, 2200000}},
     {"equator", {{1, 0, 0}, 2600000}},
-    {"high", {{-.32, .92, .12}, 550000}},
+    // At 550 km the limb is about 23 degrees below the local horizon.
+    {"high", {{-.32, .92, .12}, 550000, 1.15, -1.0}},
+    // 66 degrees north, 60 degrees west gives ~22:00 at default world hour 30.
+    {"aurora", {{.2034, .9135455, -.3522}, 128, 0., -.675}},
     {"mountain", {mountain, 1300}},
     {"ridge", {mountain, 450, .53}},
     {"gorge", {{-.499384930245, .658427673755, .563105398552}, 580, .095}},
@@ -38,6 +41,11 @@ const std::map<std::string, Site> sites{
     {"deadwood", {{-0.09840119536269, -0.08957969647092, 0.99110679698094}, 1.75, -1.34, 0.385}},
     {"edge", {{1, 0, 1}, 2300}},
     {"corner", {{1, 1, 1}, 120000}}};
+double urbanSkyglow(const city::Snapshot &survey) {
+  // Saturating proxy for the aggregate upward flux of the surveyed town.
+  const double buildings = double(survey.buildings.size());
+  return buildings / (buildings + 125.);
+}
 Site startingSite(const RuntimeConfig &c) {
   if (c.route == "settlements" || c.route == "unified-handoff")
     return sites.at("globe");
@@ -101,6 +109,8 @@ Session::Session(const RuntimeConfig &c, ResourceManager &catalog, Scene &scene,
     if (slot_) {
       if (c.route!="fixed" || !c.xiangzhouView.empty())
         throw std::invalid_argument("planet replay requires a fresh world slot");
+      if (!c.captureAudio.empty() && !slot_->grounded)
+        throw std::invalid_argument("weather capture requires a grounded listener");
       state_=slot_->expedition;
       pitch_=slot_->pitch;
       resuming_=slot_->grounded;
@@ -118,7 +128,8 @@ Session::Session(const RuntimeConfig &c, ResourceManager &catalog, Scene &scene,
     }
   }
   environment_.emplace(workers,def_,c,
-      slot_ && state_.revision ? std::optional{slot_->hour} : std::nullopt);
+      slot_ && state_.revision ? std::optional{slot_->hour} : std::nullopt,
+      slot_ ? slot_->weather : std::nullopt);
   if (!c.worldState.empty()) {
     if (c.route != "fixed")
       throw std::invalid_argument(
@@ -249,6 +260,7 @@ bool Session::prepareDistrict(const city::Lease& lease) {
       district_->finish();
     }
     anchor_ = walk::makeAnchor(def_, survey, *site);
+    districtGlow_ = urbanSkyglow(survey);
     auto config = config_;
     config.seed = def_.seed;
     const auto place=civilization_->districtPlace();
@@ -293,6 +305,7 @@ bool Session::land(Frame &frame, const city::Lease &lease, unsigned index) {
   landing_.reset();
   desiredHeight_.reset();
   syncPlayer(1.75);
+  environment_->initializeSite(state_.up);
   speed_ = 0.;
   mode_ = Mode::GroundedDistrict;
   departing_ = false;
@@ -315,6 +328,7 @@ bool Session::land(Frame &frame, const city::Lease &lease, unsigned index) {
 }
 
 void Session::takeoff(Frame &frame, unsigned index) {
+  district_->leaveDistrict();
   syncPlayer(65.);
   pitch_ = .22;
   mode_ = Mode::OrbitFlight;
@@ -343,22 +357,38 @@ void Session::updateDistrict(Frame &frame, Scene &scene, const Window &window,
   }
   ready_ = stream_.settled();
   const auto [w, h] = window.pixels();
-  frame.altitude = float(state_.altitude);
-  const auto sun = environment_->light(frame, state_.up);
+  const double height = glm::length(district_->playerPlanetPosition()) - def_.radius;
+  frame.altitude = float(height + state_.altitude);
+  auto [sun,weather,trend,transport] = environment_->light(frame, state_.up, state_.altitude, districtGlow_, ready_);
   const auto local = glm::transpose(anchor_->localToPlanetBasis());
+  // Rotate only directions into the rigid street chart. Keep the phase,
+  // radius and simulation time shared with the reverse-Z flight pass.
+  transport.windTravel = local * (transport.windTravel - state_.up * glm::dot(transport.windTravel,state_.up));
+  auto atmosphere = frame.atmosphere;
+  for (auto *v : {&atmosphere.moonDirection, &atmosphere.windPlanet, &atmosphere.starBasis})
+    *v = glm::vec4(glm::vec3(local * D(*v)), v->w);
   climate_.clear();
   for (const auto &tile : stream_.active())
     climate_.push_back(environment_->climate(*tile));
   const settlement::walkable::PlanetLight light{
-      glm::vec3(local * sun), {1.f,.945f,.86f}, frame.light.intensity,
+      glm::vec3(local * sun), frame.light.color, frame.light.intensity,
       {glm::vec3(local * state_.up), frame.sky.w}, frame.fog, frame.clear,
-      environment_->outdoorAt(state_.up,glm::length(district_->playerPlanetPosition())-def_.radius), climate_};
+      atmosphere, weather, environment_->outdoorAt(state_.up,height), climate_, trend, transport};
   district_->setFlightBlend(float(glm::smoothstep(0., 1., lift_)));
   district_->updateInPlanet(frame, window, time, float(w)/h, index, light, stream_.active(), def_);
   if (!district_->inCreator()) {
     const D eye = anchor_->toPlanet({frame.eyeWorld.x, frame.eyeWorld.y, frame.eyeWorld.z});
+    frame.altitude = float(glm::length(eye) - def_.radius);
+    frame.sky = {glm::vec3(local * unitDirection(eye)), frame.sky.w};
+    frame.atmosphere.weatherSurface.w = float(glm::length(eye) - def_.radius - height);
+    const auto firstPlant = frame.draws.size();
     natureVisible_ = environment_->plants(frame, def_, stream_.active(), eye, anchor_->planetTileModel(eye),
                          civilization_->surveyReserves());
+    // Alpha-tested foliage must contribute depth before the blended tail.
+    auto plants = frame.draws.begin() + firstPlant;
+    auto blended = std::partition_point(frame.draws.begin(), plants,
+        [](const Draw &draw) { return !draw.strandFringe && !draw.material.blended(); });
+    std::rotate(blended, plants, frame.draws.end());
   }
   scene.transform(player_).position = district_->playerPlanetPosition();
   syncPlayer(1.75);
@@ -378,8 +408,10 @@ void Session::update(Frame &frame, Scene &scene, const Window &window,
                      const FrameTiming &time, unsigned index) {
   natureVisible_ = {};
   const bool replay = config_.route == "unified-handoff";
-  if (ready_)
-    environment_->tick(time.fixedDelta * (replay ? 1 : time.fixedSteps) * config_.weatherSpeed);
+  if (ready_) {
+    const double dt = time.fixedDelta * (replay ? 1 : time.fixedSteps);
+    environment_->tick(dt * config_.weatherSpeed, dt);
+  }
   if (mode_ == Mode::GroundedDistrict) {
     if (district_->wantsTakeoff())
       departing_ = true;
@@ -482,7 +514,9 @@ void Session::update(Frame &frame, Scene &scene, const Window &window,
     if (!hit)
       throw std::runtime_error("hole in active collision cover");
     scene.transform(player_).position = hit->position;
-    if (altitude <= 2.)
+    // Bootstrap tiles are chords across a cube face, kilometres below
+    // sea level. Use the sampled surface until walking support is ready.
+    if (altitude <= 2. && ready_)
       eye = hit->position + up * altitude;
     else if (glm::length(eye) < glm::length(hit->position) + 1.75)
       eye = hit->position + up * 1.75;
@@ -520,14 +554,22 @@ void Session::draw(Frame &frame, D eye, D forward) {
   frame.visible = frame.culled = 0;
   frame.eyeWorld = {};
   frame.materialOrigin = glm::vec3(glm::mod(eye, D{65536.}));
-  frame.altitude = float(state_.altitude);
-  frame.clear =
-      glm::mix(glm::vec3(.4f, .7f, 1.2f), glm::vec3(.002f, .004f, .009f),
-               float(glm::smoothstep(1.e5, 3.e5, state_.altitude)));
+  frame.altitude = float(glm::length(eye) - def_.radius);
   const D up = state_.up;
-  auto north = glm::cross(up, east_);
-  frame.light.intensity=5.2f;
-  const auto sun = config_.environment || district_ ?environment_->light(frame,up):glm::normalize(up * .47 + north * .28 - east_ * .92);
+  const auto north = glm::cross(up, east_);
+  if (!landing_)
+    environment_->initializeSite(up);
+  double urbanDensity = 0.;
+  if (civilization_ && state_.altitude < 10000.) {
+    if (const auto survey = civilization_->activeSurvey()) {
+      const auto center = survey->site.candidates.at(survey->site.chosen.value()).up;
+      const double distance = glm::distance(up, center) * def_.radius;
+      urbanDensity = urbanSkyglow(*survey)
+                   * (1. - glm::smoothstep(survey->grid->extent(), 9000., distance))
+                   * (1. - glm::smoothstep(100., 10000., state_.altitude));
+    }
+  }
+  const auto sun = environment_->light(frame, up, state_.altitude, urbanDensity, ready_).sun;
   const float width = float(std::clamp(state_.altitude * 3., 16., 50000.));
   frame.shadows = config_.shadows && state_.altitude < 20000;
   frame.shadowStrength = 1.f - glm::smoothstep(13000.f,20000.f,float(state_.altitude));
@@ -538,7 +580,8 @@ void Session::draw(Frame &frame, D eye, D forward) {
   projection[1][1] *= -1;
   auto view = glm::lookAtRH(center + glm::vec3(sun) * 3.f * width, center,
                             glm::vec3(std::abs(glm::dot(sun,north))>.98?east_:north));
-  frame.light = {glm::vec3(sun), projection * view, {1.f, .945f, .86f}, frame.light.intensity};
+  frame.light.direction = glm::vec3(sun);
+  frame.light.shadowViewProjection = projection * view;
   Material m;
   m.roughness = .81f;
   for (const auto &tile : stream_.uploads())
@@ -550,7 +593,7 @@ void Session::draw(Frame &frame, D eye, D forward) {
         glm::translate(glm::mat4(1), relativeFloat(tile->origin, eye));
     const auto first = frame.draws.size();
     submitInstance(frame, {mesh, {}}, model, {&m, 1});
-    if(config_.environment || district_) environment_->terrain(frame,first,*tile);
+    environment_->terrain(frame,first,*tile);
     if (debug_)
       for (auto i = first; i < frame.draws.size(); ++i)
         frame.draws[i].debugLevel = 1 + tile->patch.tile.level;
@@ -573,8 +616,11 @@ void Session::draw(Frame &frame, D eye, D forward) {
   }
   // Loading submissions advance the upload fence, but offscreen itineraries
   // never present or capture their partial city pages.
-  if (config_.headless && !ready_ && (config_.planetPlay || config_.route=="settlements"))
-    frame.draws.clear();
+  if (config_.headless && !ready_) {
+    frame.atmosphere = {};
+    if (config_.planetPlay || config_.route=="settlements")
+      frame.draws.clear();
+  }
 }
 void Session::submitted(const RenderStats &gpu, const Frame &,
                         unsigned index, double ms) {
@@ -655,6 +701,7 @@ void Session::finish() {
       slot_->expedition=state_;
       slot_->pitch=pitch_;
       slot_->hour=environment_->hour();
+      slot_->weather=environment_->weatherState();
       slot_->grounded=mode_==Mode::GroundedDistrict;
       if (district_) district_->capture(*slot_);
       saveWorld(config_.worldSave,def_,*slot_);

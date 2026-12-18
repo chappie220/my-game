@@ -45,14 +45,15 @@ vec3 jointAxis(vec3 a,vec3 b) {
 }
 
 void poseHand(std::vector<mat4>& m,const std::vector<vec3>& bind,unsigned elbow,
-              unsigned wrist,float sign,float swing,Pose pose) {
+              unsigned wrist,float sign,float swing,float idle,Pose pose) {
     const auto origin=bind[wrist];
     const auto index=bind[wrist+4], little=bind[wrist+13];
     // Derive axes in morphed bind space. Both palms face inward, so only
     // the palm normal needs a handedness correction.
     const auto palm=-sign*jointAxis(index-origin,little-origin);
     const auto bend=jointAxis(bind[wrist+7]-origin,palm);
-    const float flex=pose.seated?.14f:.07f+.06f*swing;
+    // Let the wrist straighten at rest while retaining the finger cascade.
+    const float flex=pose.seated?.14f:.07f+.06f*swing-idle*(.065f+.018f*sign);
     m[wrist]=m[elbow]*around(origin,flex,bend);
 
     // Relaxed grip deepens towards the little finger. The thumb opposes
@@ -81,26 +82,32 @@ std::vector<mat4> articulate(const GltfCharacter& model,const Profile& profile,P
     const vec3 x{1,0,0},y{0,1,0},z{0,0,1};
     const float stride=std::sin(pose.gait_phase)*pose.gait_weight;
     std::vector<mat4> m(bind.size(),mat4(1));
-    m[1]=around(bind[1],stride*.045f,y);
-    m[2]=m[1]*around(bind[2],-.023f*stride,y);
+    // The torso is one rigid channel from pelvis to clavicles. Lean from
+    // the hips with both feet planted and counter-tilt at the neck.
+    const float idle=pose.seated || bind.size()!=fullRig ? 0.f : 1.f-pose.gait_weight;
+    m[0]=around(bind[0],.021f*idle,z);
+    m[1]=m[0]*around(bind[1],-.034f*idle,z)*around(bind[1],stride*.045f,y);
+    m[2]=m[1]*around(bind[2],-.023f*stride,y)*around(bind[2],.013f*idle,x);
     // Keep curled tips clear of denim as shoulder span, arm length and
-    // thigh volume change. The original body-only rig keeps its bind pose.
+    // thigh volume change. Preserve the body-only rig's original arm angles.
     const float armDrop=bind.size()==fullRig ?
-        .44f+std::min(.06f,.05f*weight(profile,"gender")+.04f*weight(profile,"shoulders")
+        .44f+.114f*idle+std::min(.06f,.05f*weight(profile,"gender")+.04f*weight(profile,"shoulders")
                            +.02f*weight(profile,"height")-.02f*weight(profile,"build")) : .58f;
     for(unsigned i:{3u,8u}) {
         const float sign=i==3?1.f:-1.f;
         const float swing=sign*stride;
         const float lift=pose.gait_weight*std::max(0.f,sign*std::cos(pose.gait_phase));
-        // hm08 has an A-pose. Lower the arms in the shoulder frame before
-        // swinging them. Bend the elbows in the rotated frame.
-        m[i]=around(bind[i],pose.seated?-.65f:swing*.31f,x)
+        // The bind forearms already point forward. Retain more of that
+        // flexion at rest to let the hands hang just ahead of the thighs.
+        const float pitch=swing*.31f+idle*(.035f+.03f*sign);
+        const float elbow=.49f-.18f*pose.gait_weight-idle*(.255f+.02f*sign);
+        m[i]=m[0]*around(bind[i],pose.seated?-.65f:pitch,x)
             *around(bind[i],-sign*(pose.seated?.73f:armDrop),z);
-        m[i+1]=m[i]*around(bind[i+1],pose.seated?-.38f:.49f-.18f*pose.gait_weight,x)
-            *around(bind[i+1],-.10f*sign,z)
+        m[i+1]=m[i]*around(bind[i+1],pose.seated?-.38f:elbow,x)
+            *around(bind[i+1],-sign*(.10f-.032f*idle),z)
             *around(bind[i+1],.14f*sign,y);
         if(bind.size()==fullRig)
-            poseHand(m,bind,i+1,bodyJoints+(i==3?0:handJoints),sign,swing,pose);
+            poseHand(m,bind,i+1,bodyJoints+(i==3?0:handJoints),sign,swing,idle,pose);
         m[i+2]=around(bind[i+2],pose.seated?-1.43f:-.41f*swing-.15f*lift,x)
             *around(bind[i+2],-sign*.064f,z);
         m[i+3]=m[i+2]*around(bind[i+3],pose.seated?1.17f:.58f*lift,x);
@@ -118,15 +125,25 @@ void customize(Part& part,const Profile& p) {
     if(part.group=="skin") multiplier*=glm::min(vec3(1),palette(p,skin)/vec3(.78f,.49f,.38f));
     if(part.group=="top") multiplier*=glm::min(vec3(1),palette(p,top)*1.42f);
     if(part.group=="trousers") multiplier*=glm::sqrt(palette(p,trousers));
-    if(part.surfaceTag==6) multiplier*=glm::min(vec3(1),palette(p,hair_color)*(part.group=="brows"?4.2f:2.2f));
-    if(part.surfaceTag==6 && part.group!="brows")
-        for(auto& v:part.mesh.vertices) v.metalRough.x=1.f;
-    if(part.group=="eyes") {
+    if(part.surfaceTag==6) multiplier*=glm::min(vec3(1),palette(p,hair_color)*2.2f);
+    // Reserve [0,1] for single-pass strand masks. The double-pass
+    // groom carries opacity in [2,3] along V, [4,5] along U, or [6,7]
+    // for the short groom with a diffuse support beneath its glossy locks.
+    if(part.surfaceTag==6 && part.material.alphaCutoff>0.f)
+        for(auto& v:part.mesh.vertices) v.metalRough.x+=part.group=="brows"?4.f:part.group=="hair0"?6.f:2.f;
+    if(part.group=="eyes" || part.group=="eye_occlusion" || part.group=="tearline") {
         const auto iris=glm::min(vec3(1),palette(p,eye_color)*vec3(4.6f,4.6f,4.6f));
+        // Tint the iris after refraction, leaving the sclera untinted.
         for(auto& v:part.mesh.vertices) {
-            // The two iris islands share the MakeHuman eye atlas.
-            const float distance=glm::distance(v.uv,v.uv.x<.5f?glm::vec2(.29f,.71f):glm::vec2(.71f,.29f));
-            v.albedo*=glm::mix(iris,vec3(1),glm::smoothstep(.103f,.124f,distance));
+            // The wet layer has its own Fresnel profile. On the shell the
+            // positive range encodes lost light at the aperture perimeter.
+            if(part.group=="eye_occlusion") {
+                v.metalRough.x=1.f-v.albedo.x;
+                v.albedo=iris;
+            } else {
+                if(part.group=="tearline") v.metalRough.x=-.5f;
+                v.albedo*=iris;
+            }
         }
     }
 }

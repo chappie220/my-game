@@ -3,6 +3,7 @@
 #include "game/runtime/runtime.hpp"
 #include "game/gameplay/home_tour.hpp"
 #include "engine/environment/paths.hpp"
+#include "engine/environment/weather_state.hpp"
 #include <algorithm>
 #include <charconv>
 #include <cmath>
@@ -129,11 +130,27 @@ omg::RuntimeConfig parse(int argc, char **argv) {
             config.homeState = argv[++i];
             if (config.homeState.empty())
                 throw std::invalid_argument("empty home slot path");
+        } else if (arg == "--weather-transition") {
+            if(config.stormToRainbow || i+1==argc || std::string_view(argv[++i])!="storm-to-rainbow")
+                throw std::invalid_argument("expected one --weather-transition storm-to-rainbow");
+            config.stormToRainbow=true;
+        } else if (arg == "--weather-audio-demo") {
+            if(!config.weatherAudioDemo.empty() || i+1==argc)
+                throw std::invalid_argument("duplicate or missing weather audio demo");
+            config.weatherAudioDemo=argv[++i];
+            if(config.weatherAudioDemo!="cafe" && config.weatherAudioDemo!="cockpit" && config.weatherAudioDemo!="gale")
+                throw std::invalid_argument("--weather-audio-demo expects cafe, cockpit or gale");
+        } else if (arg == "--weather") {
+            if (!sceneOptions.insert(arg).second || i + 1 == argc)
+                throw std::invalid_argument("duplicate or missing --weather");
+            const std::string_view value(argv[++i]);
+            if (value != "auto")
+                config.weather = omg::env::parseWeatherKind(value);
         } else if (arg == "--hour" && i + 1 < argc) {
             std::string_view value(argv[++i]);
             auto [end, ec] = std::from_chars(value.begin(), value.end(), config.hour);
-            if (ec != std::errc{} || end != value.end() || !(config.hour >= 0. && config.hour < 24.))
-                throw std::invalid_argument("--hour requires local solar time in [0, 24)");
+            if (ec != std::errc{} || end != value.end() || !(config.hour >= 0. && config.hour <= 24.))
+                throw std::invalid_argument("--hour requires local solar time in [0, 24]");
         } else if (arg == "--cutaway" && i + 1 < argc) {
             std::string_view value(argv[++i]);
             auto [end, ec] = std::from_chars(value.begin(), value.end(), config.cutaway);
@@ -369,6 +386,22 @@ omg::RuntimeConfig parse(int argc, char **argv) {
         if(config.headless && !config.frames && !config.capture.empty()) config.frames=1;
     } else if(!mixedOptions.empty()) throw std::invalid_argument("--mixed-view requires --mixed-use");
     config.planetPlay=config.planet && play;
+    const bool weatherDrive=config.xiangzhouView=="cockpit-rain" || config.xiangzhouView=="wheel-spray";
+    const bool drying=config.xiangzhouView=="transition-drying";
+    if(weatherDrive && !config.stormToRainbow && !sceneOptions.contains("--weather")) config.weather=omg::env::WeatherKind::rainstorm;
+    if(drying) config.stormToRainbow=true;
+    if(config.stormToRainbow && (!config.planet || config.weather))
+        throw std::invalid_argument("weather transition requires --planet without a static preset");
+    if(!config.weatherAudioDemo.empty() && (!config.planetPlay || config.captureAudio.empty()))
+        throw std::invalid_argument("weather demo requires --planet --play --capture-audio");
+    if (sceneOptions.contains("--weather") && !config.planet)
+        throw std::invalid_argument("--weather requires --planet");
+    if (config.planet && sceneOptions.contains("--hour")) {
+        if (repeatedSceneOption)
+            throw std::invalid_argument("duplicate planetary scene option");
+        config.planetSolarHour = config.hour == 24. ? 0. : config.hour;
+    } else if (config.hour == 24.)
+        throw std::invalid_argument("--hour requires local solar time in [0, 24) for walking");
     const bool handoff=config.route=="unified-handoff";
     if (!config.worldSave.empty()) {
         if (!config.planet || !config.worldState.empty() || !config.homeState.empty() ||
@@ -403,18 +436,22 @@ omg::RuntimeConfig parse(int argc, char **argv) {
     if(config.characterCreator && !districtPlay)
         throw std::invalid_argument("--character-creator requires --settlement study-xiangzhou or no settlement");
     if(districtPlay) {
-        const std::set<std::string> views{"creator","front","three-quarter","female","bust","full","street","drive","quest","aerial","audit"};
-        if((sceneOptions.contains("--xiangzhou-view") &&
+        const std::set<std::string> views{"creator","front","three-quarter","female","beard","skin-macro","bust","full","street","drive","quest","aerial","audit"};
+        if((config.characterCreator && (weatherDrive || drying || config.xiangzhouView=="sky" || config.xiangzhouView=="rainbow" || config.xiangzhouView=="weather")) ||
+           (sceneOptions.contains("--xiangzhou-view") &&
            (!config.headless || (!views.contains(config.xiangzhouView) &&
-              !(config.planetPlay && (config.xiangzhouView=="roam" || config.xiangzhouView=="vehicle" ||
+              !(config.planetPlay && (weatherDrive || drying ||
+                 (config.xiangzhouView=="sun-portrait" && !config.characterCreator && config.worldSave.empty()) ||
+                 config.xiangzhouView=="roam" || config.xiangzhouView=="vehicle" ||
                  config.xiangzhouView=="vehicle-side" || config.xiangzhouView=="trail" ||
                  config.xiangzhouView=="trail-side" || config.xiangzhouView=="intersection" ||
                  config.xiangzhouView=="facades" || config.xiangzhouView=="street-fixtures" ||
+                 config.xiangzhouView=="sky" || config.xiangzhouView=="rainbow" || config.xiangzhouView=="weather" ||
                  config.xiangzhouView=="survey-home"))))) || config.building || config.cutaway ||
            (config.xiangzhouPlay && (config.route!="fixed" || !config.cityPlan.empty() ||
                                      config.planet || !config.worldState.empty())) ||
            !config.cityChanges.empty() || config.triangle || config.moveCamera || config.orthographic || config.checkWindow ||
-           !config.captureAudio.empty() || config.district || config.layers ||
+           (!config.planetPlay && !config.captureAudio.empty()) || config.district || config.layers ||
            !config.cityView.empty())
             throw std::invalid_argument("conflicting Xiangzhou play options; named views require --headless");
         play=true;
@@ -449,8 +486,18 @@ omg::RuntimeConfig parse(int argc, char **argv) {
     }
     const bool walk = config.cityView == "walk";
     const bool homeTour = omg::city::home::Tour::supports(config.route);
-    if (!config.captureAudio.empty() && !(walk && homeTour && config.headless))
-        throw std::invalid_argument("audio capture requires a headless walking itinerary");
+    if (!config.captureAudio.empty()) {
+        if(!config.headless || (!(walk && homeTour) && !config.planetPlay))
+            throw std::invalid_argument("audio capture requires a headless walking itinerary or planet play");
+        if(config.planetPlay) {
+            if(config.characterCreator || config.xiangzhouView=="creator" || config.xiangzhouView=="front" ||
+               config.xiangzhouView=="three-quarter" || config.xiangzhouView=="female" ||
+               config.xiangzhouView=="beard" || config.xiangzhouView=="skin-macro" ||
+               config.xiangzhouView=="bust" || config.xiangzhouView=="full" || handoff)
+                throw std::invalid_argument("weather audio requires a district listener");
+            if(!config.frames) config.frames=1;
+        }
+    }
     if (walk) {
         if (!config.worldState.empty())
             throw std::invalid_argument("use --home-state for walking sessions");
@@ -460,7 +507,7 @@ omg::RuntimeConfig parse(int argc, char **argv) {
         if (homeTour && (!config.frames || config.cutaway || config.paused || config.timeScale != 1.))
             throw std::invalid_argument("walking tour requires --frames and controls its own timing and camera");
     } else if (config.building || config.cutaway || (!config.planetPlay && (!config.homeState.empty() || config.hideHud)) ||
-               sceneOptions.contains("--hour") || homeTour)
+               (!config.planet && sceneOptions.contains("--hour")) || homeTour)
         throw std::invalid_argument("walking options require --play or --city-view walk");
     const bool global = config.settlement=="global" || config.settlement=="metro";
     const bool metroStudy = config.settlement.starts_with("metro-");

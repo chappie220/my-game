@@ -38,8 +38,10 @@ set(shader_sources debug/triangle.vert debug/triangle.frag material/mesh.vert
     material/mesh.frag material/home.frag postprocess/overlay.vert postprocess/overlay.frag
     shadow/shadow.vert shadow/coverage.frag shadow/shadow_cutout.frag postprocess/tone.vert postprocess/tone.frag
     postprocess/walk_tone.frag)
-set(shader_dependencies ${shader_sources} material/facade.glsl common/scene.glsl common/draw.glsl common/coverage.glsl
-    common/cutout.glsl common/film.glsl common/walk_coverage.glsl lighting/brdf.glsl shadow/filter.glsl)
+set(shader_dependencies ${shader_sources} material/facade.glsl material/weather_surface.glsl
+    material/wind.glsl postprocess/puddle.glsl postprocess/windshield.glsl common/scene.glsl common/draw.glsl common/coverage.glsl
+    common/cutout.glsl common/film.glsl common/walk_coverage.glsl lighting/brdf.glsl lighting/atmosphere.glsl
+    lighting/clouds.glsl lighting/celestial.glsl shadow/filter.glsl)
 list(TRANSFORM shader_dependencies PREPEND "shaders/")
 set(shader_outputs "${OMG_SHADER_DIR}/manifest.json" "${OMG_SHADER_DIR}/transition.frag.spv"
     "${OMG_SHADER_DIR}/home_transition.frag.spv" "${OMG_SHADER_DIR}/mesh_cutout.frag.spv"
@@ -85,6 +87,7 @@ add_library(omg_planet engine/terrain/diffusion_terrain.cpp engine/planet/topolo
 target_link_libraries(omg_planet PUBLIC omg_foundation omg_diffusion)
 target_compile_options(omg_planet PRIVATE -ffp-contract=off)
 add_library(omg_environment_core engine/environment/diffusion_nature.cpp engine/environment/world.cpp engine/environment/weather.cpp
+    engine/environment/weather_state.cpp engine/environment/weather_evolution.cpp
     engine/environment/hydrology.cpp engine/environment/indoor.cpp engine/environment/ecology.cpp
     engine/environment/journal.cpp engine/environment/report.cpp)
 target_link_libraries(omg_environment_core PUBLIC omg_planet)
@@ -117,8 +120,10 @@ add_library(omg_home engine/settlement/furnishing.cpp engine/persistence/home_sa
     game/runtime/home_door.cpp game/runtime/home_door_frame.cpp game/runtime/home_plank.cpp
     game/runtime/home_door_glazing.cpp game/runtime/home_details.cpp game/runtime/home_fixtures.cpp
     game/runtime/home_scene.cpp game/runtime/home_hud.cpp game/runtime/home_garden.cpp game/runtime/home_view.cpp
-    game/runtime/door_audio.cpp game/runtime/door_recording.cpp)
-target_link_libraries(omg_home PUBLIC omg_settlement PRIVATE omg_platform)
+    game/runtime/weather_audio.cpp game/runtime/door_audio.cpp game/runtime/door_recording.cpp)
+find_package(ZLIB REQUIRED)
+find_package(json-c CONFIG REQUIRED)
+target_link_libraries(omg_home PUBLIC omg_settlement PRIVATE omg_platform json-c::json-c ZLIB::ZLIB)
 set_property(SOURCE game/runtime/home_view.cpp APPEND PROPERTY
     COMPILE_DEFINITIONS OMG_SHADOW_SIZE=${OMG_SHADOW_SIZE})
 find_package(Freetype QUIET)
@@ -176,7 +181,19 @@ if(BUILD_TESTING)
       tests/home_state.cpp tests/home_hud.cpp tests/furnishing.cpp tests/home_garden.cpp tests/home_details.cpp tests/home_street.cpp
       tests/door_audio.cpp tests/home_doors.cpp tests/home_glazing.cpp tests/home_controls.cpp)
   target_link_libraries(omg_home_tests PRIVATE omg_home GTest::gtest_main omg_platform)
+  if(EXISTS "${PROJECT_SOURCE_DIR}/assets/audio/weather/manifest.json")
+    target_compile_definitions(omg_home_tests PRIVATE OMG_TEST_WEATHER_DIR="${PROJECT_SOURCE_DIR}/assets/audio/weather")
+  endif()
   gtest_discover_tests(omg_home_tests DISCOVERY_MODE PRE_TEST)
+  add_executable(omg_weather_dynamics_tests tests/weather_dynamics.cpp)
+  target_link_libraries(omg_weather_dynamics_tests PRIVATE omg_environment_core GTest::gtest_main)
+  add_test(NAME env.weather_dynamics COMMAND omg_weather_dynamics_tests)
+  add_executable(omg_weather_fx_tests tests/weather_fx.cpp game/runtime/weather_fx.cpp)
+  target_link_libraries(omg_weather_fx_tests PRIVATE omg_environment_core omg_settlement GTest::gtest_main)
+  add_test(NAME env.weather_fx COMMAND omg_weather_fx_tests)
+  add_executable(omg_atmosphere_tests tests/atmosphere.cpp)
+  target_link_libraries(omg_atmosphere_tests PRIVATE omg_environment_core GTest::gtest_main)
+  add_test(NAME env.atmosphere COMMAND omg_atmosphere_tests)
   add_executable(omg_environment_tests tests/weather.cpp tests/hydrology.cpp tests/indoor.cpp tests/environment.cpp)
   target_link_libraries(omg_environment_tests PRIVATE omg_environment_core GTest::gtest_main)
   gtest_discover_tests(omg_environment_tests DISCOVERY_MODE PRE_TEST)

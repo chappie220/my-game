@@ -1,6 +1,7 @@
 #pragma once
 
 #include "engine/core/frame_clock.hpp"
+#include "engine/environment/weather_evolution.hpp"
 #include "engine/persistence/world_save.hpp"
 #include "engine/settlement/stream.hpp"
 #include "engine/platform/window.hpp"
@@ -16,8 +17,12 @@ struct PlanetLight {
     float intensity;
     glm::vec4 sky, fog; // sky.xyz is local up, sky.w is cloud cover
     glm::vec3 clear;
+    Atmosphere atmosphere;
+    env::WeatherSnapshot weather;
     env::Outdoor outside;
     std::span<const glm::uvec4> climate; // packed corners in active tile order
+    env::WeatherTrend trend{};
+    env::WeatherTransport transport{};
 };
 
 class View {
@@ -40,6 +45,7 @@ public:
     void setFlightBlend(float amount);
     bool inCreator() const;
     void setCreator(bool);
+    void leaveDistrict();
     void finish();
 private:
     struct State;

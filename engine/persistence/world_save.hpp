@@ -1,6 +1,7 @@
 #pragma once
 
 #include "engine/environment/indoor.hpp"
+#include "engine/environment/weather_evolution.hpp"
 #include "engine/persistence/planet_state.hpp"
 #include "game/character/creator.hpp"
 #include "game/quests/quest_manager.hpp"
@@ -38,6 +39,7 @@ struct WorldSave {
     quests::Snapshot quests;
     bool thirdPerson{};
     std::optional<DistrictState> district;
+    std::optional<env::WeatherEvolutionState> weather;
     // Opaque generation token for stale-writer detection, including rollback.
     std::uint64_t sourceChecksum{};
     bool recovered{};

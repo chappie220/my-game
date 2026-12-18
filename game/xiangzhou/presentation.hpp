@@ -12,6 +12,7 @@ namespace omg::xiangzhou {
 struct AvatarPart {
     std::shared_ptr<const Mesh> mesh;
     Material material;
+    bool strands;
 };
 struct AvatarMeshes {
     std::vector<AvatarPart> parts;

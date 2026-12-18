@@ -48,6 +48,8 @@ class TransientImages {
             next[slot] = std::move(slots[slot]);
         }
         slots.swap(next);
+        std::clog << "[Vulkan] HDR + skin specular MRT VK_FORMAT_R32G32B32A32_SFLOAT "
+                  << extent.width << 'x' << extent.height << '\n';
     }
 };
 } // namespace omg::scene_detail

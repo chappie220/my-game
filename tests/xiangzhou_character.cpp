@@ -42,7 +42,7 @@ bool overlap(const Triangle& a,const Triangle& b) {
         if(separated(glm::cross(a.p[(i+1)%3]-a.p[i],b.p[(j+1)%3]-b.p[j]))) return false;
     return true;
 }
-void hands(const omg::GltfPrimitive& skin,const Parts& posed) {
+double checkHandsAndMeasureSpan(const omg::GltfPrimitive& skin,const Parts& posed) {
     auto it=std::ranges::find(posed,"skin",&Part::group);
     check(it!=posed.end());
     const auto& vertices=it->mesh.vertices;
@@ -99,6 +99,7 @@ void hands(const omg::GltfPrimitive& skin,const Parts& posed) {
             if(glm::any(glm::greaterThan(i->lo,j->hi)) || glm::any(glm::greaterThan(j->lo,i->hi))) continue;
             check(!overlap(*i,*j));
         }
+    return std::abs(centroids[13].x-centroids[29].x);
 }
 
 void verifyHands(const Parts& rest) {
@@ -109,13 +110,16 @@ void verifyHands(const Parts& rest) {
         check(it!=asset.primitives.end());
         return std::move(*it);
     }();
-    hands(skin,rest);
-    hands(skin,mesh({},{1.5707963f,1.f,false}));
-    hands(skin,mesh({},{0,0,true}));
+    // On the neutral adult the wrist regions should hang near the hips.
+    const double span=checkHandsAndMeasureSpan(skin,rest);
+    check(span>.45 && span<.55);
+    checkHandsAndMeasureSpan(skin,mesh({},{1.5707963f,1.f,false}));
+    checkHandsAndMeasureSpan(skin,mesh({},{0,0,true}));
     Profile narrow;
     for(auto f:{Field::shoulders,Field::height,Field::gender}) adjust(narrow,f,-10);
     adjust(narrow,Field::build,10);
-    hands(skin,mesh(narrow,{1.5707963f,1.f,false}));
+    checkHandsAndMeasureSpan(skin,mesh(narrow));
+    checkHandsAndMeasureSpan(skin,mesh(narrow,{1.5707963f,1.f,false}));
 }
 
 void checkMap(const std::shared_ptr<const omg::TextureImage>& map,unsigned side,bool srgb){
@@ -123,7 +127,7 @@ void checkMap(const std::shared_ptr<const omg::TextureImage>& map,unsigned side,
 }
 std::size_t validate(const Parts& parts,Pose pose){
     std::array<unsigned,5> groups{};
-    std::array<unsigned,2> eyes{};
+    std::array<unsigned,2> eyes{},wet{},shaded{};
     unsigned cutouts=0;
     std::size_t triangles=0;
     glm::vec3 lo(std::numeric_limits<float>::max()), hi(-lo);
@@ -137,6 +141,8 @@ std::size_t validate(const Parts& parts,Pose pose){
             checkMap(material.albedoMap,2048,true);
             checkMap(material.normalMap,2048,false);
             checkMap(material.ormMap,2048,false);
+            for (const auto& map : {material.albedoMap,material.normalMap,material.ormMap})
+                check(map->floating() && map->bytes().size()==2048u*2048*16);
         }
         if(part.surfaceTag==5) checkMap(material.albedoMap,1024,true);
         if(part.surfaceTag==6 && material.alphaCutoff>0){
@@ -154,9 +160,17 @@ std::size_t validate(const Parts& parts,Pose pose){
             check(std::abs(glm::length(v.normal)-1)<1e-5f);
             lo=glm::min(lo,v.position);
             hi=glm::max(hi,v.position);
+            if(part.group=="hair0") check(v.metalRough.x>=6.f && v.metalRough.x<=7.f);
             if(part.surfaceTag==5){
                 check(std::abs(v.position.x)<.08f);
-                ++eyes[v.position.x>0];
+                const auto side=v.position.x>0;
+                if(part.group=="tearline"){
+                    check(v.metalRough.x<0.f);
+                    ++wet[side];
+                } else if(part.group=="eye_occlusion"){
+                    check(v.metalRough.x>=0.f && v.metalRough.x<1.f);
+                    if(v.metalRough.x>.1f) ++shaded[side];
+                } else ++eyes[side];
             }
         }
         for(auto index:m.indices) check(index<m.vertices.size());
@@ -170,6 +184,7 @@ std::size_t validate(const Parts& parts,Pose pose){
     check(triangles>=30000 && triangles<=200000);
     for(auto n:groups) check(n>0);
     check(cutouts>=2 && eyes[0]>100 && eyes[1]>100);
+    for(unsigned side:{0u,1u}) check(wet[side]>=250 && shaded[side]>20);
     check(hi.x-lo.x>.35f && hi.x-lo.x<1.0f);
     const float height=hi.z-lo.z;
     if(pose.seated) check(height>.85f && height<1.55f);
@@ -197,6 +212,19 @@ bool equal(const Parts& a,const Parts& b){
         }
     }
     return true;
+}
+void checkBrowTint(){
+    for(int tone=0;tone<=maximum(Field::hair_color);++tone){
+        Profile p;
+        p.values[unsigned(Field::hair_color)]=tone;
+        const auto parts=mesh(p);
+        auto find=[&](const char* group){
+            auto part=std::ranges::find(parts,group,&Part::group);
+            check(part!=parts.end());
+            return part->material.baseColor;
+        };
+        check(find("brows")==find("hair0"));
+    }
 }
 void metadata(const Parts& initial){
     static_assert(unsigned(Field::count)==24 && unsigned(Category::count)==4);
@@ -241,6 +269,7 @@ int main(){
     const auto triangles=validate(initial,{});
     verifyHands(initial);
     metadata(initial);
+    checkBrowTint();
     check(equal(initial,mesh({})));
     for(unsigned i=0;i<64;++i){
         const auto p=randomize(i);

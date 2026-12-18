@@ -18,7 +18,8 @@ namespace omg::planet {
 namespace {
 using Path = std::filesystem::path;
 using Id = std::uint64_t;
-constexpr std::string_view magic = "OMG-WORLD-1 ";
+constexpr std::string_view magic = "OMG-WORLD-2 ";
+constexpr std::string_view legacy = "OMG-WORLD-1 ";
 constexpr std::size_t byteLimit = 16 * 1024 * 1024;
 constexpr unsigned visitLimit = 65536, roomLimit = 4096, openingLimit = 65536;
 
@@ -34,7 +35,33 @@ Id checksum(std::string_view bytes) {
     return h;
 }
 
+void validateWeather(const env::WeatherSnapshot &w) {
+    for (auto value : {w.cloudCover, w.cirrusCover, w.darkness, w.convection, w.dust, w.humidity,
+                       w.wetness, w.snowCover, w.hailCover, w.frostCover, w.glazeCover, w.aurora, w.lightPollution})
+        require(value >= 0. && value <= 1., "invalid weather fraction");
+    require(w.temperature >= 150. && w.temperature <= 365. &&
+            w.surfaceTemperature >= 150. && w.surfaceTemperature <= 365. &&
+            w.pressure > 0. && w.pressure <= 2.e6 && glm::length(w.wind) < 1000. &&
+            w.cloudThickness >= 0. && w.cloudThickness <= 20000. &&
+            w.fogHeight > 0. && w.fogHeight <= 20000. && w.fogDensity > 0. && w.fogDensity <= 10. &&
+            w.visibility > 0. && w.visibility <= 100001. && w.turbidity >= 1. && w.turbidity <= 20. &&
+            w.rainRate >= 0. && w.rainRate <= 1000. && w.snowRate >= 0. && w.snowRate <= 1000. &&
+            w.hailRate >= 0. && w.hailRate <= 1000. && w.lightningRate >= 0. && w.lightningRate <= 1.,
+            "invalid world weather");
+    if (w.kind == env::WeatherKind::clear)
+        require(w.cloudCover == 0. && w.cirrusCover == 0. && w.cloudThickness == 0., "clouds in clear sky");
+}
+
 void validate(WorldSave &s) {
+    if (s.weather) {
+        validateWeather(s.weather->current);
+        validateWeather(s.weather->target);
+        const auto &motion = s.weather->transport;
+        require(motion.cycles >= 0. && motion.cycles <= 3.6e9 && glm::length(motion.windTravel) <= 3.6e12,
+                "invalid weather transport");
+        require(s.weather->elapsedSeconds >= 0. && s.weather->elapsedSeconds <= 3.6e9,
+                "invalid weather clock");
+    }
     const auto unit = [](glm::dvec3 v) { return std::abs(glm::length(v) - 1.) < 1.e-7; };
     const auto &e = s.expedition;
     require(unit(e.up) && std::isfinite(e.heading) && e.altitude >= 1.75 && e.altitude <= 3.e7 &&
@@ -125,6 +152,14 @@ void airRow(auto &io, auto &r) {
            r.filter, r.occupants);
 }
 
+void weatherRow(auto &io, auto &w) {
+    io.row(w.cloudCover, w.cloudThickness, w.darkness, w.cirrusCover, w.convection,
+           w.rainRate, w.snowRate, w.hailRate, w.lightningRate, w.visibility, w.fogDensity,
+           w.fogHeight, w.dust, w.turbidity, w.wetness, w.snowCover, w.frostCover,
+           w.hailCover, w.glazeCover, w.wind.x, w.wind.y, w.wind.z, w.temperature,
+           w.surfaceTemperature, w.humidity, w.pressure, w.aurora, w.lightPollution);
+}
+
 void poseRows(auto &io, auto &d) {
     io.row(d.place, d.layout, d.surveyUp.x, d.surveyUp.y, d.surveyUp.z);
     io.row(d.feet.x, d.feet.y, d.feet.z, d.facing.x, d.facing.y, d.facing.z, d.carThird);
@@ -169,13 +204,22 @@ std::string encode(const WorldSave &s, const std::string &prefix, Id &digest) {
                 w.row(window);
         }
     }
+    w.row(s.weather.has_value());
+    if (s.weather) {
+        const auto &state = *s.weather;
+        w.row(unsigned(state.trend), unsigned(state.current.kind), unsigned(state.target.kind), state.elapsedSeconds);
+        const auto &travel = state.transport.windTravel;
+        w.row(state.transport.cycles, travel.x, travel.y, travel.z);
+        weatherRow(w, state.current);
+        weatherRow(w, state.target);
+    }
     digest = checksum(w.data);
     w.row(digest);
     require(w.data.size() <= byteLimit, "world save too large");
     return std::move(w.data);
 }
 
-WorldSave decode(std::string_view payload, Id digest) {
+WorldSave decode(std::string_view payload, Id digest, bool version1) {
     Reader r{payload};
     WorldSave s;
     s.sourceChecksum = digest;
@@ -216,6 +260,21 @@ WorldSave decode(std::string_view payload, Id digest) {
                 r.row(door.progress, door.target, door.locked);
             for (auto &window : d.windows)
                 r.get(window);
+        }
+    }
+    if (!version1) {
+        bool hasWeather;
+        r.get(hasWeather);
+        if (hasWeather) {
+            auto &state = s.weather.emplace();
+            state.trend = env::WeatherTrend(r.count(unsigned(env::WeatherTrend::Warming)));
+            state.current.kind = env::WeatherKind(r.count(unsigned(env::WeatherKind::freezingRain)));
+            state.target.kind = env::WeatherKind(r.count(unsigned(env::WeatherKind::freezingRain)));
+            r.get(state.elapsedSeconds);
+            auto &travel = state.transport.windTravel;
+            r.row(state.transport.cycles, travel.x, travel.y, travel.z);
+            weatherRow(r, state.current);
+            weatherRow(r, state.target);
         }
     }
     require(r.data.empty(), "trailing world data");
@@ -277,8 +336,9 @@ void publish(const Path &path, int parent, std::string_view bytes) {
 // Only torn or checksum-corrupt data can roll back. Never hide an incompatible
 // version, a different planet or an intact but invalid payload behind .prev.
 std::optional<WorldSave> verify(std::string_view bytes, const std::string &prefix) {
-    if (bytes.starts_with("OMG-WORLD-") && !magic.starts_with(bytes))
-        require(bytes.starts_with(magic), "unsupported world save version");
+    const bool version1 = bytes.starts_with(legacy);
+    if (bytes.starts_with("OMG-WORLD-") && !magic.starts_with(bytes) && !legacy.starts_with(bytes))
+        require(version1 || bytes.starts_with(magic), "unsupported world save version");
     if (bytes.size() < 2 || !bytes.ends_with('\n'))
         return {};
     auto split = bytes.rfind('\n', bytes.size() - 2);
@@ -288,8 +348,11 @@ std::optional<WorldSave> verify(std::string_view bytes, const std::string &prefi
     auto digest = checksum(body);
     if (bytes.substr(split + 1) != std::to_string(digest) + "\n")
         return {};
-    require(body.starts_with(prefix), "world save definition mismatch");
-    return decode(body.substr(prefix.size()), digest);
+    require(body.starts_with(version1 ? legacy : magic), "invalid world header");
+    body.remove_prefix(version1 ? legacy.size() : magic.size());
+    const auto definition = std::string_view(prefix).substr(magic.size());
+    require(body.starts_with(definition), "world save definition mismatch");
+    return decode(body.substr(definition.size()), digest, version1);
 }
 
 struct Slot {
@@ -320,7 +383,8 @@ struct Slot {
                 require(valid->expedition.revision < latest->expedition.revision ||
                         valid->sourceChecksum == latest->sourceChecksum, "conflicting world backup");
             } else {
-                require(backup->starts_with(magic) || magic.starts_with(*backup),
+                require(backup->starts_with(magic) || magic.starts_with(*backup) ||
+                        backup->starts_with(legacy) || legacy.starts_with(*backup),
                         "unrecognized file at world backup path");
             }
         }

@@ -19,6 +19,7 @@ layout(location = 4) in vec2 uv;
 layout(location = 5) in vec4 lightSpace;
 layout(location = 6) in vec2 surfaceData;
 layout(location = 0) out vec4 outColor;
+layout(location = 1) out vec4 outSpecular;
 
 // All frequencies refer to metric UVs. Attenuate detail before reaching
 // the Nyquist limit. The material selector matches home::Finish.
@@ -254,6 +255,8 @@ float leafShadow(int i,vec3 ray,vec4 h) {
 }
 vec3 lampContribution(int index, Surface s, vec3 N, vec3 V, inout float occlusion) {
     LocalLight lamp = scene.lights[index];
+    // Street spotlights have no room volume or portal.
+    if (planetary() && lamp.directionOuter.w>=-1. && !sheltered()) return vec3(0.);
     vec3 delta = lamp.positionRange.xyz-world;
     float d2 = dot(delta,delta), r = lamp.positionRange.w;
     if (d2>=r*r) return vec3(0);
@@ -288,6 +291,18 @@ vec3 lampContribution(int index, Surface s, vec3 N, vec3 V, inout float occlusio
            + bounce*s.albedo*(1.-s.metal)*(.5+.5*shadow));
 }
 void main() {
+#ifdef OMG_TRANSITION
+    // Instanced hydrometeors share the depth-tested glazing pipeline.
+    // Perspective interpolation of a constant float can differ by an ulp.
+    if (round(surfaceData.x) == -64.) {
+        float opacity=drawData.emissiveRough.w*(1.-smoothstep(.18,1.,length(uv)));
+        float range=distance(world,scene.eye.xyz);
+        opacity*=smoothstep(.85,2.25,range);
+        outColor=vec4(vertexColor*drawData.emissiveRough.rgb,opacity);
+        outSpecular=vec4(1.,0.,0.,opacity);
+        return;
+    }
+#endif
     vec3 G=unitVector(n), V=unitVector(scene.eye.xyz-world);
     vec3 T=unitVector(t.xyz-G*dot(G,t.xyz)), B=cross(G,T)*sign(t.w);
     vec3 L=unitVector(scene.lightDirection.xyz);
@@ -346,6 +361,7 @@ void main() {
         float grazing=pow(1.-clamp(dot(N,V),0.,1.),5.);
         vec3 R=reflect(-V,N);
         vec3 sky=mix(f*vec3(.24,.39,.65),f,exp(-4.*max(R.z,.0)));
+        if(planetary()) sky=sampleSkyReflection(R,scene.sky.xyz,L,.12);
         hdr=mix(f*.075,sky,smoothstep(-.25,.25,R.z));
         hdr+=sun*pow(max(dot(R,L),0.),128.);
         // Tint the reflection with the actual glass. Absorption and the
@@ -361,7 +377,7 @@ void main() {
         int count=clamp(int(scene.settings.y),0,16);
         float occlusion=1.;
         for(int i=0;i<count;i++) light+=lampContribution(i,s,N,V,occlusion);
-        vec3 indirect=outdoorEnvironment(s,N,V,vec3(0,0,1),f);
+        vec3 indirect=combined(outdoorEnvironment(s,N,V,vec3(0,0,1),f));
         if (type==21)
             indirect=mix(indirect,(s.albedo*f)*vec3(.25,.32,.37),smoothstep(.38,.94,s.rough));
         // A grazing ray in a carved cove sees the opposing lip, not the
@@ -375,7 +391,7 @@ void main() {
             vec3 R=reflect(-V,N);
             hdr+=c*f*(.11+.82*exp(-abs(R.z-.19)*5.5));
         }
-        if(type==12) hdr+=c*1.85*(1.-smoothstep(-.08,.21,L.z));
+        if(type==12) hdr+=c*1.85*(planetary()?scene.weatherMotion.w:1.-smoothstep(-.08,.21,L.z));
     }
 #ifdef OMG_TRANSITION
     // Glazing shares this path for both full and partial coverage.
@@ -384,5 +400,7 @@ void main() {
         if (alpha==detailTag) alpha=detailTag+(1.-float(uint(-drawData.factors.w)&2047u)/2047.);
     }
 #endif
-    outColor=vec4(clamp(hdr,0.,65504.),alpha);
+    outColor=vec4(max(hdr,vec3(0.)),alpha);
+    // Continue the accumulated sky coverage through glazing.
+    outSpecular=vec4(1.,0.,0.,alpha);
 }

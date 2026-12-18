@@ -3,6 +3,7 @@
 #include <array>
 #include <algorithm>
 #include <bit>
+#include <cmath>
 #include <fstream>
 #include <iostream>
 #include <limits>
@@ -129,6 +130,10 @@ void positive(const Fixture& f) {
     check(p.group == "hair0" && p.surfaceTag == 6 && p.targetNames.at(1) == "grow");
     check(p.targets.at(0).positions.values.size() == 1 && p.vertices[1].uv.x == 1.f);
     check(p.vertices[0].albedo.r == 128.f/255 && p.vertices[0].tangent.w == -1.f);
+    auto feathered = payload();
+    feathered[19] = 83; // First normalized COLOR_0 alpha.
+    auto card = f.load(glb(json, feathered));
+    check(card.primitives[0].vertices[0].metalRough.x == 83.f/255);
     auto& m = p.material;
     check(m.albedoMap && m.normalMap && m.ormMap == m.normalMap);
     check(m.albedoMap->srgb && !m.normalMap->srgb && m.albedoMap->clamp && m.normalMap->clamp);
@@ -159,6 +164,42 @@ void positive(const Fixture& f) {
     rejected([&]{ evaluateGltf(p, std::array{1.f}); });
     rejected([&]{ evaluateGltf(p, std::array{0.f,0.f}, std::span(matrices).first(1)); });
     rejected([&]{ evaluateGltf(p, std::array{0.f, std::numeric_limits<float>::infinity()}); });
+}
+void precision(const Fixture& f) {
+    // Straight RGBA16 pixel (32768,32769,1000,1337). The low alpha exposes
+    // accidental premultiplication, and R/G differ by just one source LSB.
+    auto bin = payload();
+    bin.insert(bin.end(), {
+        137,80,78,71,13,10,26,10,0,0,0,13,73,72,68,82,0,0,0,1,0,0,0,1,16,6,0,0,0,79,133,24,202,
+        0,0,0,17,73,68,65,84,120,156,99,104,96,104,96,100,126,193,106,9,0,10,21,2,43,199,36,20,51,
+        0,0,0,0,73,69,78,68,174,66,96,130,0,0
+    });
+    std::string input = json;
+    input.replace(input.find("460"), 3, "536");
+    input.insert(input.find("],", input.find("bufferViews")),
+                 R"(,{"buffer":0,"byteOffset":460,"byteLength":74})");
+    input.insert(input.find("],", input.find("images")), R"(,{"bufferView":7,"mimeType":"image/png"})");
+    input.insert(input.find("],", input.find("textures")), R"(,{"source":1})");
+    auto high = [&](const char* role) {
+        input[input.find('0', input.find(role))] = '1';
+    };
+    high("baseColorTexture");
+    high("normalTexture");
+    high("occlusionTexture");
+    auto mixed = f.load(glb(input, bin)).primitives.front().material;
+    const auto& orm = mixed.ormMap->rgba32f;
+    check(orm.size()==4 && orm[0]==32768.f/65535 && orm[1]==150.f/255 && orm[3]==51.f/255);
+    high("metallicRoughnessTexture");
+    auto m = f.load(glb(input, bin)).primitives.front().material;
+    check(m.ormMap == m.normalMap && m.normalMap->bytes().size()==16);
+    const auto& raw = m.normalMap->rgba32f;
+    check(raw[0]==32768.f/65535 && raw[1]==32769.f/65535 && raw[2]==1000.f/65535 && raw[3]==1337.f/65535);
+    const auto& linear = m.albedoMap->rgba32f;
+    check(linear.size()==4 && std::abs(linear[0]-.21404820f)<1.e-6f &&
+          std::abs(linear[1]-.21406233f)<1.e-6f && std::abs(linear[2]-.00118104f)<1.e-7f);
+    check(linear[3]==.5f*raw[3]);
+    bin[460+44] ^= 1;
+    rejected([&]{ f.load(glb(input, bin)); });
 }
 void negative(const Fixture& f) {
     rejected([&]{ loadGltfCharacter(f.path); });
@@ -238,5 +279,6 @@ int main(int argc, char** argv) {
     Fixture fixture;
     negative(fixture);
     positive(fixture);
+    precision(fixture);
     if (argc == 2) baked(argv[1]);
 }

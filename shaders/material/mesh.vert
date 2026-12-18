@@ -1,6 +1,7 @@
 #version 450
 #include "common/scene.glsl"
 #include "common/draw.glsl"
+#include "material/wind.glsl"
 
 layout(location = 0) in vec3 position;
 layout(location = 6) in vec4 instance0;
@@ -25,6 +26,7 @@ layout(location = 6) out vec2 surfaceData;
 void main() {
     mat4 model = gl_InstanceIndex == 0 ? drawData.model : drawData.model * mat4(instance0, instance1, instance2, instance3);
     vec4 relative = model * vec4(position, 1);
+    relative.xyz += plantMotion(model,position,legacyMetalRough);
     mat3 basis = mat3(model);
     world = relative.xyz;
     n = transpose(inverse(basis)) * normal;

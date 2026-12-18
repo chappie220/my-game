@@ -72,7 +72,8 @@ void wood(Model &m, Surface bark, unsigned sides, std::initializer_list<Section>
             V n = glm::normalize(dir + taper * axis);
             V color = broken ? moss(p, n.y) : V(.79f + .21f * glm::smoothstep(0.f,.46f,p.y));
             glm::vec2 uv{float(i)/sides, (distance + splinter * node->radius) / (.51f + 3*first->radius)};
-            m.mesh.vertices.push_back({p,n,color,{0,.5f},uv,{ca*v - sa*u,1}});
+            // Living wood shares the card deformation in both vertex passes.
+            m.mesh.vertices.push_back({p,n,color,{0,broken ? .5f : .8125f},uv,{ca*v - sa*u,1}});
             if (node != first && i) {
                 auto b = row + i - 1, a0 = previousRow + i - 1;
                 m.quad(bark,a0,a0+1,b,b+1);
@@ -141,7 +142,9 @@ void spray(Model &m, Surface leaf, unsigned steps, V root, V extent, float width
             V tangent = glm::normalize(side - normal * glm::dot(normal,side));
             V pos = p + width * ((s - .5f) * side - .41f*std::abs(fold)*face);
             auto d = m.next();
-            m.mesh.vertices.push_back({pos,normal,tint,{0,.875f},{s,t},{tangent,1}});
+            // Negative encodes a grass blade, pinned across the entire basal row.
+            const float flex = leaf == Surface::grass ? -.25f-.75f*t : 0.f;
+            m.mesh.vertices.push_back({pos,normal,tint,{flex,.875f},{s,t},{tangent,1}});
             if (i && j)
                 m.quad(leaf,d-cols-1,d-cols,d-1,d);
         }

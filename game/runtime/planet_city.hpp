@@ -28,6 +28,8 @@ public:
     PlanetCity(const XiangzhouSite&,city::Lease,city::Id,std::uint64_t seed,
                std::vector<StreetProp> &props,
                std::function<bool(Point)> streetClear);
+    const city::Snapshot& weatherSurvey() const { return *graded_; }
+    const glm::mat4& weatherTransform() const { return local_; }
     glm::vec4 coverage() const;
     void draw(Frame&,double seconds);
     void visitHome(env::Outdoor);
@@ -37,6 +39,7 @@ public:
     Point facing() const;
     bool approach(Point,Point,env::Outdoor);
     void step(city::home::Intent,double dt,env::Outdoor,double seconds);
+    double opening() const;
     bool leaving() const;
     void depart() { visiting_=false; }
     const auto& homes() const { return *homes_; }

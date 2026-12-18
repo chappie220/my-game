@@ -10,10 +10,10 @@ namespace {
 using V = std::array<float,3>;
 struct Tone { const char* name; V color; };
 constexpr Tone skins[]{
-    {"Warm Ivory",{.63f,.354f,.242f}}, {"Porcelain",{.78f,.49f,.38f}},
-    {"Peach",{.67f,.37f,.29f}}, {"Olive",{.46f,.272f,.14f}},
-    {"Golden Tan",{.385f,.183f,.091f}}, {"Chestnut",{.26f,.109f,.055f}},
-    {"Umber",{.156f,.062f,.035f}}, {"Deep Brown",{.084f,.034f,.021f}}
+    {"Ivory",{.65f,.389f,.305f}}, {"Porcelain",{.78f,.49f,.38f}},
+    {"Peach",{.67f,.384f,.298f}}, {"Olive",{.46f,.28f,.17f}},
+    {"Golden Tan",{.385f,.201f,.117f}}, {"Chestnut",{.26f,.123f,.075f}},
+    {"Umber",{.156f,.071f,.045f}}, {"Deep Brown",{.084f,.038f,.026f}}
 };
 constexpr Tone hairTones[]{
     {"Espresso",{.038f,.019f,.013f}}, {"Black",{.012f,.010f,.012f}},

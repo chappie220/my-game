@@ -12,21 +12,21 @@ VARYINGS = [3, 3, 3, 4, 2, 4, 2]
 CONTRACT = {
     "triangle.vert": ([], [3], [], False),
     "triangle.frag": ([3], [4], [], False),
-    "shadow.vert": ({0: 3, 6: 4, 7: 4, 8: 4, 9: 4}, [3], [0], True),
-    "shadow_cutout.vert": ({0: 3, 4: 2, 6: 4, 7: 4, 8: 4, 9: 4}, [3, 2], [0], True),
-    "shadow_cutout.frag": ([3, 2], [], [0, 1], True),
-    "mesh_cutout.frag": (VARYINGS, [4], [0, 1, 2, 3, 7], True),
+    "shadow.vert": ({0: 3, 3: 2, 6: 4, 7: 4, 8: 4, 9: 4}, [3], [0], True),
+    "shadow_cutout.vert": ({0: 3, 3: 2, 4: 2, 6: 4, 7: 4, 8: 4, 9: 4}, [3, 3], [0], True),
+    "shadow_cutout.frag": ([3, 3], [], [0, 1], True),
+    "mesh_cutout.frag": (VARYINGS, [4, 4], [0, 1, 2, 3, 7], True),
     "coverage.frag": ([3], [], [0], True),
-    "transition.frag": (VARYINGS, [4], [0, 1, 2, 3, 7], True),
+    "transition.frag": (VARYINGS, [4, 4], [0, 1, 2, 3, 7], True),
     "mesh.vert": ([3, 3, 3, 2, 2, 4, 4, 4, 4, 4], VARYINGS, [0], True),
-    "mesh.frag": (VARYINGS, [4], [0, 1, 2, 3, 7], True),
-    "home.frag": (VARYINGS, [4], [0, 2], True),
-    "home_transition.frag": (VARYINGS, [4], [0, 2], True),
+    "mesh.frag": (VARYINGS, [4, 4], [0, 1, 2, 3, 7], True),
+    "home.frag": (VARYINGS, [4, 4], [0, 2], True),
+    "home_transition.frag": (VARYINGS, [4, 4], [0, 2], True),
     "overlay.vert": ([], [], [], True),
     "overlay.frag": ([], [4], [5], True),
     "tone.vert": ([], [], [], False),
     "tone.frag": ([], [4], [0, 4], False),
-    "walk_tone.frag": ([], [4], [0, 4, 6], False),
+    "walk_tone.frag": ([], [4], [0, 4, 6, 8], False),
 }
 
 
@@ -111,7 +111,7 @@ def reflect(name, assembly):
             bindings.append(binding)
             if binding == 0:
                 require(storage == "Uniform", "scene uniform")
-                block(t, [0, 64, 128, 144, 160, 176, 192, 208, 224, 240, 1264],
+                block(t, [0, 64, 128, 144, 160, 176, 192, 208, 224, 240, 256, 272, 288, 304, 320, 336, 352, 368, 1392],
                       matrices=2, scene=True)
             elif binding == 5:
                 block_type = ops[t]
@@ -140,7 +140,7 @@ def build(output, compiler, validator, disassembler, radius, *sources):
     out.mkdir(exist_ok=True)
     target = "--target-env=vulkan1.3"
     version = subprocess.check_output([compiler, "--version"], text=True).strip()
-    manifest = {"abi": 12, "compiler": version, "target": target, "modules": {}}
+    manifest = {"abi": 19, "compiler": version, "target": target, "modules": {}}
     with TemporaryDirectory(dir=out) as temp:
         transitions = {"transition.frag": "material/mesh.frag",
                        "home_transition.frag": "material/home.frag"}

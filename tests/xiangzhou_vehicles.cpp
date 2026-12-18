@@ -1,5 +1,6 @@
 #include "game/xiangzhou/presentation.hpp"
 #include <cstdlib>
+#include <limits>
 #include <iostream>
 using namespace omg::vehicles;
 void check(bool b){if(!b) std::abort();}
@@ -28,7 +29,41 @@ void checkNose(const omg::xiangzhou::CarMeshes& car,Spec dimensions) {
     const auto leading=std::ranges::find_if(curve,[&](auto point){return point.x<front-.22f;});
     check(leading!=curve.end() && curve.back().z>leading->z+.055f);
 }
+void checkWeather() {
+    const auto flat=[](float,float){return std::optional{0.f};};
+    const auto clear=[](Obb){return false;};
+    for(bool handbrake:{false,true}) {
+        float previous=0;
+        for(auto road:{RoadWeather{},RoadWeather{1},RoadWeather{0,1},RoadWeather{0,0,1}}) {
+            Vehicle car;
+            car.speed=12;
+            for(int i=0;i<600 && car.speed>0;++i)
+                check(tick(car,{handbrake?0.f:-1.f,0,handbrake},1.f/60,flat,clear,road));
+            check(car.speed==0 && car.x>previous);
+            std::cout<<(handbrake?"handbrake":"brake")<<" grip="<<grip(road)<<" distance="<<car.x<<'\n';
+            previous=car.x;
+        }
+    }
+    Vehicle crawl;
+    crawl.speed=.002f;
+    check(tick(crawl,{-1},.1f,flat,clear) && crawl.speed==0);
+    check(tick(crawl,{-1},.1f,flat,clear) && crawl.speed<0);
+    auto drive=[&](RoadWeather road) {
+        Vehicle car;
+        car.speed=10;
+        for(int i=0;i<120;++i) check(tick(car,{1},1.f/60,flat,clear,road));
+        return car;
+    };
+    const RoadWeather gale{0,0,0,0,23};
+    const auto a=drive(gale),b=drive(gale),dry=drive({});
+    check(a.y>.05f && a.yaw>0 && a.speed<dry.speed && dry.y==0);
+    check(a.x==b.x && a.y==b.y && a.yaw==b.yaw);
+    check(drive({0,0,0,0,-23}).y==-a.y);
+    try { drive({0,0,0,std::numeric_limits<float>::infinity(),0}); std::abort(); }
+    catch(const std::invalid_argument&) {}
+}
 int main() {
+  checkWeather();
   auto ground=[](float x,float y)->std::optional<float> {
       if(std::abs(y)>8||x>24)return {};
       return .10f*x-.02f*y;

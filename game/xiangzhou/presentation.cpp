@@ -28,7 +28,8 @@ AvatarMeshes avatar(const character::Model& model,const character::Profile& p,ch
         const auto& b=part.mesh.bounds;
         result.crown=std::max(result.crown,b.maximum.z);
         if(part.surfaceTag==5) eyes=.5f*(b.minimum.z+b.maximum.z);
-        result.parts.push_back({std::make_shared<Mesh>(std::move(part.mesh)),std::move(part.material)});
+        const bool strands=part.surfaceTag==6 && part.material.alphaCutoff>0.f;
+        result.parts.push_back({std::make_shared<Mesh>(std::move(part.mesh)),std::move(part.material),strands});
     }
     // Untagged, single-mesh replacements have no separate eye bounds.
     result.eyeZ=eyes.value_or(.925f*result.crown);
