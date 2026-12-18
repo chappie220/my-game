@@ -22,7 +22,7 @@ def run(program, *args, valid=True):
     if valid:
         assert result.returncode == 0, log
         if program == runtime:
-            assert '[Vulkan] offscreen ' in log and '[Vulkan] swapchain' not in log, log
+            assert any(f"[{api}] offscreen " in log for api in ("Vulkan", "DX12")) and "swapchain" not in log.lower(), log
     else:
         assert result.returncode > 0 and result.stderr, (args, log)
     return log

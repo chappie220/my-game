@@ -3,12 +3,17 @@
 #include <cerrno>
 #include <cstdio>
 #include <cstdlib>
-#include <fcntl.h>
 #include <format>
 #include <sstream>
-#include <sys/stat.h>
 #include <system_error>
+
+#ifdef _WIN32
+#include "engine/persistence/windows_files.hpp"
+#else
+#include <fcntl.h>
+#include <sys/stat.h>
 #include <unistd.h>
+#endif
 
 namespace omg::city {
 namespace {
@@ -44,6 +49,15 @@ std::string encode(const GlobalConfig &c, Id id) {
   return bytes;
 }
 
+#ifdef _WIN32
+std::string load(const fs::path &path) {
+  auto bytes = winfile::read(path, limit);
+  if (!bytes)
+    throw std::system_error(std::make_error_code(std::errc::no_such_file_or_directory),
+                            "open civilization recipe");
+  return std::move(*bytes);
+}
+#else
 struct File {
   int fd;
   explicit File(int value) : fd(value) {
@@ -80,10 +94,14 @@ std::string load(const fs::path &path) {
   bytes.resize(pos);
   return bytes;
 }
+#endif
 } // namespace
 
 void saveRecipe(const fs::path &path, const GlobalPlan &plan) {
   auto bytes = encode(plan.config, plan.id);
+#ifdef _WIN32
+  winfile::publish(path, bytes, false);
+#else
   auto dir = path.has_parent_path() ? path.parent_path() : fs::path(".");
   File parent(open(dir.c_str(), O_RDONLY | O_DIRECTORY | O_CLOEXEC));
   auto name = (dir / ".omg-civilization-XXXXXX").string();
@@ -108,6 +126,7 @@ void saveRecipe(const fs::path &path, const GlobalPlan &plan) {
   if (fsync(parent.fd) != 0)
     throw std::runtime_error(
         "recipe published, durability uncertain; reopen before retry");
+#endif
 }
 
 GlobalPlan replay(const fs::path &path) {

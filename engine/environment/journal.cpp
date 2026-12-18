@@ -3,11 +3,19 @@
 #include <fstream>
 #include <iomanip>
 #include <sstream>
+#ifdef _WIN32
+#include "engine/persistence/windows_files.hpp"
+#else
 #include <fcntl.h>
 #include <unistd.h>
 #include <sys/file.h>
+#endif
+
 namespace omg::env {
 namespace {
+#ifdef _WIN32
+using File = winfile::Journal;
+#else
 struct File {
     int fd;
     File(const std::filesystem::path &p, bool write)
@@ -22,6 +30,7 @@ struct File {
     }
     ~File() { close(fd); }
 };
+#endif
 struct Log {
     uint64_t hash = 14695981039346656037ull, hour{};
     size_t end{};
@@ -39,12 +48,18 @@ void require(bool ok) {
         throw std::runtime_error("invalid or stale environment log");
 }
 constexpr size_t limit = 16 * 1024 * 1024;
-Log readLog(int fd) {
+Log readLog(const File &file) {
     Log log;
+#ifdef _WIN32
+    auto data = file.read(limit);
+    auto size = data.size();
+#else
+    int fd = file.fd;
     auto size = lseek(fd, 0, SEEK_END);
     require(size >= 0 && size <= static_cast<off_t>(limit));
     std::string data(size, ' ');
     require(pread(fd, data.data(), size, 0) == size);
+#endif
     for (;;) {
         auto end = data.find('\n', log.end);
         if (end == std::string::npos)
@@ -90,7 +105,7 @@ std::string key(planet::Definition d, unsigned level, unsigned buildings, const 
 } // namespace
 void World::save(const std::filesystem::path &p) const {
     File file(p, true);
-    auto log = readLog(file.fd);
+    auto log = readLog(file);
     auto config = key(def_, level_, buildings_.size(), orbit_);
     require(!log.end || log.config == config);
     require(hour_ <= 1000000 && events_.size() <= 65536 && events_.size() >= log.events.size() &&
@@ -110,6 +125,9 @@ void World::save(const std::filesystem::path &p) const {
     auto data = out.str();
     data += " " + std::to_string(digest(log.hash, data)) + "\n";
     require(log.end + data.size() <= limit);
+#ifdef _WIN32
+    file.append(log.end, data);
+#else
     require(!ftruncate(file.fd, log.end) &&
             write(file.fd, data.data(), data.size()) == static_cast<ssize_t>(data.size()) &&
             !fsync(file.fd));
@@ -119,10 +137,11 @@ void World::save(const std::filesystem::path &p) const {
     int rc = fsync(dir);
     close(dir);
     require(rc == 0);
+#endif
 }
 World World::restore(const std::filesystem::path &p, planet::Definition def) {
     File file(p, false);
-    auto log = readLog(file.fd);
+    auto log = readLog(file);
     require(log.end);
     auto input = log.config;
     std::replace(input.begin(), input.end(), '/', ' ');

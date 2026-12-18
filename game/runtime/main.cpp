@@ -12,6 +12,13 @@
 #include <string_view>
 
 namespace {
+template<class T>
+bool parseNumber(std::string_view text, T &result) {
+    const auto last = text.data() + text.size();
+    auto [end, error] = std::from_chars(text.data(), last, result);
+    return error == std::errc{} && end == last;
+}
+
 omg::RuntimeConfig parse(int argc, char **argv) {
     omg::RuntimeConfig config;
     bool explicitRings = false, explicitSeed = false;
@@ -111,8 +118,7 @@ omg::RuntimeConfig parse(int argc, char **argv) {
             else {
                 const std::string_view value(argv[++i]);
                 if (arg == "--floors") {
-                    auto [end, ec] = std::from_chars(value.begin(), value.end(), config.highriseFloors);
-                    if (ec != std::errc{} || end != value.end() ||
+                    if (!parseNumber(value, config.highriseFloors) ||
                         config.highriseFloors < 4 || config.highriseFloors > 6)
                         throw std::invalid_argument("--floors requires 4..6");
                 } else if (arg == "--mode") {
@@ -170,19 +176,16 @@ omg::RuntimeConfig parse(int argc, char **argv) {
                 config.weather = omg::env::parseWeatherKind(value);
         } else if (arg == "--hour" && i + 1 < argc) {
             std::string_view value(argv[++i]);
-            auto [end, ec] = std::from_chars(value.begin(), value.end(), config.hour);
-            if (ec != std::errc{} || end != value.end() || !(config.hour >= 0. && config.hour <= 24.))
+            if (!parseNumber(value, config.hour) || !(config.hour >= 0. && config.hour <= 24.))
                 throw std::invalid_argument("--hour requires local solar time in [0, 24]");
         } else if (arg == "--cutaway" && i + 1 < argc) {
             std::string_view value(argv[++i]);
-            auto [end, ec] = std::from_chars(value.begin(), value.end(), config.cutaway);
-            if (ec != std::errc{} || end != value.end() || !config.cutaway)
+            if (!parseNumber(value, config.cutaway) || !config.cutaway)
                 throw std::invalid_argument("--cutaway requires a one-based floor number");
         } else if ((arg == "--district" || arg == "--building") && i + 1 < argc) {
             std::string_view value(argv[++i]);
             auto &id = (arg == "--district" ? config.district : config.building).emplace();
-            auto [end, error] = std::from_chars(value.begin(), value.end(), id);
-            if (error != std::errc{} || end != value.end() || !id)
+            if (!parseNumber(value, id) || !id)
                 throw std::invalid_argument(std::string(arg) + " requires a positive uint64 ID");
         }
         else if(arg=="--city-view" && i+1<argc){
@@ -198,8 +201,7 @@ omg::RuntimeConfig parse(int argc, char **argv) {
             std::string_view value(argv[++i]);
             explicitRings |= arg=="--rings";
             auto &n=arg=="--rings"?config.rings:config.layers;
-            auto [end,err]=std::from_chars(value.begin(),value.end(),n);
-            if(err!=std::errc{}||end!=value.end()||(arg=="--rings"?(!n||n>4):n>4095))
+            if (!parseNumber(value, n)||(arg=="--rings"?(!n||n>4):n>4095))
                 throw std::invalid_argument("invalid settlement size or layer mask");
         }
         else if ((arg == "--target" || arg == "--development" || arg == "--jurisdiction" ||
@@ -209,22 +211,19 @@ omg::RuntimeConfig parse(int argc, char **argv) {
             auto &o = config.metroOptions;
             std::string_view value(argv[++i]);
             if (arg == "--extra-centers") {
-                auto [end, err] = std::from_chars(value.begin(), value.end(), o.extraCenters);
-                if (err != std::errc{} || end != value.end() || o.extraCenters > 32)
+                if (!parseNumber(value, o.extraCenters) || o.extraCenters > 32)
                     throw std::invalid_argument("expected 0..32 extra centers");
             } else {
                 auto &area = arg == "--target" ? o.target :
                              arg == "--development" ? o.development : o.jurisdiction;
-                auto [end, err] = std::from_chars(value.begin(), value.end(), area);
-                if (err != std::errc{} || end != value.end() || !std::isfinite(area) || area <= 0.)
+                if (!parseNumber(value, area) || !std::isfinite(area) || area <= 0.)
                     throw std::invalid_argument("expected a positive metropolitan area in km2");
             }
         }
         else if ((arg == "--center" || arg == "--population" || arg == "--region-level") && i+1<argc) {
             std::string_view value(argv[++i]);
             std::uint64_t n{};
-            auto [end,err]=std::from_chars(value.begin(),value.end(),n);
-            if (err!=std::errc{} || end!=value.end() || (arg=="--region-level" && (!n||n>6)))
+            if (!parseNumber(value, n) || (arg=="--region-level" && (!n||n>6)))
                 throw std::invalid_argument("invalid global settlement option");
             if (arg=="--center") config.center=n;
             else if (arg=="--population") config.population=n;
@@ -232,8 +231,7 @@ omg::RuntimeConfig parse(int argc, char **argv) {
         }
         else if (arg=="--world-layer" && i+1<argc) {
             std::string_view s(argv[++i]);
-            auto [end,ec]=std::from_chars(s.begin(),s.end(),config.worldLayer);
-            if(ec!=std::errc{}||end!=s.end()||config.worldLayer>6)
+            if (!parseNumber(s, config.worldLayer)||config.worldLayer>6)
                 throw std::invalid_argument("world layer requires 0..6");
         } else if(arg=="--terrain-only")
             config.terrainOnly=true;
@@ -243,8 +241,7 @@ omg::RuntimeConfig parse(int argc, char **argv) {
             config.planet=config.environment=true;
             std::string_view s(argv[++i]);
             auto &n=arg=="--environment"?config.weatherHours:config.weatherSpeed;
-            auto [p,e]=std::from_chars(s.begin(),s.end(),n);
-            if(e!=std::errc{}||p!=s.end()||n>(arg=="--environment"?100000u:48u))
+            if (!parseNumber(s, n)||n>(arg=="--environment"?100000u:48u))
                 throw std::invalid_argument("invalid environment time or speed");
         } else if(arg=="--environment-log" && i+1<argc) {
             config.planet=config.environment=true;
@@ -271,8 +268,7 @@ omg::RuntimeConfig parse(int argc, char **argv) {
         else if (arg == "--seed" && i + 1 < argc) {
             explicitSeed = true;
             std::string_view value(argv[++i]);
-            auto [end, err] = std::from_chars(value.begin(), value.end(), config.seed);
-            if (err != std::errc{} || end != value.end())
+            if (!parseNumber(value, config.seed))
                 throw std::invalid_argument("invalid seed");
         } else if (arg == "--triangle")
             config.triangle = true;
@@ -291,8 +287,7 @@ omg::RuntimeConfig parse(int argc, char **argv) {
         else if ((arg == "--objects" || arg == "--lights") && i + 1 < argc) {
             std::string_view value(argv[++i]);
             auto &count = arg == "--objects" ? config.objects : config.lights;
-            auto [end, err] = std::from_chars(value.begin(), value.end(), count);
-            if (err != std::errc{} || end != value.end() ||
+            if (!parseNumber(value, count) ||
                 (arg == "--objects" ? !count || count > 100000 : count > 16))
                 throw std::invalid_argument("expected 1..100000 objects or 0..16 local lights");
         } else if (arg == "--orthographic")
@@ -301,8 +296,7 @@ omg::RuntimeConfig parse(int argc, char **argv) {
             config.paused = true;
         else if (arg == "--time-scale" && i + 1 < argc) {
             std::string_view value(argv[++i]);
-            auto [end, err] = std::from_chars(value.begin(), value.end(), config.timeScale);
-            if (err != std::errc{} || end != value.end())
+            if (!parseNumber(value, config.timeScale))
                 throw std::invalid_argument("invalid time scale");
         } else if (arg == "--validation")
             config.validation = true;
@@ -331,8 +325,7 @@ omg::RuntimeConfig parse(int argc, char **argv) {
         else if ((arg == "--frames" || arg == "--fps") && i + 1 < argc) {
             std::string_view value(argv[++i]);
             auto &limit = arg == "--frames" ? config.frames : config.fps;
-            auto [end, err] = std::from_chars(value.begin(), value.end(), limit);
-            if (err != std::errc{} || end != value.end() || !limit)
+            if (!parseNumber(value, limit) || !limit)
                 throw std::invalid_argument(std::string(arg) + " requires a positive integer");
         } else
             throw std::invalid_argument("Unknown or incomplete option: " + std::string(arg));
@@ -644,7 +637,7 @@ int main(int argc, char **argv) {
     try {
         omg::runRuntime(parse(argc, argv));
         if (omg::Device::validationErrors())
-            throw std::runtime_error("Vulkan validation reported errors");
+            throw std::runtime_error("Graphics validation reported errors");
         return 0;
     } catch (const std::exception &error) {
         omg::log(omg::LogLevel::error, error.what());

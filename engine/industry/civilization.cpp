@@ -1,4 +1,5 @@
 #include "engine/industry/civilization.hpp"
+#include "engine/core/wide_integer.hpp"
 #include "engine/industry/supply_chain.hpp"
 #include "engine/transport/maritime.hpp"
 #include <cassert>
@@ -11,7 +12,7 @@ using enum SectorRecipe::Source;
 using S = Sector;
 using P = Product;
 using G = economy::Good;
-using Wide = __int128_t;
+using Wide = Int128;
 constexpr RegionProfile profiles[]{
     {"Guangzhou / comprehensive",
      {S::Automotive, S::Food, S::Paper, S::TransportEquipment}},

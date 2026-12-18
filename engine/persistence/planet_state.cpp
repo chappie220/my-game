@@ -1,10 +1,15 @@
 #include "engine/persistence/planet_state.hpp"
 #include <cmath>
-#include <fcntl.h>
 #include <fstream>
 #include <iomanip>
 #include <sstream>
+
+#ifdef _WIN32
+#include "engine/persistence/windows_files.hpp"
+#else
+#include <fcntl.h>
 #include <unistd.h>
+#endif
 
 namespace omg::planet {
 namespace {
@@ -17,7 +22,9 @@ uint64_t checksum(std::string_view payload) {
     return h;
 }
 fs::path slot(const fs::path &path, uint64_t revision) {
-    return path.string() + ((revision & 1) ? ".1" : ".0");
+    auto file = path;
+    file += (revision & 1) ? ".1" : ".0";
+    return file;
 }
 void validate(const Expedition &s) {
     if (!(std::abs(glm::length(s.up) - 1.) < 1e-8 && std::isfinite(s.heading) && s.altitude >= 1.75 &&
@@ -30,6 +37,11 @@ void validate(const Expedition &s) {
             throw std::invalid_argument("invalid visit count");
     }
 }
+#ifdef _WIN32
+void publish(const fs::path &path, const std::string &bytes) {
+    winfile::publish(path, bytes);
+}
+#else
 struct File {
     int fd;
     ~File() {
@@ -68,6 +80,7 @@ void publish(const fs::path &path, const std::string &bytes) {
     if (::fsync(parent.fd) != 0)
         throw std::runtime_error("checkpoint durability unknown; reopen slot");
 }
+#endif
 } // namespace
 std::optional<Expedition> restore(const fs::path &path, const Definition &def) {
     const auto key = def.key();

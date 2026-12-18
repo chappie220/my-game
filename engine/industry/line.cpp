@@ -1,9 +1,10 @@
 #include "engine/industry/line.hpp"
+#include "engine/core/wide_integer.hpp"
 #include <cassert>
 namespace omg::industry {
 bool Stock::conserved() const {
-  return __uint128_t(initial) + delivered ==
-         __uint128_t(available) + reserved + inProgress + awaiting + rework +
+  return UInt128(initial) + delivered ==
+         UInt128(available) + reserved + inProgress + awaiting + rework +
              finished + scrap + shipped;
 }
 Line Line::open(const city::Plant &p) {

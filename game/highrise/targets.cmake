@@ -2,11 +2,11 @@ add_library(omg_highrise_core STATIC
   game/highrise/scene.cpp game/highrise/apartment.cpp game/highrise/clusters.cpp
   game/highrise/mixed_ground.cpp game/highrise/mixed_upper.cpp)
 target_link_libraries(omg_highrise_core PUBLIC omg_hillside_core)
-target_compile_options(omg_highrise_core PRIVATE -ffp-contract=off -fno-fast-math $<$<CONFIG:Debug>:-O2>)
+target_compile_options(omg_highrise_core PRIVATE ${omg_precise} ${omg_debug_opt})
 
 add_library(omg_highrise_play STATIC game/highrise/motion.cpp game/highrise/motion_route.cpp)
 target_link_libraries(omg_highrise_play PUBLIC omg_highrise_core omg_hillside_play)
-target_compile_options(omg_highrise_play PRIVATE -ffp-contract=off)
+target_compile_options(omg_highrise_play PRIVATE ${omg_no_contract})
 target_link_libraries(omg_runtime PRIVATE omg_highrise_play)
 target_sources(omg_runtime PRIVATE game/runtime/highrise_view.cpp game/runtime/highrise_models.cpp)
 
@@ -20,13 +20,13 @@ if(BUILD_TESTING)
     "${OMG_COMMERCIAL}/commercial_fp16.bin" "${OMG_COMMERCIAL}/golden_fp16.bin")
   add_executable(omg_commercial_tests tests/highrise_commercial.cpp)
   target_link_libraries(omg_commercial_tests PRIVATE omg_hillside_core)
-  target_compile_options(omg_commercial_tests PRIVATE -ffp-contract=off -fno-fast-math $<$<CONFIG:Debug>:-O2>)
+  target_compile_options(omg_commercial_tests PRIVATE ${omg_precise} ${omg_debug_opt})
   add_test(NAME highrise.commercial_semantics COMMAND omg_commercial_tests "${OMG_COMMERCIAL}/commercial.bin")
   foreach(test IN ITEMS scene motion)
     add_executable(omg_highrise_${test}_tests "tests/highrise_${test}.cpp")
     target_link_libraries(omg_highrise_${test}_tests PRIVATE omg_highrise_play)
     # Inline altitude calculations must round exactly as in omg_highrise_core.
-    target_compile_options(omg_highrise_${test}_tests PRIVATE -ffp-contract=off)
+    target_compile_options(omg_highrise_${test}_tests PRIVATE ${omg_no_contract})
     if(test STREQUAL "motion")
       add_test(NAME highrise.motion COMMAND omg_highrise_motion_tests "${OMG_ASSETS}" 1 4 both 5)
     else()
@@ -58,7 +58,7 @@ endif()
 if(BUILD_TESTING)
   add_executable(omg_mixed_motion_tests tests/mixed_motion.cpp)
   target_link_libraries(omg_mixed_motion_tests PRIVATE omg_highrise_play)
-  target_compile_options(omg_mixed_motion_tests PRIVATE -ffp-contract=off)
+  target_compile_options(omg_mixed_motion_tests PRIVATE ${omg_no_contract})
   # The 64-building scenario sweep is a Release acceptance job; the
   # instrumented preset covers the identical geometry and full replay
   # for 4 canaries without duplicating the very long highrise stress sweep.

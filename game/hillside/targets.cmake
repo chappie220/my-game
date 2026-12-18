@@ -4,13 +4,13 @@ add_library(omg_hillside_core STATIC
     engine/hillside/housing_plan.cpp engine/hillside/building.cpp
     engine/hillside/furnish/layout.cpp game/hillside/generate.cpp)
 target_link_libraries(omg_hillside_core PUBLIC omg_diffusion)
-target_compile_options(omg_hillside_core PRIVATE -ffp-contract=off -fno-fast-math $<$<CONFIG:Debug>:-O2>)
+target_compile_options(omg_hillside_core PRIVATE ${omg_precise} ${omg_debug_opt})
 
 add_library(omg_hillside_play STATIC
     game/hillside/motion.cpp game/hillside/motion_route.cpp
     game/hillside/style.cpp game/hillside/style_facade.cpp game/hillside/style_props.cpp)
 target_link_libraries(omg_hillside_play PUBLIC omg_hillside_core omg_home glm::glm)
-target_compile_options(omg_hillside_play PRIVATE -ffp-contract=off)
+target_compile_options(omg_hillside_play PRIVATE ${omg_no_contract})
 target_link_libraries(omg_runtime PRIVATE omg_hillside_play)
 target_sources(omg_runtime PRIVATE game/runtime/hillside_view.cpp)
 
@@ -26,7 +26,7 @@ if(BUILD_TESTING)
   add_test(NAME hillside.core COMMAND omg_hillside_core_tests "${OMG_HOUSE_MODELS}")
   add_executable(omg_hillside_dit_tests tests/hillside_core_dit.cpp)
   target_link_libraries(omg_hillside_dit_tests PRIVATE omg_hillside_core)
-  target_compile_options(omg_hillside_dit_tests PRIVATE -ffp-contract=off -fno-fast-math)
+  target_compile_options(omg_hillside_dit_tests PRIVATE ${omg_precise})
   if(CMAKE_SYSTEM_NAME STREQUAL "Linux" AND NOT OMG_SANITIZER)
     target_link_options(omg_hillside_dit_tests PRIVATE -Wl,--wrap=malloc,--wrap=calloc,--wrap=realloc)
     target_compile_definitions(omg_hillside_dit_tests PRIVATE OMG_WRAP_MALLOC)

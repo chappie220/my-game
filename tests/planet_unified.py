@@ -32,7 +32,7 @@ with tempfile.TemporaryDirectory() as folder:
     print(log)
     result.check_returncode()
     assert not re.search(r"Validation Error|VUID-", log)
-    assert log.count("[Vulkan] offscreen 960x640") == 1
+    assert sum(log.count(f"[{api}] offscreen 960x640") for api in ("Vulkan", "DX12")) == 1
     assert re.findall(r"\[PlanetUnified\] mode=(\w+)", log) == ["orbit", "district", "orbit"]
     poses = re.findall(r"\[PlanetUnified\] mode=.*? up=(\S+) heading=(\S+)", log)
     assert len(poses) == 2 and poses[0] == poses[1]

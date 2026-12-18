@@ -1,4 +1,5 @@
 #include "engine/industry/supply_chain.hpp"
+#include "engine/core/wide_integer.hpp"
 #include <cassert>
 #include <set>
 namespace omg::industry {
@@ -42,7 +43,7 @@ SupplyChain::SupplyChain() {
     stock[i].available = economy::commodity(Good(i)).initial;
 }
 bool SupplyChain::conserved() const {
-  using Wide = __uint128_t;
+  using Wide = UInt128;
   Wide made = 0, used = 0;
   std::set<Id> ids;
   std::array<Bin, economy::goods> expected{};
