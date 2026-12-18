@@ -1,0 +1,59 @@
+#pragma once
+#include "engine/architecture/workshop.hpp"
+#include "engine/input/input.hpp"
+#include "engine/persistence/world_save.hpp"
+namespace omg::industrial {
+using transport::Point;
+using transport::V;
+enum class Command {
+  None,
+  Use,
+  Seat,
+  Career,
+  Receipts,
+  Part,
+  Fixture,
+  Offset,
+  Pause,
+  Abandon,
+  Power,
+  Water,
+  Sewer,
+  Freight,
+  Fault,
+  Deliver,
+  Ship,
+  Save,
+  Load
+};
+struct Input {
+  double forward{}, side{}, turn{}, tilt{};
+  Command action{};
+};
+class Commute {
+  planet::WorldSave world_;
+  std::filesystem::path slot_;
+  planet::Definition def_;
+  void reload();
+  void board();
+  void operate(Command);
+  void walk(Point);
+
+public:
+  city::Snapshot survey;
+  architecture::Site site;
+  explicit Commute(std::filesystem::path);
+  planet::IndustrialState &state() { return *world_.industrial; }
+  const planet::IndustrialState &state() const { return *world_.industrial; }
+  transport::Frame vehicle() const;
+  V eye() const;
+  V facing() const;
+  bool atPanel() const;
+  unsigned nearest() const;
+  void step(Input);
+  void save();
+  void replay(unsigned frame);
+  std::string notice;
+  bool showReceipts{};
+};
+} // namespace omg::industrial

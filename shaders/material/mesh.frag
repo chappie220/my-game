@@ -837,7 +837,9 @@ void main() {
         vec3 reflected=sampleSkyReflection(reflect(-V,N),scene.sky.xyz,L,s.rough);
         indirect=mix(indirect,reflected,mirror);
     }
-    vec3 hdr = direct + indirect * (drawData.factors.x * orm.r) + drawData.emissiveRough.rgb;
+    vec3 hdr = direct + indirect * (drawData.factors.x * orm.r);
+    // Backlit instrument and destination panels modulate radiance by the printed mask.
+    hdr += drawData.emissiveRough.rgb * (tag==22 ? albedoSample.rgb : vec3(1.));
     if(tag==5 && maps!=0u)
         hdr*=1.-max(surfaceData.x,0.);
     if(window && glazing>0.) {

@@ -6,6 +6,7 @@
 #include "game/character/creator.hpp"
 #include "game/quests/quest_manager.hpp"
 #include "game/vehicles/vehicles.hpp"
+#include "engine/persistence/industrial_state.hpp"
 #include <array>
 #include <vector>
 
@@ -40,6 +41,7 @@ struct WorldSave {
     bool thirdPerson{};
     std::optional<DistrictState> district;
     std::optional<env::WeatherEvolutionState> weather;
+    std::optional<IndustrialState> industrial;
     // Opaque generation token for stale-writer detection, including rollback.
     std::uint64_t sourceChecksum{};
     bool recovered{};

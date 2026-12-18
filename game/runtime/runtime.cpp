@@ -1,5 +1,6 @@
 #include "engine/hillside/model/resident_models.hpp"
 #include "game/runtime/runtime.hpp"
+#include "game/industrial/view.hpp"
 #include "engine/core/application.hpp"
 #include "engine/core/event_dispatcher.hpp"
 #include "engine/logging/log.hpp"
@@ -64,7 +65,7 @@ public:
             closing_ = true;
           if (event == WindowEvent::resize || event == WindowEvent::restore)
             services_->device.resize();
-          if (!planet_ && !city_ && !house_ && !highrise_ && !walkable_ && event == WindowEvent::toggleScene)
+          if (!industrial_ && !planet_ && !city_ && !house_ && !highrise_ && !walkable_ && event == WindowEvent::toggleScene)
             services_->frame.setTriangle(!services_->frame.triangle());
         }));
   }
@@ -72,7 +73,9 @@ public:
     auto &s = *services_;
     s.scenes.create();
     Scene &scene = *s.scenes.active();
-    if (config_.hillsideHouse)
+    if (config_.industrialCity)
+      industrial_.emplace(config_);
+    else if (config_.hillsideHouse)
       house_.emplace(config_);
     else if (config_.highrise || config_.shop || config_.mixedUse)
       highrise_.emplace(config_);
@@ -96,7 +99,7 @@ public:
     }
     if (!config_.sequence.empty() && !std::filesystem::create_directories(config_.sequence))
       throw std::runtime_error("cannot create sequence directory");
-    if (house_ || highrise_ || walkable_ || config_.cityView == "walk")
+    if (industrial_ || house_ || highrise_ || walkable_ || config_.cityView == "walk")
       s.frame.setDepthPost(true);
     if (!config_.graph.empty()) {
       std::ofstream out(config_.graph);
@@ -123,6 +126,7 @@ public:
     s.resources.dispatchEvents();
     s.scenes.events().dispatch();
     if (closing_ || (config_.frames && frames_ >= config_.frames)) {
+      if (industrial_) industrial_->finish();
       if (planet_)
         planet_->finish();
       if (city_)
@@ -157,6 +161,10 @@ public:
 #ifdef OMG_TRACY
     ZoneScopedN("Simulation and visibility");
 #endif
+    if (industrial_) {
+      industrial_->update(s.frame,s.window,timing,aspect_,frames_);
+      return;
+    }
     if (walkable_) {
       walkable_->update(s.frame,s.window,timing,aspect_,frames_);
       return;
@@ -259,6 +267,7 @@ public:
   }
   void shutdown() noexcept override {
     subscription_.reset();
+    industrial_.reset();
     walkable_.reset();
     highrise_.reset();
     house_.reset();
@@ -273,6 +282,7 @@ private:
   std::optional<EventDispatcher<WindowEvent>::Subscription> subscription_;
   std::optional<WindowCheck> check_;
   std::optional<FrameProfile> profile_;
+  std::optional<industrial::View> industrial_;
   std::optional<planet::Session> planet_;
   std::optional<city::SettlementView> city_;
   std::optional<settlement::walkable::View> walkable_;

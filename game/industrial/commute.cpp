@@ -1,0 +1,371 @@
+#include "game/industrial/commute.hpp"
+#include "engine/planet/coordinates.hpp"
+#include <iostream>
+#include <numbers>
+namespace omg::industrial {
+using namespace transport;
+using employment::Stage;
+using industry::Action;
+namespace {
+double heading(Point v) { return std::atan2(v.y, v.x); }
+double angle(double a) { return std::remainder(a, 2 * std::numbers::pi); }
+} // namespace
+Commute::Commute(std::filesystem::path path)
+    : slot_(std::move(path)), survey(architecture::manufacturing()),
+      site(architecture::select(survey)) {
+  auto &s = world_.industrial.emplace();
+  s.layout = survey.site.layout.id;
+  s.home = site.rooms[0].building;
+  s.route = site.bus.id;
+  s.vehicle = site.bus.vehicle;
+  s.line = industry::Line::open(site.plant);
+  auto &room = site.rooms[0];
+  s.feet = room.world(architecture::homePoint);
+  s.yaw = heading(Point(-room.frame.axes[1]));
+  s.pitch = -.13;
+  world_.expedition.up = survey.site.candidates.at(*survey.site.chosen).up;
+  world_.hour = 12;
+  if (!slot_.empty() && (std::filesystem::exists(slot_) ||
+                         std::filesystem::exists(slot_.string() + ".prev")))
+    reload();
+  std::clog << "[Industrial] layout=" << state().layout
+            << " residence=" << state().home << " plant=" << site.plant.id
+            << " factory=" << site.plant.building << " route=" << site.bus.id
+            << " meters=" << site.bus.legs[0].back().station << "/"
+            << site.bus.legs[1].back().station
+            << " revision=" << world_.expedition.revision << '\n';
+}
+void Commute::reload() {
+  auto candidate = planet::loadWorld(slot_, def_);
+  if (!candidate || !candidate->industrial)
+    throw std::invalid_argument("industrial-city save required");
+  auto &s = *candidate->industrial;
+  auto &p = site.plant;
+  if (s.layout != survey.site.layout.id || s.home != site.rooms[0].building ||
+      s.route != site.bus.id || s.vehicle != site.bus.vehicle ||
+      s.line.plant != p.id ||
+      s.bus.distance >= site.bus.legs[s.bus.leg].back().station ||
+      s.line.service.power > p.power.served ||
+      s.line.service.water > p.water.served ||
+      s.line.service.sewage > p.drain.served)
+    throw std::invalid_argument("industrial survey or allocation mismatch");
+  if (!s.rider) {
+    auto pos = Point(s.feet);
+    unsigned k = glm::distance(pos, site.bus.stops[0].platform) >
+                         glm::distance(pos, site.bus.stops[1].platform)
+                     ? 1
+                     : 0;
+    auto &room = site.rooms[k];
+    auto q = room.local(pos);
+    if (!room.clear(q, s.open[k]) ||
+        glm::distance(room.world(q), s.feet) > 1.e-6)
+      throw std::invalid_argument("invalid saved pedestrian position");
+  }
+  auto restored = s.line;
+  restored.refresh(p);
+  if (restored.jobs.task.pauses != s.line.jobs.task.pauses)
+    throw std::invalid_argument("inconsistent workshop pauses");
+  if (s.rider && glm::distance(s.feet, site.bus.pose(s.bus.leg, s.bus.distance)
+                                           .world(s.rider->local)) > 1.e-6)
+    throw std::invalid_argument("passenger attachment mismatch");
+  world_ = std::move(*candidate);
+  notice = "SLOT RESTORED";
+}
+void Commute::save() {
+  if (slot_.empty()) {
+    notice = "NO WORLD SLOT";
+    return;
+  }
+  auto up = survey.site.candidates.at(*survey.site.chosen).up;
+  auto tangent = planet::Tangent::at(up * def_.radius);
+  world_.expedition.up = planet::unitDirection(tangent.planet(state().feet));
+  world_.expedition.heading = std::numbers::pi / 2 - heading(Point(facing()));
+  world_.pitch = state().pitch;
+  planet::saveWorld(slot_, def_, world_);
+  notice = "SAVED";
+}
+Frame Commute::vehicle() const {
+  return site.bus.pose(state().bus.leg, state().bus.distance);
+}
+V Commute::eye() const {
+  auto &s = state();
+  return s.rider ? vehicle().world(
+                       s.rider->local +
+                       V(0, 0,
+                         std::lerp(1.66, 1.23,
+                                   double(s.rider->sitting) / sitDuration)))
+                 : s.feet + V(0, 0, 1.66);
+}
+V Commute::facing() const {
+  auto &s = state();
+  V v{std::cos(s.pitch) * std::cos(s.yaw), std::cos(s.pitch) * std::sin(s.yaw),
+      std::sin(s.pitch)};
+  return s.rider ? vehicle().axes * v : v;
+}
+unsigned Commute::nearest() const {
+  auto p = Point(state().feet);
+  return glm::distance(p, site.bus.stops[1].platform) <
+                 glm::distance(p, site.bus.stops[0].platform)
+             ? 1
+             : 0;
+}
+bool Commute::atPanel() const {
+  return !state().rider &&
+         glm::distance(site.rooms[1].local(Point(state().feet)),
+                       architecture::operatorPoint) < 1.15;
+}
+void Commute::board() {
+  auto &s = state();
+  auto f = vehicle();
+  unsigned k = nearest();
+  auto &platform = site.bus.stops[k].platform;
+  auto q = f.local(s.feet);
+  auto gap = s.rider ? glm::distance(Point(q), Point(doorX, -.35))
+                     : glm::distance(Point(s.feet), platform);
+  auto &room = site.rooms[k];
+  bool blocked =
+      s.rider ? (s.rider->sitting || std::abs(q.x - doorX) > doorClearance ||
+                 !room.clear(room.local(platform), s.open[k]))
+              : std::abs(q.x - doorX) > doorClearance;
+  if (s.bus.access(k, gap, blocked) != Access::Ready) {
+    notice = "WAIT AT OPEN DOOR";
+    return;
+  }
+  s.stepFrom = q;
+  if (s.rider)
+    s.crossing = -36;
+  else {
+    s.rider = Passenger{q};
+    s.crossing = 36;
+    s.yaw = angle(s.yaw - heading(Point(f.axes[0])));
+  }
+  notice.clear();
+}
+void Commute::operate(Command cmd) {
+  auto &s = state();
+  if (cmd == Command::Receipts) {
+    showReceipts = !showReceipts;
+    return;
+  }
+  if (cmd == Command::Career) {
+    using employment::Occupation;
+    auto &jobs = s.line.jobs;
+    Occupation next = jobs.occupation == Occupation::BusDriver
+                          ? Occupation::IndustrialRobotOperator
+                          : Occupation::BusDriver;
+    if (!jobs.switchTo(next))
+      notice = "FINISH OR ABANDON FIRST";
+    else
+      notice = next == Occupation::BusDriver ? "DRIVER / NO OFFERS"
+                                             : "ROBOT OPERATOR";
+    return;
+  }
+  if (cmd == Command::Seat && s.rider) {
+    auto &passenger = *s.rider;
+    if (passenger.local.x > 1.05) {
+      notice = "WALK INTO AISLE";
+      return;
+    }
+    if (!passenger.sitting)
+      passenger.aisle = passenger.local;
+    passenger.seated = !passenger.seated;
+    notice = passenger.seated ? "SEATED" : "STANDING";
+    return;
+  }
+  if (cmd == Command::Use) {
+    if (s.rider) {
+      board();
+      return;
+    }
+    auto k = nearest();
+    auto &r = site.rooms[k];
+    Point q = r.local(Point(s.feet));
+    if (glm::length(q) < 1.48 && std::abs(q.y) > .35) {
+      s.open[k] = !s.open[k];
+      notice = s.open[k] ? "DOOR OPEN" : "DOOR CLOSED";
+      return;
+    }
+    if (glm::distance(Point(s.feet), site.bus.stops[k].platform) < 1.4) {
+      board();
+      return;
+    }
+  }
+  if (!atPanel()) {
+    notice = "MOVE CLOSER";
+    return;
+  }
+  auto &l = s.line;
+  if (l.jobs.occupation != employment::Occupation::IndustrialRobotOperator) {
+    notice = "TAB / SELECT OPERATOR";
+    return;
+  }
+  auto &u = l.service;
+  auto &p = site.plant;
+  auto doWork = [&](Action a) {
+    auto result = l.act(a, p);
+    constexpr std::array messages{"OK",
+                                  "CHECK TASK STEP",
+                                  "FIXTURE MISMATCH",
+                                  "INTERLOCK ACTIVE",
+                                  "REJECTED / OFFSET",
+                                  "PAID / RECEIPT",
+                                  "ALREADY PAID"};
+    if (result == industry::Result::Paid && !slot_.empty())
+      save();
+    notice = messages.at(unsigned(result));
+  };
+  switch (cmd) {
+  case Command::Power:
+    u.power = u.power ? 0 : p.power.served;
+    break;
+  case Command::Water:
+    u.water = u.water ? 0 : p.water.served;
+    break;
+  case Command::Sewer:
+    u.sewage = u.sewage ? 0 : p.drain.served;
+    break;
+  case Command::Freight:
+    u.freight = !u.freight;
+    break;
+  case Command::Fault:
+    u.fault = !u.fault;
+    break;
+  case Command::Deliver:
+    doWork(Action::Deliver);
+    break;
+  case Command::Ship:
+    doWork(Action::Ship);
+    break;
+  case Command::Part:
+    doWork(Action::SelectPart);
+    break;
+  case Command::Fixture:
+    doWork(Action::SelectFixture);
+    break;
+  case Command::Offset:
+    doWork(Action::Offset);
+    break;
+  case Command::Pause:
+    doWork(Action::Pause);
+    break;
+  case Command::Abandon:
+    doWork(Action::Abandon);
+    break;
+  case Command::Use:
+    switch (l.jobs.task.stage) {
+    case Stage::Claimed:
+      doWork(Action::Reserve);
+      break;
+    case Stage::Reserved:
+    case Stage::Rework:
+      doWork(Action::Clamp);
+      break;
+    case Stage::Clamped:
+      doWork(Action::Run);
+      break;
+    case Stage::AwaitingInspection:
+      doWork(Action::Submit);
+      break;
+    case Stage::Running:
+      notice = "CYCLE ACTIVE";
+      break;
+    case Stage::Settled:
+    case Stage::Offered:
+    case Stage::Abandoned:
+      doWork(Action::Claim);
+      break;
+    case Stage::Accepted:
+      throw std::logic_error("uncommitted acceptance");
+    }
+    break;
+  default:
+    throw std::logic_error("non-workshop command");
+  }
+}
+void Commute::walk(Point delta) {
+  auto &s = state();
+  if (s.rider) {
+    auto &passenger = *s.rider;
+    auto next = passenger.local + V(delta, 0);
+    if (!passenger.sitting && cabinClear(Point(next)))
+      passenger.local = next;
+    return;
+  }
+  auto k = nearest();
+  auto &r = site.rooms[k];
+  auto pos = Point(s.feet) + delta;
+  auto q = r.local(pos);
+  if (!r.clear(q, s.open[k]))
+    return;
+  if (k == 1) {
+    auto pose = industry::forward(s.line.robot.angles);
+    for (double z : {.3, .8, 1.3, 1.7})
+      if (pose.intersects(V(q, z) - architecture::base, .25))
+        return;
+  }
+  auto feet = r.world(q);
+  auto local = vehicle().local(feet);
+  if (std::abs(local.x) < halfLength + .25 &&
+      std::abs(local.y) < halfWidth + .25)
+    return;
+  s.feet = feet;
+}
+void Commute::step(Input input) {
+  if (!std::isfinite(input.forward) || !std::isfinite(input.side) ||
+      !std::isfinite(input.turn) || !std::isfinite(input.tilt))
+    throw std::logic_error("invalid industrial controls");
+  auto &s = state();
+  if (input.action == Command::Load) {
+    if (slot_.empty() || !world_.expedition.revision) {
+      notice = "NO CHECKPOINT";
+      return;
+    }
+    reload();
+    return;
+  }
+  if (input.action == Command::Save) {
+    save();
+    return;
+  }
+  s.yaw = angle(s.yaw + input.turn);
+  s.pitch = std::clamp(s.pitch + input.tilt, -1.15, 1.15);
+  if (!s.crossing) {
+    Point forward{std::cos(s.yaw), std::sin(s.yaw)};
+    Point delta =
+        input.forward * forward + input.side * Point(forward.y, -forward.x);
+    if (glm::length(delta) > 0)
+      walk(.047 * delta / std::max(1., glm::length(delta)));
+    if (input.action != Command::None)
+      operate(input.action);
+  }
+  auto local = vehicle().local(s.feet);
+  bool blocking = !s.rider && std::abs(local.x) < halfLength + .42 &&
+                  std::abs(local.y) < halfWidth + .25;
+  s.bus.step(site.bus, s.crossing || blocking);
+  if (s.rider) {
+    auto f = vehicle();
+    s.rider->adjustSeat();
+    if (s.crossing) {
+      auto &room = site.rooms[s.bus.leg];
+      auto out = room.world(room.local(site.bus.stops[s.bus.leg].platform));
+      auto target = s.crossing > 0 ? V(doorX, 0, floorZ) : f.local(out);
+      s.crossing += s.crossing > 0 ? -1 : 1;
+      s.rider->local =
+          glm::mix(s.stepFrom, target, 1. - std::abs(s.crossing) / 36.);
+      s.feet = f.world(s.rider->local);
+      if (!s.crossing && target.y < -halfWidth) {
+        s.rider.reset();
+        s.yaw = angle(s.yaw + heading(Point(f.axes[0])));
+      }
+    } else
+      s.feet = f.world(s.rider->local);
+  }
+  auto &l = s.line;
+  auto q = site.rooms[1].local(Point(s.feet));
+  l.service.intrusion =
+      !s.rider && std::abs(q.x) < 3.2 && q.y >= 4.85 && q.y < 10.4;
+  l.refresh(site.plant);
+  l.step();
+  ++s.tick;
+}
+} // namespace omg::industrial

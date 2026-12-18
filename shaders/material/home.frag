@@ -308,6 +308,20 @@ void main() {
     vec3 L=unitVector(scene.lightDirection.xyz);
     vec3 c=vertexColor*drawData.baseMetal.rgb;
     int type = int(round(-2.-surfaceData.x));
+    // Integrate a welded security screen over the pixel footprint. A
+    // distant panel converges to the covered area instead of broken wires.
+    if (type==24) {
+        vec2 cell=uv/vec2(.063,.072);
+        vec2 diameter=vec2(.004)/vec2(.063,.072);
+        vec2 span=max(fwidth(cell),vec2(1e-5));
+        vec2 lo=cell-.5*span, hi=cell+.5*span;
+        vec2 wire=((floor(hi)-floor(lo))*diameter+
+                   min(fract(hi),diameter)-min(fract(lo),diameter))/span;
+        float coverage=1.-(1.-wire.x)*(1.-wire.y);
+        outColor=vec4(c,coverage);
+        outSpecular=vec4(1.,0.,0.,coverage);
+        return;
+    }
     vec2 metric = type==21 || type<0 ? world.xy : uv;
     vec2 dx=dFdx(metric), dy=dFdy(metric);
     float width=max(length(dx),length(dy));
@@ -324,7 +338,7 @@ void main() {
         c *= 1.+.27*chips+.46*sand+.105*grain(metric,3.4,width);
         slope = vec2(chips,sand)*.16;
     } else {
-        int finishType = (plank || type==19) ? 15 : type==20 ? 18 : type;
+        int finishType = type==25 ? 14 : (plank || type==19) ? 15 : type==20 ? 18 : type;
         finish(finishType,metric,width,footprint,c,rough,slope);
         if (plank) {
             // The mesh carries the actual 1.75 mm V-cut. Integrate both
@@ -354,7 +368,7 @@ void main() {
     vec3 f=scene.fog.rgb;
     vec3 hdr;
     float alpha=detailTag;
-    if(type==14 || type==16) {
+    if(type==14 || type==16 || type==25) {
         float flute = sin(uv.x*2.*pi/.015)*resolve(67.,width);
         if (type==16) N=unitVector(N+.39*flute*T);
         N=faceforward(N,-V,G);
@@ -368,6 +382,10 @@ void main() {
         // intensity of the sky increase the contrast against a lit room.
         hdr*=mix(vec3(.81),c,.25)+vec3(.08);
         alpha=.177+.61*grazing;
+        if (type==25 && dot(G,V)>0.) {
+            hdr*=vec3(.16,.24,.28);
+            alpha=.52+.31*grazing;
+        }
         if (type==16) {
             hdr += vec3(.11,.159,.151)*(.78+.42*flute)*(.18+1.4*max(f.g,.02));
             alpha = min(.89,.47+.105*flute+.34*grazing);

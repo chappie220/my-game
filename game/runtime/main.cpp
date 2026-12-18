@@ -26,7 +26,14 @@ omg::RuntimeConfig parse(int argc, char **argv) {
             arg == "--play" || arg == "--cutaway" || arg == "--hour" || arg == "--building" ||
             arg == "--no-hud" || arg == "--capture-audio")
             repeatedSceneOption |= !sceneOptions.insert(arg).second;
-        if(arg=="--character-asset") {
+        if(arg=="--study"){
+            if(config.industrialCity || i+1==argc || std::string_view(argv[++i])!="industrial-city")
+                throw std::invalid_argument("expected one --study industrial-city");
+            config.industrialCity=true;
+        } else if(arg=="--industrial-replay"){
+            if(config.industrialReplay) throw std::invalid_argument("duplicate --industrial-replay");
+            config.industrialReplay=true;
+        } else if(arg=="--character-asset") {
             if(!sceneOptions.insert(arg).second || i+1==argc)
                 throw std::invalid_argument("duplicate or missing --character-asset");
             config.characterAsset=argv[++i];
@@ -315,6 +322,24 @@ omg::RuntimeConfig parse(int argc, char **argv) {
         } else
             throw std::invalid_argument("Unknown or incomplete option: " + std::string(arg));
     }
+    if(config.settlement=="study-industrial-city"){
+        if(config.planet || config.industrialCity)
+            throw std::invalid_argument("choose a single industrial entry");
+        config.settlement.clear();
+        config.industrialCity=config.planet=play=true;
+    }
+    if(config.industrialCity){
+        if(!config.planet || !play || explicitSeed || config.center || config.population || config.regionLevel ||
+           !config.cityPlan.empty() || !config.worldState.empty() || !config.homeState.empty() ||
+           config.characterCreator || !config.xiangzhouView.empty() || !config.characterAsset.empty() ||
+           config.weather || config.stormToRainbow || !config.captureAudio.empty() || !config.planetStats.empty() ||
+           !config.tileLog.empty() || config.route!="fixed" || config.worldLayer || config.tileDebug ||
+           config.environment || config.paused || sceneOptions.contains("--hour"))
+            throw std::invalid_argument("industrial-city requires --planet --play with fixed survey and world slot options");
+        if(config.industrialReplay && (!config.headless || config.worldSave.empty() || config.frames!=8 ||
+            std::filesystem::exists(config.worldSave) || std::filesystem::exists(config.worldSave.string()+".prev")))
+            throw std::invalid_argument("--industrial-replay requires --headless --frames 8 and a fresh --world-save");
+    }else if(config.industrialReplay) throw std::invalid_argument("industrial replay requires industrial-city");
     if (config.hillsideHouse) {
         if (!config.settlement.empty() || !config.cityView.empty() || config.planet ||
             config.triangle || config.checkWindow || config.moveCamera || config.orthographic ||

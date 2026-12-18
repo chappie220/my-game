@@ -1,3 +1,4 @@
+#include "engine/persistence/industrial_codec.hpp"
 #include "engine/persistence/world_save.hpp"
 
 #include <cerrno>
@@ -18,7 +19,8 @@ namespace omg::planet {
 namespace {
 using Path = std::filesystem::path;
 using Id = std::uint64_t;
-constexpr std::string_view magic = "OMG-WORLD-2 ";
+constexpr std::string_view magic = "OMG-WORLD-3 ";
+constexpr std::string_view v2 = "OMG-WORLD-2 ";
 constexpr std::string_view legacy = "OMG-WORLD-1 ";
 constexpr std::size_t byteLimit = 16 * 1024 * 1024;
 constexpr unsigned visitLimit = 65536, roomLimit = 4096, openingLimit = 65536;
@@ -53,6 +55,10 @@ void validateWeather(const env::WeatherSnapshot &w) {
 }
 
 void validate(WorldSave &s) {
+    if (s.industrial) {
+        require(!s.district && !s.grounded, "mixed world modes");
+        industrial_codec::validate(*s.industrial);
+    }
     if (s.weather) {
         validateWeather(s.weather->current);
         validateWeather(s.weather->target);
@@ -132,14 +138,14 @@ struct Reader {
         data.remove_prefix(std::size_t(end - data.data()) + 1);
     }
     void get(bool &flag) {
-        unsigned n;
+        unsigned n{};
         get(n);
         require(n <= 1, "invalid world flag");
         flag = n != 0;
     }
     void row(auto &...values) { (get(values), ...); }
     unsigned count(unsigned limit) {
-        unsigned n;
+        unsigned n{};
         get(n);
         require(n <= limit, "invalid world record count");
         return n;
@@ -213,13 +219,17 @@ std::string encode(const WorldSave &s, const std::string &prefix, Id &digest) {
         weatherRow(w, state.current);
         weatherRow(w, state.target);
     }
+    if (s.industrial) {
+        w.data += "industrial-city/1\n";
+        industrial_codec::rows(w, *s.industrial);
+    } else w.data += "planet\n";
     digest = checksum(w.data);
     w.row(digest);
     require(w.data.size() <= byteLimit, "world save too large");
     return std::move(w.data);
 }
 
-WorldSave decode(std::string_view payload, Id digest, bool version1) {
+WorldSave decode(std::string_view payload, Id digest, unsigned version) {
     Reader r{payload};
     WorldSave s;
     s.sourceChecksum = digest;
@@ -232,7 +242,7 @@ WorldSave decode(std::string_view payload, Id digest, bool version1) {
     r.row(s.quests.active, s.quests.steps[0], s.quests.steps[1], s.quests.steps[2]);
     for (unsigned n = r.count(visitLimit); n; --n) {
         Tile tile;
-        Id count;
+        Id count{};
         r.row(tile.face, tile.level, tile.x, tile.y, count);
         require(e.visits.emplace(tile, count).second, "duplicate world visit");
     }
@@ -262,7 +272,7 @@ WorldSave decode(std::string_view payload, Id digest, bool version1) {
                 r.get(window);
         }
     }
-    if (!version1) {
+    if (version >= 2) {
         bool hasWeather;
         r.get(hasWeather);
         if (hasWeather) {
@@ -277,6 +287,11 @@ WorldSave decode(std::string_view payload, Id digest, bool version1) {
             weatherRow(r, state.target);
         }
     }
+    if (version == 3 && r.data != "planet\n") {
+        require(r.data.starts_with("industrial-city/1\n"), "unknown world study");
+        r.data.remove_prefix(std::string_view("industrial-city/1\n").size());
+        industrial_codec::rows(r, s.industrial.emplace());
+    } else if (version == 3) r.data.remove_prefix(r.data.size());
     require(r.data.empty(), "trailing world data");
     validate(s);
     return s;
@@ -336,9 +351,9 @@ void publish(const Path &path, int parent, std::string_view bytes) {
 // Only torn or checksum-corrupt data can roll back. Never hide an incompatible
 // version, a different planet or an intact but invalid payload behind .prev.
 std::optional<WorldSave> verify(std::string_view bytes, const std::string &prefix) {
-    const bool version1 = bytes.starts_with(legacy);
-    if (bytes.starts_with("OMG-WORLD-") && !magic.starts_with(bytes) && !legacy.starts_with(bytes))
-        require(version1 || bytes.starts_with(magic), "unsupported world save version");
+    const auto header = bytes.starts_with(legacy) ? legacy : bytes.starts_with(v2) ? v2 : magic;
+    if (bytes.starts_with("OMG-WORLD-") && !magic.starts_with(bytes) && !legacy.starts_with(bytes) && !v2.starts_with(bytes))
+        require(bytes.starts_with(header), "unsupported world save version");
     if (bytes.size() < 2 || !bytes.ends_with('\n'))
         return {};
     auto split = bytes.rfind('\n', bytes.size() - 2);
@@ -348,11 +363,11 @@ std::optional<WorldSave> verify(std::string_view bytes, const std::string &prefi
     auto digest = checksum(body);
     if (bytes.substr(split + 1) != std::to_string(digest) + "\n")
         return {};
-    require(body.starts_with(version1 ? legacy : magic), "invalid world header");
-    body.remove_prefix(version1 ? legacy.size() : magic.size());
+    require(body.starts_with(header), "invalid world header");
+    body.remove_prefix(header.size());
     const auto definition = std::string_view(prefix).substr(magic.size());
     require(body.starts_with(definition), "world save definition mismatch");
-    return decode(body.substr(definition.size()), digest, version1);
+    return decode(body.substr(definition.size()), digest, header == legacy ? 1 : header == v2 ? 2 : 3);
 }
 
 struct Slot {
@@ -384,6 +399,7 @@ struct Slot {
                         valid->sourceChecksum == latest->sourceChecksum, "conflicting world backup");
             } else {
                 require(backup->starts_with(magic) || magic.starts_with(*backup) ||
+                        backup->starts_with(v2) || v2.starts_with(*backup) ||
                         backup->starts_with(legacy) || legacy.starts_with(*backup),
                         "unrecognized file at world backup path");
             }
