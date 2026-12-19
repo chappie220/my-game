@@ -1,6 +1,6 @@
 # OMG 角色控制器
 
-**交付边界**　Stage 1 提供 [omg_physics 的运动学胶囊](../engine/physics/character_controller.hpp)、[无头测试](../tests/character_kernel.cpp) 和 [微基准](../tools/character_bench.cpp)。Stage 2 已提供[动作与水体接口](../engine/physics/character_locomotion.hpp)。Stage 3 已提供[角色耦合入口](../engine/physics/character_coupling.hpp)。Stage 4 保留为设计草案。当前游戏会话仍使用原室内移动，未接管玩家、相机或骨骼。
+**交付边界**　Stage 1 提供 [omg_physics 的运动学胶囊](../engine/physics/character_controller.hpp)、[无头测试](../tests/character_kernel.cpp) 和 [微基准](../tools/character_bench.cpp)。Stage 2 已提供[动作与水体接口](../engine/physics/character_locomotion.hpp)。Stage 3 已提供[角色耦合入口](../engine/physics/character_coupling.hpp)。Stage 4 已接通[快照](../engine/physics/character_snapshot.hpp)、[镜头](../game/character/camera.hpp)、[双脚 IK](../game/character/animation.hpp) 与 [glTF 蒙皮](../game/character/model.cpp)。四阶段已在无头会话中联合运行，交互游戏仍使用原移动与镜头入口。
 
 ## 单一写入者与数据流
 
@@ -11,7 +11,7 @@
   ├─ 3  取同一 tick 的 LocalGrid，门扇先扫静止角色，再确定角色可行空间
   ├─ 2  水体与动作决策 → 1  胶囊恢复、姿态、扫掠、支撑 → 提交或整步撤销
   ├─ 3  成功后发布下一步的刚体推力请求，失败丢弃
-  └─ 1  previous / current → 4  只读快照页 → alpha 插值、动画、Foot IK
+  └─ 1  previous / current → 4  只读快照页 → alpha 插值、动画、Foot IK → Model → 香洲网格
 设备最新视角增量 ────────────────────────────→ 4  本渲染帧直接旋转镜头
 ```
 
@@ -78,7 +78,7 @@
 
 - 位移受限时按实际接触法线滑行并报告 `blocked`。轻箱也要等刚体真实移动后才能继续前进。直滑被上阶方案替代时撤销直滑的候选请求。
 - 法线 n 从角色指向物体。接触点速度为 `v + ω × (p − center)`。用法向相对闭合速度的正部除以 `1 / m角色 + 1 / m目标` 得到冲量幅值，再按该步剩余推力预算截断。站立时使用一个步长的重力速度增量产生偏心载荷。默认每步总预算为 20 N·s。
-- 每个角色每 tick 最多 8 个候选，分别来自来袭接触、最多六次滑移和最终支撑。同句柄且接触点在一层皮肤内的重复投影只计一次。冲量、法线和双精度接触点都在所属 World 的坐标中。
+- 请求数组有 16 槽。当前写入点上界为来袭接触 1 次、滑移 6 次和最终支撑 1 次，台阶只探测，成功时撤销滑移请求。写前检查实际容量，超限返回 `pushCapacity` 并撤销整步。同句柄且接触点在一层皮肤内的重复投影只计一次。冲量、法线和双精度接触点都在所属 World 的坐标中。
 - 所有者校验句柄代次、运动类型和数值，动态体在收到请求时唤醒整座睡眠岛。线速度增加 `J / m`，角速度增加 `R I⁻¹ Rᵀ ((p − center) × J)`。过期句柄不会命中新槽，固定体和运动学体不接受冲量。
 
 ### 门扇先扫后走
@@ -92,11 +92,26 @@
 - **室外平台**　保存支撑句柄和刚体局部脚底锚点。下步按新位姿恢复位置及朝向，扣除旧接触点速度后进行相对行走，最后继承新接触点速度，起跳时保留平台动量。同速栏杆仅按相对扫掠处理一次。运输被其他实体夹死则整步撤销。
 - **时间分辨率**　读端仅保存一对已提交位姿，按质心直线和最短旋转弧重建运动。调用方须逐个物理步消费，不保证重建跳过的中间轨迹或单步超过半周的旋转。一次联合调用处理一扇门与一个角色，尚无多人同时争用一扇门的仲裁。
 
-## Stage 4　高刷相机与动画草案
+## Stage 4　已实现的展示层
 
-一、三人称均对锚点采样 `alpha`，最新鼠标旋转本渲染帧直接生效。按输入序号扣除固定步已消费的偏航，避免重复叠加。第一人称眼高取安全姿态，第三人称从肩点向目标镜位扫近裁面包围球，命中立即缩臂、恢复时阻尼伸长。缺块只使用已验证安全距离，必要时缩至肩点。现有 `cast(const StaticView&, WorldRay)` 仅支持射线。拟在同一查询族增加球扫重载，用覆盖检查、BVH 和 Ball 连续碰撞，返回 Hit / Miss / Pending。
+### 线程与时间边界
 
-[Model::evaluate](../game/character/model.hpp) 目前只接收 Profile、Pose。拟增加只读动画输入，含支撑、实际切向速度、步相、姿态与起落事件。每只脚从预测踝点沿负上轴发探针，返回支撑 ID、局部锚点、法线、距离及有效期。支撑期锁脚，摆动期降权，未知覆盖淡出 IK，骨盆和双骨链修正只影响展示。
+1. 会话按序号锁存 `YawSample`，偏航弧度累计且不取模。固定步传入最新累计值减去上次成功消费值，仅在 `advanced` 后确认消费。回滚保留原消费序号和角度，`CoupledResult.appliedYaw` 为零。
+2. 模拟线程在改变刚体成员或换空间前调用 `capture(actor, result, world, consumed, grid)`。快照保存两帧位姿、速度、姿态、支撑、动作、落地事件、tick、步长和偏航。可选 `GridFrames` 保存前后舱体变换，过门槛时用同一变换转换两端。冻结时折叠姿态、舱体和甲板变换。已销毁支撑即使复用槽位也不会随冻结帧发布。
+3. `CharacterExchange` 与刚体共用[三页租约](../engine/physics/snapshot_exchange.hpp)。单写者保留非最新且无人借阅的页，在锁外拷贝，提交时复核停机状态。若 `publish` 返回 `busy`，调用方保留待发值重试。读者以 `acquire()` 取得最新页，帧末释放 `Lease`。引用不得超出租约寿命。需完整事件序列的消费者须逐 tick 读取，最新页不会保存被跳过的事件。
+4. 展示线程另取同一模拟空间的只读 `StaticView`，按帧归还以免长期阻塞静态挂载。刚体只在创建或换形时构造不可变形状集合。甲板快照共享该集合并复制两帧刚体值，销毁后旧页仍能探测旧几何。展示层不查询可变 World。停机先 `stop()` 关闭新借阅与发布，再 `drain()` 等待在途写入和所有租约，汇合线程后销毁交换器和静态表。
+
+### 高刷镜头
+
+- [球扫](../engine/physics/static_stream.cpp) 与射线共用有序格网和行星锥体遍历。半径扩展覆盖区间和四路 BVH 子节点边界，面内解析求交，边角复用 Ball 连续碰撞并以双精度闭区间处理擦边。距离为球心行程，命中点在面上，初始重叠返回零距离。未知区间早于最近命中时返回 `Pending`，格角和行星锥边可能保守地提前收臂。
+- [CharacterCamera](../game/character/camera.cpp) 先将前一姿态绕当时的上轴旋转 `appliedYaw`，使两端处于同一输入序号，再按 α 插值。甲板转动与重力对齐仍能平滑呈现。随后叠加 `latest.radians − consumed.radians`，本帧绝对俯仰限于 ±85°。位置使用双精度差值，完成碰撞后只转换一次到舱外世界坐标。
+- 眼高在 0.98 和 1.62 m 间指数过渡，从蹲姿眼高沿上轴扫球检查低梁。第三人称从锚点沿视线反向扫球，默认半径 90 mm、余量 5 mm、臂长 3.2 m。第一人称目标臂长为零。切换和伸长按 `1 − exp(−12 dt)` 阻尼，遮挡立即截短，未知覆盖时收回锚点。近裁面应包含在所配半径内。当前相机只查静态流送几何，未加入动态门扇和刚体遮挡。
+
+### 动画与双足
+
+- 每名角色各有一个 [CharacterAnimationDriver](../game/character/animation.cpp)。外观变化时用 `Model::legs(profile)` 取得形变后髋、膝、踝绑定点。扣除支撑点速度与自转后推导切向速度、归一化转速、步相和步态权重，混合蹲伏、游动、攀爬、滑坡与腾空信号。起跳、落地和攀爬完成按读到的 tick 去重。
+- 从预测足底上方 0.55 m 沿负上轴投射 1.1 m，同时探测静态表与当前刚体支撑的插值几何。记录支撑 ID、句柄代次、局部锚点、法线、距离与状态。支撑期逐帧复验锚点，摆动期抬脚降权，缺块或离地后每秒最多减去 12 的权重。短暂断流后重获支撑，旧目标到新目标的追赶速度限于 3 m/s。
+- 根据两腿可达距离下移骨盆，余弦定理解算膝弯曲，脚掌对齐法线。输出 glTF 绑定空间的髋、膝、踝局部旋转。`Pose` 前三项仍为 `gait_phase, gait_weight, seated`。默认无 `motion` 时沿用原关节及贴底逻辑。启用时保留足底相对高度，经 `Model::evaluate` 与原 `xiangzhou::avatar` 生成网格。IK、动画和镜头均无物理位姿写接口。
 
 ## 四阶段验收门槛
 
@@ -105,7 +120,7 @@
 | 1 运动学 | 各角与跨缝 1,000 步，横偏和远近轨迹差各 < 0.1 mm。20 级双向连续接地。冻结 600 步零漂移。三轮单步 p95 各 ≤ 150 µs，步内分配 0 | 下表为本机实测 |
 | 2 动作 | 8 状态各 100 次进出，无非法转移。实体几何正反例各 100 次，越障穿透 0。海、河、湖各冻结 600 步，位移 0。混合单步 p95 ≤ 150 µs，步内分配 0 | 下表为本机实测 |
 | 3 耦合 | 1,000 次推物零超限，当步唤醒。1,000 次门扇零夹穿。1,000 次过舱位置及速度误差 < 1 mm 和 1 mm/s，600 步锚点误差 < 1 mm。三轮角色 p95 ≤ 180 µs，步内分配 0 | 见 Stage 3 验收记录 |
-| 4 呈现 | 60 Hz 模拟配 120/240 Hz 渲染，旋转额外等待 0 个模拟步。1,000 次遮挡与缺块切换，镜头穿墙 0。支撑期脚锁相对漂移 p95 < 1 cm | 草案，需逐帧检查与实机目视 |
+| 4 呈现 | 60 Hz 模拟配 120/240 Hz 渲染，旋转额外等待 0 个模拟步。1,000 次遮挡与缺块切换，镜头穿墙 0。支撑期脚锁相对漂移 p95 < 1 cm，10,000 次发布无撕裂。展示更新 p95 ≤ 50 µs，热路径分配 0 | 见 Stage 4 验收记录，含无头蒙皮重放 |
 
 ### Stage 1 验收记录
 
@@ -181,6 +196,31 @@
 
 本地证据在 `build/`，包括 `c3-final-qa.xml`、`c3-final-shuffle.xml`、`c3-final-random.log`、`c3-final-asan.xml`、`c3-final-summary.csv`、`c3-final-samples.csv` 和 `c3-final-crt-summary.csv`。平台和插桩限制见下文。
 
+### Stage 4 验收记录
+
+基线 `7f205ae`，容量修复 `dbb7097`，最终代码候选 `e0655d4`。Windows x64、MSVC 19.52 Hostx86 → x64、Ninja Release。独立 QA 与复审使用同一提交。
+
+| 夹具 | 观测值 |
+|---|---|
+| [推力容量](../tests/character_coupling.cpp) | 单步撞入 12 个轻箱的共面堆叠，角色被阻挡且不穿箱。共面运动在首个平面停止。另将这 12 个目标逐个送入同一累计器，校验各项及约化质量冲量总和、满槽重复点归并和新增点显式报错。ASan 未报越界 |
+| [球扫](../tests/character_sweep.cpp) | 10⁷ m 附近 1,000 次球面对照，最大误差以 µm 保留六位小数为 0.000000。覆盖零程、相切、边角、缺块前后顺序和行星跨面 |
+| [相机](../tests/character_camera.cpp) | 1,000 次室内急转和遮挡、缺块切换，穿墙穿地 0，球心最小净距 91.087417 mm。60 Hz 模拟，120 / 240 Hz 各 10 秒，每帧输入额外等待 0 步。最大偏航误差分别为 0.391726 / 0.501701 µrad。半径 6,371 km 的极区弧线，最大眼位误差 0.005268 µm。另测跨舱、旋转甲板上的偏航插值、甲板销毁复用后冻结 |
+| [足底](../tests/character_animation.cpp) | 四路各行走 285 步，每步 4 帧。由关节局部旋转正向重建鞋底，相对于本次触地位置在支撑坐标系测量。平地、20 级台阶、斜坡、旋转甲板 p95 分别为 0.045836 / 4.598333 / 3.594280 / 0.045836 mm。缺块与恢复、离地、游泳、攀爬淡出、形变骨长和有限网格通过 |
+| [交换与重放](../tests/character_presentation.cpp) | 两读者、10,000 次发布，撕裂 0。持租约停机排空、背压、换形与销毁后旧页读取通过。两套独立会话各推进 10 个 60 Hz 固定步，120 Hz 对照 20 帧，240 Hz 对照 40 帧。每帧比较刚体位置、角色采样、相机、动画、香洲角色网格全部顶点属性与索引，差异 0。使用仓库 human.glb，未验证跨编译器位级一致性 |
+| 回归 | 原 164 项逐名保留，加 1 项容量、18 项展示、3 项既有 glTF / 香洲角色及档案测试。Release 186/186，随机顺序每项两次 372/372，展示种子 9721–9723 共 54/54，MSVC ASan 186/186。室内运动与球岛源文件无改动 |
+
+**展示基准**　[omg_character_bench --presentation](../tools/character_bench.cpp) 每轮重建 242 个静态三角形的走廊。角色以 60 Hz 行走，240 Hz 更新视角并反复撞墙收臂、解除遮挡。每轮预热 600 帧，采样 3,000 帧，p95 取第 2,850 个有序样本。每帧要求两脚命中。墙钟计时从借阅到释放，含眼高与弹簧臂球扫、动画、双脚探针及两骨求解。分配计数还覆盖预热、角色步与发布。完整 CPU 网格生成和绘制不在该预算内，原有 `Model::evaluate` 与 `avatar` 会为输出分配内存。
+
+| 轮次 | p50 µs | p95 µs | 最大 µs | Release PMR / new | 优化调试 CRT 复测 PMR / new / CRT |
+|---|---:|---:|---:|---:|---:|
+| 1 | 4.5 | 7.8 | 162.0 | 0 / 0 | 0 / 0 / 0 |
+| 2 | 2.9 | 5.4 | 14.3 | 0 / 0 | 0 / 0 / 0 |
+| 3 | 3.0 | 6.1 | 61.9 | 0 / 0 | 0 / 0 / 0 |
+
+三轮 p95 均低于 50 µs，单帧峰值仍可能超过该值。测试机没有创建文件符号链接的权限（WinError 1314），`xiangzhou.profile` 用 NTFS 目录 Junction 验证拒绝非普通文件，文件符号链接分支未测。无头测试验证了网格数据和接口，未验证实际显示延迟、GPU 画面或玩家操控手感。其他平台限制见文末。
+
+本地证据位于 `build/` 下的 `c4-final-qa.xml`、`c4-final-qa-presentation.xml`、`c4-final-qa-results.txt`、`c4-final-random.log`、`c4-final-shuffle.log`、`c4-final-asan.xml`、`c4-final-summary.csv`、`c4-final-samples.csv` 及对应的 `c4-final-crt-*.csv`。
+
 ## 五个容易出错的地方
 
 1. **折痕死锁**。交替投影到两堵墙会反复引入入墙分量。保留第一法线，第二面约束到交线。先用支承平面排除共面切向运动，防止内部边抢先命中。
@@ -194,8 +234,8 @@
 以下为项目已有 Linux 预设的构建入口，需先满足仓库依赖。
 
 ```bash
-targets="omg_coupling_tests omg_locomotion_tests omg_character_tests omg_physics_tests omg_rigid_tests omg_streaming_tests omg_island_tests omg_home_tests omg_planet_tests"
-filter='CharacterCoupling|CharacterLocomotion|CharacterKernel|Physics|Interior|PlanetTerrain'
+targets="omg_presentation_tests omg_xiangzhou_character_tests omg_xiangzhou_profile_tests omg_gltf_character_tests omg_coupling_tests omg_locomotion_tests omg_character_tests omg_physics_tests omg_rigid_tests omg_streaming_tests omg_island_tests omg_home_tests omg_planet_tests"
+filter='CharacterPresentation|CharacterCoupling|CharacterLocomotion|CharacterKernel|Physics|Interior|PlanetTerrain|^xiangzhou\.(character|profile)$|^gltf_character$'
 cmake --preset release
 cmake --build --preset release --target $targets omg_character_bench
 ctest --preset release --no-tests=error -R "$filter"
@@ -206,6 +246,8 @@ ctest --preset release --no-tests=error -R "$filter" --schedule-random --repeat 
 ./build/release/omg_character_bench build/character-samples.csv
 ./build/release/omg_character_bench --locomotion build/locomotion-samples.csv
 ./build/release/omg_character_bench --coupling build/coupling-samples.csv
+./build/release/omg_presentation_tests --gtest_shuffle --gtest_repeat=3 --gtest_random_seed=9721
+./build/release/omg_character_bench --presentation build/presentation-samples.csv
 cmake --preset asan
 cmake --build --preset asan --target $targets
 ctest --preset asan --no-tests=error -R "$filter"

@@ -1865,8 +1865,35 @@ owner = "physics-engineer"
 implementer = "physics-engineer"
 input = "7f205ae，角色单所有权、静态 BVH 和 glTF 角色"
 output = "请求容量、不可变展示帧、球扫相机、动画与确定性回放"
-paths = ["engine/physics", "game/character", "tests/character_presentation.cpp", "tests/character_animation.cpp", "tests/character_sweep.cpp", "tools/character_bench.cpp", "CMakeLists.txt", "docs/CHARACTER_CONTROLLER.md"]
+paths = ["engine/physics", "game/character", "tests/character_camera.cpp", "tests/character_coupling.cpp", "tests/xiangzhou_profile.cpp", "tests/character_presentation.cpp", "tests/character_animation.cpp", "tests/character_sweep.cpp", "tools/character_bench.cpp", "CMakeLists.txt", "docs/CHARACTER_CONTROLLER.md"]
 depends = ["OMG-CHARACTER-003"]
 acceptance = ["容量回归","球扫与零延迟相机","租约排空","支撑期锁脚","逐帧重放与时延"]
 branch = "codex/omg-character-001"
-status = "In Progress"
+candidate = "e0655d4e84946a5a844f534eb30ea42adc30e928c40c78576036c07dc1e9de20"
+status = "Completed"
+
+[task.gate.build]
+result = "passed"
+evidence = "e0655d4，Windows MSVC Hostx86 → x64，Ninja Release 14 目标构建与独立复核。build/c4-turn.log、c4-final-qa-build.log。"
+
+[task.gate.test]
+result = "passed"
+by = "test-engineer"
+evidence = "e0655d4，独立 Release 186/186，原 164 项无缺失，展示单跑 18/18。build/c4-final-qa.xml 与 c4-final-qa-presentation.xml。另有随机重复 372/372、展示乱序 54/54、MSVC ASan 186/186。"
+
+[task.gate.review]
+result = "passed"
+by = "independent-code-reviewer"
+evidence = "e0655d4 只读复审通过。已修复失效支撑、非法空甲板快照、平台转角插值和用户外观覆盖影响测试的问题。"
+
+[task.gate.static]
+result = "passed"
+evidence = "git diff --check 7f205ae..e0655d4 通过，Release 和 ASan 最终增量构建无编译警告。"
+
+[task.gate.interface]
+result = "passed"
+evidence = "e0655d4，双会话 120/240 Hz 逐帧比较香洲网格，角色定制、档案、glTF 测试通过。Windows 权限限制下采用 Junction。未做 GPU 或交互目视验证。"
+
+[task.gate.performance]
+result = "passed"
+evidence = "build/c4-final-summary.csv、c4-final-crt-summary.csv。展示更新 p95 7.8 / 5.4 / 6.1 µs，三类分配计数全零，完整网格另计。"
