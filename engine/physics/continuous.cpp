@@ -167,7 +167,10 @@ auto advance(const MotionPath &a, const PathB &b, V relativeVelocity, V anchor,
         const auto &y = b.at(t);
         const auto [axis, gap] = separation(x, y);
         if (gap <= tolerance) {
-            if (t == 0 && gap < -tolerance && angular == 0)
+            // A rigid pair has a discrete solver for initial overlap. A
+            // published body can already be inside the character's skin
+            // before its sweep, so a closing pair must still report t=0.
+            if (!skinCast && t == 0 && gap < -tolerance && angular == 0)
                 return {};
             // Reconstruct the actual features. Face-on contact applies the
             // resultant at the centroid, avoiding a fictitious corner torque.
@@ -210,7 +213,7 @@ auto advance(const MotionPath &a, const PathB &b, V relativeVelocity, V anchor,
                 t += dt;
                 continue;
             }
-            if (t == 0 && gap < -tolerance)
+            if (!skinCast && t == 0 && gap < -tolerance)
                 return {}; // closing initial penetration belongs to the discrete solver
             // A nearby shared edge can enter the tolerance band before its
             // neighbour's supporting face. Resolve any representable positive

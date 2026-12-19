@@ -260,6 +260,20 @@ TEST(CharacterCoupling, ChangingScenesInvalidatesClimbBeforeOldCoverage) {
     EXPECT_EQ(result.movement.rejection, ClimbRejection::targetChanged);
 }
 
+TEST(CharacterCoupling, IncomingPanelStartingInsideSkinCannotPassThrough) {
+    Room room(base);
+    r::World world(1, budget, {base});
+    const auto panel = world.create({1, {{r::Box{{.1f, 1, 1}}}}, {base + D(-.3605, 0, 1)},
+                                     {240, 0, 0}, {}, r::Motion::kinematic});
+    CharacterCoupling player(1, {base + D(0, 0, .001)});
+    ASSERT_EQ(world.step(gravity, ready).status, r::Status::advanced);
+    const auto hit = player.step(room.scene.view(), world, gravity, {}, {});
+    ASSERT_EQ(hit.movement.status, ok);
+    ASSERT_EQ(hit.obstruction, Obstruction::blocked);
+    EXPECT_TRUE(hit.pushes.empty());
+    EXPECT_GE(player.controller().current().foot.x - world.state(panel)->current.center.x, .36);
+}
+
 TEST(CharacterCoupling, DoorCannotCrossPlayerAlreadyInContactSkin) {
     Room room({});
     r::World world(1, budget);
