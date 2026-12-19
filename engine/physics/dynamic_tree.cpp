@@ -152,6 +152,28 @@ void DynamicTree::refit(Index i) {
     }
 }
 
+std::span<const std::uint32_t> DynamicTree::swept(glm::vec3 lo, glm::vec3 hi,
+                                                   std::span<Index> slots) const {
+    assert(slots.size() >= proxies_.size());
+    const Aabb sweep{lo, hi};
+    std::size_t count = 0;
+    const auto visit = [&](auto &&self, Index i) -> void {
+        const auto &node = nodes_[i];
+        if (!node.fat.overlaps(sweep))
+            return;
+        if (node.height) {
+            self(self, node.left);
+            self(self, node.right);
+        } else if (proxies_[i].tight.overlaps(sweep))
+            slots[count++] = i;
+    };
+    if (root_ != none)
+        visit(visit, root_);
+    auto out = slots.first(count);
+    std::ranges::sort(out, {}, [&](Index i) { return proxies_[i].id; });
+    return out;
+}
+
 void DynamicTree::cross(Index a, Index b, std::span<Pair> output, std::size_t &count) const {
     const auto &x = nodes_[a];
     const auto &y = nodes_[b];

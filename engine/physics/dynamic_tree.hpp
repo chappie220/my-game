@@ -27,6 +27,9 @@ class DynamicTree {
     // Returns exact required size. Only consume output when it fits.
     // Both within each pair and across pairs, order is by stable ID.
     [[nodiscard]] std::size_t pairs(std::span<Pair> output) const;
+    // Sorted by stable id. Storage is supplied by the owner, one entry per slot.
+    [[nodiscard]] std::span<const std::uint32_t> swept(glm::vec3 lo, glm::vec3 hi,
+                                                     std::span<std::uint32_t> slots) const;
     std::size_t reinsertions() const { return reinsertions_; }
 
   private:

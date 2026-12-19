@@ -123,6 +123,7 @@ struct World::Impl {
     Array<unsigned char> incident, selected;
     Array<Contact> history;
     Array<Event> events;
+    Array<Index> hits;
     DynamicTree tree;
     Pages pages;
     LocalFrame frame;
@@ -136,7 +137,7 @@ struct World::Impl {
     Impl(std::size_t n, Budget b, std::pmr::memory_resource &r)
         : resource(r), properties(n, &r), states(&r), base(n, &r), dx(n, &r), velocity(n + 1, &r),
           spin(n + 1, &r), rotations(n, &r), initial(n, &r), axes(n, &r), inverse(n, &r), incident(n, &r),
-          selected(n, &r), history(b.points, &r), events(b.events, &r), tree(n, r), pages(b, r) {
+          selected(n, &r), history(b.points, &r), events(b.events, &r), hits(n, &r), tree(n, r), pages(b, r) {
         states.reserve(n);
     }
 

@@ -124,16 +124,31 @@ Status World::Impl::integrate(const StepView &view, Result &result) try {
                     mark(b);
             }
         }
-        for (const auto &s : states) {
-            const auto i = s.handle.slot;
-            if (!selected[i])
-                continue;
-            for (const auto &other : states) {
-                const auto j = other.handle.slot;
-                if (s.id < other.id)
-                    pair(i, j);
-                else if (!selected[j])
-                    pair(j, i);
+        if (result.ccdBodies) {
+            // Impulses may have redirected either endpoint. Refit once per
+            // remaining interval, not once per source; include moving targets.
+            for (const auto &s : states) {
+                const auto i = s.handle.slot;
+                const auto &p = properties[i];
+                if (p.motion == Motion::fixed)
+                    continue;
+                const V start = base[i] + dx[i], end = start + velocity[i] * remaining;
+                const float radius = p.radius + skin;
+                tree.update(i, p.id, glm::min(start, end) - radius, glm::max(start, end) + radius,
+                            glm::abs(end - start) + skin);
+            }
+            for (const auto &s : states) {
+                const auto i = s.handle.slot;
+                if (!selected[i])
+                    continue;
+                const V start = base[i] + dx[i], end = start + velocity[i] * remaining;
+                const float radius = properties[i].radius + skin;
+                for (auto j : tree.swept(glm::min(start, end) - radius, glm::max(start, end) + radius, hits)) {
+                    if (s.id < properties[j].id)
+                        pair(i, j);
+                    else if (!selected[j])
+                        pair(j, i);
+                }
             }
         }
 

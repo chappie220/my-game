@@ -8,6 +8,24 @@
 namespace {
 using namespace omg::physics::rigid;
 
+TEST(PhysicsRigid, SweptQueryTenThousandProxies) {
+    omg::CountingResource memory;
+    DynamicTree tree(10000, memory);
+    std::array<std::uint32_t, 10000> scratch;
+    for (unsigned i = 0; i < scratch.size(); ++i) {
+        glm::vec3 center{float(i % 100), float(i / 100), 0};
+        tree.update(i, 10000 - i, center - .1f, center + .1f, glm::vec3(.2f));
+    }
+    auto before = memory.allocations();
+    for (unsigned y = 0; y < 100; ++y) {
+        auto hits = tree.swept({-.1f, float(y), 0}, {99, float(y), 0}, scratch);
+        ASSERT_EQ(hits.size(), 100u);
+        for (unsigned x = 0; x < 100; ++x)
+            ASSERT_EQ(hits[x], y * 100 + 99 - x);
+    }
+    EXPECT_EQ(before, memory.allocations());
+}
+
 TEST(PhysicsRigid, DynamicTreeAgainst100000RandomProxySets) {
     constexpr unsigned n = 16, rounds = 100000;
     constexpr unsigned maxPairs = n * (n - 1) / 2;
