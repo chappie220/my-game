@@ -55,6 +55,17 @@ TEST(PhysicsRigid, GeometryBoundaryRejectsDegenerateInputs) {
     EXPECT_THROW(ConvexHull(tetra, {{0,2,1}, {0,1,3}, {1,2,3}, {2,0,3}}), std::invalid_argument);
 }
 
+TEST(PhysicsRigid, BallInsideAcuteTetrahedronHasExitContact) {
+    const ConvexHull wedge({V(0),{3,0,0},{.4f,.25f,0},{.1f,.1f,2}},
+                           {{0,2,1},{0,1,3},{1,2,3},{2,0,3}});
+    for (V p : {V(.47f,.075f,.45f),V(.1f,.05f,1.f),V(.1f,.1f,2.f)}) {
+        const auto hit = collide(wedge,{},identity,Ball{.3f},p,identity,0);
+        ASSERT_TRUE(hit);
+        EXPECT_NEAR(glm::length(hit->normal),1,1.e-5);
+        EXPECT_LT(glm::dot(hit->points[0].b-hit->points[0].a,hit->normal),-.29f);
+    }
+}
+
 TEST(PhysicsRigid, RoundedFaceAndCornerContacts) {
     const auto horizontal = glm::mat3_cast(glm::angleAxis(std::numbers::pi_v<float> / 2, V(0,1,0)));
     const Capsule capsule{.1f,.35f};

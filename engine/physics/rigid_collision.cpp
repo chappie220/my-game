@@ -474,6 +474,28 @@ Result polyRound(const Poly &poly, Round round, float skin) {
         return nearest;
     }
 
+    // An embedded ball has no segment edge axes. The closest supporting
+    // plane determines the escape normal even at a rounded polygon boundary.
+    if (p == q) {
+        const V n = poly.normal(ref);
+        const V projected = p + (poly.plane(ref) - glm::dot(n,p)) * n;
+        auto polygon = poly.face(ref);
+        float distance2 = infinity;
+        V boundary;
+        unsigned edge = 0;
+        for (unsigned i = 0; i < polygon.size(); ++i) {
+            const V a = poly.vertex(polygon[i]);
+            const V d = poly.vertex(polygon[(i+1)%polygon.size()]) - a;
+            const V v = a + d * std::clamp(glm::dot(projected-a,d)/squared(d),0.f,1.f);
+            const float d2 = squared(projected-v);
+            if (d2 < distance2) {
+                boundary = v;
+                distance2 = d2;
+                edge = i;
+            }
+        }
+        return Patch{n,1,{{{boundary,p-n*round.radius,(Id{6}<<40)|(Id{ref}<<16)|edge}}}};
+    }
     float bestGap = -infinity;
     unsigned direction = 0;
     std::optional<V> axis;
