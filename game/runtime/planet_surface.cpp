@@ -1,4 +1,5 @@
 #include "game/runtime/planet_surface.hpp"
+#include "game/runtime/planet_water.hpp"
 #include "engine/planet/coordinates.hpp"
 #include "engine/renderer/render_world.hpp"
 
@@ -31,7 +32,7 @@ SurfaceSite replaySite(std::string_view name) {
 PlanetSurface::PlanetSurface(const Definition &def, const TileStream &stream, const Hit &ground,
                              D facing, const RuntimeConfig &config, c::Profile profile, bool third, double pitch)
     : config_(config), sim_(def, stream, ground, facing), profile_(profile), model_(config.characterAsset),
-      driver_(model_.legs(profile_)), camera_({.length = 4.15}), third_(third), pitch_(pitch) {}
+      driver_(model_.legs(profile_)), camera_({.length = 4.15}), third_(third), pitch_(pitch), definition_(def) {}
 
 void PlanetSurface::tick() {
     status_ = sim_.step(input_);
@@ -47,6 +48,13 @@ void PlanetSurface::present(double alpha, double elapsed) {
     const auto scene = sim_.view();
     const auto mode = third_ ? c::Perspective::third : c::Perspective::first;
     cameraView_ = camera_.update(snapshot, scene, alpha, elapsed, {input_.yaw, pitch_, mode});
+    const auto water = waterAt(definition_, scene, cameraView_.eye,
+                               glm::vec3(unitDirection(cameraView_.eye)), .09f);
+    if (const auto *column = std::get_if<p::Submerged>(&water))
+        eyeDepth_ = column->depth;
+    else if (std::holds_alternative<p::Dry>(water))
+        eyeDepth_ = 0;
+    // Pending retains the last verified optical medium.
     animation_ = driver_.update(snapshot, scene, alpha, elapsed);
     sample_ = snapshot.sample(alpha);
     const auto bodies = sim_.world().snapshot();
@@ -60,16 +68,16 @@ void PlanetSurface::present(double alpha, double elapsed) {
 // terminal frame is submitted to the GPU, independent of loading latency.
 void PlanetSurface::replayInputs(std::string_view name) {
     const bool hill = name == "hill", arm = name == "arm";
-    const unsigned ticks = name == "wade" ? 89 : name == "swim" ? 302 : name == "dive" ? 356 :
+    const unsigned ticks = name == "wade" ? 77 : name == "swim" ? 302 : name == "dive" ? 470 :
                            name == "push" ? 164 : name == "jump" ? 111 : name == "mantle" ? 139 :
-                           hill ? 50 : arm ? 32 : 90;
-    pitch_ = arm ? .055 : hill ? -.27 : coast(name) ? -.14 : -.18;
+                           hill ? 58 : arm ? 32 : 90;
+    pitch_ = arm ? -.092 : hill ? -.27 : name == "swim" ? -.25 : -.18;
     const auto start = sim_.current().foot;
     const auto bodies = sim_.world().snapshot().bodies;
     const auto box = bodies.empty() ? std::optional<D>{} : bodies.front().current.center;
     for (unsigned n = 0; n < ticks; ++n) {
         if (hill && n == 0)
-            input_.yaw = {1, 1.21};
+            input_.yaw = {1, 1.45};
         if ((name == "jump" || name == "crouch") && n == 0)
             input_.yaw = {1, -1.5};
         input_.forward = float(hill || coast(name) || (name == "push" && n >= 90) ||
@@ -83,17 +91,26 @@ void PlanetSurface::replayInputs(std::string_view name) {
         if (n + 1 == ticks) {
             if (name == "push" || name == "before" || name == "mantle")
                 input_.yaw = {2, .79};
-            if (coast(name)) input_.yaw = {2, -.72};
+            if (coast(name)) input_.yaw = {2, -1.26};
+            if (name == "jump" || name == "crouch") input_.yaw = {2, -.47};
         }
         present(1., 1./60.);
     }
-    std::clog << std::format("[PlanetCharacter] {} ticks={} state={} distance={:.3f} arm={:.4f} pushes={} box_m={:.4f} ik={:.2f},{:.2f}\n",
-        name, ticks, label(), glm::distance(start, sim_.current().foot), cameraView_.arm, sim_.pushes(),
+    std::clog << std::format("[PlanetCharacter] {} ticks={} state={} distance={:.3f} arm={:.4f} depth={:.3f} pushes={} box_m={:.4f} ik={:.2f},{:.2f}\n",
+        name, ticks, label(), glm::distance(start, sim_.current().foot), cameraView_.arm, eyeDepth_, sim_.pushes(),
         box ? glm::distance(*box, cargo_[0].center) : 0., animation_.feet[0].weight, animation_.feet[1].weight);
 }
 
 void PlanetSurface::update(const TileStream &stream, const InputState &keys, const FrameTiming &time) {
     sim_.sync(stream);
+    if (terrainEpoch_ != stream.stats().epoch) {
+        terrainEpoch_ = stream.stats().epoch;
+        std::erase_if(beds_, [&](const auto &entry) {
+            return std::ranges::none_of(stream.active(), [&](const Lease &tile) {
+                return tile->patch == entry.first && tile->checksum == entry.second.first;
+            });
+        });
+    }
     if (!config_.surfaceReplay.empty()) {
         if (!sim_.committed().tick)
             replayInputs(config_.surfaceReplay);
@@ -141,6 +158,43 @@ std::string_view PlanetSurface::label() const {
     case Underwater: return "UNDERWATER";
     }
     std::unreachable();
+}
+
+// Under water replace the opaque water skin with the exact stitched
+// collision bed. Only active nearby tiles need a second GPU mesh.
+std::shared_ptr<const Mesh> PlanetSurface::terrainMesh(const Lease &tile) {
+    if (eyeDepth_ == 0 || tile->patch.tile.level < 15)
+        return {tile, &tile->mesh};
+    const auto found = beds_.find(tile->patch);
+    if (found != beds_.end())
+        return found->second.second;
+    auto bed = std::make_shared<Mesh>(tile->mesh);
+    for (std::size_t i = 0; i < bed->vertices.size(); ++i) {
+        auto &v = bed->vertices[i];
+        const auto position = tile->collision[i];
+        v.position = relativeFloat(position, tile->origin);
+        if (v.metalRough.x >= .5f) {
+            v.metalRough = {0, .85f};
+            v.albedo = {.32f, .395f, .29f};
+        }
+    }
+    std::array<glm::vec3, (cells+1)*(cells+1)> normals{};
+    for (std::size_t i = 0; i < bed->indices.size(); i += 3) {
+        auto &a = bed->vertices[bed->indices[i]], &b = bed->vertices[bed->indices[i+1]];
+        auto &c = bed->vertices[bed->indices[i+2]];
+        const auto n = glm::cross(b.position-a.position, c.position-a.position);
+        for (std::size_t j = 0; j < 3; ++j)
+            normals[bed->indices[i+j]] += n;
+    }
+    // Stitched edges deliberately leave odd midpoints unreferenced.
+    for (auto index : bed->indices) {
+        const auto length = glm::length(normals[index]);
+        if (!(length > 0)) throw std::logic_error("degenerate active bed");
+        bed->vertices[index].normal = normals[index] / length;
+    }
+    bed->finalize();
+    beds_.emplace(tile->patch, std::pair{tile->checksum, bed});
+    return bed;
 }
 
 void PlanetSurface::draw(Frame &frame, unsigned width, unsigned height) {

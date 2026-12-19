@@ -21,6 +21,8 @@ class PlanetSurface {
                   const RuntimeConfig &, character::Profile, bool third, double pitch);
     void update(const TileStream &, const InputState &, const FrameTiming &);
     void draw(Frame &, unsigned width, unsigned height);
+    float eyeDepth() const { return eyeDepth_; }
+    std::shared_ptr<const Mesh> terrainMesh(const Lease &);
     const character::CameraView &camera() const { return cameraView_; }
     const physics::CharacterPose &pose() const { return sim_.current(); }
     bool thirdPerson() const { return third_; }
@@ -42,6 +44,10 @@ class PlanetSurface {
     SurfaceInput input_;
     bool third_;
     double pitch_;
+    const Definition &definition_;
+    float eyeDepth_{};
+    std::map<Patch, std::pair<std::uint64_t, std::shared_ptr<const Mesh>>> beds_;
+    std::uint64_t terrainEpoch_{};
     std::optional<character::Pose> skinned_;
     xiangzhou::AvatarMeshes meshes_;
     std::string_view label_;

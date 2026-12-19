@@ -75,7 +75,7 @@ struct Atmosphere {
     glm::vec4 moonDirection{};  // direction, illuminated fraction
     glm::vec4 cloudParams{};    // thickness (m), darkness, cirrus fraction, convection
     glm::vec4 windPlanet{};     // wind (m/s), planet radius (m)
-    // UNORM8 pairs (wet/snow, frost/hail, dust/urban), clearance (m).
+    // UNORM8 pairs (wet/snow, frost/hail, dust/urban), clearance (negative under water, m).
     // Bit 16 on the third lane marks a sheltered camera.
     glm::vec4 weatherSurface{};
     glm::vec4 fogLightning{};   // extinction (/m), scale height (m), flash intensity, turbidity

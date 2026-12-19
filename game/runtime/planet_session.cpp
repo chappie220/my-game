@@ -643,6 +643,8 @@ void Session::draw(Frame &frame, D eye, D forward) {
     }
   }
   const auto sun = environment_->light(frame, up, state_.altitude, urbanDensity, ready_).sun;
+  if (surface_ && surface_->eyeDepth() > 0)
+    frame.atmosphere.weatherSurface.w = -surface_->eyeDepth();
   const float width = float(std::clamp(state_.altitude * 3., 16., 50000.));
   frame.shadows = config_.shadows && state_.altitude < 20000;
   frame.shadowStrength = 1.f - glm::smoothstep(13000.f,20000.f,float(state_.altitude));
@@ -660,7 +662,7 @@ void Session::draw(Frame &frame, D eye, D forward) {
   for (const auto &tile : stream_.uploads())
     frame.residentMeshes.emplace_back(tile, &tile->mesh);
   for (const auto &tile : stream_.active()) {
-    auto mesh = std::shared_ptr<const Mesh>(tile, &tile->mesh);
+    auto mesh = surface_ ? surface_->terrainMesh(tile) : std::shared_ptr<const Mesh>(tile, &tile->mesh);
     frame.residentMeshes.push_back(mesh);
     const auto model =
         glm::translate(glm::mat4(1), relativeFloat(tile->origin, eye));

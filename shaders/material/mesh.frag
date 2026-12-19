@@ -459,7 +459,9 @@ void main() {
     bool paved = maps!=0u && tag>=11 && tag<=16;
     bool meadow = paved && tag==15;
     bool concrete = tag==13 || tag==14;
-    bool planetTerrain = surfaceData.x >= 0. && surfaceData.y >= 1. && surfaceData.y < 1.5;
+    // Sea level encodes exactly one. Perspective interpolation may put
+    // adjacent fragments one ULP on opposite sides of this boundary.
+    bool planetTerrain = surfaceData.x >= 0. && surfaceData.y >= .999999 && surfaceData.y < 1.5;
     bool forest = planetTerrain && maps!=0u;
     float soilCoverage = 0.;
     vec2 uv = texCoord;
@@ -736,6 +738,19 @@ void main() {
         }
         albedo = mix(albedo,vec3(.81,.88,.96),field.y*land);
     }
+    // Use the planet-fixed metric chart, not the per-tile climate UV.
+    // A small wind drift only affects the normals, never the water level.
+    if (forest && climate && surfaceData.x > .12) {
+        water = smoothstep(.12, .52, surfaceData.x);
+        vec2 drift = vec2(.18, -.11) * scene.weatherMotion.x;
+        vec2 waves = ripple(4.*uv + drift, footprint)
+                   + .052*slopeField(uv*vec2(17.,39.)-drift*2.,footprint*9.75)
+                   + .027*slopeField(uv*vec2(82.,48.)+drift*5.,footprint*20.5);
+        N = unitVector(N + water * (waves.x*T + waves.y*B));
+        float shore = 1. - smoothstep(.5, .93, surfaceData.x);
+        vec3 column = mix(vec3(.009,.076,.114),vec3(.037,.24,.218),shore);
+        albedo = mix(albedo, column, water);
+    }
     // WindowBand::proxy encodes the actual opening schedule in the two
     // material channels. Physical glass keeps the same tint and roughness.
     float glazing = 0.;
@@ -819,7 +834,7 @@ void main() {
     Surface s = Surface(albedo, mix(vec3(.04), albedo, metal), metal, clamp(drawData.emissiveRough.w, .05, 1.));
     if (tag>=4 && tag<=8) detailSurface(s,N,T,B,tag,surfaceData.x,texCoord,uvPixel,maps!=0u);
     else if (surfaceData.y < 0.) s.rough = mix(.69,.225,glazing);
-    else if (survey) {
+    else if (survey || water > 0.) {
         s.rough = mix(.78, .19, water);
         s.f0 = mix(s.f0, vec3(.0204), water);
     } else if (!paved && scene.settings.w > 0.)
@@ -913,7 +928,7 @@ void main() {
     for (int i = 0; i < count; ++i)
         direct += localContribution(scene.lights[i],s,N,V,T,tag,responseParam,orm.a,sharp);
     vec3 indirect;
-    if (survey) {
+    if (survey || water > 0.) {
         // Use the actual radial surface, independent of which face of the
         // planet the survey occupies. The wind perturbs only the light.
         float skyElevation = clamp(dot(reflect(-V, N), geom), 0., 1.);
