@@ -40,3 +40,7 @@ struct CharacterSnapshot {
 CharacterSnapshot capture(const CharacterCoupling &, const CoupledResult &, const rigid::World &,
                           YawSample consumed, std::optional<GridFrames> = {});
 } // namespace omg::physics
+
+namespace omg::physics {
+class CharacterExchange;
+}
