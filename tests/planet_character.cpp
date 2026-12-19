@@ -1,0 +1,122 @@
+#include "game/runtime/planet_physics.hpp"
+#include "game/runtime/planet_water.hpp"
+#include "engine/persistence/world_save.hpp"
+#include "engine/planet/coordinates.hpp"
+#include "engine/terrain/collision.hpp"
+
+#include <chrono>
+#include <gtest/gtest.h>
+#include <thread>
+
+namespace {
+using namespace omg::planet;
+namespace p = omg::physics;
+using D = glm::dvec3;
+constexpr D meadow{-.2035210376, .3498218489, .9144418305};
+constexpr D slope{-.782288991768762, -.163092245193329, .601186204861034};
+constexpr auto advanced = p::CharacterStepStatus::advanced;
+
+struct Zone {
+    Definition def;
+    omg::TaskSystem workers{3};
+    omg::ResourceManager resources{workers};
+    TileStream stream{resources, def, 16, 32, 128, playableTerrain, "bed/"};
+    D up, front;
+    std::vector<Request> requests;
+
+    Zone(D point, double heading) : up(unitDirection(point)) {
+        const auto axes = Tangent::at(up).axes;
+        front = axes[1] * std::cos(heading) + axes[0] * std::sin(heading);
+        const auto t = locate(up, 19);
+        for (int x = -1; x <= 1; ++x)
+            for (int y = -1; y <= 1; ++y)
+                requests.push_back({{{t.face, t.level, t.x + x, t.y + y}, 0}, 1, 0});
+        load(requests);
+    }
+    void load(std::span<const Request> next) {
+        const auto limit = std::chrono::steady_clock::now() + std::chrono::seconds(30);
+        do {
+            stream.update(next);
+            stream.submitted();
+            std::this_thread::yield();
+        } while (!stream.settled() && std::chrono::steady_clock::now() < limit);
+        ASSERT_TRUE(stream.settled());
+    }
+    Hit floor() const {
+        for (auto &tile : stream.active())
+            if (auto h = ground(def, *tile, up))
+                return *h;
+        throw std::logic_error("no active floor");
+    }
+};
+
+TEST(PlanetCharacter, DeferredPushOnStitchedGroundAndFrozenInput) {
+    Zone zone(meadow, 0);
+    PlanetPhysics play(zone.def, zone.stream, zone.floor(), zone.front);
+    ASSERT_EQ(play.world().snapshot().bodies.size(), 2u);
+    for (int i = 0; i < 120; ++i)
+        ASSERT_EQ(play.step({}), advanced);
+    const auto start = play.world().snapshot().bodies.front().current.center;
+    for (int i = 0; i < 86; ++i)
+        ASSERT_EQ(play.step({1}), advanced) << i;
+    const auto end = play.world().snapshot().bodies.front().current.center;
+    EXPECT_GT(play.pushes(), 0u);
+    EXPECT_GT(glm::dot(end - start, zone.front), .3);
+    const auto prior = play.committed();
+    zone.load({});
+    play.sync(zone.stream);
+    SurfaceInput input;
+    input.yaw = {1, .23};
+    for (int i = 0; i < 600; ++i) {
+        ASSERT_EQ(play.step(input), p::CharacterStepStatus::waitingForCoverage);
+        ASSERT_EQ(play.committed().sample(.25).foot, prior.current.foot);
+        ASSERT_EQ(play.committed().velocity, prior.velocity);
+        ASSERT_EQ(play.committed().consumed, prior.consumed);
+    }
+    zone.load(zone.requests);
+    play.sync(zone.stream);
+    ASSERT_EQ(play.step(input), advanced);
+    EXPECT_EQ(play.committed().consumed, input.yaw);
+    EXPECT_EQ(play.committed().tick, prior.tick + 1);
+}
+
+TEST(PlanetCharacter, UnrestrainedLoadSlidesOnActualHillside) {
+    Zone zone(slope, 3.05246);
+    PlanetPhysics play(zone.def, zone.stream, zone.floor(), zone.front);
+    ASSERT_FALSE(play.world().snapshot().bodies.empty());
+    const auto start = play.world().snapshot().bodies.front().current.center;
+    for (int i = 0; i < 100; ++i)
+        ASSERT_EQ(play.step({}), advanced);
+    const auto end = play.world().snapshot().bodies.front().current.center;
+    EXPECT_GT(glm::dot(end - start, zone.front), .2);
+    EXPECT_LT(glm::length(end), glm::length(start));
+}
+
+TEST(PlanetCharacter, SurfacePoseAndAppearanceRoundTripThroughWorldSave) {
+    Zone zone(meadow, .15);
+    PlanetPhysics play(zone.def, zone.stream, zone.floor(), zone.front);
+    for (int i = 0; i < 20; ++i)
+        ASSERT_EQ(play.step({1}), advanced);
+    const auto &pose = play.current();
+    WorldSave slot;
+    slot.expedition.up = unitDirection(pose.foot);
+    const auto axes = Tangent::at(slot.expedition.up).axes;
+    slot.expedition.heading = std::atan2(glm::dot(D(pose.forward), axes[0]), glm::dot(D(pose.forward), axes[1]));
+    slot.expedition.altitude = 1.75;
+    slot.hour = 13;
+    slot.pitch = .2;
+    slot.profile = omg::character::randomize(zone.def.seed);
+    slot.thirdPerson = true;
+    const auto path = std::filesystem::temp_directory_path() /
+        ("omg-ground-" + std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()));
+    saveWorld(path, zone.def, slot);
+    const auto restored = loadWorld(path, zone.def);
+    std::filesystem::remove(path);
+    ASSERT_TRUE(restored);
+    EXPECT_EQ(restored->expedition.up, slot.expedition.up);
+    EXPECT_EQ(restored->expedition.heading, slot.expedition.heading);
+    EXPECT_EQ(restored->profile, slot.profile);
+    EXPECT_EQ(restored->thirdPerson, slot.thirdPerson);
+    EXPECT_FALSE(restored->grounded);
+}
+} // namespace
