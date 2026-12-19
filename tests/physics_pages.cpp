@@ -142,16 +142,37 @@ TEST(PhysicsStreaming, NoPartialPlanetLodOrDoubleCoverage) {
 
 TEST(PhysicsStreaming, AsyncReplayAcrossTenThousandReplacements) {
     constexpr unsigned rounds = 10000;
-    const Grid grid{anchor - D(2), 4, {2, 1, 1}};
-    StaticTable live(grid, 4), reference(grid, 4);
+    const std::array keys{ChunkKey{1, 1, 4, 1, 1, 1, 2}, ChunkKey{1, 2, 0, 0, 0, 0, 0}};
+    const PlanetCover cover{anchor - D(1.e6, 1.e5, 1.e6), keys};
+    StaticTable live(cover, 4), reference(cover, 4);
     PagePair queue(4), replay(4);
-    const Lease left = layer({1, 1}, anchor);
-    const Lease right = layer({1, 2}, anchor + D(4, 0, 0));
-    const auto delta = D(4, 0, 0);
-    const auto seam = anchor + D(2, 0, 0);
+    // On the +Z / +X boundary a point with local height z is at x=z.
+    const auto delta = D(4, 0, 4);
+    const auto seam = anchor;
+    auto decks = [&](unsigned side) {
+        std::vector<WorldTriangle> source;
+        for (const auto &p : {anchor, anchor + delta}) {
+            const D u(side ? 2. : -2., 0, 0), v(0, 2, 0), a = p - v * .5;
+            source.push_back({a, a + u, a + u + v, source.size() + 1});
+            source.push_back({a, a + u + v, a + v, source.size() + 1});
+        }
+        return cook(keys[side], 1, {anchor, glm::dmat3(1)}, source);
+    };
+    const auto left = decks(0), right = decks(1);
+    const Gravity gravity(glm::vec3(0, 0, -9.81f));
+    World flight(2, {8, 16, 48, 4}), control(2, {8, 16, 48, 4});
+    for (auto *world : {&flight, &control}) {
+        world->create({101, {{Ball{.25f}}}, {anchor + D(0, 0, .25)}});
+        world->create({102, {{Ball{.25f}}}, {anchor + delta + D(0, 0, .25)}});
+    }
     std::uint64_t digest = 0, expected = 0;
-    auto record = [&](const StaticView &view, std::uint64_t &hash) {
+    auto record = [&](World &world, const StaticView &view, std::uint64_t &hash) {
         EXPECT_EQ(view.coverage({seam, seam, .1f}), Coverage::ready);
+        const auto result = world.step(gravity, view);
+        ASSERT_EQ(result.status, Status::advanced);
+        ASSERT_EQ(result.staticPoints, 2u);
+        for (const auto &contact : world.contacts())
+            hash = hash * 0x100000001b3ULL ^ (contact.a + contact.b * 137 + contact.feature);
         for (auto p : {anchor, anchor + delta}) {
             const auto hit = std::get<Hit>(cast(view, {p + D(0, 0, 1), {0, 0, -1}, 2}));
             hash = (hash * 0x100000001b3ULL) ^ ((hit.object << 32) + hit.feature + view.epoch());
@@ -192,8 +213,8 @@ TEST(PhysicsStreaming, AsyncReplayAcrossTenThousandReplacements) {
         ASSERT_EQ(seal(replay, {tick, tick, obsolete}), Publish::accepted);
         ASSERT_EQ(commit(live, queue, tick), Commit::applied);
         ASSERT_EQ(commit(reference, replay, tick), Commit::applied);
-        record(live.view(), digest);
-        record(reference.view(), expected);
+        record(flight, live.view(), digest);
+        record(control, reference.view(), expected);
 
         const std::array<Command, 2> withdraw{Unmount{{0, i}, left->key}, Unmount{{1, i}, right->key}};
         auto publish = pool.submit([&] {
@@ -211,6 +232,13 @@ TEST(PhysicsStreaming, AsyncReplayAcrossTenThousandReplacements) {
         ASSERT_EQ(seal(replay, {tick + 1, tick + 1, withdraw}), Publish::accepted);
         ASSERT_EQ(commit(reference, replay, tick + 1), Commit::applied);
         ASSERT_EQ(live.view().coverage({seam, seam, .1f}), Coverage::pending);
+        const auto lo = flight.snapshot().bodies[0].current.center;
+        const auto hi = flight.snapshot().bodies[1].current.center;
+        ASSERT_EQ(flight.step(gravity, live.view()).status, Status::waitingForCoverage);
+        ASSERT_EQ(control.step(gravity, reference.view()).status, Status::waitingForCoverage);
+        ASSERT_EQ(flight.snapshot().bodies[0].current.center, lo);
+        ASSERT_EQ(flight.snapshot().bodies[1].current.center, hi);
+        ASSERT_EQ(digest, expected);
         ASSERT_EQ(live.reclaim(), 2u);
         ASSERT_EQ(reference.reclaim(), 2u);
     }

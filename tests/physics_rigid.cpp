@@ -220,7 +220,7 @@ TEST(PhysicsRigid, CoverageAndCapacityAreAtomic) {
         ASSERT_EQ(w.step(earth, missing).status, Status::waitingForCoverage);
         unchanged();
         for (const double alpha : {0., .25, .5, 1.}) {
-            std::array<Pose,3> poses;
+            std::array<Pose, 3> poses;
             w.snapshot().interpolate(alpha, poses);
             EXPECT_EQ(poses[2].center, before.current.center);
             EXPECT_EQ(poses[2].rotation, before.current.rotation);
@@ -271,21 +271,21 @@ TEST(PhysicsRigid, GenerationReuseDoesNotResurrectContacts) {
 }
 
 TEST(PhysicsRigid, AnchorReuseAndNoGridJumpAt128Metres) {
-    World w(3,budget);
-    w.configure({1./60,4,2});
-    auto lead = ball(1,{127.999,0,0});
+    World w(3, budget);
+    w.configure({1. / 60, 4, 2});
+    auto lead = ball(1, {127.999, 0, 0});
     lead.velocity.x = .12f;
     w.create(lead);
-    w.create(ball(2,{-2,0,0}));
-    w.create(ball(3,{-3,0,0}));
-    for (unsigned i=0;i<2;++i) {
-        const auto r=w.step(vacuum,ready);
-        EXPECT_EQ(r.status,Status::advanced);
-        EXPECT_EQ(r.reinsertions,0u);
-        EXPECT_EQ(r.narrowTests,1u);
-        EXPECT_EQ(r.anchorRefreshes,3u);
+    w.create(ball(2, {-2, 0, 0}));
+    w.create(ball(3, {-3, 0, 0}));
+    for (unsigned i = 0; i < 2; ++i) {
+        const auto r = w.step(vacuum, ready);
+        EXPECT_EQ(r.status, Status::advanced);
+        EXPECT_EQ(r.reinsertions, 0u);
+        EXPECT_EQ(r.narrowTests, 1u);
+        EXPECT_EQ(r.anchorRefreshes, 3u);
     }
-    EXPECT_GT(w.snapshot().bodies.front().current.center.x,128.);
+    EXPECT_GT(w.snapshot().bodies.front().current.center.x, 128.);
 }
 
 TEST(PhysicsRigid, NearParallelCapsulesAndDistantSubmetreContact) {
