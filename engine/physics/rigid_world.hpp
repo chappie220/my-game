@@ -18,6 +18,12 @@ struct Schedule {
     unsigned substeps = 1, iterations = 8;
     unsigned toiBudget = 4;
 };
+struct Execution {
+    unsigned workers = 1;
+    bool sleeping = false;
+    bool simd = true;
+    unsigned colorThreshold = 16;
+};
 struct Spring {
     float stiffness, damping;
 };
@@ -45,6 +51,7 @@ struct Body {
     Filter filter{};
     Material material{.6f, .4f, 0};
     bool continuous{};
+    bool allowSleep = true;
 };
 using BodyHandle = Handle<struct RigidTag>;
 struct State {
@@ -80,6 +87,7 @@ struct Result {
     float maxDepth;                   // peak over all substeps
     std::size_t reinsertions{}, narrowTests{}, anchorRefreshes{};
     std::size_t staticPoints{}, ccdBodies{}, toiEvents{};
+    std::size_t active{}, sleeping{}, islands{}, colors{}, wideBatches{};
 };
 
 class Gravity {
@@ -88,6 +96,7 @@ class Gravity {
     Gravity(glm::dvec3 center, float magnitude);
     glm::vec3 uniform() const { return acceleration_; }
     bool radial() const { return center_.has_value(); }
+    bool operator==(const Gravity &) const = default;
     glm::vec3 at(glm::dvec3 position) const;
 
   private:
@@ -107,6 +116,12 @@ class World {
     void destroy(BodyHandle);
     bool alive(BodyHandle) const;
     void configure(Schedule, std::optional<Spring> = std::nullopt);
+    void execution(Execution);
+    void setVelocity(BodyHandle, glm::vec3 velocity, glm::vec3 spin = {});
+    void impulse(BodyHandle, glm::vec3 linearImpulse);
+    void replaceShape(BodyHandle, std::vector<Part>);
+    bool sleeping(BodyHandle) const;
+    BodyId island(BodyHandle) const;
     void reframe(LocalFrame);
     void reserve(Budget);
     [[nodiscard]] Result step(const Gravity &, const CoverageQuery &);
