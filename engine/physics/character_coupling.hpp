@@ -43,6 +43,7 @@ struct CoupledResult {
     DoorStatus door;
     std::optional<rigid::BodyHandle> support;
     std::span<const PushRequest> pushes; // borrowed until next step or space change
+    float appliedYaw{}; // zero on rollback
 };
 
 class CharacterCoupling {
@@ -53,6 +54,7 @@ class CharacterCoupling {
                                      LocomotionInput, std::optional<DoorMotion> = std::nullopt);
     void enter(const rigid::LocalGrid &);
     void leave(const rigid::LocalGrid &);
+    float fixedDelta() const { return config_.locomotion.body.fixedDelta; }
     bool inGrid() const { return local_; }
     const CharacterLocomotion &locomotion() const { return locomotion_; }
     const CharacterController &controller() const { return locomotion_.controller(); }

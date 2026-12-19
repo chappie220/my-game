@@ -49,17 +49,14 @@ CameraView CharacterCamera::update(const physics::CharacterSnapshot &s, const ri
                      (s.consumed.sequence == latest_->sequence && s.consumed != *latest_))))
         throw std::invalid_argument("inconsistent camera input");
 
-    const auto pose = s.sample(alpha);
+    // Bring both ends of the interpolation interval to the same input
+    // sequence. Carrier rotation and gravity alignment still interpolate.
+    auto previous = s.previous;
+    previous.forward = glm::angleAxis(s.appliedYaw, previous.up) * previous.forward;
+    const auto pose = physics::interpolate(previous, s.current, alpha);
     const auto frame = s.frame(alpha);
     const D up = glm::normalize(D(pose.up));
-    // Interpolating the simulated heading would replay part of the last
-    // mouse delta. Transport the committed heading onto the sampled horizon.
-    const D axis = glm::normalize(D(s.current.up));
-    const double dot = glm::dot(axis, up);
-    const auto transport = dot < -1. + 1.e-12
-        ? glm::dquat(0., glm::normalize(D(s.current.forward)))
-        : glm::normalize(glm::dquat(1. + dot, glm::cross(axis, up)));
-    const D look = glm::angleAxis(yaw, up) * (transport * D(s.current.forward));
+    const D look = glm::angleAxis(yaw, up) * D(pose.forward);
     const D left = glm::normalize(glm::cross(up, look));
     const double pitch = std::clamp(input.pitch, -config_.maxPitch, config_.maxPitch);
     const D forward = std::cos(pitch) * glm::cross(left, up) + std::sin(pitch) * up;

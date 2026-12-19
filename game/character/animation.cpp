@@ -56,7 +56,7 @@ FootContact probe(const r::StaticView& scene, const physics::CharacterSnapshot& 
     if(glm::dot(contact.normal,V(vertical))<0) contact.normal=-contact.normal;
     if(onDeck) {
         const auto pose=snap.deck->sample(alpha);
-        contact.body=snap.deck->body.handle;
+        contact.body=snap.deck->state().handle;
         contact.localAnchor=glm::inverse(glm::dquat(pose.rotation))*(hit->point-pose.center);
     }
     return contact;
@@ -108,7 +108,7 @@ AnimationFrame CharacterAnimationDriver::update(const physics::CharacterSnapshot
     V speed=snap.velocity;
     V previous=snap.previous.forward;
     if(snap.deck) {
-        const auto& b=snap.deck->body;
+        const auto& b=snap.deck->state();
         speed-=b.velocity+glm::cross(b.spin,V(p.foot-b.current.center));
         previous=b.current.rotation*(glm::conjugate(b.previous.rotation)*previous);
     }
@@ -118,7 +118,7 @@ AnimationFrame CharacterAnimationDriver::update(const physics::CharacterSnapshot
                                  glm::dot(previous,p.forward));
     const float response=-std::expm1(-16.f*float(dt));
     auto blend=[&](float& value,float goal){ value+=(goal-value)*response; };
-    blend(frame.turn,std::clamp(angle*60.f/(2*pi),-1.f,1.f));
+    blend(frame.turn,std::clamp(angle/(snap.fixedDelta*2*pi),-1.f,1.f));
     auto& pose=frame.pose;
     auto& motion=*pose.motion;
     motion.turn=frame.turn;
@@ -148,7 +148,7 @@ AnimationFrame CharacterAnimationDriver::update(const physics::CharacterSnapshot
         const auto& old=plant.contact;
         const bool stance=swing==0 || pose.gait_weight<.05f;
         const bool keep=stance && old.locked && scene_==scene.scene() &&
-                        (!old.body || (snap.deck && snap.deck->body.handle==*old.body));
+                        (!old.body || (snap.deck && snap.deck->state().handle==*old.body));
         const D predicted=keep ? anchor(old,snap,alpha) : sample.foot+D(model*sole);
         auto contact=walk ? probe(scene,snap,alpha,predicted,D(sample.up)) : FootContact{};
         const bool valid=contact.status==FootProbe::hit;

@@ -67,7 +67,8 @@ CoupledResult CharacterCoupling::step(const rigid::StaticView &scene, const rigi
         const auto state = locomotion_.state();
         return CoupledResult{{status, state, state, Action::none, {}, StanceChange::unchanged},
                              Obstruction::clear, DoorStatus::unchanged,
-                             anchor_ ? std::optional(anchor_->handle) : std::nullopt, {}};
+                             anchor_ && world.alive(anchor_->handle) ? std::optional(anchor_->handle)
+                                                                     : std::nullopt, {}};
     };
     auto next = locomotion_;
     Interactions ctx{world, config_, id_, next.tick(), requests_, {}, {}};
@@ -168,6 +169,6 @@ CoupledResult CharacterCoupling::step(const rigid::StaticView &scene, const rigi
     if (door)
         door->leaf.angle_ = ctx.door->angle;
     return {result, ctx.obstruction, ctx.door ? ctx.door->status : DoorStatus::unchanged,
-            support ? std::optional(support->handle) : std::nullopt, ctx.requests.first(ctx.count)};
+            support ? std::optional(support->handle) : std::nullopt, ctx.requests.first(ctx.count), input.yaw};
 }
 } // namespace omg::physics

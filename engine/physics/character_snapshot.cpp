@@ -76,9 +76,15 @@ struct PartRay {
 };
 } // namespace
 
+DeckSnapshot::DeckSnapshot(const rigid::World &world, rigid::BodyHandle handle, CharacterStepStatus status)
+    : geometry_(world.geometry(handle)), body_(*world.state(handle)) {
+    if (status != CharacterStepStatus::advanced)
+        body_.previous = body_.current;
+}
+
 Pose DeckSnapshot::sample(double alpha) const {
     Pose out;
-    rigid::Snapshot{{&body, 1}}.interpolate(alpha, {&out, 1});
+    rigid::Snapshot{{&body_, 1}}.interpolate(alpha, {&out, 1});
     return out;
 }
 
@@ -91,14 +97,14 @@ std::optional<rigid::Hit> DeckSnapshot::probe(const rigid::WorldRay &ray, double
     const M axes(glm::normalize(glm::dquat(pose.rotation)));
     const D direction = ray.direction / length;
     std::optional<rigid::Hit> best;
-    for (std::size_t i = 0; i < geometry->size(); ++i) {
-        const auto &part = (*geometry)[i];
+    for (std::size_t i = 0; i < geometry_->size(); ++i) {
+        const auto &part = (*geometry_)[i];
         const M rotation = axes * M(part.axes);
         const M inverse = glm::transpose(rotation);
         PartRay local{inverse * ((ray.origin - pose.center) - axes * D(part.offset)),
                       inverse * direction, best ? best->distance : ray.maxDistance};
         if (auto hit = std::visit(local, part.shape))
-            best = rigid::Hit{body.id, i, hit->distance, ray.origin + direction * hit->distance,
+            best = rigid::Hit{body_.id, i, hit->distance, ray.origin + direction * hit->distance,
                               glm::normalize(rotation * hit->normal)};
     }
     return best;
@@ -130,23 +136,18 @@ CharacterSnapshot capture(const CharacterCoupling &actor, const CoupledResult &r
     const auto &m = result.movement;
     const bool landed = m.from == LocomotionState::Airborne && c.support() == Support::grounded;
     CharacterSnapshot s{c.previous(), c.current(), c.velocity(), c.support(), m.to, m.action, landed,
-                        actor.locomotion().tick(), consumed, grid, {}};
-    if (result.support) {
-        auto geometry = world.geometry(*result.support);
-        s.deck.emplace(*world.state(*result.support), std::move(geometry));
-    }
-    if (m.status != CharacterStepStatus::advanced) {
-        if (s.deck)
-            s.deck->body.previous = s.deck->body.current;
-        if (s.grid)
-            s.grid->previous = s.grid->current;
-    }
+                        actor.locomotion().tick(), consumed, grid, {}, result.appliedYaw, actor.fixedDelta()};
+    if (result.support)
+        s.deck.emplace(world, *result.support, m.status);
+    if (m.status != CharacterStepStatus::advanced && s.grid)
+        s.grid->previous = s.grid->current;
     return s;
 }
 
 rigid::SnapshotPublish CharacterExchange::publish(const CharacterSnapshot &s) {
     if (!valid(s.previous) || !valid(s.current) || !std::isfinite(glm::length(s.velocity)) ||
-        !std::isfinite(s.consumed.radians))
+        !std::isfinite(s.consumed.radians) || !std::isfinite(s.appliedYaw) ||
+        !(s.fixedDelta > 0 && std::isfinite(s.fixedDelta)))
         throw std::invalid_argument("invalid character snapshot");
     if (s.grid) {
         for (const auto *f : {&s.grid->previous, &s.grid->current}) {

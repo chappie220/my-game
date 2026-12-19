@@ -12,11 +12,16 @@ struct YawSample {
 struct GridFrames {
     rigid::LocalFrame previous, current;
 };
-struct DeckSnapshot {
-    rigid::State body;
-    rigid::Geometry geometry;
+class DeckSnapshot {
+  public:
+    DeckSnapshot(const rigid::World &, rigid::BodyHandle, CharacterStepStatus);
+    const rigid::State &state() const { return body_; }
     Pose sample(double alpha) const;
     std::optional<rigid::Hit> probe(const rigid::WorldRay &, double alpha) const;
+
+  private:
+    rigid::Geometry geometry_;
+    rigid::State body_;
 };
 
 struct CharacterSnapshot {
@@ -30,6 +35,7 @@ struct CharacterSnapshot {
     YawSample consumed{};
     std::optional<GridFrames> grid;
     std::optional<DeckSnapshot> deck;
+    float appliedYaw{}, fixedDelta = 1.f / 60;
 
     // Simulation coordinates for the matching StaticView. Apply frame()
     // once at the display boundary when rendering in exterior coordinates.

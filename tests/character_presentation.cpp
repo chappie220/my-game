@@ -25,11 +25,11 @@ TEST(CharacterPresentation, BusyAndRetiredDeckPagesPreserveTheirOwnGeometry) {
     r::World world(1, {4, 4, 12, 1}, {base});
     const auto deck = world.create({1, {{r::Box{{1, 1, .25f}}}}, {base}});
     p::CharacterSnapshot s;
-    s.deck.emplace(*world.state(deck), world.geometry(deck));
+    s.deck.emplace(world, deck, p::CharacterStepStatus::advanced);
     ASSERT_EQ(pages.publish(s), Publish::published);
     auto old = std::get<Lease>(pages.acquire());
     world.replaceShape(deck, {{r::Ball{.5f}}});
-    s.deck.emplace(*world.state(deck), world.geometry(deck));
+    s.deck.emplace(world, deck, p::CharacterStepStatus::advanced);
     ASSERT_EQ(pages.publish(s), Publish::published);
     auto second = std::get<Lease>(pages.acquire());
     world.destroy(deck);

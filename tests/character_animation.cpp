@@ -183,7 +183,7 @@ TEST(CharacterPresentation, ReloadedSupportDoesNotReuseStaleHeightOrSnap) {
     for(unsigned f=0;f<30;++f)
         frame=driver.update(snap,track.table.view(),1,dt);
     EXPECT_TRUE(frame.feet[0].locked);
-    EXPECT_LT(glm::length(sole(c::Model{}.legs({})[0],*frame.pose.motion,0,snap,1)-
+    EXPECT_LT(glm::length(sole(c::Model{OMG_TEST_CHARACTER_GLB}.legs({})[0],*frame.pose.motion,0,snap,1)-
                           frame.feet[0].localAnchor),.001);
 }
 

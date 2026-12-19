@@ -259,6 +259,42 @@ TEST(CharacterPresentation, CabinCameraTransformsExactlyOnceAndInterpolatesVehic
     EXPECT_LT(glm::length(ashore.forward - onboard.forward), 1.e-6);
 }
 
+TEST(CharacterPresentation, InterpolateDeckRotationWithoutDelayingLookOrFollowingRecycledDeck) {
+    const r::Grid grid{base - D(8), 16, {1, 1, 1}};
+    r::StaticTable table(grid, 1), missing(grid, 1);
+    floorAt(-3).load(table, base);
+    const auto scene = table.view();
+    r::World world(1, {4, 16, 48, 4}, {base});
+    const r::Gravity gravity(glm::vec3(0, 0, -9.81f));
+    const auto deck = world.create({1, {{r::Box{{3, 3, .5f}}}}, {base - D(0, 0, .5)},
+                                    {}, {0, 0, 1.2f}, r::Motion::kinematic});
+    CharacterCoupling player(11, {base + D(1, 0, .001)});
+    ASSERT_EQ(player.step(scene, world, gravity, {}, {}).support, deck);
+    ASSERT_EQ(world.step(gravity, scene).status, r::Status::advanced);
+    LocomotionInput turn;
+    turn.yaw = .3f;
+    const auto result = player.step(scene, world, gravity, {}, turn);
+    ASSERT_EQ(result.support, deck);
+    const auto s = capture(player, result, world, {1, .3});
+    CharacterCamera camera;
+    const CameraInput input{{2, .37}, 0, Perspective::first};
+    for (const double a : {0., .25, .5, .75, 1.}) {
+        const auto look = camera.update(s, scene, a, frame, input).forward;
+        EXPECT_NEAR(std::atan2(look.y, look.x), .37 + .02 * a, 1.e-6);
+    }
+    world.destroy(deck);
+    const auto other = world.create({2, {{r::Ball{.5f}}}, {base + D(5, 0, 0)}});
+    ASSERT_EQ(other.slot, deck.slot);
+    const auto pending = player.step(missing.view(), world, gravity, {}, turn);
+    ASSERT_EQ(pending.movement.status, CharacterStepStatus::waitingForCoverage);
+    const auto frozen = capture(player, pending, world, s.consumed);
+    ASSERT_FALSE(frozen.deck);
+    EXPECT_EQ(frozen.appliedYaw, 0);
+    EXPECT_EQ(frozen.sample(.25).foot, s.current.foot);
+    EXPECT_EQ(camera.update(frozen, scene, .25, frame, input).forward,
+              camera.update(frozen, scene, 1, frame, input).forward);
+}
+
 TEST(CharacterPresentation, InvalidCameraInputsDoNotAdvanceSequence) {
     r::StaticTable table(r::Grid{D(-8), 16, {1, 1, 1}}, 1);
     floorAt(0).load(table);
