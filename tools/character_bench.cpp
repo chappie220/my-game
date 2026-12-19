@@ -1,5 +1,7 @@
 #include "engine/memory/counting_resource.hpp"
 #include "engine/physics/character_coupling.hpp"
+#include "game/character/animation.hpp"
+#include "game/character/camera.hpp"
 #include "tools/physics_allocations.hpp"
 #include <array>
 #include <chrono>
@@ -346,10 +348,64 @@ struct Cabin {
     }
 };
 
-bool run(unsigned round, std::ofstream &raw, bool mixed, bool coupling) {
-    const D origin = coupling ? D(-8) : anchor - D(mixed ? 10 : 8);
+struct Presentation {
+    World world{1, {1, 1, 3, 1}};
+    CharacterCoupling actor{1, {{1.5, -1, .001}}};
+    CharacterExchange pages;
+    omg::character::CharacterAnimationDriver animation;
+    omg::character::CharacterCamera camera;
+
+    unsigned measure(const StaticView &scene, const Gravity &gravity,
+                     const LocomotionEnvironment &environment, Trace &trace) {
+        using namespace omg::character;
+        unsigned traversals = 0, occluded = 0;
+        float direction = 1;
+        YawSample consumed;
+        for (unsigned i = 0; i < warmup + samples; ++i) {
+            const YawSample yaw{i + 1, glm::pi<double>() + 1.1 * std::sin(i * .017)};
+            if (i % 4 == 0) {
+                if (direction * actor.controller().current().foot.y >= 1.) {
+                    direction *= -1;
+                    ++traversals;
+                }
+                LocomotionInput move{{0, direction, 0}, Gait::Walk};
+                move.yaw = float(yaw.radians - consumed.radians);
+                const auto result = actor.step(scene, world, gravity, environment, move);
+                if (result.movement.status != CharacterStepStatus::advanced ||
+                    pages.publish(capture(actor, result, world, yaw)) != SnapshotPublish::published)
+                    throw std::runtime_error("failed to publish walking frame");
+                consumed = yaw;
+            }
+            const double alpha = .25 * (i % 4);
+            const CameraInput input{yaw, .25 * std::sin(i * .04), Perspective::third};
+            CameraView view;
+            AnimationFrame frame;
+            const auto start = Clock::now();
+            {
+                auto lease = std::get<CharacterExchange::Lease>(pages.acquire());
+                const auto &snapshot = lease.snapshot();
+                view = camera.update(snapshot, scene, alpha, 1. / 240, input);
+                frame = animation.update(snapshot, scene, alpha, 1. / 240);
+            }
+            const double us = std::chrono::duration<double, std::micro>(Clock::now() - start).count();
+            if (view.visibility == Visibility::pending || frame.feet[0].status != FootProbe::hit ||
+                frame.feet[1].status != FootProbe::hit || !std::isfinite(frame.pose.motion->pelvis))
+                throw std::runtime_error("invalid presentation frame");
+            if (i >= warmup) {
+                occluded += view.visibility == Visibility::obstructed;
+                trace[i - warmup] = {us, view.eye, {}};
+            }
+        }
+        if (!occluded || occluded == samples)
+            throw std::runtime_error("camera must retract and extend");
+        return traversals;
+    }
+};
+
+bool run(unsigned round, std::ofstream &raw, bool mixed, bool coupling, bool presentation) {
+    const D origin = coupling || presentation ? D(-8) : anchor - D(mixed ? 10 : 8);
     StaticTable table(Grid{origin, mixed ? 48. : 32., {1, 1, 1}}, 1);
-    const auto triangles = coupling ? mountCabin(table) : mountCourse(table, mixed);
+    const auto triangles = coupling || presentation ? mountCabin(table) : mountCourse(table, mixed);
     const auto scene = table.view();
     const Gravity gravity(glm::vec3(0, 0, -9.81f));
     LocomotionEnvironment environment;
@@ -361,11 +417,15 @@ bool run(unsigned round, std::ofstream &raw, bool mixed, bool coupling) {
     std::optional<Cabin> cabin;
     if (coupling)
         cabin.emplace();
+    std::optional<Presentation> display;
+    if (presentation)
+        display.emplace();
     const auto beforePmr = probes.pmr.allocations(), beforeNew = newCalls.load();
 #if defined(_MSC_VER) && defined(_DEBUG)
     const auto beforeCrt = crtCalls.load();
 #endif
-    const unsigned traversals = coupling ? cabin->measure(scene, environment, trace)
+    const unsigned traversals = presentation ? display->measure(scene, gravity, environment, trace)
+                              : coupling ? cabin->measure(scene, environment, trace)
                               : mixed ? measureLocomotion(scene, gravity, environment, trace)
                                       : measureKernel(scene, gravity, trace);
     const auto pmr = probes.pmr.allocations() - beforePmr, heap = newCalls.load() - beforeNew;
@@ -410,7 +470,7 @@ bool run(unsigned round, std::ofstream &raw, bool mixed, bool coupling) {
                     totals.back(), pushes, blocks);
     }
     std::puts("");
-    if (traversals < (mixed || coupling ? 2u : 8u) || (mixed && std::ranges::min(counts) == 0) ||
+    if (traversals < (mixed || coupling || presentation ? 2u : 8u) || (mixed && std::ranges::min(counts) == 0) ||
         (coupling && (!pushes || !blocks))) {
         const D p = trace.back().foot;
         std::fprintf(stderr, "insufficient progress, last foot=(%.6f,%.6f,%.6f)\n", p.x, p.y, p.z);
@@ -419,7 +479,7 @@ bool run(unsigned round, std::ofstream &raw, bool mixed, bool coupling) {
 #ifdef _DEBUG
     return !allocated; // CRT instrumentation is not the Release timing gate.
 #else
-    return !allocated && p95 <= (coupling ? 180. : 150.);
+    return !allocated && p95 <= (presentation ? 50. : coupling ? 180. : 150.);
 #endif
 }
 } // namespace
@@ -427,9 +487,10 @@ bool run(unsigned round, std::ofstream &raw, bool mixed, bool coupling) {
 int main(int argc, char **argv) try {
     const bool mixed = argc > 1 && std::string_view(argv[1]) == "--locomotion";
     const bool coupling = argc > 1 && std::string_view(argv[1]) == "--coupling";
-    const int path = mixed || coupling ? 2 : 1;
+    const bool presentation = argc > 1 && std::string_view(argv[1]) == "--presentation";
+    const int path = mixed || coupling || presentation ? 2 : 1;
     if (argc > path + 1)
-        throw std::invalid_argument("usage: omg_character_bench [--locomotion|--coupling] [samples.csv]");
+        throw std::invalid_argument("usage: omg_character_bench [--locomotion|--coupling|--presentation] [samples.csv]");
     std::ofstream raw;
     if (argc > path) {
         raw.exceptions(std::ios::badbit | std::ios::failbit);
@@ -442,7 +503,7 @@ int main(int argc, char **argv) try {
               : coupling ? ",total_p50_us,total_p95_us,total_max_us,applied,door_blocked" : "");
     bool ok = true;
     for (unsigned round = 1; round <= 3; ++round)
-        ok &= run(round, raw, mixed, coupling);
+        ok &= run(round, raw, mixed, coupling, presentation);
     if (raw.is_open())
         raw.close();
     return ok ? EXIT_SUCCESS : EXIT_FAILURE;
