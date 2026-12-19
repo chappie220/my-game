@@ -1,6 +1,6 @@
 # OMG 角色控制器
 
-**交付边界**　Stage 1 提供 [omg_physics 的运动学胶囊](../engine/physics/character_controller.hpp)、[无头测试](../tests/character_kernel.cpp) 和 [微基准](../tools/character_bench.cpp)。Stage 2 已提供[动作与水体接口](../engine/physics/character_locomotion.hpp)。Stage 3–4 保留为设计草案。当前游戏会话仍使用原室内移动，未接管玩家、相机或骨骼。
+**交付边界**　Stage 1 提供 [omg_physics 的运动学胶囊](../engine/physics/character_controller.hpp)、[无头测试](../tests/character_kernel.cpp) 和 [微基准](../tools/character_bench.cpp)。Stage 2 已提供[动作与水体接口](../engine/physics/character_locomotion.hpp)。Stage 3 已提供[角色耦合入口](../engine/physics/character_coupling.hpp)。Stage 4 保留为设计草案。当前游戏会话仍使用原室内移动，未接管玩家、相机或骨骼。
 
 ## 单一写入者与数据流
 
@@ -61,11 +61,36 @@
 
 沿上轴的净加速度为 `|g| × (水密度 × 浸没比例 / 角色密度 − 1)`。相对水流速度用隐式线性阻力积分，另加划水推力，再用同一胶囊滑移求解水底与墙面。默认角色有效密度 750 kg/m³。在淡水 1,000 kg/m³ 且浸没比例按 1.80 m 线性计算时，平衡吃水为 1.35 m。步初、拟提交位置及吸附修正后的位置都采样，任一 Pending 撤销整步。非法回调数据抛出异常，不能当作干地或普通受阻。
 
-## Stage 3　刚体、门和移动空间草案
+## Stage 3　已实现的刚体、门扇和移动空间耦合
 
-- **推力**　步后按 tick、角色 ID、目标句柄和接触点归并请求。下一步前由 [rigid::World](../engine/physics/rigid_world.hpp) 所有者复核代次，按角色有效质量与目标质量的约化质量计算消除相对闭合速度所需冲量，上限为最大推力乘步长。固定体不接受冲量。对动态体调用 `impulse` 唤醒所属岛，实际响应不足时约束角色法向前进并输出受阻信号。现有接口施加线冲量，偏心力矩需另行扩展。
-- **门扇**　先将门板与把手绕铰链的拟议运动扫过静止胶囊，按最早接触限角。再以安全门位扫角色，二者同步提交。缺块撤销两项试算，防止先移动的人或门夹住另一方。
-- **LocalGrid**　在步间用同一载具快照的 [enter / leave](../engine/physics/physics_space.cpp) 转换脚底、方向、速度和两帧位姿。入舱扣除载具线速度及 `ω × r`，离舱加回。舱内使用相对速度和网格重力，脚锁锚点保留在支撑体局部坐标。单 tick 只在一个空间积分。
+[CharacterCoupling](../engine/physics/character_coupling.hpp) 包装同一个 CharacterLocomotion。调用方给出非零角色 ID、初始姿态和配置。默认有效质量 80 kg、最大推力 1,200 N。角色不占刚体槽位。由所属会话在模拟线程按下列顺序推进，角色与 World 使用相同固定步长。
+
+1. World 所有者先消费上一个成功角色步产生的请求。对每项调用 [World::impulseAt](../engine/physics/rigid_world.cpp)，按结果处理 `applied / staleHandle / immovable`。一个请求只消费一次，切换空间前交付给原 World。
+2. 推进一次 World，完成后锁定该步的静态视图和刚体读端。调用一次 `CharacterCoupling::step(view, world, gravity, env, input, door)`。未提供门时省略最后一项。保持静止的门也须传入，目标角等于当前角。
+3. 读取 `movement`、`obstruction`、`door`、`support` 和 `pushes`。请求 span 借用控制器的固定数组，到下次步进或换空间前有效。若需异步消费，须在此之前复制到所有者的预分配队列。
+4. 只有整步成功才提交门角、角色位姿、状态、动作计时器和支撑锚点。遇到缺块、夹死或扫掠预算耗尽，角色回到试算前，上一帧折叠至当前帧，门角不变，返回空请求。事务范围不含 World 已提交的上一段运动。
+
+### 刚体接触与推力
+
+[提交态查询](../engine/physics/rigid_internal.hpp) 单独预分配 DynamicTree，以防求解器的预测代理或回滚过程泄露给角色。创建、销毁、换形和提交时维护包围前后质心和旋转的代理。按 AABB 查询稳定 ID 顺序的复合体子形状，借用的 PartView 仅在回调中有效，查询期间不可修改世界或嵌套使用同一查询缓冲。该索引随容量线性增加常驻内存和移动体提交成本。
+
+[角色窄相](../engine/physics/character_obstacles.cpp) 使用相同局部帧与胶囊，处理 Ball、Box、Capsule、ConvexHull 和复合体。角色属于默认组 1，仅与匹配掩码的 core 实体阻挡，跳过 trigger 和单向 debris。先按刚体已提交的前后位姿与乘客运输路径做相对扫掠，再按终态检查角色输入。覆盖恢复、滑移、站起、支撑和翻越路径。动态对象与门能挡住翻越，Stage 2 的攀爬锁定目标仍为静态三角面。
+
+- 位移受限时按实际接触法线滑行并报告 `blocked`。轻箱也要等刚体真实移动后才能继续前进。直滑被上阶方案替代时撤销直滑的候选请求。
+- 法线 n 从角色指向物体。接触点速度为 `v + ω × (p − center)`。用法向相对闭合速度的正部除以 `1 / m角色 + 1 / m目标` 得到冲量幅值，再按该步剩余推力预算截断。站立时使用一个步长的重力速度增量产生偏心载荷。默认每步总预算为 20 N·s。
+- 每个角色每 tick 最多 8 个候选，分别来自来袭接触、最多六次滑移和最终支撑。同句柄且接触点在一层皮肤内的重复投影只计一次。冲量、法线和双精度接触点都在所属 World 的坐标中。
+- 所有者校验句柄代次、运动类型和数值，动态体在收到请求时唤醒整座睡眠岛。线速度增加 `J / m`，角速度增加 `R I⁻¹ Rᵀ ((p − center) × J)`。过期句柄不会命中新槽，固定体和运动学体不接受冲量。
+
+### 门扇先扫后走
+
+[DoorLeaf](../engine/physics/character_door.cpp) 的铰链局部 Z 是转轴，门板和把手分别给出关闭姿态下相对铰链的盒中心和半尺寸，目标是绝对弧度。先对每个盒的旋转包络检查覆盖。转轴平行胶囊时，在门坐标系解析求圆轨迹与膨胀盒四边、四角弧的最早进入角，垂直距离决定截面半径。倾斜轴使用带偏心旋转的连续扫掠。已处在皮肤内且继续逼近时限制在起角，反向离开仍可行。取两个盒的最早接触角，返回 `doorBlocked`，再用安全门位试算角色。旋转包络按完整圆柱保守取界，边界附近可能提前等待邻块。
+
+### 载具与室外平台
+
+- **载具**　在步间以同一不可变 [LocalGrid](../engine/physics/physics_space.cpp) 样本执行一次 `enter` 或 `leave`。两帧脚底、上轴、朝向和当前速度一起转系，入舱扣除载具线速度和 `ω × r`，出舱加回。换空间清除旧支撑锚点，旧场景的翻越动作在读取旧目标覆盖前中止。渲染端必须将 `sample(alpha)` 从当前所属空间变回世界。
+- **舱内**　传入舱内静态表、刚体世界、门和局部输入，使用 `Gravity(grid, worldAcceleration)`。物理重力定向，地面约束承担静止反力，空中与游动使用含平移、离心、科里奥利和角加速度项的有效加速度。每 tick 只在所属空间推进一次。
+- **室外平台**　保存支撑句柄和刚体局部脚底锚点。下步按新位姿恢复位置及朝向，扣除旧接触点速度后进行相对行走，最后继承新接触点速度，起跳时保留平台动量。同速栏杆仅按相对扫掠处理一次。运输被其他实体夹死则整步撤销。
+- **时间分辨率**　读端仅保存一对已提交位姿，按质心直线和最短旋转弧重建运动。调用方须逐个物理步消费，不保证重建跳过的中间轨迹或单步超过半周的旋转。一次联合调用处理一扇门与一个角色，尚无多人同时争用一扇门的仲裁。
 
 ## Stage 4　高刷相机与动画草案
 
@@ -79,7 +104,7 @@
 |---|---|---|
 | 1 运动学 | 各角与跨缝 1,000 步，横偏和远近轨迹差各 < 0.1 mm。20 级双向连续接地。冻结 600 步零漂移。三轮单步 p95 各 ≤ 150 µs，步内分配 0 | 下表为本机实测 |
 | 2 动作 | 8 状态各 100 次进出，无非法转移。实体几何正反例各 100 次，越障穿透 0。海、河、湖各冻结 600 步，位移 0。混合单步 p95 ≤ 150 µs，步内分配 0 | 下表为本机实测 |
-| 3 耦合 | 1,000 次推物，冲量超限 0，休眠目标在接收请求的固定步唤醒。1,000 次关门夹穿 0。1,000 次进出旋转载具脚锚误差 < 1 mm | 草案，未执行 |
+| 3 耦合 | 1,000 次推物零超限，当步唤醒。1,000 次门扇零夹穿。1,000 次过舱位置及速度误差 < 1 mm 和 1 mm/s，600 步锚点误差 < 1 mm。三轮角色 p95 ≤ 180 µs，步内分配 0 | 见 Stage 3 验收记录 |
 | 4 呈现 | 60 Hz 模拟配 120/240 Hz 渲染，旋转额外等待 0 个模拟步。1,000 次遮挡与缺块切换，镜头穿墙 0。支撑期脚锁相对漂移 p95 < 1 cm | 草案，需逐帧检查与实机目视 |
 
 ### Stage 1 验收记录
@@ -132,6 +157,30 @@
 
 本地证据位于 `build/`，包括 `loco-qa.xml`、`loco-qa-shuffle.log`、`loco-random.log`、`loco-asan.xml`、`loco-summary.csv`、`loco-samples.csv`、`loco-crt-summary.csv` 与 `loco-kernel-summary.csv`。水域数据来自可重现的解析采样器和真实静态三角网格，尚未接入游戏世界的水文生产者。平台和插桩限制同下文。
 
+### Stage 3 验收记录
+
+基线 `469e447`，代码候选 `290ba43`。Windows x64、Intel Core i7-6800K、MSVC 19.52 Hostx86 → x64、CMake/CTest 4.3.1、Ninja Release。独立验收与代码复审针对同一候选。以下为无头测试的观测值，非交互游戏测量。
+
+| 夹具 | 实测 |
+|---|---|
+| [推力与唤醒](../tests/character_coupling.cpp) | 轻箱、重箱、靠墙箱、复合箱、双箱休眠岛各 200 次，合计 1,000 次。配置 120 N、60 Hz，单次上限 2 N·s，超限 0。靠墙箱无角色穿透。200 组睡眠岛均在接收冲量时唤醒两体。另测四类几何、过滤、过期槽位、偏心惯量、脚下木板倾转和高台推箱角速度方向 |
+| [门扇与联合回滚](../tests/character_coupling.cpp) | 10⁷ m 锚点下 1,000 组门板、把手双向扫掠，无夹穿。相对解析解的最大限角误差 0.109090 µrad。与 `doorClear` 在门板及把手边界 ±4 mm 的四例一致。仅门扇缺块、终点水样缺失、夹死均回滚。另测起点已在皮肤内时的关门与反向开启 |
+| [移动空间](../tests/character_platform.cpp) | 10⁷ m 锚点、速度分量 130 和 12 m/s、角速度 0.7 rad/s，1,000 次往返。位置最大误差 0.001863 µm，速度最大误差 0.121574 mm/s。α 为 0、0.25、0.5、1 时方向向量最大差约 10⁻⁶，切换未推进 tick |
+| 支撑与相对运动 | 旋转加速舱内静止 600 步，脚底漂移 0 µm。甲板平移、升降并旋转 600 步，最大锚点偏差 0.023017 mm。舱内行走、蹲起、跳跃、推物、限墙及动态箱顶行走起跳通过。6 / 48 m/s 同速栏杆未重复推移，240 m/s 来袭面板未漏判，两侧同时夹击时回滚 |
+| 回归 | 原 141 项逐名保留，新增 23 项 CharacterCoupling。Release 164/164，全组随机顺序逐项重复两次 328/328，耦合专项种子 9531–9535 共 115/115，MSVC ASan 164/164 |
+
+**耦合基准**　`--coupling` 每轮重建 242 三角形的舱内静态 BVH、32 根固定柱、160 kg 动态箱和带独立把手的门扇。在 10⁷ m 附近以 2.2 m/s² 加速升降并绕轴旋转。每轮预热 600 步、采样 3,000 步，p95 取第 2,850 个有序样本。每轮采样期完成 20 次往返，应用 385 次上一 tick 的请求，门扇受阻 20 次。
+
+| 轮次 | 角色 p50 µs | 角色 p95 µs | 角色最大 µs | 含刚体的整步 p95 µs | Release PMR / new | 调试 CRT 复测 PMR / new / CRT |
+|---|---:|---:|---:|---:|---:|---:|
+| 1 | 38.5 | 99.5 | 284.6 | 199.7 | 0 / 0 | 0 / 0 / 0 |
+| 2 | 37.1 | 79.4 | 241.7 | 115.8 | 0 / 0 | 0 / 0 / 0 |
+| 3 | 35.0 | 72.3 | 115.7 | 108.1 | 0 / 0 | 0 / 0 / 0 |
+
+180 µs 门槛按 `CharacterCoupling::step` 墙钟时间验收，包含门扇限角、平台运输、角色运动和请求生成。三轮 p95 均达标。额外的整步计时含载具样本、请求应用和整个刚体世界求解，首轮 p95 为 199.7 µs。单步峰值仍可能超过预算。分配计数涵盖预热与采样，调试 CRT 用优化的 `/MDd` 单独复测。
+
+本地证据在 `build/`，包括 `c3-final-qa.xml`、`c3-final-shuffle.xml`、`c3-final-random.log`、`c3-final-asan.xml`、`c3-final-summary.csv`、`c3-final-samples.csv` 和 `c3-final-crt-summary.csv`。平台和插桩限制见下文。
+
 ## 五个容易出错的地方
 
 1. **折痕死锁**。交替投影到两堵墙会反复引入入墙分量。保留第一法线，第二面约束到交线。先用支承平面排除共面切向运动，防止内部边抢先命中。
@@ -145,16 +194,18 @@
 以下为项目已有 Linux 预设的构建入口，需先满足仓库依赖。
 
 ```bash
-targets="omg_locomotion_tests omg_character_tests omg_physics_tests omg_rigid_tests omg_streaming_tests omg_island_tests omg_home_tests omg_planet_tests"
-filter='CharacterLocomotion|CharacterKernel|Physics|Interior|PlanetTerrain'
+targets="omg_coupling_tests omg_locomotion_tests omg_character_tests omg_physics_tests omg_rigid_tests omg_streaming_tests omg_island_tests omg_home_tests omg_planet_tests"
+filter='CharacterCoupling|CharacterLocomotion|CharacterKernel|Physics|Interior|PlanetTerrain'
 cmake --preset release
 cmake --build --preset release --target $targets omg_character_bench
 ctest --preset release --no-tests=error -R "$filter"
 ctest --preset release --no-tests=error -R "$filter" --schedule-random --repeat until-fail:2
 ./build/release/omg_character_tests --gtest_shuffle --gtest_repeat=5 --gtest_random_seed=7913
 ./build/release/omg_locomotion_tests --gtest_shuffle --gtest_repeat=5 --gtest_random_seed=8271
+./build/release/omg_coupling_tests --gtest_shuffle --gtest_repeat=5 --gtest_random_seed=9531
 ./build/release/omg_character_bench build/character-samples.csv
 ./build/release/omg_character_bench --locomotion build/locomotion-samples.csv
+./build/release/omg_character_bench --coupling build/coupling-samples.csv
 cmake --preset asan
 cmake --build --preset asan --target $targets
 ctest --preset asan --no-tests=error -R "$filter"
@@ -162,4 +213,4 @@ ctest --preset asan --no-tests=error -R "$filter"
 
 **Stage 1 本机复测与共用构建限制**　候选 `00a1c15` 使用 MSVC Hostx86 编译器生成 x64 程序。独立 QA 在 `build/char-r86` 执行上述 CTest 正则，122/122，通过基线名称比对（原 107 项全部保留，新增 15 项）。角色乱序种子 7913–7917 共 75/75。全组随机顺序、每项重复两次，244/244。MSVC ASan 在 `build/char-a86` 全组 122/122。原始证据为本地 `build/char-qa.xml`、`build/char-qa-character.xml`、`build/char-shuffled.log`、`build/char-asan.xml`。
 
-Windows 室内测试用本地强制包含的 `mkdtemp` 兼容头。最终 Release 全部按优化配置编译。ASan 为 Release 加 `/fsanitize=address /Z7`，同设置重编 GoogleTest，禁用 vector 和 string 容器注解，外围第三方库复用预编译包。`home_tour.cpp` 在 ASan 配置单独使用 `/Od` 以避开编译器内部错误。未实跑 CachyOS / Clang、其他 CPU 架构、TSan、游戏交互或渲染。两阶段基准只衡量单个角色和指定静态场景。
+Windows 室内测试用本地强制包含的 `mkdtemp` 兼容头。最终 Release 全部按优化配置编译。ASan 为 Release 加 `/fsanitize=address /Z7`，同设置重编 GoogleTest，禁用 vector 和 string 容器注解，外围第三方库复用预编译包。`home_tour.cpp` 在 ASan 配置单独使用 `/Od` 以避开编译器内部错误。未实跑 CachyOS / Clang、其他 CPU 架构、TSan、游戏交互或渲染。各阶段基准只衡量单个角色和各自指定的场景。

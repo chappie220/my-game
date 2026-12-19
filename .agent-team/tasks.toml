@@ -1828,4 +1828,31 @@ paths = ["engine/physics", "tests/character_coupling.cpp", "tests/character_plat
 depends = ["OMG-CHARACTER-002"]
 acceptance = ["千次推力","千次门扇与净空","千次进出和锚点误差","时延零分配","独立验收复核"]
 branch = "codex/omg-character-001"
-status = "In Progress"
+candidate = "290ba430f3fda4547908de6a5715af3b8109ce5e8b98b31621e6b8188dfc5347"
+status = "Completed"
+
+[task.gate.build]
+result = "passed"
+evidence = "290ba43，Windows x64 MSVC 19.52 Hostx86 目标 x64，Ninja Release 十目标构建成功，build/c3-final-qa-build.log。"
+
+[task.gate.test]
+result = "passed"
+by = "test-engineer"
+evidence = "290ba43 独立 CTest 164/164，原 141 项逐名保留，耦合乱序 115/115。build/c3-final-qa.xml 与 c3-final-shuffle.xml。另有全组乱序 328/328、ASan 164/164，见 c3-final-random.log 与 c3-final-asan.xml。"
+
+[task.gate.review]
+result = "passed"
+by = "independent-code-reviewer"
+evidence = "290ba43 只读复审通过。皮肤内闭合、共移栏杆与二次夹击、上阶分支回滚、输入验证及跨舱旧路径已修复并覆盖。"
+
+[task.gate.static]
+result = "passed"
+evidence = "git diff --check 469e447..290ba43 通过，最终增量构建无新增编译警告。"
+
+[task.gate.interface]
+result = "passed"
+evidence = "室内与球岛文件未改。千次门扇最大误差 0.109090 µrad，千次过舱速度误差 0.121574 mm/s。舱内及渡轮 600 步漂移分别为 0、0.023017 mm。"
+
+[task.gate.performance]
+result = "passed"
+evidence = "build/c3-final-summary.csv，角色 p95 99.5、79.4、72.3 µs。含刚体整步 p95 199.7、115.8、108.1 µs。PMR、全局 new 和调试 CRT 计数为零，另见 c3-final-crt-summary.csv。"
