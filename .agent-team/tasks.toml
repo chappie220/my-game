@@ -1610,3 +1610,44 @@ evidence = "独立目标，无室内或地形 ABI 改动。FrameClock 与内存�
 [task.gate.performance]
 result = "passed"
 evidence = "docs/PHYSICS.md，8 组 8 球每轮预热 600 步测 3000 步，独立三轮 p95 134.9/142.2/140.0 µs，峰值 2022 µs，PMR 和另测调试 CRT 步内分配均为 0。"
+
+[[task]]
+id = "OMG-PHYSICS-002"
+title = "通用刚体、动态树、持久流形与柔性约束"
+team = "Engine"
+owner = "physics-engineer"
+implementer = "physics-engineer"
+input = "9af8725，P1 球体基线及 P2 量化契约"
+output = "通用刚体库、独立测试、性能基准与验证记录"
+paths = ["engine/physics", "CMakeLists.txt", "tests/physics_rigid.cpp", "tests/physics_geometry.cpp", "tests/physics_bvh.cpp", "docs/ARCHITECTURE.md", "tools/rigid_bench.cpp", "docs/PHYSICS.md"]
+depends = ["OMG-PHYSICS-001"]
+acceptance = ["四种形状与稳定性", "十万代理零漏检、换帧精度", "事务回滚、分配与 P95", "独立复测与审查"]
+branch = "codex/omg-physics-001"
+candidate = "221d9b920257fc89924cb56bf59d8e65f091ae58ef1b3baba00c4346098c0670"
+status = "Completed"
+
+[task.gate.build]
+result = "passed"
+evidence = "Windows x64 MSVC 14.52 Release CMake/Ninja，物理库、两套测试、两套基准清理重编及最终扭转修订重链。"
+
+[task.gate.test]
+result = "passed"
+by = "test-engineer"
+evidence = "221d9b9，build/p2-independent-ctest.log 52/52，seed 4216 乱序 350/350。另测 build/p2-asan.log MSVC ASan 35/35。"
+
+[task.gate.review]
+result = "passed"
+by = "independent-code-reviewer"
+evidence = "221d9b9 复核通过，确认短暂触发、扩容失败、近平行胶囊、任意轴换帧与抗扭动摩擦问题的修复。"
+
+[task.gate.static]
+result = "passed"
+evidence = "git diff --check 9af8725..221d9b9 通过，物理 Release 编译未报告警告。"
+
+[task.gate.interface]
+result = "passed"
+evidence = "保留原球体与室内代码，原 27 项全部通过。新接口批量快照、代际与回滚测试通过。未接入实际异步流送。"
+
+[task.gate.performance]
+result = "passed"
+evidence = "docs/PHYSICS.md，build/p2-final-results.csv。单线程 512 动态体 1024 接触默认 60 Hz 1×8 三轮 p95 655.9/640.8/647.2 µs，PMR、进程 new 及另测 CRT 均为 0。4×2 和 8×1 超预算。"
