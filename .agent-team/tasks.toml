@@ -1774,3 +1774,17 @@ evidence = "保留 interior_motion、sphere_island 和旧扫掠入口。内核�
 [task.gate.performance]
 result = "passed"
 evidence = "build/char-summary.csv、char-samples.csv 和 char-crt-summary.csv。三轮 p95 51.4、49.6、50.3 µs，每轮 12 次穿越，PMR、全局 new 和调试 CRT 零分配。"
+
+[[task]]
+id = "OMG-CHARACTER-002"
+title = "空中接触修复、动作状态、几何翻越与水中运动"
+team = "Engine"
+owner = "physics-engineer"
+implementer = "physics-engineer"
+input = "7034a1c，Stage 1 固定步运动学胶囊"
+output = "八状态移动、几何攀爬、水体契约和实测"
+paths = ["engine/physics/character_controller.cpp", "engine/physics/character_controller.hpp", "engine/physics/character_locomotion.cpp", "engine/physics/character_locomotion.hpp", "engine/physics/character_motor.hpp", "engine/physics/character_climb.cpp", "tests/character_kernel.cpp", "tests/character_locomotion.cpp", "tests/character_climb.cpp", "tests/character_water.cpp", "tools/character_bench.cpp", "CMakeLists.txt", "docs/CHARACTER_CONTROLLER.md"]
+depends = ["OMG-CHARACTER-001"]
+acceptance = ["空中回归","八态转移","实体几何","跳跃摩擦","水域与冻结","时延零分配","独立复核"]
+branch = "codex/omg-character-001"
+status = "In Progress"
