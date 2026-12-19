@@ -1,0 +1,113 @@
+#pragma once
+
+#include "engine/physics/rigid_geometry.hpp"
+#include "engine/physics/sphere_island.hpp"
+#include "engine/resources/resource_store.hpp"
+#include <memory>
+
+namespace omg::physics::rigid {
+struct LocalFrame {
+    glm::dvec3 origin{};
+    glm::dmat3 axes{1};
+    glm::vec3 point(glm::dvec3 p) const { return glm::vec3(glm::transpose(axes) * (p - origin)); }
+    glm::dvec3 offset(glm::vec3 dx) const { return axes * glm::dvec3(dx); }
+};
+
+struct Schedule {
+    double fixedDelta = 1. / 60;
+    unsigned substeps = 4, iterations = 2;
+};
+struct Spring {
+    float stiffness, damping;
+};
+struct Budget {
+    std::size_t pairs, points, rows, events;
+};
+enum class Motion { dynamic, fixed, kinematic };
+enum class Layer { core, debris, trigger };
+struct Filter {
+    Layer layer = Layer::core;
+    std::uint32_t group = 1, mask = UINT32_MAX;
+};
+struct Part {
+    Shape shape;
+    glm::vec3 offset{};
+    glm::quat rotation{1, 0, 0, 0};
+    float density = 1;
+};
+struct Body {
+    BodyId id;
+    std::vector<Part> parts;
+    Pose pose; // center of mass, world orientation of the assembly
+    glm::vec3 velocity{}, spin{};
+    Motion motion = Motion::dynamic;
+    Filter filter{};
+    Material material{.6f, .4f, 0};
+};
+using BodyHandle = Handle<struct RigidTag>;
+struct State {
+    BodyId id;
+    BodyHandle handle;
+    Pose previous, current;
+    glm::vec3 velocity, spin;
+};
+struct Snapshot {
+    std::span<const State> bodies;
+    void interpolate(double alpha, std::span<Pose> destination) const;
+};
+struct Event {
+    BodyId a, b;
+};
+struct Contact {
+    BodyId a, b;
+    std::uint64_t feature;
+    std::uint32_t partA, partB;
+    glm::vec3 anchorA, anchorB; // body-local
+    glm::vec3 normal; // frame-local
+    float support;
+    glm::vec2 tangent; // in the deterministic basis of normal
+};
+enum class Status { advanced, waitingForCoverage, insufficientCapacity };
+struct Result {
+    Status status;
+    Budget required; // high-water counts up to the first exhausted stage
+    std::size_t contacts, warmStarts; // last substep
+    float maxDepth; // peak over all substeps
+};
+
+class Gravity {
+  public:
+    explicit Gravity(glm::vec3 acceleration);
+    Gravity(glm::dvec3 center, float magnitude);
+    glm::vec3 uniform() const { return acceleration_; }
+    bool radial() const { return center_.has_value(); }
+    glm::vec3 at(glm::dvec3 position) const;
+
+  private:
+    std::optional<glm::dvec3> center_;
+    glm::vec3 acceleration_;
+};
+using CoverageQuery = std::function<Coverage(const Sweep &)>;
+
+// Owner-thread world. Configure, mutate membership and read borrowed views between steps.
+class World {
+  public:
+    World(std::size_t capacity, Budget, LocalFrame = {},
+          std::pmr::memory_resource & = *std::pmr::get_default_resource());
+    ~World();
+    BodyHandle create(Body);
+    void destroy(BodyHandle);
+    bool alive(BodyHandle) const;
+    void configure(Schedule, std::optional<Spring> = std::nullopt);
+    void reframe(LocalFrame);
+    void reserve(Budget);
+    [[nodiscard]] Result step(const Gravity &, const CoverageQuery &);
+    Snapshot snapshot() const;
+    std::span<const Contact> contacts() const;
+    std::span<const Event> triggers() const;
+
+  private:
+    struct Impl;
+    std::unique_ptr<Impl> impl_;
+};
+} // namespace omg::physics::rigid
