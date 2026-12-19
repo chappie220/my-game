@@ -112,16 +112,20 @@ struct Motor {
         const rigid::Shape shape = capsule();
         const rigid::MovingShape mover{shape, foot + vertical * (.5f * height), glm::mat3(1), delta, {}};
         auto check = [&](const rigid::CookedChunk &chunk, rigid::FeatureId id, const rigid::Facet &triangle) {
-            const auto result = rigid::sweepLinear(mover, triangle, best ? best->fraction : 1.f);
+            const auto result = rigid::sweepLinear(mover, triangle, 1.f);
             exhausted |= std::holds_alternative<rigid::SweepExhausted>(result);
             const auto *impact = std::get_if<rigid::Impact>(&result);
             if (!impact)
                 return;
             const V n = -impact->normal;
+            const V face = glm::normalize(glm::cross(triangle.b - triangle.a, triangle.c - triangle.a));
+            const bool edge = glm::length(glm::cross(face, n)) > tolerance;
+            // At a shared diagonal both facets can report time zero. Prefer
+            // the face over the rounded internal edge, even on vertical walls.
             if (!best || impact->time < best->fraction ||
-                (impact->time == best->fraction && n.z > best->normal.z)) {
-                const V face = glm::normalize(glm::cross(triangle.b - triangle.a, triangle.c - triangle.a));
-                best = Contact{impact->time, n, impact->b, std::abs(glm::dot(face, n)) < 1 - tolerance,
+                (impact->time == best->fraction &&
+                 (best->edge != edge ? !edge : n.z > best->normal.z))) {
+                best = Contact{impact->time, n, impact->b, edge,
                                chunk.key, id, chunk.geometryRevision};
             }
         };

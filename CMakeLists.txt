@@ -57,6 +57,7 @@ endif()
 include(engine/foundation.cmake)
 add_library(omg_physics engine/physics/sphere_island.cpp engine/physics/dynamic_tree.cpp
     engine/physics/character_controller.cpp
+    engine/physics/character_locomotion.cpp engine/physics/character_climb.cpp
     engine/physics/rigid_geometry.cpp engine/physics/rigid_collision.cpp
     engine/physics/snapshot_exchange.cpp engine/physics/rigid_islands.cpp engine/physics/physics_space.cpp
     engine/physics/rigid_world.cpp engine/physics/rigid_solver.cpp

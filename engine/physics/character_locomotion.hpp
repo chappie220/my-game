@@ -9,7 +9,7 @@ enum class Gait { Walk, Jog, Sprint, Crouch };
 enum class Action { none, jumped, buffered, rejected, started, progressing, completed, aborted };
 enum class ClimbRejection {
     wrongState, noLedge, oblique, tooHigh, tooThick, steepTop, blockedCeiling, noLanding,
-    targetChanged, pathBlocked
+    targetChanged, pathBlocked, noProgress
 };
 
 struct Dry {};
@@ -55,6 +55,19 @@ struct LocomotionResult {
     StanceChange stanceChange;
 };
 
+namespace character_detail {
+struct Traversal {
+    std::array<glm::dvec3, 6> waypoints;
+    unsigned segment;
+    Stance stance;
+    LocomotionState state;
+    rigid::ChunkKey wall;
+    rigid::FeatureId feature;
+    std::uint64_t revision, scene, epoch;
+    glm::dvec3 contact;
+};
+} // namespace character_detail
+
 class CharacterLocomotion {
   public:
     explicit CharacterLocomotion(CharacterPose initial, LocomotionConfig config = {});
@@ -65,20 +78,11 @@ class CharacterLocomotion {
     std::uint64_t tick() const { return tick_; }
 
   private:
-    struct Traversal {
-        std::array<glm::dvec3, 3> waypoints;
-        unsigned segment;
-        Stance stance;
-        rigid::ChunkKey wall;
-        rigid::FeatureId feature;
-        std::uint64_t revision, scene, epoch;
-        glm::dvec3 contact;
-    };
     CharacterController controller_;
     LocomotionConfig config_;
     LocomotionState state_ = LocomotionState::Airborne;
     std::uint64_t tick_{};
     unsigned coyote_{}, buffer_{};
-    std::optional<Traversal> traversal_;
+    std::optional<character_detail::Traversal> traversal_;
 };
 } // namespace omg::physics
