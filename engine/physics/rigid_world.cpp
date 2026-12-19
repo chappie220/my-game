@@ -11,14 +11,16 @@ namespace {
 using namespace solver;
 using Index = std::uint32_t;
 using D = glm::dvec3;
-template<class T> using Array = std::pmr::vector<T>;
+template <class T> using Array = std::pmr::vector<T>;
 constexpr float skin = .0005f;
 
-template<class T> bool finite(T p) {
+template <class T> bool finite(T p) {
     return std::isfinite(p.x) && std::isfinite(p.y) && std::isfinite(p.z);
 }
 
-bool unit(glm::quat q) { return std::abs(glm::length(q) - 1.f) < 1.e-5f; }
+bool unit(glm::quat q) {
+    return std::abs(glm::length(q) - 1.f) < 1.e-5f;
+}
 
 struct Piece {
     Shape shape;
@@ -27,6 +29,7 @@ struct Piece {
 };
 struct Properties {
     BodyId id;
+    bool indexed;
     std::vector<Piece> pieces;
     M inverse;
     float mass, radius;
@@ -37,22 +40,21 @@ struct Properties {
 
 Properties assemble(Body &body) {
     const auto &m = body.material;
-    if (body.parts.empty() || body.parts.size() > UINT32_MAX ||
-        !finite(body.pose.center) || !unit(body.pose.rotation) ||
-        !finite(body.velocity) || !finite(body.spin) ||
+    if (body.parts.empty() || body.parts.size() > UINT32_MAX || !finite(body.pose.center) ||
+        !unit(body.pose.rotation) || !finite(body.velocity) || !finite(body.spin) ||
         (body.motion == Motion::fixed && (body.velocity != V(0) || body.spin != V(0))) ||
         !(m.staticFriction >= m.dynamicFriction && m.dynamicFriction >= 0 &&
           std::isfinite(m.staticFriction) && m.restitution >= 0 && m.restitution <= 1 &&
-          m.angularDamping >= 0 && m.linearDamping >= 0 &&
-          std::isfinite(m.angularDamping) && std::isfinite(m.linearDamping)))
+          m.angularDamping >= 0 && m.linearDamping >= 0 && std::isfinite(m.angularDamping) &&
+          std::isfinite(m.linearDamping)))
         throw std::invalid_argument("invalid rigid body");
 
     std::vector<MassProperties> masses;
     double total = 0;
     D first(0);
     for (const auto &part : body.parts) {
-        if (!(part.density > 0 && std::isfinite(part.density)) ||
-            !finite(part.offset) || !unit(part.rotation))
+        if (!(part.density > 0 && std::isfinite(part.density)) || !finite(part.offset) ||
+            !unit(part.rotation))
             throw std::invalid_argument("invalid rigid part");
         const auto p = massProperties(part.shape);
         const M axes = glm::mat3_cast(part.rotation);
@@ -71,8 +73,8 @@ Properties assemble(Body &body) {
     for (std::size_t i = 0; i < masses.size(); ++i) {
         const auto &p = masses[i];
         const D d = D(p.center) - com;
-        tensor += glm::dmat3(p.inertia) +
-                  double(p.mass) * (glm::dmat3(glm::dot(d,d)) - glm::outerProduct(d,d));
+        tensor +=
+            glm::dmat3(p.inertia) + double(p.mass) * (glm::dmat3(glm::dot(d, d)) - glm::outerProduct(d, d));
         auto &part = body.parts[i];
         const M axes = glm::mat3_cast(part.rotation);
         const V offset = V(D(part.offset) - com);
@@ -90,8 +92,8 @@ Properties assemble(Body &body) {
     const bool dynamic = body.motion == Motion::dynamic;
     result.mass = dynamic ? float(1. / total) : 0.f;
     result.inverse = dynamic ? M(glm::inverse(tensor)) : M(0);
-    if (!std::isfinite(result.mass) || !finite(result.inverse[0]) ||
-        !finite(result.inverse[1]) || !finite(result.inverse[2]))
+    if (!std::isfinite(result.mass) || !finite(result.inverse[0]) || !finite(result.inverse[1]) ||
+        !finite(result.inverse[2]))
         throw std::invalid_argument("inverse inertia outside solver range");
     return result;
 }
@@ -105,9 +107,8 @@ struct Pages {
     Array<Block> blocks;
     Array<Event> events;
     Pages(Budget b, std::pmr::memory_resource &r)
-        : pairs(b.pairs, &r), first(b.points, &r), second(b.points, &r),
-          rows(b.rows / 3, &r), blocks(b.rows / 3, &r),
-          events(b.events, &r) {}
+        : pairs(b.pairs, &r), first(b.points, &r), second(b.points, &r), rows(b.rows / 3, &r),
+          blocks(b.rows / 3, &r), events(b.events, &r) {}
 };
 
 struct Candidate {
@@ -141,7 +142,7 @@ struct Surface {
                     p[k++] = data[j].point.a;
             float area = 0;
             for (unsigned j = 0; j < 4; ++j)
-                area += glm::length(glm::cross(p[(j+1)%4] - p[j], p[(j+2)%4] - p[j]));
+                area += glm::length(glm::cross(p[(j + 1) % 4] - p[j], p[(j + 2) % 4] - p[j]));
             if (area > best) {
                 best = area;
                 discard = i;
@@ -200,17 +201,17 @@ struct World::Impl {
     std::size_t cached{}, published{};
 
     Impl(std::size_t n, Budget b, std::pmr::memory_resource &r)
-        : resource(r), properties(n,&r), states(&r), base(n,&r), dx(n,&r), velocity(n,&r),
-          spin(n,&r), rotations(n,&r), axes(n,&r), inverse(n,&r), history(b.points,&r),
-          events(b.events,&r), tree(n,r), pages(b,r) {
+        : resource(r), properties(n, &r), states(&r), base(n, &r), dx(n, &r), velocity(n, &r), spin(n, &r),
+          rotations(n, &r), axes(n, &r), inverse(n, &r), history(b.points, &r), events(b.events, &r),
+          tree(n, r), pages(b, r) {
         states.reserve(n);
     }
 
     void resetTrial();
     void predict(const Gravity &);
     Surface narrow(Index a, Index b, float band) const;
-    Status build(std::span<const Contact> old, Array<Contact> &out, Solver &solver,
-               Result &result, Budget &used, std::size_t &blocks, float ratio, unsigned substep);
+    Status build(std::span<const Contact> old, Array<Contact> &out, Solver &solver, Result &result,
+                 Budget &used, std::size_t &blocks, float ratio, unsigned substep);
     Coverage integrate(const CoverageQuery &);
     void commit(Array<Contact> &last, Budget used);
 };
@@ -236,11 +237,13 @@ BodyHandle World::create(Body body) {
         throw std::length_error("retired rigid body slots exhausted capacity");
     }
     x.properties[handle.slot] = std::move(properties);
-    x.states.insert(pos, State{body.id,handle,body.pose,body.pose,body.velocity,body.spin});
+    x.states.insert(pos, State{body.id, handle, body.pose, body.pose, body.velocity, body.spin});
     return handle;
 }
 
-bool World::alive(BodyHandle handle) const { return impl_->handles.get(handle) != nullptr; }
+bool World::alive(BodyHandle handle) const {
+    return impl_->handles.get(handle) != nullptr;
+}
 void World::destroy(BodyHandle handle) {
     auto &x = *impl_;
     const auto *key = x.handles.get(handle);
@@ -249,19 +252,22 @@ void World::destroy(BodyHandle handle) {
     const BodyId id = *key;
     x.states.erase(std::ranges::lower_bound(x.states, id, {}, &State::id));
     x.handles.erase(handle);
-    x.properties[handle.slot].pieces.clear();
-    x.tree.clear();
+    auto &retired = x.properties[handle.slot];
+    if (retired.indexed)
+        x.tree.erase(handle.slot);
+    retired.pieces.clear();
     auto remove = [id](auto &items, std::size_t count) {
-        return std::size_t(std::remove_if(items.begin(),items.begin()+count,
-            [id](const auto &c) { return c.a == id || c.b == id; }) - items.begin());
+        return std::size_t(std::remove_if(items.begin(), items.begin() + count,
+                                          [id](const auto &c) { return c.a == id || c.b == id; }) -
+                           items.begin());
     };
     x.cached = remove(x.history, x.cached);
     x.published = remove(x.events, x.published);
 }
 
 void World::configure(Schedule timing, std::optional<Spring> spring) {
-    if (!(timing.fixedDelta > 0 && std::isfinite(timing.fixedDelta)) ||
-        !timing.substeps || !timing.iterations)
+    if (!(timing.fixedDelta > 0 && std::isfinite(timing.fixedDelta)) || !timing.substeps ||
+        !timing.iterations)
         throw std::invalid_argument("invalid rigid step");
     const float h = float(timing.fixedDelta / timing.substeps);
     Softness soft{0.f, .008f / h};
@@ -269,7 +275,7 @@ void World::configure(Schedule timing, std::optional<Spring> spring) {
         const auto [k, c] = *spring;
         if (!(k > 0 && c >= 0 && std::isfinite(k) && std::isfinite(c)))
             throw std::invalid_argument("invalid contact spring");
-        const double denom = c + double(h)*k;
+        const double denom = c + double(h) * k;
         soft = {float(1. / (h * denom)), float(k / denom)};
     }
     if (!(h > 0 && std::isfinite(h) && std::isfinite(soft.gamma) && std::isfinite(soft.biasRate)))
@@ -300,19 +306,25 @@ void World::reserve(Budget b) {
     auto &x = *impl_;
     if (b.points < x.cached || b.events < x.published)
         throw std::invalid_argument("budget cannot evict a published page");
-    Pages replacement(b,x.resource);
-    Array<Contact> history(b.points,&x.resource);
-    Array<Event> events(b.events,&x.resource);
-    std::copy_n(x.history.begin(),x.cached,history.begin());
-    std::copy_n(x.events.begin(),x.published,events.begin());
+    Pages replacement(b, x.resource);
+    Array<Contact> history(b.points, &x.resource);
+    Array<Event> events(b.events, &x.resource);
+    std::copy_n(x.history.begin(), x.cached, history.begin());
+    std::copy_n(x.events.begin(), x.published, events.begin());
     x.history.swap(history);
     x.events.swap(events);
     x.pages = std::move(replacement);
 }
 
-Snapshot World::snapshot() const { return {impl_->states}; }
-std::span<const Contact> World::contacts() const { return std::span(impl_->history).first(impl_->cached); }
-std::span<const Event> World::triggers() const { return std::span(impl_->events).first(impl_->published); }
+Snapshot World::snapshot() const {
+    return {impl_->states};
+}
+std::span<const Contact> World::contacts() const {
+    return std::span(impl_->history).first(impl_->cached);
+}
+std::span<const Event> World::triggers() const {
+    return std::span(impl_->events).first(impl_->published);
+}
 
 void World::Impl::resetTrial() {
     const M local(glm::transpose(frame.axes));
@@ -320,11 +332,11 @@ void World::Impl::resetTrial() {
     // origin itself is planetary. This changes translation only, not vectors.
     D cell(0);
     if (!states.empty())
-        cell = glm::round((states.front().current.center-frame.origin)/256.)*256.;
+        cell = glm::round((states.front().current.center - frame.origin) / 256.) * 256.;
     for (const auto &s : states) {
         const Index i = s.handle.slot;
         base[i] = frame.point(s.current.center - cell);
-        if (glm::any(glm::greaterThan(glm::abs(base[i]),V(256))))
+        if (glm::any(glm::greaterThan(glm::abs(base[i]), V(256))))
             throw std::out_of_range("rigid group exceeds 256 m local frame budget");
         dx[i] = V(0);
         velocity[i] = local * s.velocity;
@@ -338,10 +350,11 @@ void World::Impl::predict(const Gravity &gravity) {
     const V uniform = local * gravity.uniform();
     for (const auto &s : states) {
         const auto i = s.handle.slot;
-        const auto &p = properties[i];
+        auto &p = properties[i];
         const auto &m = p.material;
         if (p.motion == Motion::dynamic) {
-            const V g = gravity.radial() ? local * gravity.at(s.current.center + frame.offset(dx[i])) : uniform;
+            const V g =
+                gravity.radial() ? local * gravity.at(s.current.center + frame.offset(dx[i])) : uniform;
             velocity[i] = (velocity[i] + h * g) / (1 + h * m.linearDamping);
             spin[i] /= 1 + h * m.angularDamping;
         }
@@ -352,13 +365,14 @@ void World::Impl::predict(const Gravity &gravity) {
         for (const auto &part : p.pieces) {
             const auto box = bounds(part.shape, r * part.axes);
             const V center = r * part.offset;
-            lo = glm::min(lo,center + box.lo);
-            hi = glm::max(hi,center + box.hi);
+            lo = glm::min(lo, center + box.lo);
+            hi = glm::max(hi, center + box.hi);
         }
         const V center = base[i] + dx[i];
-        const V margin = skin + float(timing.fixedDelta) *
-                          (glm::abs(velocity[i]) + glm::length(spin[i]) * p.radius);
+        const V margin =
+            skin + float(timing.fixedDelta) * (glm::abs(velocity[i]) + glm::length(spin[i]) * p.radius);
         tree.update(i, s.id, center + lo - skin, center + hi + skin, margin);
+        p.indexed = true;
     }
 }
 
@@ -370,8 +384,8 @@ Surface World::Impl::narrow(Index a, Index b, float band) const {
         const auto &x = left[i];
         for (Index j = 0; j < right.size(); ++j) {
             const auto &y = right[j];
-            const auto patch = collide(x.shape, axes[a]*x.offset, axes[a]*x.axes,
-                                       y.shape, relative + axes[b]*y.offset, axes[b]*y.axes, band);
+            const auto patch = collide(x.shape, axes[a] * x.offset, axes[a] * x.axes, y.shape,
+                                       relative + axes[b] * y.offset, axes[b] * y.axes, band);
             if (patch)
                 for (unsigned k = 0; k < patch->count; ++k)
                     surface.add({patch->points[k], patch->normal, i, j});
@@ -380,15 +394,15 @@ Surface World::Impl::narrow(Index a, Index b, float band) const {
     return surface;
 }
 
-Status World::Impl::build(std::span<const Contact> old, Array<Contact> &out, Solver &solver,
-                         Result &result, Budget &used, std::size_t &blocks, float ratio, unsigned substep) {
+Status World::Impl::build(std::span<const Contact> old, Array<Contact> &out, Solver &solver, Result &result,
+                          Budget &used, std::size_t &blocks, float ratio, unsigned substep) {
     auto &required = result.required;
     used.pairs = tree.pairs(pages.pairs);
     required.pairs = std::max(required.pairs, used.pairs);
     if (used.pairs > pages.pairs.size())
         return Status::insufficientCapacity;
     result.warmStarts = 0;
-    for (const auto [a,b] : std::span(pages.pairs).first(used.pairs)) {
+    for (const auto [a, b] : std::span(pages.pairs).first(used.pairs)) {
         const auto &x = properties[a], &y = properties[b];
         const auto &f = x.filter, &g = y.filter;
         if (!(f.group & g.mask) || !(g.group & f.mask))
@@ -398,12 +412,12 @@ Status World::Impl::build(std::span<const Contact> old, Array<Contact> &out, Sol
         const bool writeB = y.mass > 0 && (f.layer != Layer::debris || g.layer == Layer::debris);
         if (!trigger && !writeA && !writeB)
             continue;
-        auto surface = narrow(a,b,trigger ? 0.f : skin);
+        auto surface = narrow(a, b, trigger ? 0.f : skin);
         if (!surface.count)
             continue;
         if (trigger) {
             if (used.events < pages.events.size())
-                pages.events[used.events] = {x.id,y.id,substep};
+                pages.events[used.events] = {x.id, y.id, substep};
             ++used.events;
             continue;
         }
@@ -413,68 +427,83 @@ Status World::Impl::build(std::span<const Contact> old, Array<Contact> &out, Sol
         if (used.points > out.size() || used.points > pages.rows.size())
             continue; // finish counting the full demand before rejecting this transaction
 
-        while (!old.empty() && std::pair{old.front().a,old.front().b} < std::pair{x.id,y.id})
+        while (!old.empty() && std::pair{old.front().a, old.front().b} < std::pair{x.id, y.id})
             old = old.subspan(1);
         const V relative = (base[b] - base[a]) + (dx[b] - dx[a]);
-        const Response left = writeA ? Response{x.mass,inverse[a]} : Response{0,M(0)};
-        const Response right = writeB ? Response{y.mass,inverse[b]} : Response{0,M(0)};
+        const Response left = writeA ? Response{x.mass, inverse[a]} : Response{0, M(0)};
+        const Response right = writeB ? Response{y.mass, inverse[b]} : Response{0, M(0)};
         auto *data = surface.data;
         for (unsigned start = 0; start < surface.count;) {
             const auto n = data[start].normal;
             unsigned end = start + 1;
             for (unsigned i = end; i < surface.count; ++i)
                 if (data[i].normal == n) {
-                    std::swap(data[end],data[i]);
+                    std::swap(data[end], data[i]);
                     ++end;
                 }
             if (end - start > 2) {
                 const V origin = data[start].point.a;
-                auto far = std::max_element(data+start+1,data+end,[origin](auto &u, auto &v) {
+                auto far = std::max_element(data + start + 1, data + end, [origin](auto &u, auto &v) {
                     const V p = u.point.a - origin, q = v.point.a - origin;
-                    return glm::dot(p,p) < glm::dot(q,q);
+                    return glm::dot(p, p) < glm::dot(q, q);
                 });
-                std::swap(data[start+1],*far);
+                std::swap(data[start + 1], *far);
             }
-            const Block block{a,b,left,right,n,Basis(n),
-                              std::sqrt(x.material.staticFriction*y.material.staticFriction),
-                              std::sqrt(x.material.dynamicFriction*y.material.dynamicFriction),
-                              end-start,first+start};
+            const Block block{a,
+                              b,
+                              left,
+                              right,
+                              n,
+                              Basis(n),
+                              std::sqrt(x.material.staticFriction * y.material.staticFriction),
+                              std::sqrt(x.material.dynamicFriction * y.material.dynamicFriction),
+                              end - start,
+                              first + start};
             pages.blocks[blocks++] = block;
             for (unsigned i = start; i < end; ++i) {
                 const auto &p = data[i];
-                Row &r = pages.rows[first+i];
+                Row &r = pages.rows[first + i];
                 r.ra = p.point.a;
                 r.rb = p.point.b - relative;
-                const float gap = glm::dot(p.point.b-p.point.a,n);
-                result.maxDepth = std::max(result.maxDepth,-gap);
+                const float gap = glm::dot(p.point.b - p.point.a, n);
+                result.maxDepth = std::max(result.maxDepth, -gap);
                 r.target = -gap * (gap > 0 ? 1.f / h : soft.biasRate);
-                Contact &c = out[first+i];
-                c = {x.id,y.id,p.point.feature,p.left,p.right,
-                     glm::transpose(axes[a])*r.ra,glm::transpose(axes[b])*r.rb,n,0,{}};
+                Contact &c = out[first + i];
+                c = {x.id,
+                     y.id,
+                     p.point.feature,
+                     p.left,
+                     p.right,
+                     glm::transpose(axes[a]) * r.ra,
+                     glm::transpose(axes[b]) * r.rb,
+                     n,
+                     0,
+                     {}};
                 for (const auto &prior : old) {
                     if (prior.a != x.id || prior.b != y.id)
                         break;
-                    if (prior.partA != c.partA || prior.partB != c.partB ||
-                        prior.feature != c.feature || glm::dot(prior.normal,n) < .95f)
+                    if (prior.partA != c.partA || prior.partB != c.partB || prior.feature != c.feature ||
+                        glm::dot(prior.normal, n) < .95f)
                         continue;
-                    const auto shiftA = prior.anchorA-c.anchorA, shiftB = prior.anchorB-c.anchorB;
-                    if (glm::dot(shiftA,shiftA)+glm::dot(shiftB,shiftB) > .01f)
+                    const auto shiftA = prior.anchorA - c.anchorA, shiftB = prior.anchorB - c.anchorB;
+                    if (glm::dot(shiftA, shiftA) + glm::dot(shiftB, shiftB) > .01f)
                         continue;
                     c.support = ratio * prior.support;
                     c.tangent = ratio * block.basis.project(Basis(prior.normal).expand(prior.tangent));
                     break;
                 }
             }
-            solver.prepare(pages.blocks[blocks-1], out, std::max(x.material.restitution,y.material.restitution));
+            solver.prepare(pages.blocks[blocks - 1], out,
+                           std::max(x.material.restitution, y.material.restitution));
             for (unsigned i = start; i < end; ++i)
-                if (pages.rows[first+i].normal > 0)
+                if (pages.rows[first + i].normal > 0)
                     ++result.warmStarts;
             start = end;
         }
     }
-    required.points = std::max(required.points,used.points);
-    required.rows = std::max(required.rows,used.rows);
-    required.events = std::max(required.events,used.events);
+    required.points = std::max(required.points, used.points);
+    required.rows = std::max(required.rows, used.rows);
+    required.events = std::max(required.events, used.events);
     if (used.points > out.size() || used.points > pages.rows.size() || used.events > pages.events.size())
         return Status::insufficientCapacity;
     result.contacts = used.points;
@@ -491,10 +520,10 @@ Coverage World::Impl::integrate(const CoverageQuery &coverage) {
         const D from = s.current.center + frame.offset(dx[i]);
         dx[i] += h * velocity[i];
         const D to = s.current.center + frame.offset(dx[i]);
-        if (coverage({from,to,p.radius}) == Coverage::pending)
+        if (coverage({from, to, p.radius}) == Coverage::pending)
             return Coverage::pending;
         auto &q = rotations[i];
-        q = glm::normalize(q + (.5f * h) * glm::quat(0.f,world * spin[i]) * q);
+        q = glm::normalize(q + (.5f * h) * glm::quat(0.f, world * spin[i]) * q);
     }
     return Coverage::ready;
 }
@@ -522,8 +551,8 @@ Result World::step(const Gravity &gravity, const CoverageQuery &coverage) {
     auto &x = *impl_;
     auto &p = x.pages;
     x.resetTrial();
-    Solver solver{x.velocity,x.spin,p.rows,x.soft};
-    Result result{Status::advanced,{},0,0,0};
+    Solver solver{x.velocity, x.spin, p.rows, x.soft};
+    Result result{Status::advanced, {}, 0, 0, 0};
     auto old = contacts();
     auto *next = &p.first;
     float ratio = x.cached ? x.h / x.lastH : 1.f;
@@ -532,7 +561,7 @@ Result World::step(const Gravity &gravity, const CoverageQuery &coverage) {
         Budget used{};
         std::size_t count = 0;
         used.events = result.required.events;
-        result.status = x.build(old,*next,solver,result,used,count,ratio,step);
+        result.status = x.build(old, *next, solver, result, used, count, ratio, step);
         if (result.status == Status::insufficientCapacity)
             return result;
         const auto blocks = std::span(p.blocks).first(count);
@@ -550,9 +579,9 @@ Result World::step(const Gravity &gravity, const CoverageQuery &coverage) {
             return result;
         }
         for (const auto &block : blocks)
-            solver.save(block,*next);
+            solver.save(block, *next);
         if (step + 1 == x.timing.substeps)
-            x.commit(*next,used);
+            x.commit(*next, used);
         else {
             old = std::span(*next).first(used.points);
             next = next == &p.first ? &p.second : &p.first;

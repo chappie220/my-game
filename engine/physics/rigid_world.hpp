@@ -64,16 +64,16 @@ struct Contact {
     std::uint64_t feature;
     std::uint32_t partA, partB;
     glm::vec3 anchorA, anchorB; // body-local
-    glm::vec3 normal; // frame-local
+    glm::vec3 normal;           // frame-local
     float support;
     glm::vec2 tangent; // in the deterministic basis of normal
 };
 enum class Status { advanced, waitingForCoverage, insufficientCapacity };
 struct Result {
     Status status;
-    Budget required; // high-water counts up to the first exhausted stage
+    Budget required;                  // high-water counts up to the first exhausted stage
     std::size_t contacts, warmStarts; // last substep
-    float maxDepth; // peak over all substeps
+    float maxDepth;                   // peak over all substeps
 };
 
 class Gravity {

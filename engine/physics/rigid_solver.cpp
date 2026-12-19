@@ -6,9 +6,9 @@ namespace omg::physics::rigid::solver {
 namespace {
 // J_i M^-1 J_j^T, including both angular Jacobians.
 float response(const Block &b, const Arms &i, V axis, const Arms &j, V other) {
-    return (b.left.mass + b.right.mass) * glm::dot(axis, other)
-        + glm::dot(glm::cross(i.ra, axis), b.left.inertia * glm::cross(j.ra, other))
-        + glm::dot(glm::cross(i.rb, axis), b.right.inertia * glm::cross(j.rb, other));
+    return (b.left.mass + b.right.mass) * glm::dot(axis, other) +
+           glm::dot(glm::cross(i.ra, axis), b.left.inertia * glm::cross(j.ra, other)) +
+           glm::dot(glm::cross(i.rb, axis), b.right.inertia * glm::cross(j.rb, other));
 }
 } // namespace
 
@@ -48,18 +48,18 @@ void Solver::prepare(Block &b, std::span<const Contact> contacts, float restitut
     b.center.rb /= float(b.count);
     if (b.count > 1) {
         float sum = 0;
-        for (const auto &row : rows.subspan(b.first,b.count)) {
-            const auto radius = glm::cross(row.ra - b.center.ra,b.normal);
-            sum += glm::dot(radius,radius);
+        for (const auto &row : rows.subspan(b.first, b.count)) {
+            const auto radius = glm::cross(row.ra - b.center.ra, b.normal);
+            sum += glm::dot(radius, radius);
         }
         b.radius = std::sqrt(sum / float(b.count));
-        b.twistMass = 1.f / glm::dot(b.normal,(b.left.inertia + b.right.inertia)*b.normal);
+        b.twistMass = 1.f / glm::dot(b.normal, (b.left.inertia + b.right.inertia) * b.normal);
     }
     const auto [u, t] = b.basis;
     const auto &center = b.center;
     const float ut = response(b, center, u, center, t);
-    b.tangentMass = glm::inverse(glm::mat2(response(b, center, u, center, u), ut,
-                                           ut, response(b, center, t, center, t)));
+    b.tangentMass =
+        glm::inverse(glm::mat2(response(b, center, u, center, u), ut, ut, response(b, center, t, center, t)));
 }
 
 void Solver::warm(const Block &b) {
@@ -77,7 +77,7 @@ Solver::Change Solver::solve(Block &b) {
         Row &x = rows[b.first + i];
         const float dx = x.target - glm::dot(relative(b, x), b.normal) - soft.gamma * x.normal;
         if (i % 2 == 1 || i + 1 == b.count ||
-            x.determinant <= 1.e-6f * x.diagonal * rows[b.first+i+1].diagonal) {
+            x.determinant <= 1.e-6f * x.diagonal * rows[b.first + i + 1].diagonal) {
             // One point or nearly dependent rows: projected scalar Gauss-Seidel.
             const float next = std::max(0.f, x.normal + dx / x.diagonal);
             if (next != x.normal) {
@@ -129,11 +129,11 @@ Solver::Change Solver::solve(Block &b) {
     // The centroid force alone cannot oppose yaw. Spend only the remaining
     // friction budget on twist about the face normal.
     if (b.count > 1) {
-        const float speed = glm::dot(w[b.b]-w[b.a],b.normal);
-        const float available = b.radius * std::sqrt(std::max(0.f,limit*limit - length2));
+        const float speed = glm::dot(w[b.b] - w[b.a], b.normal);
+        const float available = b.radius * std::sqrt(std::max(0.f, limit * limit - length2));
         const float twist = std::clamp(b.twist - b.twistMass * speed, -available, available);
         if (twist != b.twist) {
-            const V torque = (twist-b.twist)*b.normal;
+            const V torque = (twist - b.twist) * b.normal;
             w[b.a] -= b.left.inertia * torque;
             w[b.b] += b.right.inertia * torque;
             b.twist = twist;
@@ -145,7 +145,7 @@ Solver::Change Solver::solve(Block &b) {
 
 void Solver::save(const Block &b, std::span<Contact> contacts) const {
     float total = 0;
-    for (const auto &r : rows.subspan(b.first,b.count))
+    for (const auto &r : rows.subspan(b.first, b.count))
         total += r.normal;
     for (unsigned i = 0; i < b.count; ++i) {
         const auto k = b.first + i;
