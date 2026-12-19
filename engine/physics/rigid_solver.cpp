@@ -112,33 +112,39 @@ Solver::Change Solver::solve(Block &b) {
         y.normal = ny;
         i += 2;
     }
-    // One two-dimensional cone for the supporting face. Individual corners
+    // One friction budget for the supporting face. Individual corners
     // otherwise slip prematurely as the normal pressure shifts downhill.
     float total = 0;
     for (auto &r : rows.subspan(b.first, b.count))
         total += r.normal;
     auto t = b.friction - b.tangentMass * b.basis.project(relative(b, b.center));
-    const float length2 = glm::dot(t, t), limit = b.stick * total;
-    if (length2 > limit * limit)
-        t *= (b.slide * total) / std::sqrt(length2);
+    // Convert torque to the equivalent tangent impulse at the patch radius
+    // before testing the static cone and projecting onto the kinetic cone.
+    float twist = 0;
+    float length2 = glm::dot(t,t);
+    if (b.radius > 0) {
+        const float speed = glm::dot(w[b.b] - w[b.a], b.normal);
+        twist = b.twist - b.twistMass * speed;
+        const float equivalent = twist / b.radius;
+        length2 += equivalent * equivalent;
+    }
+    const float limit = b.stick * total;
+    if (length2 > limit * limit) {
+        const float scale = (b.slide * total) / std::sqrt(length2);
+        t *= scale;
+        twist *= scale;
+    }
     if (t != b.friction) {
         apply(b, b.center, b.basis.expand(t - b.friction));
         b.friction = t;
         changed = Change::applied;
     }
-    // The centroid force alone cannot oppose yaw. Spend only the remaining
-    // friction budget on twist about the face normal.
-    if (b.count > 1) {
-        const float speed = glm::dot(w[b.b] - w[b.a], b.normal);
-        const float available = b.radius * std::sqrt(std::max(0.f, limit * limit - length2));
-        const float twist = std::clamp(b.twist - b.twistMass * speed, -available, available);
-        if (twist != b.twist) {
-            const V torque = (twist - b.twist) * b.normal;
-            w[b.a] -= b.left.inertia * torque;
-            w[b.b] += b.right.inertia * torque;
-            b.twist = twist;
-            changed = Change::applied;
-        }
+    if (twist != b.twist) {
+        const V torque = (twist - b.twist) * b.normal;
+        w[b.a] -= b.left.inertia * torque;
+        w[b.b] += b.right.inertia * torque;
+        b.twist = twist;
+        changed = Change::applied;
     }
     return changed;
 }

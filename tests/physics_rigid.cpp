@@ -110,6 +110,23 @@ TEST(PhysicsRigid, InclineCriticalAngles) {
     }
 }
 
+TEST(PhysicsRigid, FaceTwistSharesTheKineticFrictionLimit) {
+    auto after = [](float speed, float dynamic) {
+        World w(2, budget);
+        auto floor = ground();
+        auto body = cube(2, {0, 0, .5});
+        floor.material.dynamicFriction = body.material.dynamicFriction = dynamic;
+        body.spin.z = speed;
+        w.create(floor);
+        w.create(body);
+        EXPECT_EQ(w.step(earth, ready).status, Status::advanced);
+        return w.snapshot().bodies[1].spin.z;
+    };
+    EXPECT_FLOAT_EQ(after(10, 0), 10);
+    EXPECT_NEAR(after(10, .4f), 10 - 6 * .4 * (9.81 / 60) * std::sqrt(.5), 1.e-5);
+    EXPECT_NEAR(after(.01f, .4f), 0, 1.e-6);
+}
+
 TEST(PhysicsRigid, RadialGravityAndRotatingLocalFrames) {
     const D shift(1.e7, -1.e7, 1.e7);
     World near(2, budget), far(2, budget, {shift, glm::dmat3(1)});
