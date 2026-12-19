@@ -50,9 +50,11 @@ Segment closest(Segment x, Segment y) {
             t = std::clamp(-dw / dd, 0.f, 1.f);
     } else {
         if (dd > 0) {
-            const float det = dd * ee - de * de;
-            if (det > epsilon * dd * ee)
-                t = std::clamp((de * ew - ee * dw) / det, 0.f, 1.f);
+            // Cross products retain the small angle lost in dd*ee - de*de.
+            const V axis = glm::cross(d,e);
+            const float det = squared(axis);
+            if (det > 0)
+                t = std::clamp(glm::dot(glm::cross(e,w),axis) / det, 0.f, 1.f);
         }
         u = std::clamp((de * t + ew) / ee, 0.f, 1.f);
         if (dd > 0)

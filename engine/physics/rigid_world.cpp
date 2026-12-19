@@ -208,9 +208,9 @@ struct World::Impl {
 
     void resetTrial();
     void predict(const Gravity &);
-    Surface narrow(Index a, Index b) const;
+    Surface narrow(Index a, Index b, float band) const;
     Status build(std::span<const Contact> old, Array<Contact> &out, Solver &solver,
-               Result &result, Budget &used, std::size_t &blocks, float ratio);
+               Result &result, Budget &used, std::size_t &blocks, float ratio, unsigned substep);
     Coverage integrate(const CoverageQuery &);
     void commit(Array<Contact> &last, Budget used);
 };
@@ -301,8 +301,12 @@ void World::reserve(Budget b) {
     if (b.points < x.cached || b.events < x.published)
         throw std::invalid_argument("budget cannot evict a published page");
     Pages replacement(b,x.resource);
-    x.history.resize(b.points);
-    x.events.resize(b.events);
+    Array<Contact> history(b.points,&x.resource);
+    Array<Event> events(b.events,&x.resource);
+    std::copy_n(x.history.begin(),x.cached,history.begin());
+    std::copy_n(x.events.begin(),x.published,events.begin());
+    x.history.swap(history);
+    x.events.swap(events);
     x.pages = std::move(replacement);
 }
 
@@ -312,9 +316,16 @@ std::span<const Event> World::triggers() const { return std::span(impl_->events)
 
 void World::Impl::resetTrial() {
     const M local(glm::transpose(frame.axes));
+    // The minimum ID selects a deterministic lattice cell even if the frame
+    // origin itself is planetary. This changes translation only, not vectors.
+    D cell(0);
+    if (!states.empty())
+        cell = glm::round((states.front().current.center-frame.origin)/256.)*256.;
     for (const auto &s : states) {
         const Index i = s.handle.slot;
-        base[i] = frame.point(s.current.center);
+        base[i] = frame.point(s.current.center - cell);
+        if (glm::any(glm::greaterThan(glm::abs(base[i]),V(256))))
+            throw std::out_of_range("rigid group exceeds 256 m local frame budget");
         dx[i] = V(0);
         velocity[i] = local * s.velocity;
         spin[i] = local * s.spin;
@@ -351,7 +362,7 @@ void World::Impl::predict(const Gravity &gravity) {
     }
 }
 
-Surface World::Impl::narrow(Index a, Index b) const {
+Surface World::Impl::narrow(Index a, Index b, float band) const {
     Surface surface;
     const auto &left = properties[a].pieces, &right = properties[b].pieces;
     const V relative = (base[b] - base[a]) + (dx[b] - dx[a]);
@@ -360,7 +371,7 @@ Surface World::Impl::narrow(Index a, Index b) const {
         for (Index j = 0; j < right.size(); ++j) {
             const auto &y = right[j];
             const auto patch = collide(x.shape, axes[a]*x.offset, axes[a]*x.axes,
-                                       y.shape, relative + axes[b]*y.offset, axes[b]*y.axes, skin);
+                                       y.shape, relative + axes[b]*y.offset, axes[b]*y.axes, band);
             if (patch)
                 for (unsigned k = 0; k < patch->count; ++k)
                     surface.add({patch->points[k], patch->normal, i, j});
@@ -370,7 +381,7 @@ Surface World::Impl::narrow(Index a, Index b) const {
 }
 
 Status World::Impl::build(std::span<const Contact> old, Array<Contact> &out, Solver &solver,
-                         Result &result, Budget &used, std::size_t &blocks, float ratio) {
+                         Result &result, Budget &used, std::size_t &blocks, float ratio, unsigned substep) {
     auto &required = result.required;
     used.pairs = tree.pairs(pages.pairs);
     required.pairs = std::max(required.pairs, used.pairs);
@@ -387,12 +398,12 @@ Status World::Impl::build(std::span<const Contact> old, Array<Contact> &out, Sol
         const bool writeB = y.mass > 0 && (f.layer != Layer::debris || g.layer == Layer::debris);
         if (!trigger && !writeA && !writeB)
             continue;
-        auto surface = narrow(a,b);
+        auto surface = narrow(a,b,trigger ? 0.f : skin);
         if (!surface.count)
             continue;
         if (trigger) {
             if (used.events < pages.events.size())
-                pages.events[used.events] = {x.id,y.id};
+                pages.events[used.events] = {x.id,y.id,substep};
             ++used.events;
             continue;
         }
@@ -451,12 +462,13 @@ Status World::Impl::build(std::span<const Contact> old, Array<Contact> &out, Sol
                         continue;
                     c.support = ratio * prior.support;
                     c.tangent = ratio * block.basis.project(Basis(prior.normal).expand(prior.tangent));
-                    if (c.support > 0)
-                        ++result.warmStarts;
                     break;
                 }
             }
-            solver.prepare(block, out, std::max(x.material.restitution,y.material.restitution));
+            solver.prepare(pages.blocks[blocks-1], out, std::max(x.material.restitution,y.material.restitution));
+            for (unsigned i = start; i < end; ++i)
+                if (pages.rows[first+i].normal > 0)
+                    ++result.warmStarts;
             start = end;
         }
     }
@@ -519,7 +531,8 @@ Result World::step(const Gravity &gravity, const CoverageQuery &coverage) {
         x.predict(gravity);
         Budget used{};
         std::size_t count = 0;
-        result.status = x.build(old,*next,solver,result,used,count,ratio);
+        used.events = result.required.events;
+        result.status = x.build(old,*next,solver,result,used,count,ratio,step);
         if (result.status == Status::insufficientCapacity)
             return result;
         const auto blocks = std::span(p.blocks).first(count);
@@ -527,7 +540,7 @@ Result World::step(const Gravity &gravity, const CoverageQuery &coverage) {
             solver.warm(block);
         for (unsigned iteration = 0; iteration < x.timing.iterations; ++iteration) {
             bool changed = false;
-            for (const auto &block : blocks)
+            for (auto &block : blocks)
                 changed |= solver.solve(block) == Solver::Change::applied;
             if (!changed)
                 break;

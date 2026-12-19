@@ -15,7 +15,7 @@ struct LocalFrame {
 
 struct Schedule {
     double fixedDelta = 1. / 60;
-    unsigned substeps = 4, iterations = 2;
+    unsigned substeps = 1, iterations = 8;
 };
 struct Spring {
     float stiffness, damping;
@@ -57,6 +57,7 @@ struct Snapshot {
 };
 struct Event {
     BodyId a, b;
+    unsigned substep;
 };
 struct Contact {
     BodyId a, b;

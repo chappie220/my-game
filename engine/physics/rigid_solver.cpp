@@ -5,25 +5,25 @@
 namespace omg::physics::rigid::solver {
 namespace {
 // J_i M^-1 J_j^T, including both angular Jacobians.
-float response(const Block &b, const Row &i, V axis, const Row &j, V other) {
+float response(const Block &b, const Arms &i, V axis, const Arms &j, V other) {
     return (b.left.mass + b.right.mass) * glm::dot(axis, other)
         + glm::dot(glm::cross(i.ra, axis), b.left.inertia * glm::cross(j.ra, other))
         + glm::dot(glm::cross(i.rb, axis), b.right.inertia * glm::cross(j.rb, other));
 }
 } // namespace
 
-V Solver::relative(const Block &b, const Row &r) const {
+V Solver::relative(const Block &b, const Arms &r) const {
     return (v[b.b] - v[b.a]) + (glm::cross(w[b.b], r.rb) - glm::cross(w[b.a], r.ra));
 }
 
-void Solver::apply(const Block &b, const Row &r, V impulse) {
+void Solver::apply(const Block &b, const Arms &r, V impulse) {
     v[b.a] -= impulse * b.left.mass;
     v[b.b] += impulse * b.right.mass;
     w[b.a] -= b.left.inertia * glm::cross(r.ra, impulse);
     w[b.b] += b.right.inertia * glm::cross(r.rb, impulse);
 }
 
-void Solver::prepare(const Block &b, std::span<const Contact> contacts, float restitution) {
+void Solver::prepare(Block &b, std::span<const Contact> contacts, float restitution) {
     for (unsigned i = 0; i < b.count; ++i) {
         const auto k = b.first + i;
         Row &r = rows[k];
@@ -33,26 +33,43 @@ void Solver::prepare(const Block &b, std::span<const Contact> contacts, float re
         if (r.impact)
             r.target = std::max(r.target, -vn * restitution);
         r.normal = r.impact ? 0.f : contacts[k].support;
-        r.friction = r.impact ? glm::vec2(0) : contacts[k].tangent;
+        if (!r.impact)
+            b.friction += contacts[k].tangent;
+        b.center.ra += r.ra;
+        b.center.rb += r.rb;
         r.diagonal = response(b, r, b.normal, r, b.normal) + soft.gamma;
-        const auto [u, t] = b.basis;
-        const float ut = response(b, r, u, r, t);
-        r.tangentMass = glm::inverse(glm::mat2(response(b, r, u, r, u), ut,
-                                               ut, response(b, r, t, r, t)));
         if (i % 2 == 1) {
             Row &s = rows[k - 1];
             s.coupling = response(b, s, b.normal, r, b.normal);
             s.determinant = s.diagonal * r.diagonal - s.coupling * s.coupling;
         }
     }
+    b.center.ra /= float(b.count);
+    b.center.rb /= float(b.count);
+    if (b.count > 1) {
+        float sum = 0;
+        for (const auto &row : rows.subspan(b.first,b.count)) {
+            const auto radius = glm::cross(row.ra - b.center.ra,b.normal);
+            sum += glm::dot(radius,radius);
+        }
+        b.radius = std::sqrt(sum / float(b.count));
+        b.twistMass = 1.f / glm::dot(b.normal,(b.left.inertia + b.right.inertia)*b.normal);
+    }
+    const auto [u, t] = b.basis;
+    const auto &center = b.center;
+    const float ut = response(b, center, u, center, t);
+    b.tangentMass = glm::inverse(glm::mat2(response(b, center, u, center, u), ut,
+                                           ut, response(b, center, t, center, t)));
 }
 
 void Solver::warm(const Block &b) {
     for (auto &r : rows.subspan(b.first, b.count))
-        apply(b, r, r.normal * b.normal + b.basis.expand(r.friction));
+        apply(b, r, r.normal * b.normal);
+    if (b.friction != glm::vec2(0))
+        apply(b, b.center, b.basis.expand(b.friction));
 }
 
-Solver::Change Solver::solve(const Block &b) {
+Solver::Change Solver::solve(Block &b) {
     Change changed = Change::unchanged;
     // Opposite corners form a two-row complementarity problem. Solving them
     // together avoids a spurious rocking torque on a symmetric support face.
@@ -95,14 +112,31 @@ Solver::Change Solver::solve(const Block &b) {
         y.normal = ny;
         i += 2;
     }
-    for (auto &r : rows.subspan(b.first, b.count)) {
-        auto t = r.friction - r.tangentMass * b.basis.project(relative(b, r));
-        const float length2 = glm::dot(t, t), limit = b.stick * r.normal;
-        if (length2 > limit * limit)
-            t *= (b.slide * r.normal) / std::sqrt(length2);
-        if (t != r.friction) {
-            apply(b, r, b.basis.expand(t - r.friction));
-            r.friction = t;
+    // One two-dimensional cone for the supporting face. Individual corners
+    // otherwise slip prematurely as the normal pressure shifts downhill.
+    float total = 0;
+    for (auto &r : rows.subspan(b.first, b.count))
+        total += r.normal;
+    auto t = b.friction - b.tangentMass * b.basis.project(relative(b, b.center));
+    const float length2 = glm::dot(t, t), limit = b.stick * total;
+    if (length2 > limit * limit)
+        t *= (b.slide * total) / std::sqrt(length2);
+    if (t != b.friction) {
+        apply(b, b.center, b.basis.expand(t - b.friction));
+        b.friction = t;
+        changed = Change::applied;
+    }
+    // The centroid force alone cannot oppose yaw. Spend only the remaining
+    // friction budget on twist about the face normal.
+    if (b.count > 1) {
+        const float speed = glm::dot(w[b.b]-w[b.a],b.normal);
+        const float available = b.radius * std::sqrt(std::max(0.f,limit*limit - length2));
+        const float twist = std::clamp(b.twist - b.twistMass * speed, -available, available);
+        if (twist != b.twist) {
+            const V torque = (twist-b.twist)*b.normal;
+            w[b.a] -= b.left.inertia * torque;
+            w[b.b] += b.right.inertia * torque;
+            b.twist = twist;
             changed = Change::applied;
         }
     }
@@ -110,10 +144,13 @@ Solver::Change Solver::solve(const Block &b) {
 }
 
 void Solver::save(const Block &b, std::span<Contact> contacts) const {
+    float total = 0;
+    for (const auto &r : rows.subspan(b.first,b.count))
+        total += r.normal;
     for (unsigned i = 0; i < b.count; ++i) {
         const auto k = b.first + i;
         contacts[k].support = rows[k].impact ? 0.f : rows[k].normal;
-        contacts[k].tangent = rows[k].impact ? glm::vec2(0) : rows[k].friction;
+        contacts[k].tangent = total > 0 ? b.friction * (contacts[k].support / total) : glm::vec2(0);
     }
 }
 } // namespace omg::physics::rigid::solver

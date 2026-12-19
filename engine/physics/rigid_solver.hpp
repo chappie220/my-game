@@ -19,11 +19,11 @@ struct Response {
     float mass; // inverse mass of writable side
     M inertia;  // inverse inertia in solver frame
 };
-struct Row {
+struct Arms {
     V ra, rb;
+};
+struct Row : Arms {
     float diagonal, target, normal;
-    glm::vec2 friction;
-    glm::mat2 tangentMass;
     float coupling, determinant;
     bool impact;
 };
@@ -35,6 +35,10 @@ struct Block {
     float stick, slide;
     unsigned count;
     std::size_t first;
+    Arms center{};
+    glm::mat2 tangentMass{};
+    glm::vec2 friction{};
+    float radius{}, twist{}, twistMass{};
 };
 struct Softness {
     float gamma, biasRate;
@@ -43,14 +47,14 @@ struct Solver {
     std::span<V> v, w;
     std::span<Row> rows;
     Softness soft;
-    void prepare(const Block &, std::span<const Contact>, float restitution);
+    void prepare(Block &, std::span<const Contact>, float restitution);
     void warm(const Block &);
     enum class Change { unchanged, applied };
-    Change solve(const Block &);
+    Change solve(Block &);
     void save(const Block &, std::span<Contact>) const;
 
   private:
-    V relative(const Block &, const Row &) const;
-    void apply(const Block &, const Row &, V impulse);
+    V relative(const Block &, const Arms &) const;
+    void apply(const Block &, const Arms &, V impulse);
 };
 } // namespace omg::physics::rigid::solver
