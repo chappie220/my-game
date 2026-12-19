@@ -122,12 +122,14 @@ TEST(PhysicsRigid, CapsuleBoxAgainstSegmentDistance) {
     std::uniform_real_distribution<float> real(-1.f,1.f);
     const Capsule capsule{.2f,.4f};
     for (unsigned k = 0; k < 5000; ++k) {
-        const V p{real(rng),real(rng),real(rng)};
+        const V origin = V(real(rng),real(rng),real(rng)) * 100.f;
+        const V p = origin + V(real(rng),real(rng),real(rng));
+        const auto box = glm::mat3_cast(glm::quat(V(real(rng),real(rng),real(rng))));
         const auto rotation = glm::mat3_cast(glm::quat(V(real(rng),real(rng),real(rng))));
-        const auto result = collide(unit,V(0),identity,capsule,p,rotation,0);
+        const auto result = collide(unit,origin,box,capsule,p,rotation,0);
         // Independent convex minimization of distance to the closed box.
         auto distance = [&](float t) {
-            const V q = p + t * rotation[2];
+            const V q = glm::transpose(box) * ((p - origin) + t * rotation[2]);
             return glm::length(q - glm::clamp(q,-unit.half,unit.half));
         };
         float lo = -capsule.halfLength, hi = capsule.halfLength;

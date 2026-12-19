@@ -415,36 +415,96 @@ Result polyRound(const Poly &poly, Round round, float skin) {
         }
     }
 
-    // Outside the face Voronoi region the nearest edge (including vertices)
-    // supplies the separating axis. For an intersecting segment also test the
-    // edge cross products, since the closest vector may vanish.
+    // A face not containing the support point leaves two distinct cases.
+    // Outside, the minimum distance lies at an endpoint projected onto a
+    // face or on one of the polyhedron edges. Inside, use penetration SAT.
     const V segment = q - p;
-    float bestGap = -infinity;
-    Result edgePatch;
-    for (unsigned i = 0; i < poly.edgeCount(); ++i) {
-        const auto edge = poly.edge(i);
-        const auto point = closest(edge, round.core);
-        auto test = [&](V axis) {
-            const float n2 = squared(axis);
-            if (n2 <= epsilon * epsilon)
-                return;
-            const V n = axis / std::sqrt(n2);
-            const float g = std::min(glm::dot(p, n), glm::dot(q, n)) - poly.maximum(n) - round.radius;
-            if (g > bestGap && glm::dot(point.b - point.a, n) - round.radius <= g + 8.f * epsilon) {
-                bestGap = g;
-                edgePatch = Patch{n, 1, {{{point.a, point.b - round.radius * n, (Id{5} << 40) | i}}}};
+    const auto intersectsCore = [&] {
+        float enter = 0, leave = 1;
+        for (unsigned i = 0; i < poly.faceCount(); ++i) {
+            const V n = poly.normal(i);
+            const float offset = poly.plane(i);
+            const float u = glm::dot(n, p) - offset, v = glm::dot(n, q) - offset;
+            if (u > 0 && v > 0)
+                return false;
+            if (u > 0)
+                enter = std::max(enter, u / (u - v));
+            else if (v > 0)
+                leave = std::min(leave, u / (u - v));
+        }
+        return enter <= leave;
+    };
+    if (!intersectsCore()) {
+        float best = infinity;
+        Result nearest;
+        for (unsigned i = 0; i < poly.faceCount(); ++i) {
+            const V n = poly.normal(i);
+            const float plane = poly.plane(i);
+            const float u = glm::dot(n,p) - plane, v = glm::dot(n,q) - plane;
+            if ((u >= 0 && u < best) || (v >= 0 && v < best)) {
+                auto projected = faceRound(poly, i, round, skin);
+                if (!projected)
+                    continue;
+                for (unsigned j = 0; j < projected->count; ++j) {
+                    const auto &pt = projected->points[j];
+                    if ((pt.feature & 0xffff) > 1)
+                        continue;
+                    const float d = glm::dot(pt.b - pt.a, n) + round.radius;
+                    if (d >= 0.f && d < best) {
+                        best = d;
+                        nearest = projected;
+                    }
+                }
             }
-        };
-        test(point.b - point.a);
-        const V axis = glm::cross(segment, edge.b - edge.a);
-        test(axis);
-        test(-axis);
+        }
+        for (unsigned i = 0; i < poly.edgeCount(); ++i) {
+            const auto point = closest(poly.edge(i), round.core);
+            const V delta = point.b - point.a;
+            const float distance = glm::length(delta);
+            if (distance < best && distance > 0) {
+                const V n = delta / distance;
+                best = distance;
+                nearest = Patch{n, 1, {{{point.a, point.b - round.radius * n, (Id{5} << 40) | i}}}};
+            }
+        }
+        if (best > round.radius + skin)
+            return std::nullopt;
+        return nearest;
     }
-    if (bestGap > skin)
-        return std::nullopt;
-    if (face && gap >= bestGap)
+
+    float bestGap = -infinity;
+    unsigned direction = 0;
+    std::optional<V> axis;
+    for (unsigned i = 0; i < poly.directionCount(); ++i) {
+        const V cross = glm::cross(segment, poly.direction(i));
+        const float n2 = squared(cross);
+        if (n2 <= parallel * squared(segment))
+            continue;
+        const V n = cross / std::sqrt(n2);
+        const float forward = glm::dot(p, n) - poly.maximum(n) - round.radius;
+        const float reverse = -glm::dot(p, n) - poly.maximum(-n) - round.radius;
+        if (std::max(forward, reverse) > bestGap) {
+            bestGap = std::max(forward, reverse);
+            direction = i;
+            axis = forward > reverse ? n : -n;
+        }
+    }
+    if (face && gap + epsilon >= bestGap)
         return face;
-    return edgePatch;
+    if (!axis)
+        throw std::domain_error("no separating axis for embedded rounded shape");
+    const unsigned edge = poly.supportEdge(direction, *axis);
+    const auto point = closest(poly.edge(edge), round.core);
+    return Patch{*axis, 1, {{{point.a, point.b - round.radius * *axis, (Id{5} << 40) | edge}}}};
+}
+
+Result translated(Result patch, V offset) {
+    if (patch)
+        for (unsigned i = 0; i < patch->count; ++i) {
+            patch->points[i].a += offset;
+            patch->points[i].b += offset;
+        }
+    return patch;
 }
 } // namespace
 
@@ -454,9 +514,9 @@ Result collide(const Shape &a, V posA, R rotA, const Shape &b, V posB, R rotB, f
     if (roundA && roundB)
         return roundPair(rounded(a, posA, rotA), rounded(b, posB, rotB), skin);
     if (roundB)
-        return polyRound(Poly(a, posA, rotA), rounded(b, posB, rotB), skin);
+        return translated(polyRound(Poly(a, V(0), rotA), rounded(b, posB - posA, rotB), skin), posA);
     if (roundA)
-        return reversed(polyRound(Poly(b, posB, rotB), rounded(a, posA, rotA), skin));
+        return translated(reversed(polyRound(Poly(b, V(0), rotB), rounded(a, posA - posB, rotA), skin)), posB);
     return polyPair(Poly(a, posA, rotA), Poly(b, posB, rotB), skin);
 }
 } // namespace omg::physics::rigid
