@@ -1,6 +1,7 @@
 #include "engine/physics/static_stream.hpp"
 #include "engine/physics/terrain_cook.hpp"
 #include "engine/terrain/collision.hpp"
+#include <algorithm>
 #include <gtest/gtest.h>
 #include <limits>
 #include <random>
@@ -118,4 +119,53 @@ TEST(PhysicsStreaming, ActiveStitchedSurfaceAgainst100000TerrainRays) {
     ASSERT_TRUE(stream.submitted());
     EXPECT_FALSE(captured->current(stream));
 }
+
+TEST(PhysicsStreaming, CrossFaceStitchedEdgeRequiresBothLodLeases) {
+    omg::TaskSystem pool(2);
+    omg::ResourceManager catalog(pool);
+    planet::TileStream stream(catalog, {});
+    const planet::Patch fine{{4, 18, (1u << 18) - 1, 131072}, planet::Right};
+    const auto next = planet::neighbor(fine.tile, planet::Right);
+    ASSERT_NE(next.face, fine.tile.face);
+    const planet::Patch coarse{{next.face, next.level - 1, next.x / 2, next.y / 2}, 0};
+    const std::array requests{planet::Request{fine, 1., 0.}, planet::Request{coarse, 1., 0.}};
+    const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(10);
+    do {
+        stream.update(requests);
+        stream.submitted();
+        std::this_thread::yield();
+    } while (!stream.settled() && std::chrono::steady_clock::now() < deadline);
+    ASSERT_TRUE(stream.settled());
+    const auto a = ActiveTerrain::capture(stream, fine), b = ActiveTerrain::capture(stream, coarse);
+    ASSERT_TRUE(a && b);
+    const planet::PlanetFrame frame{{1.e7, -1.e7, 1.e7}};
+    auto left = a->cookTerrain(7, 10, frame), right = b->cookTerrain(7, 11, frame);
+    const std::array keys{left->key, right->key};
+    StaticTable table(PlanetCover{frame.center, keys}, 2);
+    PagePair pages(2);
+    std::array<Command, 1> mount{Mount{{0, 1}, left}};
+    ASSERT_EQ(seal(pages, {1, 1, mount}), Publish::accepted);
+    ASSERT_EQ(commit(table, pages, 1), Commit::applied);
+    const auto &tile =
+        *std::ranges::find_if(stream.active(), [&](const planet::Lease &t) { return t->patch == fine; });
+    const auto edgePoint = [&](unsigned k) {
+        return tile->collision[(planet::cells + 1) * k + planet::cells];
+    };
+    auto castEdge = [&](unsigned k) {
+        const D p = edgePoint(k), up = glm::normalize(p);
+        return cast(table.view(), {frame.global(p + 2. * up), -up, 4.});
+    };
+    EXPECT_TRUE(std::holds_alternative<Pending>(castEdge(8)));
+    mount.front() = Mount{{1, 1}, right};
+    ASSERT_EQ(seal(pages, {2, 2, mount}), Publish::accepted);
+    ASSERT_EQ(commit(table, pages, 2), Commit::applied);
+    for (unsigned k = 2; k < planet::cells; k += 2) {
+        const auto result = castEdge(k);
+        ASSERT_TRUE(std::holds_alternative<Hit>(result)) << k;
+        EXPECT_NEAR(std::get<Hit>(result).distance, 2., .0005);
+        const auto center = frame.global(edgePoint(k));
+        EXPECT_EQ(table.view().coverage({center, center, .1f}), omg::physics::Coverage::ready);
+    }
+}
+
 } // namespace
