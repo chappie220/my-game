@@ -1783,8 +1783,35 @@ owner = "physics-engineer"
 implementer = "physics-engineer"
 input = "7034a1c，Stage 1 固定步运动学胶囊"
 output = "八状态移动、几何攀爬、水体契约和实测"
-paths = ["engine/physics/character_controller.cpp", "engine/physics/character_controller.hpp", "engine/physics/character_locomotion.cpp", "engine/physics/character_locomotion.hpp", "engine/physics/character_motor.hpp", "engine/physics/character_climb.cpp", "tests/character_kernel.cpp", "tests/character_locomotion.cpp", "tests/character_climb.cpp", "tests/character_water.cpp", "tools/character_bench.cpp", "CMakeLists.txt", "docs/CHARACTER_CONTROLLER.md"]
+paths = ["engine/physics/character_controller.cpp", "engine/physics/character_controller.hpp", "engine/physics/character_locomotion.cpp", "engine/physics/character_locomotion.hpp", "engine/physics/character_motor.hpp", "engine/physics/character_climb.cpp", "engine/physics/character_climb.hpp", "tests/character_kernel.cpp", "tests/character_locomotion.cpp", "tests/character_climb.cpp", "tests/character_water.cpp", "tools/character_bench.cpp", "CMakeLists.txt", "docs/CHARACTER_CONTROLLER.md"]
 depends = ["OMG-CHARACTER-001"]
 acceptance = ["空中回归","八态转移","实体几何","跳跃摩擦","水域与冻结","时延零分配","独立复核"]
 branch = "codex/omg-character-001"
-status = "In Progress"
+candidate = "4c8b07009b51c3c212f9cd9b0ee7ed43b03c526c655efb171f9c47df39f463eb"
+status = "Completed"
+
+[task.gate.build]
+result = "passed"
+evidence = "4c8b070，MSVC 19.52 x64 Release，CMake / Ninja，九目标链接成功，build/loco-qa-build.log。"
+
+[task.gate.test]
+result = "passed"
+by = "test-engineer"
+evidence = "4c8b070 独立 CTest 141/141，逐名对比原 122 项全部保留，动作乱序 85/85。见 build/loco-qa.xml 与 loco-qa-shuffle.log。集成全组乱序 282/282、ASan 141/141，见 loco-random.log 与 loco-asan.xml。"
+
+[task.gate.review]
+result = "passed"
+by = "independent-code-reviewer"
+evidence = "4c8b070 独立复审通过，修复退水吸附撤销跳跃、上浮推力、缓冲跳拒绝码冲突和不可表示的位移停滞，补足回归。"
+
+[task.gate.static]
+result = "passed"
+evidence = "git diff --check 7034a1c..4c8b070 通过，内核与动作相关编译无新增警告。"
+
+[task.gate.interface]
+result = "passed"
+evidence = "保留 Stage 1 速度入口及唯一位姿提交。interior_motion 与 sphere_island 未变，三类水域各冻结 600 步及终点丢样，恢复与对照一致。"
+
+[task.gate.performance]
+result = "passed"
+evidence = "build/loco-summary.csv 与 loco-crt-summary.csv。混合八态每轮 3000 样本，p95 26.7、22.9、23.0 µs。PMR、全局 new、调试 CRT 零分配。原内核复测 p95 最高 64.9 µs。"

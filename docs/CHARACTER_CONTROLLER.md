@@ -1,13 +1,13 @@
 # OMG 角色控制器
 
-**交付边界**　Stage 1 提供 [omg_physics 的运动学胶囊](../engine/physics/character_controller.hpp)、[无头测试](../tests/character_kernel.cpp) 和 [微基准](../tools/character_bench.cpp)。以下 Stage 2–4 是接口设计和验收目标。当前游戏会话仍使用原室内移动，未接管玩家、相机或骨骼。
+**交付边界**　Stage 1 提供 [omg_physics 的运动学胶囊](../engine/physics/character_controller.hpp)、[无头测试](../tests/character_kernel.cpp) 和 [微基准](../tools/character_bench.cpp)。Stage 2 已提供[动作与水体接口](../engine/physics/character_locomotion.hpp)。Stage 3–4 保留为设计草案。当前游戏会话仍使用原室内移动，未接管玩家、相机或骨骼。
 
 ## 单一写入者与数据流
 
 沿用 [PHYSICS §1](PHYSICS.md)。每个角色只能有一个位置写入者。会话选用新控制器时，停用该角色旧移动路径，禁止把角色再注册成受重力积分的动态刚体。动画根运动只能提出位移意图。世界、渲染和存档只读已提交状态。
 
 ```text
-设备事件 → 按 tick 锁存纯值 CharacterInput → 固定步模拟
+设备事件 → 按 tick 锁存纯值 LocomotionInput 或 CharacterInput → 固定步模拟
   ├─ 3  取同一 tick 的 LocalGrid，门扇先扫静止角色，再确定角色可行空间
   ├─ 2  水体与动作决策 → 1  胶囊恢复、姿态、扫掠、支撑 → 提交或整步撤销
   ├─ 3  成功后发布下一步的刚体推力请求，失败丢弃
@@ -27,19 +27,39 @@
 - **台阶与净空**　接地遇阻先保留直滑结果。向上扫至可用净空，最多 0.28 m，水平前扫，再下扫找可站立落点。只有实际踏面未超高、落点抬高且沿输入方向比直滑更远才采用。圆弧接触陡峭时，用 `rigid::cast(view, ray)` 在棱内侧核实踏面。未起跳的接地运动结束后向下最多吸附 0.28 m。蹲转站将短胶囊上扫高度差，命中返回 `blockedByCeiling`，仍允许蹲行。
 - **输出**　`advanced` 表示本步已提交，受阻时位移可为零。`velocity()` 是去除推出修正的运动速度，着地不携带爬阶竖速。`sample(alpha)` 使用 double 位置差和姿态四元数球面插值，姿态枚举离散切换，冻结时精确复用当前位姿。
 
-## Stage 2　动作与水体草案
+## Stage 2　已实现的动作与水体
 
-固定步读取上次支撑、动作请求和同代环境。步末只提交一项状态。水位与出入水使用不同阈值防止边界反复切换，动作期间仍逐段扫掠。
+[CharacterLocomotion](../engine/physics/character_locomotion.hpp) 内含唯一的 CharacterController。每个固定步调用一次 `step(view, gravity, environment, input)`，从 `controller()` 只读位姿和速度。原 Stage 1 调用方仍可直接使用速度接口。**同一角色不可分别推进两个入口**。动作层与内核共用 [Motor](../engine/physics/character_motor.hpp) 的局部坐标、胶囊扫掠、接地、恢复与净空检查。
 
-| 状态 | 进入与退出 |
+`LocomotionInput` 输入为世界方向（长度 0–1）、速度档、跳跃和攀爬按下事件、竖直游动量（−1 至 1）、偏航。按键边沿由调用者锁存至成功消费。返回的 `from/to` 表示唯一一次状态提交，`Action` 区分无动作、起跳、缓存、拒绝、开始、推进、完成或中止。攀爬失败附带 `ClimbRejection`，姿态变化单独返回。未知覆盖时 `from == to`，计时器、动作段、速度、支撑和 tick 不变，双快照折叠。
+
+### 地面、腾空和输入窗口
+
+| 状态 | 进入、控制与退出规则 |
 |---|---|
-| Grounded / Sliding / Airborne | 可站立、过陡、无支撑分别进入对应状态。只有 Grounded 可发起地面跳跃。落地重置跳跃资格，贴陡坡不重置。 |
-| Mantle / Vault | 主动请求且几何验证通过才锁定目标。攀上可站平台选 Mantle，跨过短障碍到另一侧选 Vault。每步复验路径，阻挡时在最后安全位姿重新探地。 |
-| Wading / Swimming / Underwater | 有支撑且水浅时涉水，达到游泳浸没阈值后脱离地面。头部入水或主动潜水进入水下，出水恢复游泳。登岸须验证岸面坡度、净空与胶囊路径，再转地面或攀爬。 |
+| Grounded | 可站立且无足够水深。Walk / Jog / Sprint / Crouch 默认 1.6 / 3.5 / 6 / 1.2 m/s。每步向目标速度收敛，加速与制动分别为 22 / 30 m/s² 乘采样摩擦系数，默认系数 1。受梁阻挡保持蹲速。 |
+| Sliding | 超过 45° 即限制上坡驱动，保留下坡惯性并叠加坡面重力。退至 44.5° 才重新站稳，失去支撑转腾空。滑坡不授予跳跃资格。 |
+| Airborne | 失去支撑或主动起跳。无输入保持水平动量，水平控制增量上限为 4 m/s² 乘步长和输入幅度，落地按新支撑和水深分类。 |
+| Mantle / Vault | 合法请求锁定几何路径。动作中重复请求会被拒绝，已有路径继续前进。正常结束重新探地，遇阻时中止并重判当前支撑。 |
+| Wading | 水深达到 0.08 m 且有可站立地面，退至 0.03 m 以下退出。按浸没比例和阻力系数把目标速度向当地水流速度移动。 |
+| Swimming | 吃水达到 1.15 m，脱离地面。已有游泳状态在浅于 0.95 m 时向下探岸，命中合法缓坡才涉水。没有支撑时允许上浮越过平衡线，脚部离水后再转陆地或空中。 |
+| Underwater | 头部没入水面或主动下潜。支持水平划水和竖向推力，停止下潜且头部露出 8 cm 后恢复水面游，持续按上浮不再产生出水推力。 |
 
-**翻越探测**　按意图前扫躯干取迎面墙点与法线，从允许最高处向下探顶，在前进方向连续取样定位远缘和厚度。分别验证顶面或远侧落点、整条抬升与越障弧线、站姿净空和支撑。目标缓存区块代次与特征 ID，失效重新查询。禁止预设触发盒或按动画结束点瞬移。
+**跳跃**　默认初速 5 m/s。仅 Grounded 自然失去支撑后接下来的 6 个成功 tick 保留离地宽限（Coyote Time）。空中预按跳跃（Jump Buffer）在当前步或随后 6 步内命中 Grounded 时生效。触地即改为 Airborne 并设置向上速度，下一步开始离地，不对同一步剩余时间再积分。缓冲起跳优先于同帧失败的攀爬请求。两窗口均可设为 0，滑坡、入水、起跳和动作接管会清除资格。
 
-**水体契约**　`WaterResult = std::variant<Dry, Submerged, Pending>`。以位置、局部上轴、tick 查询海洋或任意高程河湖。Submerged 返回水体 ID、世界水面点与法线、沿上轴的脚底水深、浸没比例、流速与密度。按相对水流速度计算阻力，排水体积决定浮力，潜水输入改变竖向推力。Dry 回到陆地探测，Pending 撤销整步，不能用全局零高程代替河湖。
+### 实体翻越
+
+[探测与推进](../engine/physics/character_climb.cpp) 只依赖当前 StaticView。主动请求时先按水平意图扫躯干，静止时按朝向探测。要求正对墙面（迎面点积 ≥ 0.7，法线上轴分量绝对值 ≤ 0.25）。从最大高度向下探顶，沿行进方向每 5 cm 追踪顶面，首次落差处二分 12 次。厚度仅测到判定翻越或容纳站姿所需的范围。
+
+- 默认低障碍高 0.40–1.25 m，厚度 ≤ 0.75 m 且远侧可落脚时优先 Vault。否则尝试可容纳胶囊的顶面，最高 2.10 m。水面游直接选 Mantle。高度相对当前脚底，含水中吃水深度。
+- 从当前安全姿态预扫上抬、四段拱形前移和落脚。站姿受顶阻挡时复核蹲姿，均不通行则明确拒绝。缓存世界双精度路径、墙体区块键、特征、几何修订和场景代次。每 tick 复查覆盖、区块变化和当前段，默认最大速度 4 m/s。原几何复挂可继续，墙体修订失效或出现新阻挡则停在最后安全位姿，不可表示的增量返回 `noProgress`。
+- 该协议在三角网格上作有限采样。5 cm 以内的地形断续可能改变动作选择，最终通行仍以完整胶囊扫掠为准。没有触发盒、骨骼根运动或终点瞬移。
+
+### 水体与事务
+
+`WaterResult = std::variant<Dry, Submerged, Pending>`。环境按世界脚底、局部上轴和 tick 返回水体 ID、世界水面点及单位法线、沿上轴的脚底水深、浸没比例、流速与密度。默认环境为干地。接入海洋、湖泊或河道时应提供该地对应的采样器，缺数据返回 Pending。回调在步外绑定，同步只读，使用同代环境，供方也须避免步内分配。
+
+沿上轴的净加速度为 `|g| × (水密度 × 浸没比例 / 角色密度 − 1)`。相对水流速度用隐式线性阻力积分，另加划水推力，再用同一胶囊滑移求解水底与墙面。默认角色有效密度 750 kg/m³。在淡水 1,000 kg/m³ 且浸没比例按 1.80 m 线性计算时，平衡吃水为 1.35 m。步初、拟提交位置及吸附修正后的位置都采样，任一 Pending 撤销整步。非法回调数据抛出异常，不能当作干地或普通受阻。
 
 ## Stage 3　刚体、门和移动空间草案
 
@@ -58,7 +78,7 @@
 | 阶段 | 量化门槛 | 证据范围 |
 |---|---|---|
 | 1 运动学 | 各角与跨缝 1,000 步，横偏和远近轨迹差各 < 0.1 mm。20 级双向连续接地。冻结 600 步零漂移。三轮单步 p95 各 ≤ 150 µs，步内分配 0 | 下表为本机实测 |
-| 2 动作 | 8 状态各 100 次进出，无非法转移。实体几何正反例各 100 次，越障穿透 0。海、河、湖各冻结 600 步，位移 0 | 草案，未执行 |
+| 2 动作 | 8 状态各 100 次进出，无非法转移。实体几何正反例各 100 次，越障穿透 0。海、河、湖各冻结 600 步，位移 0。混合单步 p95 ≤ 150 µs，步内分配 0 | 下表为本机实测 |
 | 3 耦合 | 1,000 次推物，冲量超限 0，休眠目标在接收请求的固定步唤醒。1,000 次关门夹穿 0。1,000 次进出旋转载具脚锚误差 < 1 mm | 草案，未执行 |
 | 4 呈现 | 60 Hz 模拟配 120/240 Hz 渲染，旋转额外等待 0 个模拟步。1,000 次遮挡与缺块切换，镜头穿墙 0。支撑期脚锁相对漂移 p95 < 1 cm | 草案，需逐帧检查与实机目视 |
 
@@ -86,6 +106,32 @@
 
 调试堆钩子仅在 `/MDd` 可用，单独用优化构建复测分配，不混入 Release 时延。原始数据在本地 `build/char-samples.csv`、`char-summary.csv`、`char-crt.csv` 和 `char-crt-summary.csv`。
 
+### Stage 2 验收记录
+
+从 `7034a1c` 开始，先用独立提交 `9b28f15` 修正空中接触，再在 `4c8b070` 对同一候选编译和验收。Windows x64、Intel Core i7-6800K、MSVC 19.52 Hostx86 → x64、Ninja Release。独立 QA 逐名比对基线的 122 项，无缺失或重复。增加两项内核与 17 项动作测试。
+
+| 验证 | 实测 |
+|---|---|
+| [空中接触](../tests/character_kernel.cpp) | 90 步跳上 0.50 m 薄墙顶棱，胶囊与速度有限，逐步通过几何距离断言。下落擦过倾斜悬挑，修复前竖速从 −2.289 m/s 归零，修复后 8 步连续向下加速 |
+| [陆地动作](../tests/character_locomotion.cpp) | 100 轮滑坡、接地、跳跃、落地，拒绝陡坡跳跃和无效翻越。坡角在 45° ± 0.08° 交替 100 步，保持 Sliding。窗口配置为 4 tick 时，第 4 步有效、第 5 步过期。覆盖摩擦系数 0.2 / 1、四档速度与空中反向输入 |
+| [几何正例](../tests/character_climb.cpp) | 薄墙 Vault、高台 Mantle、水中攀码头、厚低台改选 Mantle 各 100 次，400/400 完成。交替上轴、朝向和 10⁷ m 平移，逐步通过胶囊轴段到障碍截面的距离断言，未穿透。动作中重复请求被拒绝 |
+| 几何反例与热更新 | 超高、低梁、厚且封顶、陡顶、无远岸、斜入和无墙各 100 次，700/700 明确拒绝。途中卸载复挂、换墙、独立槽新增梁各 100 次，分别冻结恢复或留在最后安全位姿中止。另测过小进度无法写入 double 时中止 |
+| [水域](../tests/character_water.cpp) | R = 6,371,000 m 球面海洋、+2,400 m 湖泊和坡度 2.5% 的流动河道。各平衡 420 步，吃水 1.35 ± 0.04 m。各冻结 600 步另加 1 次终点缺样，位姿、速度、tick 与插值严格静止，恢复后与未冻结对照一致 |
+| 水态转换 | 涉水、水面游、潜水各 100 轮进出，拒绝地面跳跃。入水及游泳临界值各 ±8 mm 扰动 120 步无反复。另测水底与墙面、持续上浮、顺流漂移、缓岸 Swimming → Wading → Grounded、退水起跳、非法采样 |
+| 回归 | Release CTest 141/141，随机顺序逐项重复两次 282/282，动作套件种子 8271–8275 共 85/85，MSVC ASan 141/141，均无跳过。独立代码复审通过 |
+
+**混合基准**　`--locomotion` 使用 10⁷ m 锚点、三层共 696 个三角形。单角色从 60° 陡坡出发，经过六级楼梯、坡道、0.70 m 低墙、1.50 m 高台、落地和带流泳池，潜水、上浮后沿缓岸走出。每次抵达终点后在计时外重新起步。每轮重建场景，预热 600 步再计时 3,000 步。每轮均抵达对岸 5 次，采样中八态按枚举顺序分别占 700、240、128、185、220、307、916、304 步。计时仅含固定步，分配计数覆盖预热及重新起步。
+
+| 轮次 | p50 µs | p95 µs | 最大 µs | Release PMR / new | 优化版调试 CRT 复测 PMR / new / CRT |
+|---|---:|---:|---:|---:|---:|
+| 1 | 4.5 | 26.7 | 119.0 | 0 / 0 | 0 / 0 / 0 |
+| 2 | 3.1 | 22.9 | 81.7 | 0 / 0 | 0 / 0 / 0 |
+| 3 | 3.1 | 23.0 | 78.8 | 0 / 0 | 0 / 0 / 0 |
+
+原 1,884 三角形内核路线同步复测，三轮 p95 为 55.9 / 55.9 / 64.9 µs，高于上一次基线 51.4 / 49.6 / 50.3 µs。为消除水下竖墙内缝对滑移的干扰，候选三角形沿完整位移扫掠，同刻优先面接触。两次测量还受本机负载影响，未单独隔离各项成本。两条路线均满足 150 µs 的 p95 预算。
+
+本地证据位于 `build/`，包括 `loco-qa.xml`、`loco-qa-shuffle.log`、`loco-random.log`、`loco-asan.xml`、`loco-summary.csv`、`loco-samples.csv`、`loco-crt-summary.csv` 与 `loco-kernel-summary.csv`。水域数据来自可重现的解析采样器和真实静态三角网格，尚未接入游戏世界的水文生产者。平台和插桩限制同下文。
+
 ## 五个容易出错的地方
 
 1. **折痕死锁**。交替投影到两堵墙会反复引入入墙分量。保留第一法线，第二面约束到交线。先用支承平面排除共面切向运动，防止内部边抢先命中。
@@ -99,19 +145,21 @@
 以下为项目已有 Linux 预设的构建入口，需先满足仓库依赖。
 
 ```bash
-targets="omg_character_tests omg_physics_tests omg_rigid_tests omg_streaming_tests omg_island_tests omg_home_tests omg_planet_tests"
-filter='CharacterKernel|Physics|Interior|PlanetTerrain'
+targets="omg_locomotion_tests omg_character_tests omg_physics_tests omg_rigid_tests omg_streaming_tests omg_island_tests omg_home_tests omg_planet_tests"
+filter='CharacterLocomotion|CharacterKernel|Physics|Interior|PlanetTerrain'
 cmake --preset release
 cmake --build --preset release --target $targets omg_character_bench
 ctest --preset release --no-tests=error -R "$filter"
 ctest --preset release --no-tests=error -R "$filter" --schedule-random --repeat until-fail:2
 ./build/release/omg_character_tests --gtest_shuffle --gtest_repeat=5 --gtest_random_seed=7913
+./build/release/omg_locomotion_tests --gtest_shuffle --gtest_repeat=5 --gtest_random_seed=8271
 ./build/release/omg_character_bench build/character-samples.csv
+./build/release/omg_character_bench --locomotion build/locomotion-samples.csv
 cmake --preset asan
 cmake --build --preset asan --target $targets
 ctest --preset asan --no-tests=error -R "$filter"
 ```
 
-**本机复测范围**　候选 `00a1c15` 使用 MSVC Hostx86 编译器生成 x64 程序。独立 QA 在 `build/char-r86` 执行上述 CTest 正则，122/122，通过基线名称比对（原 107 项全部保留，新增 15 项）。角色乱序种子 7913–7917 共 75/75。全组随机顺序、每项重复两次，244/244。MSVC ASan 在 `build/char-a86` 全组 122/122。原始证据为本地 `build/char-qa.xml`、`build/char-qa-character.xml`、`build/char-shuffled.log`、`build/char-asan.xml`。
+**Stage 1 本机复测与共用构建限制**　候选 `00a1c15` 使用 MSVC Hostx86 编译器生成 x64 程序。独立 QA 在 `build/char-r86` 执行上述 CTest 正则，122/122，通过基线名称比对（原 107 项全部保留，新增 15 项）。角色乱序种子 7913–7917 共 75/75。全组随机顺序、每项重复两次，244/244。MSVC ASan 在 `build/char-a86` 全组 122/122。原始证据为本地 `build/char-qa.xml`、`build/char-qa-character.xml`、`build/char-shuffled.log`、`build/char-asan.xml`。
 
-Windows 室内测试用本地强制包含的 `mkdtemp` 兼容头。最终 Release 全部按优化配置编译。ASan 为 Release 加 `/fsanitize=address /Z7`，同设置重编 GoogleTest，禁用 vector 和 string 容器注解，外围第三方库复用预编译包。`home_tour.cpp` 在 ASan 配置单独使用 `/Od` 以避开编译器内部错误。未实跑 CachyOS / Clang、其他 CPU 架构、TSan、游戏交互或渲染。本阶段基准只衡量单个角色和指定静态场景。
+Windows 室内测试用本地强制包含的 `mkdtemp` 兼容头。最终 Release 全部按优化配置编译。ASan 为 Release 加 `/fsanitize=address /Z7`，同设置重编 GoogleTest，禁用 vector 和 string 容器注解，外围第三方库复用预编译包。`home_tour.cpp` 在 ASan 配置单独使用 `/Od` 以避开编译器内部错误。未实跑 CachyOS / Clang、其他 CPU 架构、TSan、游戏交互或渲染。两阶段基准只衡量单个角色和指定静态场景。
