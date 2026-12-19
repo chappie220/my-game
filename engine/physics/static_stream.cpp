@@ -341,6 +341,7 @@ Commit commit(StaticTable &table, PagePair &pair, Tick tick) {
             if (!keep)
                 queue.consumer ^= 1;
             table.readers.store(0, std::memory_order_release);
+            table.readers.notify_all();
         }
     } guard{x, queue, page};
     if (page.epoch <= x.epoch)
@@ -427,6 +428,7 @@ StaticView::StaticView(const StaticTable &table) : owner_(table) {
     auto count = readers.load(std::memory_order_relaxed);
     for (;;) {
         if (count == writing) {
+            readers.wait(writing, std::memory_order_relaxed);
             count = readers.load(std::memory_order_relaxed);
             continue;
         }

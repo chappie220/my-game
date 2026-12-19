@@ -19,6 +19,51 @@ Lease layer(ChunkKey key, D origin, std::uint64_t revision = 1) {
     return cook(key, revision, {origin, glm::dmat3(1)}, {&floor, 1});
 }
 
+TEST(PhysicsStreaming, ReadersSeeWholeEpochDuringConcurrentReclamation) {
+    StaticTable table(Grid{anchor - D(2), 4, {1, 1, 1}}, 16);
+    PagePair pages(1);
+    std::atomic<unsigned> reads{}, errors{};
+    auto read = [&](std::stop_token stop) {
+        while (!stop.stop_requested()) {
+            {
+                auto view = table.view();
+                auto ray = cast(view, {anchor + D(0, 0, 1), {0, 0, -1}, 1.5});
+                const auto *hit = std::get_if<Hit>(&ray);
+                if (view.epoch() % 2 ? (!hit || hit->object != view.epoch())
+                                     : !std::holds_alternative<Pending>(ray))
+                    ++errors;
+                ++reads;
+            }
+            std::this_thread::yield();
+        }
+    };
+    std::jthread a(read), b(read), recycle([&](std::stop_token stop) {
+        while (!stop.stop_requested()) {
+            table.reclaim();
+            std::this_thread::yield();
+        }
+    });
+    while (!reads.load())
+        std::this_thread::yield();
+    for (unsigned epoch = 1; epoch <= 10000; ++epoch) {
+        Slot slot{0, (epoch + 1) / 2};
+        Command cmd = epoch % 2 ? Command{Mount{slot, layer({1, epoch}, anchor)}}
+                                : Command{Unmount{slot, {1, epoch - 1}}};
+        ASSERT_EQ(seal(pages, {epoch, epoch, {&cmd, 1}}), Publish::accepted);
+        auto status = commit(table, pages, epoch);
+        while (status == Commit::readersActive || status == Commit::retirementFull) {
+            std::this_thread::yield();
+            status = commit(table, pages, epoch);
+        }
+        ASSERT_EQ(status, Commit::applied);
+    }
+    a.request_stop();
+    b.request_stop();
+    a.join();
+    b.join();
+    EXPECT_EQ(errors.load(), 0u);
+}
+
 TEST(PhysicsStreaming, NearestHitRequiresEarlierIntervals) {
     StaticTable table(Grid{anchor - D(2), 4, {1, 1, 3}}, 4);
     PagePair pages(3);

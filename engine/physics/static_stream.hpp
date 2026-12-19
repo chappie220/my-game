@@ -85,7 +85,9 @@ class StaticView {
 [[nodiscard]] RayResult cast(const StaticView &, const WorldRay &);
 
 // The table owns the mounted chunks and outlives all views and the recycler.
-// Acquire views at the simulation barrier. Views may then be read by workers.
+// Drain workers and release their views before the owner commits between ticks.
+// A racing external lease delays commit. Stop admitting requests, join readers
+// and the recycler, then destroy the table. No lease may outlive its table.
 class StaticTable {
   public:
     StaticTable(Grid, std::size_t retireCapacity);
