@@ -1815,3 +1815,17 @@ evidence = "保留 Stage 1 速度入口及唯一位姿提交。interior_motion �
 [task.gate.performance]
 result = "passed"
 evidence = "build/loco-summary.csv 与 loco-crt-summary.csv。混合八态每轮 3000 样本，p95 26.7、22.9、23.0 µs。PMR、全局 new、调试 CRT 零分配。原内核复测 p95 最高 64.9 µs。"
+
+[[task]]
+id = "OMG-CHARACTER-003"
+title = "刚体、门扇及移动空间与角色的耦合"
+team = "Engine"
+owner = "physics-engineer"
+implementer = "physics-engineer"
+input = "469e447，八状态动作、刚体世界与移动空间"
+output = "有界偏心推力、门扇联合试步和移动支撑"
+paths = ["engine/physics", "tests/character_coupling.cpp", "tests/character_platform.cpp", "tools/character_bench.cpp", "CMakeLists.txt", "docs/CHARACTER_CONTROLLER.md"]
+depends = ["OMG-CHARACTER-002"]
+acceptance = ["千次推力","千次门扇与净空","千次进出和锚点误差","时延零分配","独立验收复核"]
+branch = "codex/omg-character-001"
+status = "In Progress"

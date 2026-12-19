@@ -112,6 +112,16 @@ class Gravity {
 };
 using CoverageQuery = std::function<Coverage(const Sweep &)>;
 class StaticView;
+enum class ImpulseStatus { applied, staleHandle, immovable };
+struct PartView {
+    const State &state;
+    const Shape &shape;
+    glm::vec3 offset; // body-local
+    glm::mat3 axes;   // part to body
+    Motion motion;
+    Filter filter;
+    float inverseMass;
+};
 
 // Owner-thread world. Configure, mutate membership and read borrowed views between steps.
 class World {
@@ -126,6 +136,11 @@ class World {
     void execution(Execution);
     void setVelocity(BodyHandle, glm::vec3 velocity, glm::vec3 spin = {});
     void impulse(BodyHandle, glm::vec3 linearImpulse);
+    [[nodiscard]] ImpulseStatus impulseAt(BodyHandle, glm::vec3 impulse, glm::dvec3 worldPoint);
+    using PartVisitor = void (*)(void *, const PartView &);
+    // Borrowed, owner-thread only. Do not mutate or nest queries in the callback.
+    void visitParts(glm::dvec3 lo, glm::dvec3 hi, void *, PartVisitor) const;
+    const State *state(BodyHandle) const; // null for expired handles
     void replaceShape(BodyHandle, std::vector<Part>);
     bool sleeping(BodyHandle) const;
     static float radius(Body);
