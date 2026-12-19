@@ -104,8 +104,10 @@ CoupledResult CharacterCoupling::step(const rigid::StaticView &scene, const rigi
         if (*crossed) {
             const auto &arrival = **crossed;
             const auto pusher = std::get<BodySource>(arrival.contact.source).state.get().handle;
-            record(ctx, motor, arrival.contact, glm::transpose(glm::mat3(motor.frame.axes)) *
-                                               controller().velocity());
+            const auto status = record(ctx, motor, arrival.contact,
+                                       glm::transpose(glm::mat3(motor.frame.axes)) * controller().velocity());
+            if (status != Status::advanced)
+                return rollback(status);
             destination += motor.frame.offset(arrival.displacement);
             // The redirected path must also clear any other moving body.
             const auto pinch = incoming(motor, ctx, motor.frame.point(destination), pusher);
@@ -149,7 +151,9 @@ CoupledResult CharacterCoupling::step(const rigid::StaticView &scene, const rigi
                 support = Anchor{s.handle, localFoot, p.rotation, transport};
                 ctx.transport = transport;
                 const V weight = gravity.at(pose.foot, next.controller().velocity()) * cfg.fixedDelta;
-                record(ctx, end, hit, V(glm::transpose(end.frame.axes) * D(weight)));
+                const auto status = record(ctx, end, hit, V(glm::transpose(end.frame.axes) * D(weight)));
+                if (status != Status::advanced)
+                    return rollback(status);
             }
         }
         if (!support)

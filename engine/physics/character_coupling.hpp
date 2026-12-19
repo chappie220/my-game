@@ -69,7 +69,9 @@ class CharacterCoupling {
     CharacterLocomotion locomotion_;
     std::optional<Anchor> anchor_;
     std::uint64_t owner_{}, revision_{};
-    std::array<PushRequest, 8> requests_;
+    // One incoming hit + six slide iterations + one support. A successful
+    // stair replaces the slide. Reserve a second full pass for contacts.
+    std::array<PushRequest, 16> requests_;
     bool local_{};
 };
 } // namespace omg::physics

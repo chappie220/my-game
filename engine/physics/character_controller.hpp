@@ -9,7 +9,7 @@ struct Update;
 enum class Stance { standing, crouching };
 enum class Support { grounded, tooSteep, airborne };
 enum class StanceChange { unchanged, changed, blockedByCeiling };
-enum class CharacterStepStatus { advanced, waitingForCoverage, trapped, sweepExhausted };
+enum class CharacterStepStatus { advanced, waitingForCoverage, trapped, sweepExhausted, pushCapacity };
 
 struct CharacterConfig {
     float radius = .26f, standingHeight = 1.80f, crouchingHeight = 1.15f;

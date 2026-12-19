@@ -136,19 +136,19 @@ Trial<Hit> obstacles(const Motor &m, const Interactions &ctx, const rigid::Movin
     return best;
 }
 
-void record(Interactions &ctx, const Motor &m, const Contact &hit, V velocity) {
+Status record(Interactions &ctx, const Motor &m, const Contact &hit, V velocity) {
     const auto *body = std::get_if<BodySource>(&hit.source);
     if (hit.normal.z < m.limit && !std::holds_alternative<TriangleSource>(hit.source))
         ctx.obstruction = Obstruction::blocked;
     if (!body || !body->inverseMass)
-        return;
+        return Status::advanced;
     const auto &state = body->state.get();
     const D point = m.world(hit.point);
     const V n = glm::normalize(-V(m.frame.offset(hit.normal)));
     const V relative = ctx.transport + V(m.frame.offset(velocity)) - pointVelocity(state, point);
     const float approach = glm::dot(relative, n);
     if (approach <= 0)
-        return;
+        return Status::advanced;
     const float magnitude = approach / (1.f / ctx.config.mass + body->inverseMass);
     const float cap = ctx.config.maxPushForce * m.cfg.fixedDelta;
     float used = 0;
@@ -157,11 +157,13 @@ void record(Interactions &ctx, const Motor &m, const Contact &hit, V velocity) {
         // One trial belongs to one tick and one character. Repeated plane
         // projections are not additional physical impacts at that point.
         if (request.target == state.handle && glm::length(request.point - point) <= m.cfg.skin)
-            return;
+            return Status::advanced;
     }
     if (used >= cap)
-        return;
-    assert(ctx.count < ctx.requests.size());
+        return Status::advanced;
+    if (ctx.count == ctx.requests.size())
+        return Status::pushCapacity;
     ctx.requests[ctx.count++] = {ctx.tick, ctx.id, state.handle, point, n, n * std::min(magnitude, cap - used)};
+    return Status::advanced;
 }
 } // namespace omg::physics::character_detail

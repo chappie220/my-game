@@ -54,7 +54,7 @@ struct Interactions;
 struct Motor;
 Trial<Hit> obstacles(const Motor &, const Interactions &, const rigid::MovingShape &);
 Status separate(const Motor &, const Interactions &, const rigid::MovingShape &, float &depth, V &correction);
-void record(Interactions &, const Motor &, const Contact &, V velocity);
+[[nodiscard]] Status record(Interactions &, const Motor &, const Contact &, V velocity);
 
 // The whole trial, including rejected stair paths, reads one immutable lease.
 struct Motor {
@@ -214,8 +214,11 @@ struct Motor {
                 break;
             }
             const auto &hit = **cast;
-            if (interactions)
-                record(*interactions, *this, hit, remaining / cfg.fixedDelta);
+            if (interactions) {
+                const auto status = record(*interactions, *this, hit, remaining / cfg.fixedDelta);
+                if (status != Status::advanced)
+                    return std::unexpected(status);
+            }
             motion.foot += hit.fraction * remaining;
             remaining *= 1 - hit.fraction;
             V n = hit.normal;

@@ -1,4 +1,4 @@
-#include "engine/physics/character_coupling.hpp"
+#include "engine/physics/character_obstacles.hpp"
 #include "engine/physics/interior_motion.hpp"
 
 #include <algorithm>
@@ -32,6 +32,46 @@ void mountFloor(r::StaticTable &table, D base = {}) {
 
 r::Body cube(BodyId id, D center, float density = 1) {
     return {id, {{r::Box{V(.5f)}, {}, {1, 0, 0, 0}, density}}, {center}};
+}
+
+TEST(CharacterCoupling, TwelveLightCratesAndBoundedContactBatch) {
+    r::StaticTable table(r::Grid{D(-16), 32, {1, 1, 1}}, 1);
+    mountFloor(table);
+    const auto view = table.view();
+    r::World world(16, budget, {});
+    std::array<r::BodyHandle, 12> crates;
+    for (unsigned i = 0; i < crates.size(); ++i)
+        crates[i] = world.create({i + 1, {{r::Box{{.1f, .1f, .049f}}}}, {{.1, 0, .32 + .1 * i}}});
+    CouplingConfig cfg;
+    CharacterCoupling player(42, {{-.264, 0, .001}}, cfg);
+    const auto result = player.step(view, world, gravity, {}, drive);
+    ASSERT_EQ(result.movement.status, advanced);
+    ASSERT_EQ(result.obstruction, Obstruction::blocked);
+    ASSERT_FALSE(result.pushes.empty());
+    ASSERT_LE(player.controller().current().foot.x, -radius);
+    // A coplanar row stops the real slide on its first plane. Exercise all
+    // twelve independent contacts in the very same accumulator as well.
+    namespace cd = character_detail;
+    std::array<PushRequest, 12> batch;
+    cd::Interactions ctx{world, cfg, 42, 0, batch, {}, {}};
+    cd::Motor motor{view, cfg.locomotion.body, {}, .707f, 1.8f, &ctx};
+    const auto strike = [&](r::BodyHandle h, float y) {
+        const auto &s = *world.state(h);
+        return cd::record(ctx, motor, {0, {-1, 0, 0}, {0, y, float(s.current.center.z)}, false,
+                                      cd::BodySource{s, 1.f / .00392f}}, {2, 0, 0});
+    };
+    for (auto h : crates)
+        ASSERT_EQ(strike(h, 0), advanced);
+    ASSERT_EQ(ctx.count, batch.size());
+    EXPECT_EQ(strike(crates[0], 0), advanced);
+    EXPECT_EQ(strike(crates[0], .02f), CharacterStepStatus::pushCapacity);
+    float total = 0;
+    for (unsigned i = 0; i < batch.size(); ++i) {
+        EXPECT_EQ(batch[i].target, crates[i]);
+        total += glm::length(batch[i].impulse);
+    }
+    EXPECT_NEAR(total, 24.f / (1.f / cfg.mass + 1.f / .00392f), 1.e-6f);
+    EXPECT_LE(total, cfg.maxPushForce * cfg.locomotion.body.fixedDelta);
 }
 
 enum class Crate { light, heavy, braced, compound, sleeping };
