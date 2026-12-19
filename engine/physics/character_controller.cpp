@@ -179,14 +179,16 @@ struct Motor {
             motion.ceiling |= n.z < -tolerance;
             // A shallow riser's rounded lip can have a walkable contact
             // normal even when its actual tread exceeds the step budget.
-            const bool highLip = hit.edge && hit.point.z - foot.z > cfg.stepHeight + tolerance;
-            if (n.z >= -tolerance && (n.z < limit || highLip)) {
+            const bool highLip = hit.edge && hit.point.z - motion.foot.z > cfg.stepHeight + tolerance;
+            const float lateral = glm::length(horizontal(n));
+            if (lateral > tolerance && n.z >= -tolerance && (n.z < limit || highLip)) {
                 motion.obstacle = true;
+                const V side = horizontal(n) / lateral;
                 // A steep contact must not turn a horizontal drive into lift.
                 if (remaining.z >= 0)
-                    n = glm::normalize(horizontal(n));
+                    n = side;
                 else if (n.z > tolerance && glm::dot(horizontal(remaining), n) < 0)
-                    remaining = tangent(remaining, glm::normalize(horizontal(n)));
+                    remaining = tangent(remaining, side);
             }
             if (glm::dot(remaining, n) >= 0)
                 continue;
@@ -311,7 +313,7 @@ Trial<Update> integrate(Motor &motor, CharacterPose pose, float oldSpeed, Charac
         }
     }
     V output = (end - start) / dt;
-    if (support == Support::grounded || motion->ceiling || walk)
+    if (support == Support::grounded || (motion->ceiling && output.z > 0) || walk)
         output.z = 0;
     pose.foot = motor.world(end);
     return Update{pose, change, V(motor.frame.offset(output)), support};

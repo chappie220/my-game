@@ -415,6 +415,47 @@ TEST(CharacterKernel, JumpDetachesUntilLanding) {
     EXPECT_NEAR(player.current().foot.z, 0, .002);
 }
 
+TEST(CharacterKernel, JumpOntoThinVerticalCrestKeepsFinitePoseAndVelocity) {
+    Mesh mesh;
+    mesh.strip(-3, 0, 3, 0);
+    mesh.strip(0, 0, 0, .5);
+    StaticTable table(cell(), 1);
+    mount(table, mesh);
+    CharacterController player({{-.6, 0, 0}});
+    const auto view = table.view();
+    for (int tick = 0; tick < 90; ++tick) {
+        const float vx = tick >= 18 && tick < 30 ? 3.f : 0.f;
+        ASSERT_EQ(player.step(view, gravity, {{vx, 0, 0}, Stance::standing, tick == 0 ? 5.f : 0.f}).status,
+                  advanced);
+        const D p = player.current().foot;
+        ASSERT_TRUE(std::isfinite(glm::length(p)));
+        ASSERT_TRUE(std::isfinite(glm::length(player.velocity())));
+        ASSERT_GE(std::hypot(p.x, std::max(0., p.z + radius - .5)), radius - 1.e-5);
+    }
+    EXPECT_EQ(player.support(), Support::grounded);
+    EXPECT_NEAR(player.current().foot.z, .5, .002);
+}
+
+TEST(CharacterKernel, DescendingGlanceUnderSlantedOverhangRetainsFallSpeed) {
+    Mesh mesh;
+    mesh.strip(-2, 6, 2, 2);
+    StaticTable table(cell(), 1);
+    mount(table, mesh);
+    CharacterController player({{-.5, 0, 2}});
+    const auto view = table.view();
+    for (int i = 0; i < 10; ++i)
+        ASSERT_EQ(player.step(view, gravity, {}).status, advanced);
+    bool deflected = false;
+    for (int i = 0; i < 8; ++i) {
+        const auto before = player.velocity();
+        ASSERT_EQ(player.step(view, gravity, {{12, 0, 0}}).status, advanced);
+        ASSERT_EQ(player.support(), Support::airborne);
+        EXPECT_LT(player.velocity().z, before.z);
+        deflected |= player.velocity().x < 11;
+    }
+    EXPECT_TRUE(deflected);
+}
+
 TEST(CharacterKernel, InvalidInputsAreNotSimulationOutcomes) {
     constexpr float nan = std::numeric_limits<float>::quiet_NaN();
     CharacterConfig cfg;
