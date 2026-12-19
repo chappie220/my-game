@@ -3,6 +3,7 @@
 #include <d3d12sdklayers.h>
 #include <atomic>
 #include <fstream>
+#include <png.h>
 #include <iostream>
 
 namespace omg {
@@ -20,6 +21,17 @@ struct Event {
 
 void save(const std::filesystem::path &path, ID3D12Resource *buffer, const D3D12_SUBRESOURCE_FOOTPRINT &layout) {
     Mapping map(buffer, SIZE_T(layout.RowPitch) * (layout.Height - 1) + layout.Width * 4);
+    if (path.extension() == ".png") {
+        png_image image{};
+        image.version = PNG_IMAGE_VERSION;
+        image.width = layout.Width;
+        image.height = layout.Height;
+        image.format = PNG_FORMAT_RGBA;
+        if (!png_image_write_to_file(&image, path.string().c_str(), 0, map.data,
+                                     static_cast<png_int_32>(layout.RowPitch), nullptr))
+            throw std::runtime_error("DX12 PNG capture failed: " + std::string(image.message));
+        return;
+    }
     std::ofstream file(path, std::ios::binary);
     file << "P6\n" << layout.Width << ' ' << layout.Height << "\n255\n";
     std::vector<char> row(layout.Width * 3);

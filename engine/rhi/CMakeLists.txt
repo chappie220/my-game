@@ -1,6 +1,7 @@
 if(OMG_RHI STREQUAL "DX12")
   add_library(omg_rhi dx12/device.cpp dx12/pipeline.cpp dx12/scene.cpp)
-  target_link_libraries(omg_rhi PRIVATE d3d12 dxgi)
+  find_package(PNG 1.6 REQUIRED)
+  target_link_libraries(omg_rhi PRIVATE d3d12 dxgi PNG::PNG)
 else()
   add_library(omg_rhi
       vulkan/context.cpp
