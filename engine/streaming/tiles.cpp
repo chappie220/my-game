@@ -6,9 +6,9 @@
 namespace omg::planet {
 TileStream::TileStream(ResourceManager &catalog, Definition definition,
                        unsigned uploads, unsigned parallel, unsigned cache,
-                       Generator generator)
+                       Generator generator, std::string variant)
     : catalog_(catalog), definition_(definition), uploadLimit_(uploads),
-      parallel_(parallel), capacity_(cache), generate_(std::move(generator)) {
+      parallel_(parallel), capacity_(cache), generate_(std::move(generator)), variant_(std::move(variant)) {
   definition_.validate();
   if (!uploadLimit_ || !parallel_ || !capacity_ || !generate_)
     throw std::invalid_argument("invalid streaming limits");
@@ -166,7 +166,7 @@ void TileStream::update(std::span<const Request> requests, bool teleport) {
     auto &entry = entries_.at(key);
     if (!entry.data) {
       if (!entry.job && inFlight < parallel_) {
-        const auto name = "terrain/" + definition_.key() + "/" +
+        const auto name = "terrain/" + variant_ + definition_.key() + "/" +
                           std::string(dit::effort_names[std::size_t(definition_.effort)]) + "/" +
                           key.tile.key() + "/" + std::to_string(key.stitch);
         entry.job = catalog_.request<Terrain>(

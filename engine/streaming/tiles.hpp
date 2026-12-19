@@ -21,7 +21,7 @@ class TileStream {
   public:
     using Generator = std::function<Terrain(const Definition &, Patch)>;
     TileStream(ResourceManager &, Definition, unsigned uploads = 16, unsigned parallel = 32,
-               unsigned cache = 1024, Generator = generate);
+               unsigned cache = 1024, Generator = generate, std::string variant = {});
     ~TileStream();
     TileStream(const TileStream &) = delete;
     TileStream &operator=(const TileStream &) = delete;
@@ -33,6 +33,7 @@ class TileStream {
     // Acknowledge the latest update only after successful RHI submission.
     bool submitted();
     bool settled() const { return !pending_ && !superseded_; }
+    const Definition &definition() const { return definition_; }
     const StreamStats &stats() const { return stats_; }
     const char *state(Patch) const;
     double priority(Patch) const;
@@ -56,6 +57,7 @@ class TileStream {
     Definition definition_;
     unsigned uploadLimit_, parallel_, capacity_;
     Generator generate_;
+    std::string variant_;
     StreamStats stats_;
     std::map<Patch, Entry> entries_;
     std::vector<Lease> active_, uploads_;
