@@ -77,6 +77,16 @@ std::optional<Impact> advance(const MotionPath &a, const PathB &b, V relativeVel
         if (gap <= tolerance) {
             if (t == 0 && gap < -tolerance)
                 return std::nullopt;
+            // A nearby shared edge can enter the tolerance band before its
+            // neighbour's supporting face. Resolve any representable positive
+            // distance before sorting the two impact times.
+            if (gap > 0.f && t < duration) {
+                const float bound = glm::dot(relativeVelocity, axis) + a.angularSpeedBound + b.angularSpeedBound;
+                if (bound > 0.f && t + gap / bound > t) {
+                    t = std::min(duration,t+gap/bound);
+                    continue;
+                }
+            }
 
             // Reconstruct the actual features. Face-on contact applies the
             // resultant at the centroid, avoiding a fictitious corner torque.
