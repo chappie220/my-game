@@ -1,0 +1,462 @@
+#include "engine/physics/rigid_geometry.hpp"
+#include <algorithm>
+#include <bit>
+#include <cmath>
+#include <limits>
+#include <stdexcept>
+
+namespace omg::physics::rigid {
+namespace {
+using V = glm::vec3;
+using R = glm::mat3;
+using Result = std::optional<Patch>;
+using Id = std::uint64_t;
+constexpr float epsilon = 1.e-6f;
+constexpr float parallel = 1.e-10f;
+constexpr float infinity = std::numeric_limits<float>::infinity();
+float squared(V v) { return glm::dot(v, v); }
+
+Result reversed(Result patch) {
+    if (patch) {
+        patch->normal = -patch->normal;
+        for (unsigned i = 0; i < patch->count; ++i)
+            std::swap(patch->points[i].a, patch->points[i].b);
+    }
+    return patch;
+}
+
+struct Segment {
+    V a, b;
+};
+struct Round {
+    Segment core;
+    float radius;
+};
+Round rounded(const Shape &s, V p, const R &r) {
+    if (const auto *ball = std::get_if<Ball>(&s))
+        return {{p, p}, ball->radius};
+    const auto &capsule = std::get<Capsule>(s);
+    const V d = capsule.halfLength * r[2];
+    return {{p - d, p + d}, capsule.radius};
+}
+
+Segment closest(Segment x, Segment y) {
+    const V d = x.b - x.a, e = y.b - y.a, w = x.a - y.a;
+    const float dd = squared(d), ee = squared(e);
+    const float de = glm::dot(d, e), dw = glm::dot(d, w), ew = glm::dot(e, w);
+    float t = 0, u = 0;
+    if (ee == 0) {
+        if (dd > 0)
+            t = std::clamp(-dw / dd, 0.f, 1.f);
+    } else {
+        if (dd > 0) {
+            const float det = dd * ee - de * de;
+            if (det > epsilon * dd * ee)
+                t = std::clamp((de * ew - ee * dw) / det, 0.f, 1.f);
+        }
+        u = std::clamp((de * t + ew) / ee, 0.f, 1.f);
+        if (dd > 0)
+            t = std::clamp((de * u - dw) / dd, 0.f, 1.f);
+    }
+    return {x.a + t * d, y.a + u * e};
+}
+
+Result roundPair(Round a, Round b, float skin) {
+    const auto p = closest(a.core, b.core);
+    const float distance2 = squared(p.b - p.a), reach = a.radius + b.radius + skin;
+    if (distance2 > reach * reach)
+        return std::nullopt;
+    if (distance2 == 0)
+        throw std::domain_error("coincident rounded cores have no unique contact normal");
+    const V n = (p.b - p.a) / std::sqrt(distance2);
+    auto feature = [](Segment s, V v) { return v == s.a ? 1u : v == s.b ? 2u : 3u; };
+    const Id id = feature(a.core, p.a) * 4 + feature(b.core, p.b);
+    return Patch{n, 1, {{{p.a + n * a.radius, p.b - n * b.radius, id}}}};
+}
+
+// Box vertex bits 0,1,2 select the positive X,Y,Z side respectively.
+constexpr unsigned faces[6][4]{{0,4,6,2}, {1,3,7,5}, {0,1,5,4},
+                               {2,6,7,3}, {0,2,3,1}, {4,5,7,6}};
+constexpr ConvexHull::Edge edges[12]{{0,1}, {2,3}, {4,5}, {6,7}, {0,2}, {1,3},
+                                     {4,6}, {5,7}, {0,4}, {1,5}, {2,6}, {3,7}};
+struct Poly {
+    const ConvexHull *hull;
+    V p;
+    R r;
+    V half;
+
+    Poly(const Shape &s, V position, const R &rotation)
+        : hull(std::get_if<ConvexHull>(&s)), p(position), r(rotation) {
+        if (!hull)
+            half = std::get<Box>(s).half;
+    }
+    unsigned faceCount() const { return hull ? unsigned(hull->faces().size()) : 6; }
+    V normal(unsigned i) const {
+        return hull ? r * hull->normals()[i] : (i % 2 ? r[i/2] : -r[i/2]);
+    }
+    std::span<const unsigned> face(unsigned i) const {
+        if (hull)
+            return hull->faces()[i];
+        return faces[i];
+    }
+    V vertex(unsigned i) const {
+        if (hull)
+            return p + r * hull->vertices()[i];
+        return p + r * V(i & 1 ? half.x : -half.x, i & 2 ? half.y : -half.y, i & 4 ? half.z : -half.z);
+    }
+    float maximum(V n) const {
+        const V d = glm::transpose(r) * n;
+        float projection;
+        if (hull) {
+            projection = -infinity;
+            for (const auto v : hull->vertices())
+                projection = std::max(projection, glm::dot(d, v));
+        } else {
+            projection = glm::dot(glm::abs(d), half);
+        }
+        return glm::dot(n, p) + projection;
+    }
+    float plane(unsigned i) const {
+        return hull ? glm::dot(vertex(face(i).front()), normal(i)) : glm::dot(p, normal(i)) + half[i/2];
+    }
+    unsigned edgeCount() const { return hull ? unsigned(hull->edges().size()) : 12; }
+    Segment edge(unsigned i) const {
+        const auto e = hull ? hull->edges()[i] : edges[i];
+        return {vertex(e.a), vertex(e.b)};
+    }
+    unsigned directionCount() const { return hull ? edgeCount() : 3; }
+    V direction(unsigned i) const {
+        if (!hull)
+            return r[i];
+        const auto e = hull->edges()[i];
+        return glm::normalize(r * (hull->vertices()[e.b] - hull->vertices()[e.a]));
+    }
+    unsigned supportEdge(unsigned directionIndex, V n) const {
+        const V d = glm::transpose(r) * n;
+        if (!hull) {
+            const unsigned axis0 = directionIndex == 0 ? 1 : 0;
+            const unsigned axis1 = directionIndex == 2 ? 1 : 2;
+            return directionIndex * 4 + (d[axis0] > 0 ? 1 : 0) + (d[axis1] > 0 ? 2 : 0);
+        }
+        const V along = direction(directionIndex);
+        float best = -infinity;
+        unsigned index = directionIndex;
+        for (unsigned i = 0; i < edgeCount(); ++i) {
+            if (squared(glm::cross(direction(i), along)) > parallel)
+                continue;
+            const float score = glm::dot(d, hull->vertices()[hull->edges()[i].a]);
+            if (score > best) {
+                index = i;
+                best = score;
+            }
+        }
+        return index;
+    }
+};
+
+// For convex polygons the largest quadrilateral for a fixed diagonal chooses
+// the farthest vertex independently on either side. Preserve cyclic order.
+Patch reduce(V n, std::span<const Point> points) {
+    Patch patch{n, 0, {}};
+    if (points.size() <= 4) {
+        for (const auto &p : points)
+            patch.points[patch.count++] = p;
+        return patch;
+    }
+    float largest = -1.f;
+    const unsigned count = unsigned(points.size());
+    for (unsigned i = 0; i + 3 < count; ++i) {
+        for (unsigned j = i + 2; j + 1 < count; ++j) {
+            const V axis = glm::cross(n, points[j].a - points[i].a);
+            auto distance = [&](unsigned k) { return std::abs(glm::dot(axis, points[k].a - points[i].a)); };
+            unsigned b = i + 1, d = j + 1;
+            for (unsigned k = i + 2; k < j; ++k)
+                if (distance(k) > distance(b)) b = k;
+            for (unsigned k = j + 2; k < count; ++k)
+                if (distance(k) > distance(d)) d = k;
+            const float area = distance(b) + distance(d);
+            if (area > largest) {
+                largest = area;
+                patch = {n, 4, {points[i], points[b], points[j], points[d]}};
+            }
+        }
+    }
+    return patch;
+}
+
+struct ClipVertex {
+    V p;
+    Id sides;
+};
+constexpr unsigned maxClip = 2 * ConvexHull::maxVertices;
+Result clip(const Poly &a, unsigned ref, const Poly &b, float skin) {
+    const V n = a.normal(ref);
+    unsigned incident = 0;
+    float best = infinity;
+    for (unsigned i = 0; i < b.faceCount(); ++i) {
+        const float projection = glm::dot(b.normal(i), n);
+        if (projection < best) {
+            best = projection;
+            incident = i;
+        }
+    }
+    const auto reference = a.face(ref), polygon = b.face(incident);
+    ClipVertex scratch[2][maxClip];
+    auto *in = scratch[0], *out = scratch[1];
+    unsigned count = unsigned(polygon.size());
+    for (unsigned i = 0; i < count; ++i)
+        in[i] = {b.vertex(polygon[i]), (Id{1} << i) | (Id{1} << ((i + count - 1) % count))};
+    V edgeStart = a.vertex(reference.back());
+    for (unsigned j = 0; j < reference.size(); ++j) {
+        const V end = a.vertex(reference[j]);
+        const V axis = glm::cross(end - edgeStart, n);
+        unsigned size = 0;
+        auto from = in[count - 1];
+        float u = glm::dot(axis, from.p - end);
+        for (unsigned i = 0; i < count; ++i) {
+            const auto to = in[i];
+            const float v = glm::dot(axis, to.p - end);
+            if ((u > 0 && v < 0) || (u < 0 && v > 0)) {
+                out[size++] = {from.p + u / (u - v) * (to.p - from.p),
+                               (from.sides & to.sides) | (Id{1} << (32 + j))};
+            }
+            if (v <= 0)
+                out[size++] = to;
+            from = to;
+            u = v;
+        }
+        if (size == 0)
+            return std::nullopt;
+        std::swap(in, out);
+        count = size;
+        edgeStart = end;
+    }
+    Point points[maxClip];
+    unsigned accepted = 0;
+    for (unsigned i = 0; i < count; ++i) {
+        const float gap = glm::dot(n, in[i].p - edgeStart);
+        if (gap > skin)
+            continue;
+        const auto code = in[i].sides;
+        const Id feature = (Id{1} << 40) | (Id{ref} << 24) | (Id{incident} << 16) |
+                           (Id(std::countr_zero(code)) << 8) | Id(std::bit_width(code));
+        points[accepted++] = {in[i].p - gap * n, in[i].p, feature};
+    }
+    if (!accepted)
+        return std::nullopt;
+    return reduce(n, {points, accepted});
+}
+Result alignedBoxes(const Poly &a, const Poly &b, float skin) {
+    const V d = glm::transpose(a.r) * (b.p - a.p);
+    const V gap = glm::abs(d) - (a.half + b.half);
+    const int k = gap.x > gap.y ? (gap.x > gap.z ? 0 : 2) : (gap.y > gap.z ? 1 : 2);
+    if (gap[k] > skin)
+        return std::nullopt;
+    const V lo = glm::max(-a.half, d - b.half);
+    const V hi = glm::min(a.half, d + b.half);
+    const int u = (k + 1) % 3, v = (k + 2) % 3;
+    if (lo[u] > hi[u] || lo[v] > hi[v])
+        return std::nullopt;
+    const float sign = d[k] < 0 ? -1.f : 1.f;
+    const V n = sign * a.r[k];
+    Patch patch{n, 0, {}};
+    for (unsigned i = 0; i < 4; ++i) {
+        const unsigned corner = i ^ (i >> 1);
+        if (((corner & 1) && lo[u] == hi[u]) || ((corner & 2) && lo[v] == hi[v]))
+            continue;
+        V p;
+        p[k] = sign * a.half[k];
+        p[u] = (corner & 1) ? hi[u] : lo[u];
+        p[v] = (corner & 2) ? hi[v] : lo[v];
+        const V x = a.p + a.r * p;
+        const Id id = (Id{2} << 40) | (unsigned(k) << 3) | (sign > 0 ? 4u : 0u) | corner;
+        patch.points[patch.count++] = {x, x + n * gap[k], id};
+    }
+    return patch;
+}
+
+Result polyPair(const Poly &a, const Poly &b, float skin) {
+    if (!a.hull && !b.hull && a.r == b.r)
+        return alignedBoxes(a, b, skin);
+
+    float gap = -infinity;
+    unsigned ref = 0;
+    bool fromB = false;
+    auto testFaces = [&](const Poly &x, const Poly &y, bool flipped) {
+        for (unsigned i = 0; i < x.faceCount(); ++i) {
+            const float g = -y.maximum(-x.normal(i)) - x.plane(i);
+            if (g > skin)
+                return false;
+            if (g > gap) {
+                gap = g;
+                ref = i;
+                fromB = flipped;
+            }
+        }
+        return true;
+    };
+    if (!testFaces(a, b, false) || !testFaces(b, a, true))
+        return std::nullopt;
+    // Prefer a face for effectively tied axes to preserve the support polygon.
+    float edgeGap = gap + epsilon;
+    unsigned edgeA = 0, edgeB = 0;
+    std::optional<V> edgeNormal;
+    for (unsigned i = 0; i < a.directionCount(); ++i) {
+        const V d = a.direction(i);
+        for (unsigned j = 0; j < b.directionCount(); ++j) {
+            const V cross = glm::cross(d, b.direction(j));
+            const float n2 = squared(cross);
+            if (n2 <= parallel)
+                continue;
+            const V n = cross / std::sqrt(n2);
+            const float forward = -b.maximum(-n) - a.maximum(n);
+            const float reverse = -a.maximum(-n) - b.maximum(n);
+            const float g = std::max(forward, reverse);
+            if (g > skin)
+                return std::nullopt;
+            if (g > edgeGap) {
+                edgeGap = g;
+                edgeNormal = forward > reverse ? n : -n;
+                edgeA = i;
+                edgeB = j;
+            }
+        }
+    }
+    if (edgeNormal) {
+        const unsigned x = a.supportEdge(edgeA, *edgeNormal);
+        const unsigned y = b.supportEdge(edgeB, -*edgeNormal);
+        const auto pair = closest(a.edge(x), b.edge(y));
+        return Patch{*edgeNormal, 1, {{{pair.a, pair.b, (Id{3} << 40) | (Id{x} << 16) | y}}}};
+    }
+    return fromB ? reversed(clip(b, ref, a, skin)) : clip(a, ref, b, skin);
+}
+
+// The face candidate is the projection of the rounded core clipped to the
+// reference polygon. Parallel capsules get support at both ends.
+Result faceRound(const Poly &poly, unsigned ref, Round round, float skin) {
+    const V n = poly.normal(ref);
+    const auto [p, q] = round.core;
+    const V d = q - p;
+    float t0 = 0, t1 = 1;
+    unsigned first = 0, last = 1;
+    auto trim = [&](float u, float v, unsigned feature) {
+        if (u > 0 && v > 0)
+            return false;
+        if (u > 0) {
+            const float fraction = u / (u - v);
+            if (fraction > t0) {
+                t0 = fraction;
+                first = feature;
+            }
+        } else if (v > 0) {
+            const float fraction = u / (u - v);
+            if (fraction < t1) {
+                t1 = fraction;
+                last = feature;
+            }
+        }
+        return t0 <= t1;
+    };
+    if (!poly.hull) {
+        const auto u = glm::transpose(poly.r) * (p - poly.p);
+        const auto v = glm::transpose(poly.r) * (q - poly.p);
+        for (unsigned i = 0; i < 3; ++i)
+            if (i != ref/2 && (!trim(u[i] - poly.half[i], v[i] - poly.half[i], 2 + 2*i) ||
+                               !trim(-u[i] - poly.half[i], -v[i] - poly.half[i], 3 + 2*i)))
+                return std::nullopt;
+    } else {
+        const auto face = poly.face(ref);
+        V start = poly.vertex(face.back());
+        for (unsigned j = 0; j < face.size(); ++j) {
+            const V end = poly.vertex(face[j]);
+            const V side = glm::cross(end - start, n);
+            if (!trim(glm::dot(p - end, side), glm::dot(q - end, side), j + 2))
+                return std::nullopt;
+            start = end;
+        }
+    }
+    const float offset = poly.plane(ref);
+    Patch patch{n, 0, {}};
+    auto add = [&](V center, unsigned code) {
+        const float gap = glm::dot(n, center) - offset - round.radius;
+        if (gap <= skin) {
+            const V b = center - n * round.radius;
+            patch.points[patch.count++] = {b - gap * n, b, (Id{4} << 40) | (Id{ref} << 16) | code};
+        }
+    };
+    add(p + t0 * d, first);
+    if (squared((t1 - t0) * d) > epsilon * epsilon)
+        add(p + t1 * d, last);
+    if (!patch.count)
+        return std::nullopt;
+    return patch;
+}
+
+Result polyRound(const Poly &poly, Round round, float skin) {
+    const auto [p, q] = round.core;
+    unsigned ref = 0;
+    float gap = -infinity;
+    for (unsigned i = 0; i < poly.faceCount(); ++i) {
+        const V n = poly.normal(i);
+        const float g = std::min(glm::dot(p, n), glm::dot(q, n)) - poly.plane(i) - round.radius;
+        if (g > skin)
+            return std::nullopt;
+        if (g > gap) {
+            gap = g;
+            ref = i;
+        }
+    }
+    auto face = faceRound(poly, ref, round, skin);
+    if (face) {
+        for (unsigned i = 0; i < face->count; ++i) {
+            const auto &point = face->points[i];
+            if (glm::dot(point.b - point.a, face->normal) <= gap + epsilon)
+                return face;
+        }
+    }
+
+    // Outside the face Voronoi region the nearest edge (including vertices)
+    // supplies the separating axis. For an intersecting segment also test the
+    // edge cross products, since the closest vector may vanish.
+    const V segment = q - p;
+    float bestGap = -infinity;
+    Result edgePatch;
+    for (unsigned i = 0; i < poly.edgeCount(); ++i) {
+        const auto edge = poly.edge(i);
+        const auto point = closest(edge, round.core);
+        auto test = [&](V axis) {
+            const float n2 = squared(axis);
+            if (n2 <= epsilon * epsilon)
+                return;
+            const V n = axis / std::sqrt(n2);
+            const float g = std::min(glm::dot(p, n), glm::dot(q, n)) - poly.maximum(n) - round.radius;
+            if (g > bestGap && glm::dot(point.b - point.a, n) - round.radius <= g + 8.f * epsilon) {
+                bestGap = g;
+                edgePatch = Patch{n, 1, {{{point.a, point.b - round.radius * n, (Id{5} << 40) | i}}}};
+            }
+        };
+        test(point.b - point.a);
+        const V axis = glm::cross(segment, edge.b - edge.a);
+        test(axis);
+        test(-axis);
+    }
+    if (bestGap > skin)
+        return std::nullopt;
+    if (face && gap >= bestGap)
+        return face;
+    return edgePatch;
+}
+} // namespace
+
+Result collide(const Shape &a, V posA, R rotA, const Shape &b, V posB, R rotB, float skin) {
+    const bool roundA = std::holds_alternative<Ball>(a) || std::holds_alternative<Capsule>(a);
+    const bool roundB = std::holds_alternative<Ball>(b) || std::holds_alternative<Capsule>(b);
+    if (roundA && roundB)
+        return roundPair(rounded(a, posA, rotA), rounded(b, posB, rotB), skin);
+    if (roundB)
+        return polyRound(Poly(a, posA, rotA), rounded(b, posB, rotB), skin);
+    if (roundA)
+        return reversed(polyRound(Poly(b, posB, rotB), rounded(a, posA, rotA), skin));
+    return polyPair(Poly(a, posA, rotA), Poly(b, posB, rotB), skin);
+}
+} // namespace omg::physics::rigid
