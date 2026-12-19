@@ -115,7 +115,8 @@ TEST(PhysicsIslands, VehicleAccelerationEntersLocalWorldSubsteps) {
     EXPECT_LT(glm::length(D(s.velocity) - v), 1.e-6);
     EXPECT_LT(glm::length(s.current.center - r), 1.e-7);
     EXPECT_THROW(LocalGrid({anchor, glm::dmat3(2)}, {}, {}, {}, {}), std::invalid_argument);
-    EXPECT_THROW(LocalGrid({}, {}, {}, D(std::numeric_limits<double>::infinity()), {}), std::invalid_argument);
+    EXPECT_THROW(LocalGrid({}, {}, {}, D(std::numeric_limits<double>::infinity()), {}),
+                 std::invalid_argument);
 }
 
 TEST(PhysicsIslands, BubbleHysteresisWorldAuthorityAndNoCatchUp) {
@@ -150,8 +151,12 @@ TEST(PhysicsIslands, BubbleHysteresisWorldAuthorityAndNoCatchUp) {
     EXPECT_EQ(s.current.center, anchor + D(2, 0, 0));
     EXPECT_EQ(s.velocity, record.state.velocity);
     EXPECT_THROW(bubble.write(record), std::invalid_argument);
-    EXPECT_THROW({ auto result = bubble.update(42, anchor, covered); EXPECT_EQ(result, BubbleStatus::ready); },
-                 std::invalid_argument);
+    EXPECT_THROW(
+        {
+            auto result = bubble.update(42, anchor, covered);
+            EXPECT_EQ(result, BubbleStatus::ready);
+        },
+        std::invalid_argument);
 }
 
 TEST(PhysicsIslands, FullBubbleRetiresBeforeLowerIdArrives) {
@@ -217,5 +222,35 @@ TEST(PhysicsIslands, BubbleReadsActualIslandWithoutExplicitLinks) {
     ASSERT_EQ(bubble.update(1, anchor + D(300, 0, 0), covered), BubbleStatus::ready);
     EXPECT_EQ(w.snapshot().bodies.size(), 3u);
     EXPECT_EQ(bubble.tier(2), Level::Local);
+}
+TEST(PhysicsIslands, CapacityAndGeometryAreOwnedAtBubbleBarrier) {
+    World w(1, budget);
+    PhysicsBubble bubble(w);
+    bubble.add(member(1, 0), 1);
+    bubble.add(member(2, 150), 1);
+    ASSERT_EQ(bubble.update(0, anchor, covered), BubbleStatus::ready);
+    const auto resident = *bubble.handle(1);
+    EXPECT_EQ(bubble.update(1, anchor + D(75, 0, 0), covered), BubbleStatus::insufficientCapacity);
+    EXPECT_EQ(bubble.handle(1), resident);
+    EXPECT_FALSE(bubble.handle(2));
+    bubble.replaceShape(1, {{Ball{1.f}}}, 2);
+    const auto radius = bubble.prefetch(1).radius;
+    ASSERT_EQ(bubble.update(2, anchor + D(900, 0, 0), covered), BubbleStatus::ready);
+    EXPECT_EQ(bubble.record(1)->shapeRevision, 2u);
+    ASSERT_EQ(bubble.update(3, anchor, covered), BubbleStatus::ready);
+    EXPECT_EQ(bubble.prefetch(1).radius, radius);
+    EXPECT_THROW(bubble.replaceShape(1, {{Ball{1.f}}}, 2), std::invalid_argument);
+}
+
+TEST(PhysicsIslands, MiddleTierReportsPendingMovement) {
+    World w(1, budget);
+    PhysicsBubble bubble(w);
+    auto body = member(17, 200);
+    body.velocity = {3, 0, 0};
+    bubble.add(body, 1);
+    ASSERT_EQ(bubble.update(0, anchor, covered), BubbleStatus::ready);
+    EXPECT_EQ(bubble.update(1, anchor, pending), BubbleStatus::waitingForCoverage);
+    EXPECT_EQ(bubble.update(300, anchor, covered), BubbleStatus::ready);
+    EXPECT_EQ(bubble.record(17)->state.pose.center, body.pose.center);
 }
 } // namespace

@@ -34,7 +34,7 @@ struct WorldRecord {
 struct ConstraintLink {
     BodyId a, b;
 };
-enum class BubbleStatus { ready, waitingForCoverage };
+enum class BubbleStatus { ready, waitingForCoverage, insufficientCapacity };
 
 // Membership owner for one bounded group. Add all of its dynamic bodies here.
 // Call update at the step barrier, before World::step. The world layer owns
@@ -52,6 +52,8 @@ class PhysicsBubble {
     std::optional<WorldRecord> record(BodyId) const;
     // The world simulation can edit a returned body only while it owns it.
     void write(WorldRecord);
+    // All membership and geometry edits of registered bodies go through this owner.
+    void replaceShape(BodyId, std::vector<Part>, std::uint64_t revision);
     Sweep prefetch(BodyId) const;
 
   private:

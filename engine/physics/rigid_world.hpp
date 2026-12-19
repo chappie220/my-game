@@ -97,6 +97,7 @@ class Gravity {
     Gravity(glm::dvec3 center, float magnitude);
     // The grid is immutable and borrowed for the lifetime of this field.
     Gravity(const LocalGrid &, glm::dvec3 worldAcceleration);
+    Gravity(const LocalGrid &&, glm::dvec3) = delete;
     bool movingFrame() const { return grid_ != nullptr; }
     bool varying() const { return radial() || movingFrame(); }
     glm::vec3 uniform() const { return acceleration_; }
@@ -131,6 +132,7 @@ class World {
     BodyId island(BodyHandle) const;
     void reframe(LocalFrame);
     void reserve(Budget);
+    std::size_t capacity() const;
     [[nodiscard]] Result step(const Gravity &, const CoverageQuery &);
     [[nodiscard]] Result step(const Gravity &, const StaticView &);
     Snapshot snapshot() const;

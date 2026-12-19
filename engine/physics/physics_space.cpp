@@ -89,9 +89,17 @@ void PhysicsBubble::add(Body body, std::uint64_t revision, bool player) {
     const WorldRecord record{body.id, {body.pose, body.velocity, body.spin}, revision, tick_};
     plan_.resize(size);
     order_.resize(size);
-    entries_.insert(entries_.begin() + i,
-                    Entry{body.id, std::move(body.parts), body.filter, body.material, body.continuous,
-                          body.allowSleep, player, revision, radius, record, {}});
+    entries_.insert(entries_.begin() + i, Entry{body.id,
+                                                std::move(body.parts),
+                                                body.filter,
+                                                body.material,
+                                                body.continuous,
+                                                body.allowSleep,
+                                                player,
+                                                revision,
+                                                radius,
+                                                record,
+                                                {}});
 }
 
 std::size_t PhysicsBubble::index(BodyId id) const {
@@ -124,6 +132,20 @@ void PhysicsBubble::write(WorldRecord record) {
         throw std::invalid_argument("stale or physics-owned world record");
     validate(record.state);
     *owner = record;
+}
+
+void PhysicsBubble::replaceShape(BodyId id, std::vector<Part> parts, std::uint64_t revision) {
+    auto &entry = entries_[index(id)];
+    if (revision <= entry.revision)
+        throw std::invalid_argument("stale bubble geometry");
+    const auto radius = World::radius({id, parts, read(entry).pose});
+    if (auto *handle = std::get_if<BodyHandle>(&entry.owner))
+        physics_.replaceShape(*handle, parts);
+    else
+        std::get<WorldRecord>(entry.owner).shapeRevision = revision;
+    entry.parts = std::move(parts);
+    entry.radius = radius;
+    entry.revision = revision;
 }
 
 MotionState PhysicsBubble::read(const Entry &e) const {
@@ -195,6 +217,15 @@ BubbleStatus PhysicsBubble::update(std::uint64_t tick, D observer, const Coverag
                                    std::span<const ConstraintLink> links) {
     if (tick < tick_ || !finite(observer) || !coverage)
         throw std::invalid_argument("invalid bubble schedule");
+    const auto freeze = [&] {
+        for (auto &e : entries_)
+            if (auto *r = std::get_if<WorldRecord>(&e.owner))
+                r->tick = tick;
+        tick_ = tick;
+        frozen_ = true;
+        return BubbleStatus::waitingForCoverage;
+    };
+    bool pending = false;
     for (std::size_t i = 0; i < entries_.size(); ++i) {
         const auto &e = entries_[i];
         auto state = read(e);
@@ -206,12 +237,15 @@ BubbleStatus PhysicsBubble::update(std::uint64_t tick, D observer, const Coverag
             if (!frozen_ && e.tier == Level::Street && tick > record->tick) {
                 const double elapsed = dt_ * double(tick - record->tick);
                 const D next = state.pose.center + D(state.velocity) * elapsed;
-                if (coverage({state.pose.center, next, e.radius + .0005f}) == Coverage::ready) {
+                if (coverage({state.pose.center, next, e.radius + .0005f}) == Coverage::pending)
+                    pending = true;
+                else {
                     state.pose.center = next;
                     const double rate = glm::length(D(state.spin));
                     if (rate > 0) {
                         auto turn = glm::angleAxis(rate * elapsed, D(state.spin) / rate);
-                        state.pose.rotation = glm::quat(glm::normalize(turn * glm::dquat(state.pose.rotation)));
+                        state.pose.rotation =
+                            glm::quat(glm::normalize(turn * glm::dquat(state.pose.rotation)));
                     }
                 }
             }
@@ -220,7 +254,11 @@ BubbleStatus PhysicsBubble::update(std::uint64_t tick, D observer, const Coverag
         const auto level = e.player ? Level::Local : select(glm::length(pos - observer), e.tier);
         const bool dormant = level == Level::Distant && e.tier == Level::Distant;
         const auto travel = dormant ? D(0) : D(state.velocity) * dt_;
-        plan_[i] = {state, i, level, travel, std::min(pos.x, pos.x + travel.x) - e.radius,
+        plan_[i] = {state,
+                    i,
+                    level,
+                    travel,
+                    std::min(pos.x, pos.x + travel.x) - e.radius,
                     std::max(pos.x, pos.x + travel.x) + e.radius};
     }
     for (std::size_t i = 0; i < entries_.size(); ++i)
@@ -233,18 +271,22 @@ BubbleStatus PhysicsBubble::update(std::uint64_t tick, D observer, const Coverag
     // Preflight every activation before relinquishing either owner.
     for (std::size_t i = 0; i < entries_.size(); ++i) {
         const auto &s = plan_[i].state;
-        if (std::holds_alternative<WorldRecord>(entries_[i].owner) &&
-            plan_[root(i)].level == Level::Local &&
+        if (std::holds_alternative<WorldRecord>(entries_[i].owner) && plan_[root(i)].level == Level::Local &&
             coverage({s.pose.center, s.pose.center + dt_ * D(s.velocity), entries_[i].radius + .0005f}) ==
                 Coverage::pending) {
-            for (auto &e : entries_)
-                if (auto *r = std::get_if<WorldRecord>(&e.owner))
-                    r->tick = tick;
-            tick_ = tick;
-            frozen_ = true;
-            return BubbleStatus::waitingForCoverage;
+            return freeze();
         }
     }
+
+    if (pending)
+        return freeze();
+    auto needed = physics_.snapshot().bodies.size();
+    for (std::size_t i = 0; i < entries_.size(); ++i) {
+        needed -= std::holds_alternative<BodyHandle>(entries_[i].owner);
+        needed += plan_[root(i)].level == Level::Local;
+    }
+    if (needed > physics_.capacity())
+        return BubbleStatus::insufficientCapacity;
 
     // Release outgoing handles first. A full world can exchange a resident
     // for a lower-ID arrival without an extra slot or order-dependent failure.

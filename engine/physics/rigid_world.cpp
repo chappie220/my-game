@@ -298,6 +298,9 @@ void World::reframe(LocalFrame f) {
     x.anchor.reset();
 }
 
+std::size_t World::capacity() const {
+    return impl_->properties.size();
+}
 void World::reserve(Budget b) {
     auto &x = *impl_;
     if (b.points < x.cached || b.events < x.published)
@@ -421,7 +424,7 @@ void World::Impl::predict(const Gravity &gravity, bool index) {
 }
 
 Surface World::Impl::narrow(Index a, Index b, float band) const {
-    Surface surface;
+    Surface surface{};
     const auto &left = properties[a].pieces, &right = properties[b].pieces;
     const V relative = (base[b] - base[a]) + (dx[b] - dx[a]);
     for (Index i = 0; i < left.size(); ++i) {
@@ -729,8 +732,18 @@ Result World::advance(const Gravity &gravity, const CoverageQuery *custom, const
     auto &x = *impl_;
     auto &p = x.pages;
     const auto epoch = chunks ? std::optional(chunks->epoch()) : std::nullopt;
+    x.collectActive();
+    struct Trial {
+        Impl &impl;
+        bool committed{};
+        ~Trial() {
+            if (!committed)
+                impl.rollback();
+        }
+    } trial{x};
+    const auto scene = chunks ? chunks->scene() : 0;
     if (x.sleepers) {
-        if (x.priorGravity != gravity || bool(x.staticEpoch) != bool(epoch))
+        if (x.priorGravity != gravity || x.scene != scene)
             x.wakeAll();
         else if (chunks && x.staticEpoch != epoch) {
             for (const auto &s : x.states) {
@@ -738,14 +751,10 @@ Result World::advance(const Gravity &gravity, const CoverageQuery *custom, const
                 if (x.asleep(i) &&
                     !chunks->unchanged({s.current.center, s.current.center, x.properties[i].radius + skin},
                                        *x.staticEpoch))
-                    x.wake(x.islands[i].root);
+                    x.wake(i);
             }
         }
     }
-    struct Trial {
-        Impl &impl;
-        ~Trial() { impl.rollbackWake(); }
-    } trial{x};
     // Each additional trial strictly increases the active set. A CCD
     // redirection may hit a sleeping island after the discrete solve.
     for (;;) {
@@ -757,7 +766,7 @@ Result World::advance(const Gravity &gravity, const CoverageQuery *custom, const
         std::ranges::fill(x.selected, 0);
         auto old = contacts();
         const auto dynamicCount = std::size_t(std::ranges::find(old, true, &Contact::streamed) - old.begin());
-        if (x.staticEpoch != epoch)
+        if (x.scene != scene || x.staticEpoch != epoch)
             old = old.first(dynamicCount);
         if (chunks) {
             const double dt = x.timing.fixedDelta;
@@ -787,7 +796,12 @@ Result World::advance(const Gravity &gravity, const CoverageQuery *custom, const
             x.predict(gravity, step == 0);
             if (step == 0) {
                 result.reinsertions = x.tree.reinsertions() - before;
-                result.required.pairs = x.pairs(x.restart);
+                try {
+                    result.required.pairs = x.pairs(x.restart);
+                } catch (const SweepExhausted &) {
+                    result.status = Status::ccdBudgetExhausted;
+                    return result;
+                }
                 if (x.restart)
                     break;
             }
@@ -811,7 +825,7 @@ Result World::advance(const Gravity &gravity, const CoverageQuery *custom, const
                 break;
             if (result.status == Status::waitingForCoverage) {
                 x.freeze();
-                if (x.staticEpoch != epoch)
+                if (x.scene != scene || x.staticEpoch != epoch)
                     x.cached = dynamicCount;
                 return result;
             }
@@ -821,6 +835,8 @@ Result World::advance(const Gravity &gravity, const CoverageQuery *custom, const
                 x.commit(*next, used);
                 x.rest(result, count, gravity);
                 x.staticEpoch = epoch;
+                x.scene = scene;
+                trial.committed = true;
             } else {
                 old = std::span(*next).first(used.points);
                 next = next == &p.first ? &p.second : &p.first;
