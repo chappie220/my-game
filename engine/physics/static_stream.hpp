@@ -66,6 +66,14 @@ struct Pending {
 };
 using RayResult = std::variant<Hit, Miss, Pending>;
 
+// Hit.distance measures centre travel. Hit.point lies on the triangle.
+struct WorldSphereSweep {
+    glm::dvec3 origin, direction;
+    double maxDistance, radius;
+    WorldSphereSweep(glm::dvec3 p, glm::dvec3 dir, double length, double r)
+        : origin(p), direction(dir), maxDistance(length), radius(r) {}
+};
+
 class StaticView {
   public:
     StaticView(const StaticView &) = delete;
@@ -83,8 +91,10 @@ class StaticView {
     const StaticTable &owner_;
     friend class StaticTable;
     friend RayResult cast(const StaticView &, const WorldRay &);
+    friend RayResult cast(const StaticView &, const WorldSphereSweep &);
 };
 [[nodiscard]] RayResult cast(const StaticView &, const WorldRay &);
+[[nodiscard]] RayResult cast(const StaticView &, const WorldSphereSweep &);
 
 // The table owns the mounted chunks and outlives all views and the recycler.
 // Drain workers and release their views before the owner commits between ticks.
@@ -105,5 +115,6 @@ class StaticTable {
     friend class StaticView;
     friend Commit commit(StaticTable &, PagePair &, std::uint64_t);
     friend RayResult cast(const StaticView &, const WorldRay &);
+    friend RayResult cast(const StaticView &, const WorldSphereSweep &);
 };
 } // namespace omg::physics::rigid

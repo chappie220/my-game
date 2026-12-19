@@ -1856,3 +1856,17 @@ evidence = "室内与球岛文件未改。千次门扇最大误差 0.109090 µra
 [task.gate.performance]
 result = "passed"
 evidence = "build/c3-final-summary.csv，角色 p95 99.5、79.4、72.3 µs。含刚体整步 p95 199.7、115.8、108.1 µs。PMR、全局 new 和调试 CRT 计数为零，另见 c3-final-crt-summary.csv。"
+
+[[task]]
+id = "OMG-CHARACTER-004"
+title = "角色展示、相机防穿墙与双足支撑"
+team = "Engine"
+owner = "physics-engineer"
+implementer = "physics-engineer"
+input = "7f205ae，角色单所有权、静态 BVH 和 glTF 角色"
+output = "请求容量、不可变展示帧、球扫相机、动画与确定性回放"
+paths = ["engine/physics", "game/character", "tests/character_presentation.cpp", "tests/character_animation.cpp", "tests/character_sweep.cpp", "tools/character_bench.cpp", "CMakeLists.txt", "docs/CHARACTER_CONTROLLER.md"]
+depends = ["OMG-CHARACTER-003"]
+acceptance = ["容量回归","球扫与零延迟相机","租约排空","支撑期锁脚","逐帧重放与时延"]
+branch = "codex/omg-character-001"
+status = "In Progress"
