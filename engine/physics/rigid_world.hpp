@@ -16,6 +16,7 @@ struct LocalFrame {
 struct Schedule {
     double fixedDelta = 1. / 60;
     unsigned substeps = 1, iterations = 8;
+    unsigned toiBudget = 4;
 };
 struct Spring {
     float stiffness, damping;
@@ -43,6 +44,7 @@ struct Body {
     Motion motion = Motion::dynamic;
     Filter filter{};
     Material material{.6f, .4f, 0};
+    bool continuous{};
 };
 using BodyHandle = Handle<struct RigidTag>;
 struct State {
@@ -63,18 +65,21 @@ struct Contact {
     BodyId a, b;
     std::uint64_t feature;
     std::uint32_t partA, partB;
-    glm::vec3 anchorA, anchorB; // body-local
+    glm::vec3 anchorA, anchorB; // body-local, or solver-frame B for a streamed support
     glm::vec3 normal;           // frame-local
     float support;
-    glm::vec2 tangent; // in the deterministic basis of normal
+    glm::vec2 tangent;        // in the deterministic basis of normal
+    std::uint64_t revision{}; // geometry revision for a streamed support
+    bool streamed{};
 };
-enum class Status { advanced, waitingForCoverage, insufficientCapacity };
+enum class Status { advanced, waitingForCoverage, insufficientCapacity, ccdBudgetExhausted };
 struct Result {
     Status status;
     Budget required;                  // high-water counts up to the first exhausted stage
     std::size_t contacts, warmStarts; // last substep
     float maxDepth;                   // peak over all substeps
     std::size_t reinsertions{}, narrowTests{}, anchorRefreshes{};
+    std::size_t staticPoints{}, ccdBodies{}, toiEvents{};
 };
 
 class Gravity {
@@ -90,6 +95,7 @@ class Gravity {
     glm::vec3 acceleration_;
 };
 using CoverageQuery = std::function<Coverage(const Sweep &)>;
+class StaticView;
 
 // Owner-thread world. Configure, mutate membership and read borrowed views between steps.
 class World {
@@ -104,11 +110,13 @@ class World {
     void reframe(LocalFrame);
     void reserve(Budget);
     [[nodiscard]] Result step(const Gravity &, const CoverageQuery &);
+    [[nodiscard]] Result step(const Gravity &, const StaticView &);
     Snapshot snapshot() const;
     std::span<const Contact> contacts() const;
     std::span<const Event> triggers() const;
 
   private:
+    Result advance(const Gravity &, const CoverageQuery *, const StaticView *);
     struct Impl;
     std::unique_ptr<Impl> impl_;
 };

@@ -17,17 +17,17 @@ V Solver::relative(const Block &b, const Arms &r) const {
 }
 
 float Solver::normalSpeed(const Block &b, const Row &r) const {
-    return glm::dot(v[b.b]-v[b.a],b.normal)+glm::dot(w[b.b],r.momentB)-glm::dot(w[b.a],r.momentA);
+    return glm::dot(v[b.b] - v[b.a], b.normal) + glm::dot(w[b.b], r.momentB) - glm::dot(w[b.a], r.momentA);
 }
 
 void Solver::push(const Block &b, const Row &r, float impulse) {
     if (b.left.mass > 0) {
-        v[b.a] -= (impulse*b.left.mass)*b.normal;
-        w[b.a] -= b.left.inertia*(impulse*r.momentA);
+        v[b.a] -= (impulse * b.left.mass) * b.normal;
+        w[b.a] -= b.left.inertia * (impulse * r.momentA);
     }
     if (b.right.mass > 0) {
-        v[b.b] += (impulse*b.right.mass)*b.normal;
-        w[b.b] += b.right.inertia*(impulse*r.momentB);
+        v[b.b] += (impulse * b.right.mass) * b.normal;
+        w[b.b] += b.right.inertia * (impulse * r.momentB);
     }
 }
 
@@ -46,9 +46,9 @@ void Solver::prepare(Block &b, std::span<const Contact> contacts, float restitut
     for (unsigned i = 0; i < b.count; ++i) {
         const auto k = b.first + i;
         Row &r = rows[k];
-        r.momentA = glm::cross(r.ra,b.normal);
-        r.momentB = glm::cross(r.rb,b.normal);
-        const float vn = normalSpeed(b,r);
+        r.momentA = glm::cross(r.ra, b.normal);
+        r.momentB = glm::cross(r.rb, b.normal);
+        const float vn = normalSpeed(b, r);
         r.impact = vn < -.5f;
         // Capture approach speed before applying any cached impulses.
         if (r.impact)
@@ -96,7 +96,7 @@ Solver::Change Solver::solve(Block &b) {
     // together avoids a spurious rocking torque on a symmetric support face.
     for (unsigned i = 0; i < b.count;) {
         Row &x = rows[b.first + i];
-        const float dx = x.target - normalSpeed(b,x) - soft.gamma * x.normal;
+        const float dx = x.target - normalSpeed(b, x) - soft.gamma * x.normal;
         if (i % 2 == 1 || i + 1 == b.count ||
             x.determinant <= 1.e-6f * x.diagonal * rows[b.first + i + 1].diagonal) {
             // One point or nearly dependent rows: projected scalar Gauss-Seidel.
@@ -110,7 +110,7 @@ Solver::Change Solver::solve(Block &b) {
             continue;
         }
         Row &y = rows[b.first + i + 1];
-        const float dy = y.target - normalSpeed(b,y) - soft.gamma * y.normal;
+        const float dy = y.target - normalSpeed(b, y) - soft.gamma * y.normal;
         const float a = x.diagonal, d = y.diagonal, c = x.coupling;
         float nx = x.normal + (d * dx - c * dy) / x.determinant;
         float ny = y.normal + (a * dy - c * dx) / x.determinant;
@@ -142,7 +142,7 @@ Solver::Change Solver::solve(Block &b) {
     // Convert torque to the equivalent tangent impulse at the patch radius
     // before testing the static cone and projecting onto the kinetic cone.
     float twist = 0;
-    float length2 = glm::dot(t,t);
+    float length2 = glm::dot(t, t);
     if (b.radius > 0) {
         const float speed = glm::dot(w[b.b] - w[b.a], b.normal);
         twist = b.twist - b.twistMass * speed;

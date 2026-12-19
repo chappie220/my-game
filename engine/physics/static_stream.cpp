@@ -366,6 +366,18 @@ Commit commit(StaticTable &table, PagePair &pair, Tick tick) {
         if (m) {
             if (e.node != none && e.key != m->chunk->key)
                 return Commit::superseded;
+            if (x.grid) {
+                const auto &g = *x.grid;
+                const Index xy = g.counts.x * g.counts.y;
+                const D lo = g.origin + g.width * D(slot.index % g.counts.x,
+                                                    slot.index / g.counts.x % g.counts.y, slot.index / xy);
+                const D hi = lo + g.width;
+                // Grid cooking partitions triangles by cell. A neighbouring
+                // tile touching just the common border cannot cover this slot.
+                if (glm::any(glm::lessThan(m->chunk->lo, lo - D(1.e-7))) ||
+                    glm::any(glm::greaterThan(m->chunk->hi, hi + D(1.e-7))))
+                    throw std::invalid_argument("static geometry outside destination grid cell");
+            }
             e.stagedKey = m->chunk->key;
         } else {
             if (e.stagedKey != std::get<Unmount>(cmd).key)
