@@ -240,6 +240,15 @@ omg::RuntimeConfig parse(int argc, char **argv) {
                 throw std::invalid_argument("world layer requires 0..7");
         } else if(arg=="--terrain-only")
             config.terrainOnly=true;
+        else if (arg == "--planet-play")
+            config.planet = config.surfacePlay = true;
+        else if (arg == "--surface-demo" && i + 1 < argc) {
+            if (!config.surfaceDemo.empty()) throw std::invalid_argument("duplicate --surface-demo");
+            config.surfaceDemo = argv[++i];
+            static const std::set<std::string> cases{"hill", "wade", "swim", "jump", "crouch",
+                                                     "before", "push", "arm", "mantle", "dive"};
+            if (!cases.contains(config.surfaceDemo)) throw std::invalid_argument("unknown --surface-demo");
+        }
         else if (arg == "--planet")
             config.planet = true;
         else if ((arg == "--environment" || arg == "--weather-speed") && i+1<argc) {
@@ -426,6 +435,14 @@ omg::RuntimeConfig parse(int argc, char **argv) {
         if(config.headless && !config.frames && !config.capture.empty()) config.frames=1;
     } else if(!mixedOptions.empty()) throw std::invalid_argument("--mixed-view requires --mixed-use");
     config.planetPlay=config.planet && play;
+    if (config.surfacePlay && (play || config.route != "fixed" || config.center || config.characterCreator ||
+        config.industrialCity || !config.settlement.empty() || config.triangle || config.moveCamera ||
+        config.orthographic || config.checkWindow))
+        throw std::invalid_argument("--planet-play requires a fixed planet surface session");
+    if (!config.surfaceDemo.empty() && (!config.surfacePlay || !config.headless || !config.frames ||
+        config.paused || config.timeScale != 1. || !config.worldState.empty() || !config.worldSave.empty() ||
+        config.site != "globe" || explicitSeed || config.planetMacro.enabled.value_or(false)))
+        throw std::invalid_argument("--surface-demo requires --planet-play --headless --frames N and the default planet");
     const bool weatherDrive=config.xiangzhouView=="cockpit-rain" || config.xiangzhouView=="wheel-spray";
     const bool drying=config.xiangzhouView=="transition-drying";
     if(weatherDrive && !config.stormToRainbow && !sceneOptions.contains("--weather")) config.weather=omg::env::WeatherKind::rainstorm;
@@ -546,7 +563,7 @@ omg::RuntimeConfig parse(int argc, char **argv) {
             throw std::invalid_argument("walking requires a local settlement survey and unique options");
         if (homeTour && (!config.frames || config.cutaway || config.paused || config.timeScale != 1.))
             throw std::invalid_argument("walking tour requires --frames and controls its own timing and camera");
-    } else if (config.building || config.cutaway || (!config.planetPlay && (!config.homeState.empty() || config.hideHud)) ||
+    } else if (config.building || config.cutaway || (!config.planetPlay && (!config.homeState.empty() || (config.hideHud && !config.surfacePlay))) ||
                (!config.planet && sceneOptions.contains("--hour")) || homeTour)
         throw std::invalid_argument("walking options require --play or --city-view walk");
     const bool global = config.settlement=="global" || config.settlement=="metro";
@@ -615,7 +632,7 @@ omg::RuntimeConfig parse(int argc, char **argv) {
             throw std::invalid_argument("--planet-ai requires --planet or --settlement global");
         config.planetMacro.effort.reset(); // Building layout profiles retain their own switch.
     } else if (!config.planetMacro.enabled.has_value() &&
-               (config.planetPlay || !config.worldSave.empty() || !config.worldState.empty())) {
+               (config.surfacePlay || config.planetPlay || !config.worldSave.empty() || !config.worldState.empty())) {
         // Effort already controlled local detail in these modes. Do not change
         // the world identity of an existing play session or checkpoint.
         config.planetMacro.effort.reset();

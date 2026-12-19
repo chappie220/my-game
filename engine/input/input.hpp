@@ -42,6 +42,7 @@ enum class Key : std::uint16_t {
     left = 80,
     down = 81,
     up = 82,
+    leftCtrl = 224,
     leftShift = 225,
     rightShift = 229
 };

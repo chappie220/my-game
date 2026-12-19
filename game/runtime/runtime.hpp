@@ -43,6 +43,8 @@ struct RuntimeConfig {
     std::filesystem::path cityChanges, cityPlan;
     bool industrialCity{}, industrialReplay{}, campusReplay{}, undergroundReplay{}, energyReplay{}, transitReplay{}, railReplay{}, aviationReplay{}, civilizationReplay{};
     unsigned cityQuality{2};
+    bool surfacePlay{};
+    std::string surfaceDemo;
     bool planet{}, planetPlay{}, tileDebug{}, environment{}, terrainOnly{};
     planet::MacroRequest planetMacro;
     unsigned worldLayer{};
