@@ -116,6 +116,13 @@ TEST(PhysicsStreaming, RecedingCapsuleRecontactsThroughRotation) {
     const MovingShape turning{rod, {}, rotation, {}, {0, -30 * pi, 0}};
     const MovingShape box{wall, {.7f, 0, 0}, id, {}, {}};
     const Facet face{{.6f, -4, -4}, {.6f, 4, -4}, {.6f, 0, 4}};
+    const MovingShape embedded{wall, {.6999f,0,0}, id, {}, {}};
+    const Facet inset{{.5999f,-4,-4},{.5999f,4,-4},{.5999f,0,4}};
+    for (auto hit : {sweep(turning,inset,1.f/60),sweep(turning,embedded,1.f/60),
+                     sweep(embedded,turning,1.f/60)}) {
+        ASSERT_TRUE(hit);
+        EXPECT_NEAR(hit->time,(pi/6+std::asin(.4999f))/(30*pi),1.e-7f);
+    }
     EXPECT_FALSE(sweep(turning, face, 1.f / 120));
     for (auto hit :
          {sweep(turning, face, 1.f / 60), sweep(turning, box, 1.f / 60), sweep(box, turning, 1.f / 60)}) {

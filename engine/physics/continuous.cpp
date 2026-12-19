@@ -131,6 +131,21 @@ template <class B> float departureTime(const MovingShape &x, const B &y, V n, V 
     return step;
 }
 
+// A distant corner of a rotating platform can cross a fixed separating
+// plane long before it could reach the ball. Bound separation against
+// that same plane in the platform's rotating frame instead.
+bool separatingBall(const MovingShape &platform, const MovingShape &ball, V n, float duration) {
+    if (!std::holds_alternative<Ball>(ball.shape) || ball.offset != V(0))
+        return false;
+    const V d = ball.center - (platform.center-platform.offset);
+    const V v = ball.velocity-platform.velocity;
+    const V dn = glm::cross(platform.spin,n);
+    const float speed = glm::dot(n,v) + glm::dot(dn,d);
+    const float curvature = glm::length(dn) *
+        (glm::length(platform.spin)*(glm::length(d)+duration*glm::length(v)) + 2*glm::length(v));
+    return speed >= curvature*duration;
+}
+
 template <class PathB>
 std::optional<Impact> advance(const MotionPath &a, const PathB &b, V relativeVelocity, V anchor,
                               float duration) {
@@ -146,7 +161,7 @@ std::optional<Impact> advance(const MotionPath &a, const PathB &b, V relativeVel
         const auto &y = b.at(t);
         const auto [axis, gap] = separation(x, y);
         if (gap <= tolerance) {
-            if (t == 0 && gap < -tolerance)
+            if (t == 0 && gap < -tolerance && angular == 0)
                 return std::nullopt;
             // Reconstruct the actual features. Face-on contact applies the
             // resultant at the centroid, avoiding a fictitious corner torque.
@@ -174,6 +189,10 @@ std::optional<Impact> advance(const MotionPath &a, const PathB &b, V relativeVel
             if (fastest <= 0 || (t == 0 && fastest * duration <= residual)) {
                 if (angular == 0 || t == duration)
                     return std::nullopt;
+                if constexpr (std::is_same_v<PathB,MotionPath>) {
+                    if (separatingBall(x,y,axis,duration-t) || separatingBall(y,x,-axis,duration-t))
+                        return std::nullopt;
+                }
                 const float dt = departureTime(x, y, axis, relativeVelocity, gap);
                 if (dt > duration - t)
                     return std::nullopt;
@@ -182,6 +201,8 @@ std::optional<Impact> advance(const MotionPath &a, const PathB &b, V relativeVel
                 t += dt;
                 continue;
             }
+            if (t == 0 && gap < -tolerance)
+                return std::nullopt; // closing initial penetration belongs to the discrete solver
             // A nearby shared edge can enter the tolerance band before its
             // neighbour's supporting face. Resolve any representable positive
             // distance before sorting the two impact times.
