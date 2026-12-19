@@ -108,4 +108,35 @@ TEST(PhysicsStreaming, PolyhedralCastsAndCornerMiss) {
     ASSERT_TRUE(pair);
     EXPECT_NEAR(pair->time, .0075f, 1.e-7f);
 }
+
+TEST(PhysicsStreaming, RecedingCapsuleRecontactsThroughRotation) {
+    const Shape rod = Capsule{.1f, 1.f}, wall = Box{{.1f, 4, 4}};
+    const float pi = std::numbers::pi_v<float>;
+    const auto rotation = glm::mat3_cast(glm::angleAxis(pi / 6, V(0, 1, 0)));
+    const MovingShape turning{rod, {}, rotation, {}, {0, -30 * pi, 0}};
+    const MovingShape box{wall, {.7f, 0, 0}, id, {}, {}};
+    const Facet face{{.6f, -4, -4}, {.6f, 4, -4}, {.6f, 0, 4}};
+    EXPECT_FALSE(sweep(turning, face, 1.f / 120));
+    for (auto hit :
+         {sweep(turning, face, 1.f / 60), sweep(turning, box, 1.f / 60), sweep(box, turning, 1.f / 60)}) {
+        ASSERT_TRUE(hit);
+        EXPECT_NEAR(hit->time, 1.f / 90, 1.e-7f);
+        EXPECT_NEAR(hit->a.x, .6f, 2.e-6f);
+        EXPECT_NEAR(hit->b.x, .6f, 2.e-6f);
+        EXPECT_NEAR(hit->a.z, -std::sqrt(.75f), 2.e-6f);
+    }
+}
+TEST(PhysicsStreaming, ResidualApproachAndTangentSeamDoNotConsumeEvents) {
+    const Shape ball = Ball{.01f}, wall = Box{{2, 2, .1f}};
+    const MovingShape resting{ball, {0, 0, .01f}, id, {0, 0, -1.e-8f}, {}};
+    const MovingShape box{wall, {0, 0, -.1f}, id, {}, {}};
+    EXPECT_FALSE(sweep(resting, lower, 1.f / 60));
+    EXPECT_FALSE(sweep(resting, box, 1.f / 60));
+    EXPECT_FALSE(sweep(box, resting, 1.f / 60));
+    const MovingShape slide{ball, {-.5f, 0, .01f}, id, {90, 0, 0}, {}};
+    EXPECT_FALSE(sweep(slide, lower, 1.f / 60));
+    EXPECT_FALSE(sweep(slide, upper, 1.f / 60));
+    const MovingShape incoming{ball, {0, 0, .01f}, id, {0, 0, -.01f}, {}};
+    ASSERT_TRUE(sweep(incoming, lower, 1.f / 60));
+}
 } // namespace
