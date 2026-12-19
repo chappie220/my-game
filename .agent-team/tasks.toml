@@ -1651,3 +1651,44 @@ evidence = "保留原球体与室内代码，原 27 项全部通过。新接口�
 [task.gate.performance]
 result = "passed"
 evidence = "docs/PHYSICS.md，build/p2-final-results.csv。单线程 512 动态体 1024 接触默认 60 Hz 1×8 三轮 p95 655.9/640.8/647.2 µs，PMR、进程 new 及另测 CRT 均为 0。4×2 和 8×1 超预算。"
+
+[[task]]
+id = "OMG-PHYSICS-003"
+title = "前置物理修正、分块碰撞、异步覆盖与选择性 CCD"
+team = "Engine"
+owner = "physics-engineer"
+implementer = "physics-engineer"
+input = "01a41ae，TileStream.active、真实地形碰撞索引与 P2 刚体世界"
+output = "分块静态 BVH、流送事务、射线与 TOI，测试与基准"
+paths = ["engine/physics", "tests/physics_streaming.cpp", "tests/physics_pages.cpp", "tests/physics_continuous.cpp", "tests/physics_chunk.cpp", "tests/physics_rigid.cpp", "tests/physics_geometry.cpp", "tools/streaming_bench.cpp", "tools/rigid_bench.cpp", "tools/physics_allocations.hpp", "CMakeLists.txt", "docs/PHYSICS.md", "docs/ARCHITECTURE.md"]
+depends = ["OMG-PHYSICS-002"]
+acceptance = ["冻结与锚点回归","10 万射线与 1 万高速试验","跨缝堆叠与 1 万轮异步重放","零分配与时延","独立测试和审查"]
+branch = "codex/omg-physics-001"
+candidate = "315b14f8b09cc04823889ca47e9b18773ece22f541a38fbafb1f49b9f42f278e"
+status = "Completed"
+
+[task.gate.build]
+result = "passed"
+evidence = "Windows x64 MSVC 14.52 Release CMake/Ninja，omg_physics 和三套物理测试、三套物理基准，build/p3-build.log。"
+
+[task.gate.test]
+result = "passed"
+by = "test-engineer"
+evidence = "315b14f，build/p3-independent-ctest.log 78/78，乱序种子 4216 共 610/610。另测 MSVC ASan 物理 61/61，build/p3-asan.log。"
+
+[task.gate.review]
+result = "passed"
+by = "independent-code-reviewer"
+evidence = "315b14f 独立复核通过。单向零响应、反弹重查、旋转接触与初始轻穿透、实际扫掠覆盖带及跨格错挂均有回归。"
+
+[task.gate.static]
+result = "passed"
+evidence = "git diff --check 01a41ae..315b14f 通过，构建无新增编译警告。"
+
+[task.gate.interface]
+result = "passed"
+evidence = "P1 球体与室内实现无改动，真实 TileStream 上传阶段拒绝物理捕获，active 后 10 万射线零漏检。1 万轮异步双层混合 LOD 回放摘要 16819662335600311328。"
+
+[task.gate.performance]
+result = "passed"
+evidence = "docs/PHYSICS.md，build/p3-final-summary.csv 与 p3-rigid-summary.csv。256 体三轮 p95 933.7/830.7/1067.0 µs，64 命令挂卸最大 11.2 µs，512 体 4×2 p95 ≤1267.7 µs。PMR、进程 new 与调试 CRT 步内零分配。"
