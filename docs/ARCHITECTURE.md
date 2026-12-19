@@ -5,6 +5,7 @@
 | 组件 | 对外职责 | 实现依赖 |
 |---|---|---|
 | omg_foundation | 帧时钟、日志、资源槽、任务、场景和分块坐标 | C++ 标准库、Threads、GLM |
+| omg_physics | [固定步球体接触与插值](PHYSICS.md)，当前由独立测试和基准驱动，室内行走仍归 omg_home | C++23、GLM |
 | omg_platform | 窗口、逻辑输入、事件、可执行文件资源路径 | SDL3、基础事件队列 |
 | engine/renderer | 网格、材质、光源、帧描述、裁剪与渲染图 | GLM、标准库，参考场景另使用 Scene 和 ResourceManager |
 | omg_rhi | 设备生命周期、呈现、回读、时间戳 | Vulkan 1.3 或 Windows Direct3D 12、SDL3、平台资源路径、帧描述 |

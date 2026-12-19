@@ -1569,3 +1569,44 @@ evidence = "旧版、关闭宏观场、保存和重开截图散列一致，沿�
 [task.gate.performance]
 result = "passed"
 evidence = "omg_planet_macro_bench 1 2，种子 74821，关闭及五档均无水上或不合格选址，单次宏观场构建 2.80 至 42.22 ms，详见本机 build/merge-bench.csv"
+
+[[task]]
+id = "OMG-PHYSICS-001"
+title = "大世界刚体架构与第一阶段固定步求解基线"
+team = "Engine"
+owner = "physics-engineer"
+implementer = "physics-engineer"
+input = "d0c3175，FrameClock、行星切平面、室内移动与流送所有权"
+output = "四阶段设计、独立球体求解库、CTest 与无头微基准"
+paths = ["engine/physics", "CMakeLists.txt", "tests/physics.cpp", "tools/physics_bench.cpp", "docs/PHYSICS.md", "docs/ARCHITECTURE.md"]
+depends = []
+acceptance = ["固定步与千万米精度", "接触堆叠和缺块冻结", "确定性与微秒基准", "独立测试和审查"]
+branch = "codex/omg-physics-001"
+candidate = "8fae294bf5dcd2a9923cc514a209d1697e318b8aac5296ad11b5de6822d35084"
+status = "Completed"
+
+[task.gate.build]
+result = "passed"
+evidence = "Windows x64 MSVC 14.52 Release，Ninja 的中文头文件前缀识别异常曾致基准对象陈旧，清理两可执行目标及库后重编 6/6，build/physics-fresh.log。室内旧测试另用构建目录临时 mkdtemp 适配。"
+
+[task.gate.test]
+result = "passed"
+by = "test-engineer"
+evidence = "8fae294 清理重编后 CTest Physics|Interior|PlanetTerrain 27/27，seed 4216 乱序 100/100，build/physics-independent-impact-clean*。另测 MSVC ASan 10/10。未测 CachyOS 或实际异步装卸。"
+
+[task.gate.review]
+result = "passed"
+by = "independent-code-reviewer"
+evidence = "8fae294 独立复核通过。已处理重力 NaN、索引回绕、提前悬停，复核平面碰撞双段扫掠和回滚。多体连续碰撞不在本期范围。"
+
+[task.gate.static]
+result = "passed"
+evidence = "代码候选 git diff --check 通过。Release 物理构建未报编译警告。"
+
+[task.gate.interface]
+result = "passed"
+evidence = "独立目标，无室内或地形 ABI 改动。FrameClock 与内存专测 4/4。附带 foundation 全集 35/36，未改动的 ResourceManager 在 Windows 将不存在目录/../文件解析为同一路径，tests/tests_systems.cpp:180 失败。"
+
+[task.gate.performance]
+result = "passed"
+evidence = "docs/PHYSICS.md，8 组 8 球每轮预热 600 步测 3000 步，独立三轮 p95 134.9/142.2/140.0 µs，峰值 2022 µs，PMR 和另测调试 CRT 步内分配均为 0。"
