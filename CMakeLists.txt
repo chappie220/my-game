@@ -57,8 +57,10 @@ endif()
 include(engine/foundation.cmake)
 add_library(omg_physics engine/physics/sphere_island.cpp engine/physics/dynamic_tree.cpp
     engine/physics/rigid_geometry.cpp engine/physics/rigid_collision.cpp
-    engine/physics/rigid_world.cpp engine/physics/rigid_solver.cpp)
-target_link_libraries(omg_physics PUBLIC omg_options glm::glm)
+    engine/physics/rigid_world.cpp engine/physics/rigid_solver.cpp
+    engine/physics/static_chunk.cpp engine/physics/static_stream.cpp engine/physics/terrain_cook.cpp
+    engine/physics/continuous.cpp engine/physics/stream_contacts.cpp engine/physics/world_toi.cpp)
+target_link_libraries(omg_physics PUBLIC omg_options glm::glm PRIVATE omg_planet)
 target_compile_options(omg_physics PRIVATE ${omg_precise})
 if(MSVC)
   target_compile_options(omg_physics PRIVATE $<$<CONFIG:Release>:/Ob3>)
@@ -67,7 +69,13 @@ add_executable(omg_physics_bench tools/physics_bench.cpp)
 target_link_libraries(omg_physics_bench PRIVATE omg_physics)
 add_executable(omg_rigid_bench tools/rigid_bench.cpp)
 target_link_libraries(omg_rigid_bench PRIVATE omg_physics)
+add_executable(omg_streaming_bench tools/streaming_bench.cpp)
+target_link_libraries(omg_streaming_bench PRIVATE omg_physics)
 if(BUILD_TESTING)
+  add_executable(omg_streaming_tests tests/physics_streaming.cpp tests/physics_chunk.cpp
+      tests/physics_pages.cpp tests/physics_continuous.cpp)
+  target_link_libraries(omg_streaming_tests PRIVATE omg_physics omg_planet GTest::gtest_main)
+  gtest_discover_tests(omg_streaming_tests DISCOVERY_MODE PRE_TEST)
   add_executable(omg_rigid_tests tests/physics_rigid.cpp tests/physics_bvh.cpp tests/physics_geometry.cpp)
   target_link_libraries(omg_rigid_tests PRIVATE omg_physics GTest::gtest_main)
   gtest_discover_tests(omg_rigid_tests DISCOVERY_MODE PRE_TEST)
