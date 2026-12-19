@@ -1,5 +1,6 @@
 #include "engine/physics/static_chunk.hpp"
 #include "engine/physics/wide.hpp"
+#include "engine/physics/continuous.hpp"
 #include <algorithm>
 #include <cmath>
 #include <limits>
@@ -163,8 +164,102 @@ struct RayQuery {
     D origin, direction;
     double limit;
     std::optional<Hit> hit;
+    double radius{};
+
+    void sphere(const Triangle &t) {
+        // A query includes initial overlap, endpoint contact and grazing
+        // contact. A sliding mover deliberately excludes these cases.
+        const D a = t.a - origin, b = a + t.ab, c = a + t.ac;
+        const D n = glm::normalize(glm::cross(t.ab, t.ac));
+        const double plane = glm::dot(n, a), rate = glm::dot(n, direction);
+        double entry = 0.;
+        if (std::abs(plane) > radius) {
+            if (plane * rate <= 0.)
+                return;
+            entry = (plane - std::copysign(radius, plane)) / rate;
+            if (entry > limit)
+                return;
+        }
+
+        auto accept = [&](double d, D point, D normal) {
+            if (hit && d == limit && hit->feature <= t.feature)
+                return;
+            limit = d;
+            hit = Hit{chunk.key.object, t.feature, d, ray.origin + chunk.frame.axes * point,
+                      chunk.frame.axes * normal};
+        };
+        const D centre = entry * direction;
+        const D onFace = centre + (plane - glm::dot(centre, n)) * n;
+        if (glm::dot(glm::cross(t.ab, onFace - a), n) >= 0. &&
+            glm::dot(glm::cross(c - b, onFace - b), n) >= 0. &&
+            glm::dot(glm::cross(-t.ac, onFace - c), n) >= 0.) {
+            accept(entry, onFace, plane > 0. || (plane == 0. && rate > 0.) ? -n : n);
+            return;
+        }
+
+        // The plane entry missed the face. Use Ball CCD for the rounded
+        // boundary. Rebase at the ray origin, never the world origin.
+        using V = glm::vec3;
+        const Facet facet{V(a), V(b), V(c)};
+        const auto area = glm::length(glm::cross(facet.b - facet.a, facet.c - facet.a));
+        if (area > 0 && std::isfinite(area) && float(radius) > 0 && std::isfinite(float(limit))) {
+            const Shape ball = Ball{float(radius)};
+            const MovingShape path{ball, {}, glm::mat3(1), V(limit * direction), {}};
+            const auto cast = sweepLinear(path, facet, 1);
+            if (const auto *impact = std::get_if<Impact>(&cast)) {
+                const double d = limit * impact->time;
+                // Only use the local solver inside its metric precision
+                // budget. Near a tie, close the interval in doubles below.
+                const double error = 2.e-6 + std::numeric_limits<float>::epsilon() *
+                    (glm::length(a) + glm::length(b) + glm::length(c) + limit);
+                const double closing = glm::dot(direction, D(impact->normal));
+                if (closing * std::min({d, limit - d, 1.e-5}) > error) {
+                    accept(d, D(impact->b), -D(impact->normal));
+                    return;
+                }
+            }
+        }
+
+        // A tangent or exhausted cast cannot certify a miss. Resolve the
+        // closed interval against each finite edge and its starting vertex.
+        auto first = [&](D p, D velocity) -> std::optional<double> {
+            const double speed2 = glm::dot(velocity, velocity);
+            if (glm::dot(p, p) <= radius * radius)
+                return 0.;
+            if (speed2 == 0.)
+                return {};
+            const double closest = glm::dot(p, velocity) / speed2;
+            const D miss = p - closest * velocity;
+            const double chord2 = radius * radius - glm::dot(miss, miss);
+            if (closest < 0 || chord2 < 0.)
+                return {};
+            return std::max(0., closest - std::sqrt(chord2 / speed2));
+        };
+        auto rim = [&](D start, D edge) {
+            auto contact = [&](double d, D point) {
+                const D delta = d * direction - point;
+                const double length = glm::length(delta);
+                accept(d, point, length > 0. ? delta / length : n);
+            };
+            if (const auto d = first(start, direction); d && *d <= limit)
+                contact(*d, start);
+            const D axis = glm::normalize(edge);
+            const D p = start - axis * glm::dot(start, axis);
+            const D v = direction - axis * glm::dot(direction, axis);
+            if (const auto d = first(p, v); d && *d <= limit) {
+                const double along = glm::dot(*d * direction - start, axis);
+                if (along >= 0. && along <= glm::length(edge))
+                    contact(*d, start + axis * along);
+            }
+        };
+        rim(a, t.ab);
+        rim(b, t.ac - t.ab);
+        rim(c, -t.ac);
+    }
 
     void test(const Triangle &t) {
+        if (radius > 0.)
+            return sphere(t);
         const D h = glm::cross(direction, t.ac);
         const double det = glm::dot(t.ab, h);
         if (std::abs(det) <= 1.e-14 * glm::length(t.ab) * glm::length(t.ac))
@@ -191,7 +286,7 @@ struct RayQuery {
     std::optional<double> entry(const Node4 &node, unsigned i, D p) const {
         double near = -1.e-8, far = limit;
         for (int k = 0; k < 3; ++k) {
-            const double lo = node.lo[k][i], hi = node.hi[k][i];
+            const double lo = node.lo[k][i] - radius, hi = node.hi[k][i] + radius;
             if (direction[k] == 0.) {
                 if (p[k] < lo || p[k] > hi)
                     return std::nullopt;
@@ -347,6 +442,14 @@ std::optional<Hit> raycastChunk(const CookedChunk &chunk, const WorldRay &ray, b
                    local * ray.direction,
                    ray.maxDistance,
                    {}};
+    query.traverse(0);
+    return query.hit;
+}
+
+std::optional<Hit> sweepChunk(const CookedChunk &chunk, const WorldRay &ray, double radius) {
+    const auto local = glm::transpose(chunk.frame.axes);
+    RayQuery query{wide::Isa::scalar, chunk, ray, local * (ray.origin - chunk.frame.origin),
+                   local * ray.direction, ray.maxDistance, {}, radius};
     query.traverse(0);
     return query.hit;
 }

@@ -75,6 +75,7 @@ bool clip(Interval &range, double offset, double slope) {
 }
 struct RaySearch {
     WorldRay ray;
+    double radius;
     std::optional<Hit> hit;
     std::optional<Pending> missing;
     double firstUnknown = std::numeric_limits<double>::infinity();
@@ -92,7 +93,8 @@ struct RaySearch {
         }
         // Keep the same world origin on both sides of a seam. Translating
         // by each entry time separately perturbs equal hits at 10^7 metres.
-        const auto h = raycastChunk(*e.chunk, {ray.origin, ray.direction, std::min(limit(), segment.end)});
+        const WorldRay path{ray.origin, ray.direction, std::min(limit(), segment.end)};
+        const auto h = radius > 0 ? sweepChunk(*e.chunk, path, radius) : raycastChunk(*e.chunk, path);
         if (h && (!hit || h->distance < hit->distance ||
                   (h->distance == hit->distance &&
                    std::pair{h->object, h->feature} < std::pair{hit->object, hit->feature})))
@@ -299,6 +301,7 @@ struct StaticTable::Impl {
                         return false;
         return true;
     }
+    RayResult search(const WorldRay &, double radius) const;
     void gridRay(RaySearch &s, glm::uvec3 low, glm::uvec3 high, Interval segment) const;
     void planetRay(RaySearch &s, Index firstNode, Index count, Interval segment) const;
 };
@@ -499,7 +502,7 @@ void StaticTable::Impl::gridRay(RaySearch &s, glm::uvec3 low, glm::uvec3 high, I
     const auto offset = s.ray.origin[axis] - grid->origin[axis] - k * grid->width;
     const auto slope = s.ray.direction[axis];
     Interval left = range, right = range;
-    const bool a = clip(left, -offset, -slope), b = clip(right, offset, slope);
+    const bool a = clip(left, s.radius - offset, -slope), b = clip(right, s.radius + offset, slope);
     if (a && slope >= 0)
         gridRay(s, low, end, left);
     if (b)
@@ -519,7 +522,8 @@ void StaticTable::Impl::planetRay(RaySearch &s, Index firstNode, Index count, In
         const auto &node = cones[i];
         Interval range = segment;
         const auto outside = [&](D n) {
-            return !clip(range, glm::dot(s.ray.origin - center, n) + 1.e-7, glm::dot(s.ray.direction, n));
+            return !clip(range, glm::dot(s.ray.origin - center, n) + s.radius + 1.e-7,
+                         glm::dot(s.ray.direction, n));
         };
         if (std::ranges::any_of(node.inward, outside))
             continue;
@@ -544,44 +548,56 @@ void StaticTable::Impl::planetRay(RaySearch &s, Index firstNode, Index count, In
     }
 }
 
-RayResult cast(const StaticView &view, const WorldRay &ray) {
+RayResult StaticTable::Impl::search(const WorldRay &ray, double radius) const {
     const double len = glm::length(ray.direction);
     if (!finite(ray.origin) || !(len > 0 && std::isfinite(len)) ||
         !(ray.maxDistance >= 0 && std::isfinite(ray.maxDistance)))
         throw std::invalid_argument("invalid static ray");
-    RaySearch s{{ray.origin, ray.direction / len, ray.maxDistance}, {}, {}};
-    auto &x = *view.owner_.impl_;
+    RaySearch s{{ray.origin, ray.direction / len, ray.maxDistance}, radius, {}, {}};
     Interval range{0, ray.maxDistance};
-    if (x.grid) {
-        const auto &g = *x.grid;
+    if (grid) {
+        const auto &g = *grid;
         const D p = ray.origin - g.origin;
         const D size = g.width * D(g.counts);
         int exitAxis = -1;
         for (int i = 0; i < 3; ++i) {
-            if (p[i] < 0 || p[i] > size[i])
-                return Pending{x.gridKey(splitPosition(p, g.width).region)};
+            if (p[i] < radius || p[i] > size[i] - radius) {
+                D outside = p;
+                outside[i] += p[i] < radius ? -radius : radius;
+                return Pending{gridKey(splitPosition(outside, g.width).region)};
+            }
             const double v = s.ray.direction[i];
             if (v != 0) {
-                const double boundary = ((v > 0 ? size[i] : 0.) - p[i]) / v;
+                const double boundary = ((v > 0 ? size[i] - radius : radius) - p[i]) / v;
                 if (boundary < range.end) {
                     range.end = boundary;
                     exitAxis = i;
                 }
             }
         }
-        x.gridRay(s, glm::uvec3(0), g.counts, range);
+        gridRay(s, glm::uvec3(0), g.counts, range);
         if (exitAxis >= 0 && !s.hit) {
             auto cell = splitPosition(p + range.end * s.ray.direction, g.width).region;
             cell[exitAxis] = s.ray.direction[exitAxis] > 0 ? std::int64_t(g.counts[exitAxis]) : -1;
-            s.pending(range.end, x.gridKey(cell));
+            s.pending(range.end, gridKey(cell));
         }
     } else {
-        x.planetRay(s, 0, 6, range);
+        planetRay(s, 0, 6, range);
     }
     if (s.missing && (!s.hit || s.firstUnknown <= s.hit->distance))
         return *s.missing;
     if (s.hit)
         return *s.hit;
     return Miss{};
+}
+
+RayResult cast(const StaticView &view, const WorldRay &ray) {
+    return view.owner_.impl_->search(ray, 0.);
+}
+
+RayResult cast(const StaticView &view, const WorldSphereSweep &ball) {
+    if (!(ball.radius > 0 && std::isfinite(ball.radius)))
+        throw std::invalid_argument("invalid sphere cast radius");
+    return view.owner_.impl_->search({ball.origin, ball.direction, ball.maxDistance}, ball.radius);
 }
 } // namespace omg::physics::rigid

@@ -49,6 +49,7 @@ std::shared_ptr<const CookedChunk> cook(ChunkKey key, std::uint64_t revision, Lo
                                         std::span<const WorldTriangle> triangles);
 // Internal traversal: caller validates the ray and normalizes direction once.
 std::optional<Hit> raycastChunk(const CookedChunk &, const WorldRay &, bool simd = true);
+std::optional<Hit> sweepChunk(const CookedChunk &, const WorldRay &, double radius);
 void visit(const CookedChunk &, glm::dvec3 lo, glm::dvec3 hi, void *context,
            void (*callback)(void *, const WorldTriangle &), bool simd = true);
 } // namespace omg::physics::rigid
