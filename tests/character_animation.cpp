@@ -152,6 +152,41 @@ TEST(CharacterPresentation, ContactFadesAndEventsFireOncePerTick) {
     EXPECT_EQ(snap.current.foot,base+D(0,0,.001));
 }
 
+TEST(CharacterPresentation, ReloadedSupportDoesNotReuseStaleHeightOrSnap) {
+    Track track(Course::flat);
+    c::CharacterAnimationDriver driver;
+    p::CharacterSnapshot snap;
+    snap.previous.foot=snap.current.foot=base+D(0,0,.001);
+    snap.support=p::Support::grounded;
+    snap.state=p::LocomotionState::Grounded;
+    c::AnimationFrame frame;
+    for(unsigned f=0;f<30;++f)
+        frame=driver.update(snap,track.table.view(),1,dt);
+    const auto foot=frame.feet[0];
+    ASSERT_TRUE(foot.locked);
+    r::PagePair pages(1);
+    r::Command remove=r::Unmount{{0,1},{1,1}};
+    ASSERT_EQ(r::seal(pages,{2,2,{&remove,1}}),r::Publish::accepted);
+    ASSERT_EQ(r::commit(track.table,pages,2),r::Commit::applied);
+    frame=driver.update(snap,track.table.view(),1,dt);
+    ASSERT_EQ(frame.feet[0].status,c::FootProbe::pending);
+    const D a=base+D(-4,-4,.18),b=base+D(4,-4,.18),y(0,8,0);
+    const r::WorldTriangle mesh[]{{a,b,b+y,1},{a,b+y,a+y,2}};
+    r::Command add=r::Mount{{0,2},r::cook({1,1},2,{base},mesh)};
+    ASSERT_EQ(r::seal(pages,{3,3,{&add,1}}),r::Publish::accepted);
+    ASSERT_EQ(r::commit(track.table,pages,3),r::Commit::applied);
+    const auto before=frame.pose.motion->legs[0].knee;
+    frame=driver.update(snap,track.table.view(),1,dt);
+    EXPECT_EQ(frame.feet[0].supportId,foot.supportId);
+    EXPECT_NEAR(frame.feet[0].localAnchor.z-base.z,.18,1.e-6);
+    EXPECT_GT(std::abs(glm::dot(before,frame.pose.motion->legs[0].knee)),.97f);
+    for(unsigned f=0;f<30;++f)
+        frame=driver.update(snap,track.table.view(),1,dt);
+    EXPECT_TRUE(frame.feet[0].locked);
+    EXPECT_LT(glm::length(sole(c::Model{}.legs({})[0],*frame.pose.motion,0,snap,1)-
+                          frame.feet[0].localAnchor),.001);
+}
+
 TEST(CharacterPresentation, MorphLengthsAndSkinnedAnimationRemainFinite) {
     c::Model model;
     const auto profile=c::randomize(71);

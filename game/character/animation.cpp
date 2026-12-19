@@ -50,9 +50,10 @@ FootContact probe(const r::StaticView& scene, const physics::CharacterSnapshot& 
     const auto deck=snap.deck ? snap.deck->probe(ray,alpha) : std::nullopt;
     const bool onDeck=deck && (!hit || deck->distance<hit->distance);
     if(onDeck) hit=&*deck;
-    if(!hit || glm::dot(hit->normal,vertical)<.5)
+    if(!hit || std::abs(glm::dot(hit->normal,vertical))<.5)
         return {};
     FootContact contact{FootProbe::hit,hit->object,{},hit->point,V(hit->normal),hit->distance};
+    if(glm::dot(contact.normal,V(vertical))<0) contact.normal=-contact.normal;
     if(onDeck) {
         const auto pose=snap.deck->sample(alpha);
         contact.body=snap.deck->body.handle;
@@ -152,17 +153,35 @@ AnimationFrame CharacterAnimationDriver::update(const physics::CharacterSnapshot
         auto contact=walk ? probe(scene,snap,alpha,predicted,D(sample.up)) : FootContact{};
         const bool valid=contact.status==FootProbe::hit;
         if(valid) {
-            if(keep && contact.supportId==old.supportId && contact.body==old.body)
+            // IDs can survive a geometry replacement. Keep the old lock
+            // only if the cast still confirms the same support point.
+            if(keep && contact.supportId==old.supportId && contact.body==old.body &&
+               glm::length(contact.localAnchor-old.localAnchor)<1.e-5)
                 contact.localAnchor=old.localAnchor;
             const V normal=local*contact.normal;
-            plant.target=local*V(anchor(contact,snap,alpha)-sample.foot)+normal*leg.ankle.y;
+            const V target=local*V(anchor(contact,snap,alpha)-sample.foot)+normal*leg.ankle.y;
+            // Limit reacquisition after a gap, including a raised/lowered
+            // support. Ordinary stance directly tracks the verified anchor.
+            const bool acquiring=plant.acquiring || old.status!=FootProbe::hit ||
+                                 (keep && old.localAnchor!=contact.localAnchor);
+            const float distance=glm::length(target-plant.target);
+            const float stepLimit=3.f*float(dt);
+            const bool ease=acquiring && old.weight>0 && distance>stepLimit;
+            plant.target=ease ? glm::mix(plant.target,target,stepLimit/distance) : target;
             plant.normal=normal;
+            plant.acquiring=ease;
             contact.locked=stance;
         }
         const float desired=valid ? 1.f-glm::smoothstep(0.f,.85f,swing*pose.gait_weight) : 0.f;
         const float rate=12.f*float(dt);
         contact.weight=old.weight+std::clamp(desired-old.weight,-rate,rate);
-        plant.contact=frame.feet[i]=contact;
+        // Short coverage gaps fade the last solution. Retain its anchor
+        // only for a future probe, never as evidence of a current hit.
+        if(keep && contact.status==FootProbe::pending && contact.weight>0) {
+            plant.contact.status=FootProbe::pending;
+            plant.contact.weight=contact.weight;
+        } else plant.contact=contact;
+        frame.feet[i]=contact;
         goals[i]=glm::mix(freeFoot,plant.target,contact.weight);
         normals[i]=glm::normalize(glm::mix(up,plant.normal,contact.weight));
         // Lower the hips just enough for the more extended leg.

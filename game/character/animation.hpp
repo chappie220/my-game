@@ -34,6 +34,7 @@ public:
 private:
     struct Plant {
         FootContact contact;
+        bool acquiring{};
         glm::vec3 target{}, normal{0,1,0};
     };
     BindLegs bind_;
