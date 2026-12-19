@@ -188,27 +188,30 @@ struct World::Impl {
     Array<Properties> properties;
     Array<State> states;
     Array<V> base, dx, velocity, spin;
-    Array<glm::quat> rotations;
+    Array<glm::quat> rotations, initial;
     Array<M> axes, inverse;
     Array<Contact> history;
     Array<Event> events;
     DynamicTree tree;
     Pages pages;
     LocalFrame frame;
+    std::optional<D> anchor;
     Schedule timing;
     Softness soft{};
     float h{}, lastH{};
     std::size_t cached{}, published{};
+    bool completePatches{};
 
     Impl(std::size_t n, Budget b, std::pmr::memory_resource &r)
         : resource(r), properties(n, &r), states(&r), base(n, &r), dx(n, &r), velocity(n, &r), spin(n, &r),
-          rotations(n, &r), axes(n, &r), inverse(n, &r), history(b.points, &r), events(b.events, &r),
+          rotations(n, &r), initial(n,&r), axes(n, &r), inverse(n, &r), history(b.points, &r), events(b.events, &r),
           tree(n, r), pages(b, r) {
         states.reserve(n);
     }
 
     void resetTrial();
-    void predict(const Gravity &);
+    void predict(const Gravity &, bool index);
+    bool refresh(std::span<const Contact>, Array<Contact>&, Result&, std::size_t);
     Surface narrow(Index a, Index b, float band) const;
     Status build(std::span<const Contact> old, Array<Contact> &out, Solver &solver, Result &result,
                  Budget &used, std::size_t &blocks, float ratio, unsigned substep);
@@ -300,6 +303,7 @@ void World::reframe(LocalFrame f) {
         c.tangent = Basis(c.normal).project(t);
     }
     x.frame = f;
+    x.anchor.reset();
 }
 
 void World::reserve(Budget b) {
@@ -328,24 +332,33 @@ std::span<const Event> World::triggers() const {
 
 void World::Impl::resetTrial() {
     const M local(glm::transpose(frame.axes));
-    // The minimum ID selects a deterministic lattice cell even if the frame
-    // origin itself is planetary. This changes translation only, not vectors.
-    D cell(0);
-    if (!states.empty())
-        cell = glm::round((states.front().current.center - frame.origin) / 256.) * 256.;
+    // Keep the spatial index in a persistent frame. If the active group
+    // outgrows it, recenter on the extent of the entire group, not one ID.
+    if (!states.empty()) {
+        const auto toLocal = glm::transpose(frame.axes);
+        D lo = toLocal * (states.front().current.center-frame.origin), hi = lo;
+        for (const auto &s : states) {
+            const D p = toLocal * (s.current.center-frame.origin);
+            lo = glm::min(lo,p);
+            hi = glm::max(hi,p);
+        }
+        if (glm::any(glm::greaterThan(hi-lo,D(512))))
+            throw std::out_of_range("rigid group exceeds 512 m local extent");
+        if (!anchor || glm::any(glm::greaterThan(hi-*anchor,D(256))) ||
+            glm::any(glm::greaterThan(*anchor-lo,D(256))))
+            anchor = (hi+lo)*.5;
+    }
     for (const auto &s : states) {
         const Index i = s.handle.slot;
-        base[i] = frame.point(s.current.center - cell);
-        if (glm::any(glm::greaterThan(glm::abs(base[i]), V(256))))
-            throw std::out_of_range("rigid group exceeds 256 m local frame budget");
+        base[i] = V(glm::transpose(frame.axes)*(s.current.center-frame.origin) - *anchor);
         dx[i] = V(0);
         velocity[i] = local * s.velocity;
         spin[i] = local * s.spin;
-        rotations[i] = s.current.rotation;
+        initial[i] = rotations[i] = s.current.rotation;
     }
 }
 
-void World::Impl::predict(const Gravity &gravity) {
+void World::Impl::predict(const Gravity &gravity, bool index) {
     const M local(glm::transpose(frame.axes));
     const V uniform = local * gravity.uniform();
     for (const auto &s : states) {
@@ -361,6 +374,8 @@ void World::Impl::predict(const Gravity &gravity) {
         const M r = local * glm::mat3_cast(rotations[i]);
         axes[i] = r;
         inverse[i] = r * p.inverse * glm::transpose(r);
+        if (!index)
+            continue;
         V lo(std::numeric_limits<float>::max()), hi(-lo);
         for (const auto &part : p.pieces) {
             const auto box = bounds(part.shape, r * part.axes);
@@ -368,10 +383,17 @@ void World::Impl::predict(const Gravity &gravity) {
             lo = glm::min(lo, center + box.lo);
             hi = glm::max(hi, center + box.hi);
         }
-        const V center = base[i] + dx[i];
-        const V margin =
-            skin + float(timing.fixedDelta) * (glm::abs(velocity[i]) + glm::length(spin[i]) * p.radius);
-        tree.update(i, s.id, center + lo - skin, center + hi + skin, margin);
+        // Index only the interval starting at the committed state. No
+        // speculative substep pose is ever written to the persistent tree.
+        const float dt = float(timing.fixedDelta);
+        const V travel = velocity[i]*dt;
+        const float turn = glm::length(spin[i])*p.radius*dt;
+        const V accel = p.motion == Motion::dynamic ?
+            glm::abs(gravity.radial() ? local*gravity.at(s.current.center) : uniform)*dt*(dt-h) : V(0);
+        const V band = V(skin+turn) + accel;
+        const V margin = skin + glm::abs(travel) + turn;
+        tree.update(i,s.id,base[i]+lo+glm::min(travel,V(0))-band,
+                    base[i]+hi+glm::max(travel,V(0))+band,margin);
         p.indexed = true;
     }
 }
@@ -394,14 +416,58 @@ Surface World::Impl::narrow(Index a, Index b, float band) const {
     return surface;
 }
 
+// For coherent patches retain the substep Jacobian masses. Update arms,
+// separation and the friction centre from body-space anchors. If a patch
+// loses coherence, build() can still reuse the other pairs independently.
+bool World::Impl::refresh(std::span<const Contact> old, Array<Contact> &out, Result &result,
+                          std::size_t count) {
+    result.warmStarts = 0;
+    for (auto &b : std::span(pages.blocks).first(count)) {
+        const auto a = b.a, j = b.b;
+        if (glm::dot(rotations[a], initial[a]) < .99995f ||
+            glm::dot(rotations[j], initial[j]) < .99995f)
+            return false;
+        const V relative = base[j] - base[a] + (dx[j] - dx[a]);
+        b.center = {};
+        b.friction = {};
+        b.twist = 0;
+        for (auto k = b.first; k < b.first + b.count; ++k) {
+            const auto &c = old[k];
+            Row &r = pages.rows[k];
+            r.ra = axes[a] * c.anchorA;
+            r.rb = axes[j] * c.anchorB;
+            const V displacement = relative + (r.rb - r.ra);
+            const float gap = glm::dot(displacement,b.normal);
+            if (gap > skin || glm::dot(displacement,displacement) > .0001f)
+                return false;
+            const V v = velocity[j] - velocity[a] + glm::cross(spin[j],r.rb) - glm::cross(spin[a],r.ra);
+            if (glm::dot(v,b.normal) < -.5f)
+                return false;
+            out[k] = c;
+            result.maxDepth = std::max(result.maxDepth,-gap);
+            r.target = -gap * (gap > 0 ? 1.f/h : soft.biasRate);
+            r.normal = c.support;
+            r.impact = false;
+            result.warmStarts += c.support > 0;
+            b.friction += c.tangent;
+            b.center.ra += r.ra;
+            b.center.rb += r.rb;
+        }
+        b.center.ra /= float(b.count);
+        b.center.rb /= float(b.count);
+    }
+    result.anchorRefreshes += old.size();
+    return true;
+}
+
 Status World::Impl::build(std::span<const Contact> old, Array<Contact> &out, Solver &solver, Result &result,
                           Budget &used, std::size_t &blocks, float ratio, unsigned substep) {
     auto &required = result.required;
-    used.pairs = tree.pairs(pages.pairs);
-    required.pairs = std::max(required.pairs, used.pairs);
+    used.pairs = required.pairs;
     if (used.pairs > pages.pairs.size())
         return Status::insufficientCapacity;
     result.warmStarts = 0;
+    std::size_t touching = 0;
     for (const auto [a, b] : std::span(pages.pairs).first(used.pairs)) {
         const auto &x = properties[a], &y = properties[b];
         const auto &f = x.filter, &g = y.filter;
@@ -412,7 +478,35 @@ Status World::Impl::build(std::span<const Contact> old, Array<Contact> &out, Sol
         const bool writeB = y.mass > 0 && (f.layer != Layer::debris || g.layer == Layer::debris);
         if (!trigger && !writeA && !writeB)
             continue;
-        auto surface = narrow(a, b, trigger ? 0.f : skin);
+        while (!old.empty() && std::pair{old.front().a, old.front().b} < std::pair{x.id, y.id})
+            old = old.subspan(1);
+        const V relative = (base[b] - base[a]) + (dx[b] - dx[a]);
+        Surface surface;
+        const bool refresh = substep && !trigger && !old.empty() &&
+            old.front().a == x.id && old.front().b == y.id &&
+            glm::dot(rotations[a],initial[a]) > .99995f &&
+            glm::dot(rotations[b],initial[b]) > .99995f;
+        if (refresh) {
+            for (const auto &c : old) {
+                if (c.a != x.id || c.b != y.id)
+                    break;
+                const V ra = axes[a]*c.anchorA;
+                const V rb = axes[b]*c.anchorB;
+                const V delta = relative + rb - ra;
+                if (glm::dot(delta,c.normal) > skin || glm::dot(delta,delta) > .0001f) {
+                    surface.count = 0;
+                    break;
+                }
+                surface.add({{ra,relative+rb,c.feature},c.normal,c.partA,c.partB});
+            }
+        }
+        const bool reused = surface.count != 0;
+        if (reused)
+            result.anchorRefreshes += surface.count;
+        else {
+            surface = narrow(a,b,trigger ? 0.f : skin);
+            ++result.narrowTests;
+        }
         if (!surface.count)
             continue;
         if (trigger) {
@@ -421,15 +515,13 @@ Status World::Impl::build(std::span<const Contact> old, Array<Contact> &out, Sol
             ++used.events;
             continue;
         }
+        ++touching;
         const auto first = used.points;
         used.points += surface.count;
         used.rows += 3 * surface.count;
         if (used.points > out.size() || used.points > pages.rows.size())
             continue; // finish counting the full demand before rejecting this transaction
 
-        while (!old.empty() && std::pair{old.front().a, old.front().b} < std::pair{x.id, y.id})
-            old = old.subspan(1);
-        const V relative = (base[b] - base[a]) + (dx[b] - dx[a]);
         const Response left = writeA ? Response{x.mass, inverse[a]} : Response{0, M(0)};
         const Response right = writeB ? Response{y.mass, inverse[b]} : Response{0, M(0)};
         auto *data = surface.data;
@@ -441,7 +533,7 @@ Status World::Impl::build(std::span<const Contact> old, Array<Contact> &out, Sol
                     std::swap(data[end], data[i]);
                     ++end;
                 }
-            if (end - start > 2) {
+            if (!reused && end - start > 2) {
                 const V origin = data[start].point.a;
                 auto far = std::max_element(data + start + 1, data + end, [origin](auto &u, auto &v) {
                     const V p = u.point.a - origin, q = v.point.a - origin;
@@ -469,6 +561,10 @@ Status World::Impl::build(std::span<const Contact> old, Array<Contact> &out, Sol
                 result.maxDepth = std::max(result.maxDepth, -gap);
                 r.target = -gap * (gap > 0 ? 1.f / h : soft.biasRate);
                 Contact &c = out[first + i];
+                if (reused) {
+                    c = old[i];
+                    continue;
+                }
                 c = {x.id,
                      y.id,
                      p.point.feature,
@@ -501,6 +597,7 @@ Status World::Impl::build(std::span<const Contact> old, Array<Contact> &out, Sol
             start = end;
         }
     }
+    completePatches = touching == used.pairs;
     required.points = std::max(required.points, used.points);
     required.rows = std::max(required.rows, used.rows);
     required.events = std::max(required.events, used.events);
@@ -522,8 +619,10 @@ Coverage World::Impl::integrate(const CoverageQuery &coverage) {
         const D to = s.current.center + frame.offset(dx[i]);
         if (coverage({from, to, p.radius}) == Coverage::pending)
             return Coverage::pending;
-        auto &q = rotations[i];
-        q = glm::normalize(q + (.5f * h) * glm::quat(0.f, world * spin[i]) * q);
+        if (spin[i] != V(0)) {
+            auto &q = rotations[i];
+            q = glm::normalize(q + (.5f * h) * glm::quat(0.f, world * spin[i]) * q);
+        }
     }
     return Coverage::ready;
 }
@@ -556,14 +655,24 @@ Result World::step(const Gravity &gravity, const CoverageQuery &coverage) {
     auto old = contacts();
     auto *next = &p.first;
     float ratio = x.cached ? x.h / x.lastH : 1.f;
+    Budget used{};
+    std::size_t count = 0;
+    x.completePatches = false;
     for (unsigned step = 0; step < x.timing.substeps; ++step) {
-        x.predict(gravity);
-        Budget used{};
-        std::size_t count = 0;
-        used.events = result.required.events;
-        result.status = x.build(old, *next, solver, result, used, count, ratio, step);
-        if (result.status == Status::insufficientCapacity)
-            return result;
+        const auto before = x.tree.reinsertions();
+        x.predict(gravity,step == 0);
+        if (step == 0) {
+            result.reinsertions = x.tree.reinsertions()-before;
+            result.required.pairs = x.tree.pairs(p.pairs);
+        }
+        if (!x.completePatches || !x.refresh(old,*next,result,count)) {
+            count = 0;
+            used = {};
+            used.events = result.required.events;
+            result.status = x.build(old, *next, solver, result, used, count, ratio, step);
+            if (result.status == Status::insufficientCapacity)
+                return result;
+        }
         const auto blocks = std::span(p.blocks).first(count);
         for (const auto &block : blocks)
             solver.warm(block);

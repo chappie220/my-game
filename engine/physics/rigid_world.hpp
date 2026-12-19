@@ -74,6 +74,7 @@ struct Result {
     Budget required;                  // high-water counts up to the first exhausted stage
     std::size_t contacts, warmStarts; // last substep
     float maxDepth;                   // peak over all substeps
+    std::size_t reinsertions{}, narrowTests{}, anchorRefreshes{};
 };
 
 class Gravity {

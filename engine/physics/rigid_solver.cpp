@@ -17,10 +17,14 @@ V Solver::relative(const Block &b, const Arms &r) const {
 }
 
 void Solver::apply(const Block &b, const Arms &r, V impulse) {
-    v[b.a] -= impulse * b.left.mass;
-    v[b.b] += impulse * b.right.mass;
-    w[b.a] -= b.left.inertia * glm::cross(r.ra, impulse);
-    w[b.b] += b.right.inertia * glm::cross(r.rb, impulse);
+    if (b.left.mass > 0) {
+        v[b.a] -= impulse * b.left.mass;
+        w[b.a] -= b.left.inertia * glm::cross(r.ra, impulse);
+    }
+    if (b.right.mass > 0) {
+        v[b.b] += impulse * b.right.mass;
+        w[b.b] += b.right.inertia * glm::cross(r.rb, impulse);
+    }
 }
 
 void Solver::prepare(Block &b, std::span<const Contact> contacts, float restitution) {

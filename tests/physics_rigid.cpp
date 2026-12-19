@@ -270,6 +270,24 @@ TEST(PhysicsRigid, GenerationReuseDoesNotResurrectContacts) {
     EXPECT_THROW(w.destroy(h), std::invalid_argument);
 }
 
+TEST(PhysicsRigid, AnchorReuseAndNoGridJumpAt128Metres) {
+    World w(3,budget);
+    w.configure({1./60,4,2});
+    auto lead = ball(1,{127.999,0,0});
+    lead.velocity.x = .12f;
+    w.create(lead);
+    w.create(ball(2,{-2,0,0}));
+    w.create(ball(3,{-3,0,0}));
+    for (unsigned i=0;i<2;++i) {
+        const auto r=w.step(vacuum,ready);
+        EXPECT_EQ(r.status,Status::advanced);
+        EXPECT_EQ(r.reinsertions,0u);
+        EXPECT_EQ(r.narrowTests,1u);
+        EXPECT_EQ(r.anchorRefreshes,3u);
+    }
+    EXPECT_GT(w.snapshot().bodies.front().current.center.x,128.);
+}
+
 TEST(PhysicsRigid, NearParallelCapsulesAndDistantSubmetreContact) {
     const Capsule rod{.01f, 10};
     const auto tilt = glm::mat3_cast(glm::angleAxis(.0009f, V(0, 1, 0)));
