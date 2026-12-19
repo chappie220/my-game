@@ -2,17 +2,17 @@
 #include "engine/physics/continuous.hpp"
 
 #include <algorithm>
-#include <utility>
 #include <cmath>
 #include <expected>
 #include <stdexcept>
+#include <utility>
 
 namespace omg::physics {
 namespace {
 using V = glm::vec3;
 using D = glm::dvec3;
 using Status = CharacterStepStatus;
-template<class T> using Trial = std::expected<T, Status>;
+template <class T> using Trial = std::expected<T, Status>;
 constexpr V vertical{0, 0, 1}; // only in the gravity-aligned LocalFrame
 constexpr float tolerance = 2.e-6f;
 
@@ -26,6 +26,7 @@ glm::mat3 basis(const CharacterPose &p) {
 struct Contact {
     float fraction;
     V normal, point;
+    bool edge;
 };
 using Hit = std::optional<Contact>;
 struct Probe {
@@ -47,7 +48,7 @@ struct Motor {
     float radius() const { return cfg.radius + cfg.skin; }
     rigid::Capsule capsule() const { return {radius(), height * .5f - cfg.radius}; }
 
-    template<class F>
+    template <class F>
     bool visit(V foot, V delta, F &&inspect) const {
         const D a = world(foot + vertical * cfg.radius);
         const D b = world(foot + vertical * (height - cfg.radius));
@@ -114,8 +115,10 @@ struct Motor {
                 return;
             const V n = -impact->normal;
             if (!best || impact->time < best->fraction ||
-                (impact->time == best->fraction && n.z > best->normal.z))
-                best = Contact{impact->time, n, impact->b};
+                (impact->time == best->fraction && n.z > best->normal.z)) {
+                const V face = glm::normalize(glm::cross(triangle.b - triangle.a, triangle.c - triangle.a));
+                best = Contact{impact->time, n, impact->b, std::abs(glm::dot(face, n)) < 1 - tolerance};
+            }
         };
         if (!visit(foot, delta, check))
             return std::unexpected(Status::waitingForCoverage);
@@ -141,6 +144,8 @@ struct Motor {
         const V inset = hit.point - horizontal(hit.normal) * .002f;
         const D origin = world(inset + vertical * .006f);
         const D axis = frame.axes[2];
+        if (scene.coverage({origin, origin - .012 * axis, 0}) == Coverage::pending)
+            return std::unexpected(Status::waitingForCoverage);
         const auto result = rigid::cast(scene, {origin, -axis, .012});
         if (std::holds_alternative<rigid::Pending>(result))
             return std::unexpected(Status::waitingForCoverage);
@@ -172,7 +177,10 @@ struct Motor {
             remaining *= 1 - hit.fraction;
             V n = hit.normal;
             motion.ceiling |= n.z < -tolerance;
-            if (n.z >= -tolerance && n.z < limit) {
+            // A shallow riser's rounded lip can have a walkable contact
+            // normal even when its actual tread exceeds the step budget.
+            const bool highLip = hit.edge && hit.point.z - foot.z > cfg.stepHeight + tolerance;
+            if (n.z >= -tolerance && (n.z < limit || highLip)) {
                 motion.obstacle = true;
                 // A steep contact must not turn a horizontal drive into lift.
                 if (remaining.z >= 0)
@@ -203,23 +211,23 @@ struct Motor {
     }
 
     Trial<V> stair(V foot, V drive, V baseline) const {
-        const V lift = vertical * cfg.stepHeight;
+        V lift = vertical * cfg.stepHeight;
         const auto up = sweep(foot, lift);
         if (!up)
             return std::unexpected(up.error());
         if (*up)
-            return baseline;
+            lift *= (**up).fraction;
         const auto forward = sweep(foot + lift, drive);
         if (!forward)
             return std::unexpected(forward.error());
         const V raised = foot + lift + drive * (*forward ? (**forward).fraction : 1.f);
         if (glm::dot(raised - baseline, drive) <= tolerance * glm::length(drive))
             return baseline;
-        const auto landing = ground(raised, cfg.stepHeight + cfg.skin);
+        const auto landing = ground(raised, lift.z + cfg.skin);
         if (!landing)
             return std::unexpected(landing.error());
         if (landing->support != Support::grounded || landing->foot.z <= foot.z + tolerance ||
-            landing->surface - foot.z > cfg.stepHeight + tolerance)
+            landing->surface - foot.z > lift.z + tolerance)
             return baseline;
         return landing->foot;
     }
@@ -232,7 +240,7 @@ struct Update {
     Support support;
 };
 
-Trial<Update> integrate(Motor &motor, CharacterPose pose, V previousVelocity, CharacterInput input,
+Trial<Update> integrate(Motor &motor, CharacterPose pose, float oldSpeed, CharacterInput input,
                         float gravity) {
     const auto &cfg = motor.cfg;
     const auto recovered = motor.recover();
@@ -260,7 +268,6 @@ Trial<Update> integrate(Motor &motor, CharacterPose pose, V previousVelocity, Ch
     const auto before = motor.ground(start, probe);
     if (!before)
         return std::unexpected(before.error());
-    const float oldSpeed = glm::dot(previousVelocity, pose.up);
     const bool attached = before->support == Support::grounded && oldSpeed <= 0;
     const bool jump = attached && input.jumpSpeed > 0;
     const bool walk = attached && !jump;
@@ -353,7 +360,10 @@ CharacterResult CharacterController::step(const rigid::StaticView &view, const r
                 pose.stance == Stance::standing ? config_.standingHeight : config_.crouchingHeight};
 
     previous_ = current_;
-    const auto update = integrate(motor, pose, velocity_, input, gravity);
+    // A grounded tangent from the previous local frame is not takeoff
+    // velocity, even when curvature makes its projection positive.
+    const float oldSpeed = support_ == Support::grounded ? 0.f : glm::dot(velocity_, pose.up);
+    const auto update = integrate(motor, pose, oldSpeed, input, gravity);
     if (!update)
         return {update.error(), StanceChange::unchanged};
     current_ = update->pose;

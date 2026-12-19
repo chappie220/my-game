@@ -182,6 +182,34 @@ TEST(CharacterKernel, OverheightAndLowHeadroomRejectStepUp) {
     }
 }
 
+TEST(CharacterKernel, StepUsesAvailableHeadroomAndRespectsCustomHeightAtRoundedLips) {
+    for (double h : {.06, .18, .28}) {
+        SCOPED_TRACE(h);
+        Mesh mesh;
+        mesh.strip(-3, 0, 0, 0);
+        mesh.strip(0, 0, 0, h);
+        mesh.strip(0, h, 3, h);
+        mesh.strip(-2, h + 1.82, 2, h + 1.82);
+        StaticTable table(cell(), 1);
+        mount(table, mesh);
+        CharacterConfig cfg;
+        if (h == .06)
+            cfg.stepHeight = .04f;
+        CharacterController player({{-.8, 0, 0}}, cfg);
+        for (int i = 0; i < 80; ++i) {
+            ASSERT_EQ(player.step(table.view(), gravity, {{1.2f, 0, 0}}).status, advanced) << i;
+            ASSERT_EQ(player.support(), Support::grounded) << i;
+        }
+        if (h <= cfg.stepHeight) {
+            EXPECT_GT(player.current().foot.x, .4);
+            EXPECT_NEAR(player.current().foot.z, h, .002);
+        } else {
+            EXPECT_LT(player.current().foot.x, -.1);
+            EXPECT_NEAR(player.current().foot.z, 0, .002);
+        }
+    }
+}
+
 TEST(CharacterKernel, SlopeLimitRejectsDiagonalAndMicroStepClimbing) {
     for (double angle : {44., 45., 46., 60.}) {
         SCOPED_TRACE(angle);
@@ -275,6 +303,9 @@ TEST(CharacterKernel, RadialGravityAcrossLatitudesMatchesTranslatedSphericalStri
             ASSERT_LT(worst, .0001) << i;
         }
         EXPECT_NEAR(a.current().foot.y, 30, .0001);
+        ASSERT_EQ(b.step(vr, gr, {{0, 1.8f, 0}, Stance::standing, 3}).status, advanced);
+        EXPECT_EQ(b.support(), Support::airborne);
+        EXPECT_GT(glm::dot(b.current().foot - b.previous().foot, D(b.current().up)), .04);
     }
     RecordProperty("max_translation_error_um", std::to_string(worst * 1.e6));
 }
@@ -326,6 +357,29 @@ TEST(CharacterKernel, MissingHeadroomFreezesWholeStanceTransaction) {
     ASSERT_EQ(player.step(table.view(), gravity, {{2, 0, 0}}).status, CharacterStepStatus::waitingForCoverage);
     samePose(player.previous(), before);
     samePose(player.current(), before);
+}
+
+TEST(CharacterKernel, MissingLiftOrDownProbeRollsBackAnOtherwiseReadyMove) {
+    for (bool lift : {true, false}) {
+        SCOPED_TRACE(lift);
+        const double boundary = lift ? 1.95 : -.12;
+        StaticTable table(Grid{{-4, -4, boundary - 8}, 8, {1, 1, 2}}, 2);
+        Mesh mesh;
+        mesh.strip(-3, 0, 0, 0);
+        if (lift) {
+            mesh.strip(0, 0, 0, .18);
+            mesh.strip(0, .18, 3, .18);
+        }
+        mount(table, mesh, lift ? 0 : 1);
+        CharacterPose pose{{-.27, 0, 0}};
+        CharacterController player(pose);
+        const auto r = player.step(table.view(), gravity, {{3, 0, 0}, Stance::standing, 0, .2f});
+        ASSERT_EQ(r.status, CharacterStepStatus::waitingForCoverage);
+        samePose(player.current(), pose);
+        samePose(player.previous(), pose);
+        EXPECT_EQ(player.velocity(), V(0));
+        EXPECT_EQ(player.support(), Support::airborne);
+    }
 }
 
 TEST(CharacterKernel, RecoveryAndTrappedRollbackAreDistinct) {
