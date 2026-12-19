@@ -1,0 +1,198 @@
+#include "game/character/animation.hpp"
+
+#include <algorithm>
+#include <cmath>
+#include <gtest/gtest.h>
+#include <limits>
+#include <vector>
+
+namespace {
+namespace c = omg::character;
+namespace p = omg::physics;
+namespace r = p::rigid;
+using V = glm::vec3;
+using D = glm::dvec3;
+const D base(1.e7,-1.e7,1.e7);
+constexpr double dt = 1./240;
+enum class Course { flat, stairs, ramp, deck };
+
+struct Track {
+    r::StaticTable table{r::Grid{base-D(32),64,{1,1,1}},1};
+    explicit Track(Course path) {
+        std::vector<r::WorldTriangle> triangles;
+        auto strip=[&](double x0,double h0,double x1,double h1) {
+            const D a=base+D(x0,-12,h0), b=base+D(x1,-12,h1), y(0,24,0);
+            triangles.push_back({a,b,b+y,triangles.size()+1});
+            triangles.push_back({a,b+y,a+y,triangles.size()+1});
+        };
+        strip(-12,0,0,0);
+        if(path==Course::stairs) {
+            for(int n=0;n<20;++n) {
+                strip(n*.28,n*.18,n*.28,(n+1)*.18);
+                strip(n*.28,(n+1)*.18,(n+1)*.28,(n+1)*.18);
+            }
+            strip(5.6,3.6,12,3.6);
+        } else strip(0,0,12,path==Course::ramp ? 4 : 0);
+        r::PagePair pages(1);
+        r::Command cmd=r::Mount{{0,1},r::cook({1,1},1,{base},triangles)};
+        EXPECT_EQ(r::seal(pages,{1,1,{&cmd,1}}),r::Publish::accepted);
+        EXPECT_EQ(r::commit(table,pages,1),r::Commit::applied);
+    }
+};
+
+// Reconstruct the skinned sole from local joint rotations, independently
+// of the driver's anchor or target. Measure in the moving body's space.
+D sole(const c::BindLeg& leg,const c::MotionPose& motion,unsigned i,
+       const p::CharacterSnapshot& snapshot,double alpha) {
+    const auto& q=motion.legs[i];
+    const V ankle=q.ankle*V(0,-leg.ankle.y,0);
+    const V calf=q.knee*(leg.ankle-leg.knee+ankle);
+    const V point=leg.hip+V(0,motion.pelvis,0)+q.hip*(leg.knee-leg.hip+calf);
+    const auto pose=snapshot.sample(alpha);
+    const D sim=pose.foot+D(glm::cross(pose.up,pose.forward)*point.x+pose.up*point.y+pose.forward*point.z);
+    if(!snapshot.deck) return sim;
+    const auto deck=snapshot.deck->sample(alpha);
+    return glm::inverse(glm::dquat(deck.rotation))*(sim-deck.center);
+}
+
+TEST(CharacterPresentation, SolvedSolesLockOnTerrainAndTurningDeck) {
+    const c::Model model;
+    const auto legs=model.legs({});
+    const r::Gravity gravity(V(0,0,-9.81f));
+    for(auto path:{Course::flat,Course::stairs,Course::ramp,Course::deck}) {
+        SCOPED_TRACE(int(path));
+        Track track(path);
+        const auto scene=track.table.view();
+        c::CharacterAnimationDriver driver(legs);
+        const bool riding=path==Course::deck;
+        r::World world(1,{32,128,384,8},{base});
+        if(riding)
+            world.create({1,{{r::Box{{10,10,.2f}}}},{base+D(0,0,1)},{.2f,0,0},{0,0,.4f},r::Motion::kinematic});
+        p::CharacterCoupling player(2,{base+D(-.6,0,riding ? 1.201 : .001)});
+        std::array<std::optional<D>,2> touchdown;
+        std::vector<double> error;
+        for(unsigned tick=0;tick<285;++tick) {
+            const auto body=world.step(gravity,scene);
+            ASSERT_EQ(body.status,r::Status::advanced);
+            const auto move=player.step(scene,world,gravity,{}, {player.controller().current().forward,p::Gait::Walk});
+            ASSERT_EQ(move.movement.status,p::CharacterStepStatus::advanced);
+            ASSERT_EQ(move.support.has_value(),riding);
+            const auto snapshot=p::capture(player,move,world,{});
+            for(unsigned f=0;f<4;++f) {
+                const double alpha=f*.25;
+                const auto frame=driver.update(snapshot,scene,alpha,dt);
+                for(unsigned i=0;i<2;++i) {
+                    const auto& foot=frame.feet[i];
+                    if(!foot.locked) {
+                        touchdown[i].reset();
+                        continue;
+                    }
+                    ASSERT_EQ(foot.body.has_value(),riding);
+                    const auto point=sole(legs[i],*frame.pose.motion,i,snapshot,alpha);
+                    ASSERT_TRUE(std::isfinite(glm::length(point)));
+                    if(!touchdown[i]) touchdown[i]=point;
+                    else error.push_back(glm::length(point-*touchdown[i]));
+                }
+            }
+            ASSERT_EQ(player.controller().current().foot,snapshot.current.foot);
+        }
+        if(path==Course::stairs) ASSERT_NEAR(player.controller().current().foot.z-base.z,3.601,.003);
+        ASSERT_GT(error.size(),900u);
+        std::ranges::sort(error);
+        const double p95=error[error.size()*95/100];
+        EXPECT_LT(p95,.01);
+        RecordProperty("sole_p95_mm_"+std::to_string(int(path)),std::to_string(p95*1000));
+    }
+}
+
+TEST(CharacterPresentation, ContactFadesAndEventsFireOncePerTick) {
+    Track track(Course::flat);
+    r::StaticTable missing(r::Grid{base-D(32),64,{1,1,1}},1);
+    const auto loaded=track.table.view();
+    const auto pending=missing.view();
+    p::CharacterSnapshot snap;
+    snap.previous.foot=snap.current.foot=base+D(0,0,.001);
+    snap.support=p::Support::grounded;
+    snap.state=p::LocomotionState::Grounded;
+    c::CharacterAnimationDriver driver;
+    for(auto state:{p::LocomotionState::Grounded,p::LocomotionState::Airborne,
+                    p::LocomotionState::Swimming,p::LocomotionState::Mantle}) {
+        snap.state=p::LocomotionState::Grounded;
+        snap.action=p::Action::completed;
+        ++snap.tick;
+        auto frame=driver.update(snap,loaded,1,dt);
+        EXPECT_TRUE(frame.completed);
+        for(unsigned f=0;f<32;++f)
+            frame=driver.update(snap,loaded,1,dt);
+        ASSERT_FALSE(frame.completed);
+        ASSERT_EQ(frame.feet[0].weight,1);
+        ++snap.tick;
+        snap.state=state;
+        snap.action=state==p::LocomotionState::Airborne ? p::Action::jumped : p::Action::none;
+        const bool unloaded=state==p::LocomotionState::Grounded;
+        for(unsigned f=0;f<30;++f) {
+            const auto before=frame;
+            frame=driver.update(snap,unloaded ? pending : loaded,1,dt);
+            EXPECT_EQ(frame.jumped,!f && snap.action==p::Action::jumped);
+            for(unsigned i=0;i<2;++i) {
+                EXPECT_EQ(frame.feet[i].status,unloaded ? c::FootProbe::pending : c::FootProbe::airborne);
+                EXPECT_FALSE(frame.feet[i].locked);
+                EXPECT_LE(frame.feet[i].weight,before.feet[i].weight);
+                EXPECT_LT(before.feet[i].weight-frame.feet[i].weight,.051f);
+                EXPECT_GT(std::abs(glm::dot(before.pose.motion->legs[i].knee,
+                                            frame.pose.motion->legs[i].knee)),.97f);
+            }
+        }
+        ASSERT_EQ(frame.feet[0].weight,0);
+    }
+    ++snap.tick;
+    snap.landed=true;
+    EXPECT_TRUE(driver.update(snap,loaded,1,dt).landed);
+    EXPECT_FALSE(driver.update(snap,loaded,1,dt).landed);
+    EXPECT_EQ(snap.current.foot,base+D(0,0,.001));
+}
+
+TEST(CharacterPresentation, MorphLengthsAndSkinnedAnimationRemainFinite) {
+    c::Model model;
+    const auto profile=c::randomize(71);
+    auto legs=model.legs(profile);
+    auto broken=legs;
+    broken[0].knee=broken[0].hip;
+    EXPECT_THROW(c::CharacterAnimationDriver{broken},std::invalid_argument);
+    auto shortLeg=legs;
+    shortLeg[0].knee=shortLeg[0].hip+V(0,-.05f,0);
+    shortLeg[0].ankle=shortLeg[0].knee+V(0,-.05f,0);
+    c::CharacterAnimationDriver driver(legs);
+    Track track(Course::flat);
+    const auto scene=track.table.view();
+    p::CharacterSnapshot snap;
+    snap.previous.foot=base;
+    snap.current.foot=base+D(.04,0,.001);
+    snap.velocity={2.4f,0,0};
+    snap.support=p::Support::grounded;
+    snap.state=p::LocomotionState::Grounded;
+    snap.current.stance=p::Stance::crouching;
+    const auto nan=std::numeric_limits<double>::quiet_NaN();
+    EXPECT_THROW({auto f=driver.update(snap,scene,nan,dt); EXPECT_TRUE(f.landed);},std::invalid_argument);
+    EXPECT_THROW({auto f=driver.update(snap,scene,.5,nan); EXPECT_TRUE(f.landed);},std::invalid_argument);
+    c::CharacterAnimationDriver shortDriver(shortLeg);
+    c::AnimationFrame frame;
+    for(unsigned i=0;i<48;++i) {
+        frame=driver.update(snap,scene,.5,dt);
+        const auto shortFrame=shortDriver.update(snap,scene,.5,dt);
+        EXPECT_NEAR(glm::length(shortFrame.pose.motion->legs[0].hip),1,1.e-5);
+    }
+    EXPECT_GT(frame.pose.gait_weight,.9f);
+    EXPECT_GT(frame.pose.motion->crouch,.9f);
+    EXPECT_EQ((c::Pose{0,0,false}),c::Pose{});
+    const auto parts=model.evaluate(profile,frame.pose);
+    ASSERT_FALSE(parts.empty());
+    for(const auto& part:parts) {
+        ASSERT_FALSE(part.mesh.vertices.empty());
+        for(const auto& v:part.mesh.vertices) {
+            ASSERT_TRUE(std::isfinite(glm::length(v.position)));
+            ASSERT_TRUE(std::isfinite(glm::length(v.normal)));
+        }
+    }
+}
+} // namespace
