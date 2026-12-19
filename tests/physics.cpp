@@ -105,6 +105,26 @@ TEST(Physics, InitialOverlapSettlesWithoutBounce) {
     EXPECT_NEAR(island.sample(0, 1).center.z, .5, .00001);
 }
 
+TEST(Physics, PlaneImpactSplitsFlightAndChecksBothLegs) {
+    Sphere ball{1, {{0, 0, .54}}, .5f, 1, {0, 0, -12}};
+    SphereIsland stop({&ball, 1}, floorPlane, rough);
+    ASSERT_EQ(stop.step(vacuum).status, StepStatus::advanced);
+    EXPECT_NEAR(stop.sample(0, 1).center.z, .5, 1.e-7);
+    EXPECT_NEAR(stop.velocity(0).z, 0, 1.e-6);
+    SphereIsland bounce({&ball, 1}, floorPlane, {0, 0, 1});
+    for (const bool inbound : {true, false}) {
+        const Environment missing{vacuum.gravity, [inbound](const Sweep &s) {
+            return (inbound ? s.end : s.start).z < .500001 ? Coverage::pending : Coverage::ready;
+        }};
+        EXPECT_EQ(bounce.step(missing).status, StepStatus::waitingForCoverage);
+        EXPECT_EQ(bounce.sample(0, 1).center, ball.pose.center);
+        EXPECT_EQ(bounce.velocity(0), ball.velocity);
+    }
+    ASSERT_EQ(bounce.step(vacuum).status, StepStatus::advanced);
+    EXPECT_NEAR(bounce.sample(0, 1).center.z, .66, 1.e-7);
+    EXPECT_NEAR(bounce.velocity(0).z, 12, 1.e-6);
+}
+
 TEST(Physics, FallingSphereSettlesAndDampingReducesMotion) {
     Sphere ball{1, {{0, 0, 1.5}}, .5f, 1};
     SphereIsland drop({&ball, 1}, floorPlane, rough);

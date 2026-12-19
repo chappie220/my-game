@@ -24,7 +24,7 @@ SphereIsland::SphereIsland(std::span<const Sphere> input, Plane plane, Material 
     : plane_(plane), material_(material), ids_(&r), previous_(&r), current_(&r),
       radius_(&r), inverseMass_(&r), inverseInertia_(&r), velocity_(&r), spin_(&r),
       cache_(&r), work_{Array<glm::vec3>(&r), Array<glm::vec3>(&r), Array<glm::vec3>(&r),
-                       Array<glm::quat>(&r), Array<Contact>(&r), Array<Contact>(&r)} {
+                       Array<glm::quat>(&r), Array<float>(&r), Array<Contact>(&r), Array<Contact>(&r)} {
     if (input.empty() || input.size() > 256)
         throw std::invalid_argument("reference island requires 1..256 bodies");
     if (!finite(plane.point) || !(std::abs(glm::length(plane.normal) - 1.f) < 1.e-5f))
@@ -70,6 +70,7 @@ SphereIsland::SphereIsland(std::span<const Sphere> input, Plane plane, Material 
     work_.spin.resize(n);
     work_.displacement.resize(n);
     work_.rotation.resize(n);
+    work_.flight.resize(n);
     const auto pairs = n * (n - 1) / 2;
     cache_.reserve(pairs);
     work_.first.reserve(pairs);
@@ -138,7 +139,11 @@ void SphereIsland::generate(std::span<const Contact> last, Array<Contact> &out, 
             Contact c{a, b, normal, 0, 1.f / inv, 1.f / (3.5f * inv)};
             const float vn = glm::dot(work_.velocity[b] - work_.velocity[a], normal);
             c.target = gap > 0 ? -gap / h : -penetrationGain * gap / h;
-            if (vn < -bounceThreshold && gap + h * vn <= 0)
+            if (a == 0 && gap > 0 && vn < 0 && gap + h * vn <= 0) {
+                work_.flight[b] = gap / -vn;
+                c.target = 0;
+            }
+            if (vn < -bounceThreshold && (gap <= 0 || (a == 0 && work_.flight[b] > 0)))
                 c.target = std::max(c.target, -material_.restitution * vn);
 
             while (!last.empty() && std::pair{last.front().a, last.front().b} < std::pair{a, b})
@@ -172,6 +177,15 @@ void SphereIsland::solve(Contact &c) {
     c.friction = trial;
 }
 
+Coverage SphereIsland::drift(std::size_t i, float duration, const Environment &env) {
+    const auto start = current_[i].center + glm::dvec3(work_.displacement[i]);
+    work_.displacement[i] += duration * work_.velocity[i];
+    const auto end = current_[i].center + glm::dvec3(work_.displacement[i]);
+    auto &q = work_.rotation[i];
+    q = glm::normalize(q + (0.5f * duration) * glm::quat(0.f, work_.spin[i]) * q);
+    return env.coverage({start, end, radius_[i]});
+}
+
 StepResult SphereIsland::step(const Environment &env) {
     StepResult stats{StepStatus::advanced};
     const auto n = current_.size();
@@ -183,7 +197,14 @@ StepResult SphereIsland::step(const Environment &env) {
 
     auto *last = &cache_;
     auto *next = &work_.first;
+    const auto freeze = [&] {
+        // Collapse the render interval too. No speculative state survives.
+        std::ranges::copy(current_, previous_.begin());
+        stats.status = StepStatus::waitingForCoverage;
+        return stats;
+    };
     for (unsigned sub = 0; sub < substeps; ++sub) {
+        std::ranges::fill(work_.flight, 0.f);
         for (std::size_t i = 1; i < n; ++i) {
             const auto p = current_[i].center + glm::dvec3(work_.displacement[i]);
             const auto gravity = env.gravity(p);
@@ -194,6 +215,9 @@ StepResult SphereIsland::step(const Environment &env) {
             work_.spin[i] /= 1.f + h * material_.angularDamping;
         }
         generate(*last, *next, stats);
+        for (std::size_t i = 1; i < n; ++i)
+            if (work_.flight[i] > 0 && drift(i, work_.flight[i], env) == Coverage::pending)
+                return freeze();
         for (const auto &c : *next)
             apply(c, c.impulse * c.normal + c.friction);
         for (unsigned pass = 0; pass < iterations; ++pass)
@@ -202,19 +226,9 @@ StepResult SphereIsland::step(const Environment &env) {
         last = next;
         next = next == &work_.first ? &work_.second : &work_.first;
 
-        for (std::size_t i = 1; i < n; ++i) {
-            const auto start = current_[i].center + glm::dvec3(work_.displacement[i]);
-            work_.displacement[i] += h * work_.velocity[i];
-            const auto end = current_[i].center + glm::dvec3(work_.displacement[i]);
-            if (env.coverage({start, end, radius_[i]}) == Coverage::pending) {
-                // Collapse the render interval too. No speculative state survives.
-                std::ranges::copy(current_, previous_.begin());
-                stats.status = StepStatus::waitingForCoverage;
-                return stats;
-            }
-            auto &q = work_.rotation[i];
-            q = glm::normalize(q + (0.5f * h) * glm::quat(0.f, work_.spin[i]) * q);
-        }
+        for (std::size_t i = 1; i < n; ++i)
+            if (drift(i, h - work_.flight[i], env) == Coverage::pending)
+                return freeze();
     }
     cache_.swap(*last);
     velocity_.swap(work_.velocity);

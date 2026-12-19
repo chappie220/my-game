@@ -75,9 +75,11 @@ class SphereIsland {
     struct Scratch {
         Array<glm::vec3> displacement, velocity, spin;
         Array<glm::quat> rotation;
+        Array<float> flight;
         Array<Contact> first, second;
     };
     std::size_t slot(std::size_t index) const;
+    Coverage drift(std::size_t i, float duration, const Environment &);
     void generate(std::span<const Contact> last, Array<Contact> &out, StepResult &);
     glm::vec3 relative(const Contact &) const;
     void apply(const Contact &, glm::vec3);
