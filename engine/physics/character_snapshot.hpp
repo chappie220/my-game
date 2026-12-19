@@ -39,8 +39,15 @@ struct CharacterSnapshot {
 
 CharacterSnapshot capture(const CharacterCoupling &, const CoupledResult &, const rigid::World &,
                           YawSample consumed, std::optional<GridFrames> = {});
-} // namespace omg::physics
 
-namespace omg::physics {
-class CharacterExchange;
-}
+struct CharacterPage {
+    CharacterSnapshot value;
+    bool fits(const CharacterSnapshot &) const { return true; }
+    void copy(const CharacterSnapshot &s) noexcept { value = s; }
+    const CharacterSnapshot &read() const { return value; }
+};
+class CharacterExchange final : public rigid::SnapshotPages<CharacterPage> {
+  public:
+    [[nodiscard]] rigid::SnapshotPublish publish(const CharacterSnapshot &);
+};
+} // namespace omg::physics

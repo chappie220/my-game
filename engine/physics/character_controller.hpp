@@ -27,6 +27,7 @@ struct CharacterPose {
     glm::vec3 up{0, 0, 1}, forward{1, 0, 0};
     Stance stance = Stance::standing;
 };
+CharacterPose interpolate(const CharacterPose &, const CharacterPose &, double alpha);
 struct CharacterResult {
     CharacterStepStatus status;
     StanceChange stanceChange;

@@ -56,7 +56,7 @@ if(BUILD_TESTING)
 endif()
 include(engine/foundation.cmake)
 add_library(omg_physics engine/physics/sphere_island.cpp engine/physics/dynamic_tree.cpp
-    engine/physics/character_controller.cpp
+    engine/physics/character_controller.cpp engine/physics/character_snapshot.cpp
     engine/physics/character_locomotion.cpp engine/physics/character_climb.cpp
     engine/physics/character_coupling.cpp engine/physics/character_door.cpp engine/physics/character_obstacles.cpp
     engine/physics/rigid_geometry.cpp engine/physics/rigid_collision.cpp

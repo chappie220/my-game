@@ -164,6 +164,10 @@ void CharacterController::publish(const Update &update) {
 }
 
 CharacterPose CharacterController::sample(double alpha) const {
+    return interpolate(previous_, current_, alpha);
+}
+
+CharacterPose interpolate(const CharacterPose &previous_, const CharacterPose &current_, double alpha) {
     if (!(alpha >= 0 && alpha <= 1))
         throw std::invalid_argument("invalid character interpolation fraction");
     if (alpha == 0)
