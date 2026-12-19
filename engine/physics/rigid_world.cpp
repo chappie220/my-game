@@ -190,6 +190,7 @@ struct World::Impl {
     Array<V> base, dx, velocity, spin;
     Array<glm::quat> rotations, initial;
     Array<M> axes, inverse;
+    Array<unsigned char> incident;
     Array<Contact> history;
     Array<Event> events;
     DynamicTree tree;
@@ -200,11 +201,11 @@ struct World::Impl {
     Softness soft{};
     float h{}, lastH{};
     std::size_t cached{}, published{};
-    bool completePatches{};
+    bool completePatches{}, independent{};
 
     Impl(std::size_t n, Budget b, std::pmr::memory_resource &r)
         : resource(r), properties(n, &r), states(&r), base(n, &r), dx(n, &r), velocity(n, &r), spin(n, &r),
-          rotations(n, &r), initial(n,&r), axes(n, &r), inverse(n, &r), history(b.points, &r), events(b.events, &r),
+          rotations(n, &r), initial(n,&r), axes(n, &r), inverse(n, &r), incident(n,&r), history(b.points, &r), events(b.events, &r),
           tree(n, r), pages(b, r) {
         states.reserve(n);
     }
@@ -600,6 +601,17 @@ Status World::Impl::build(std::span<const Contact> old, Array<Contact> &out, Sol
         }
     }
     completePatches = touching == used.pairs;
+    // Fuse warm start, iterations and writeback when no mutable body is
+    // shared. Count read-only dynamic endpoints too (one-way debris).
+    independent = true;
+    std::ranges::fill(incident,0);
+    for (const auto &b : std::span(pages.blocks).first(blocks)) {
+        if ((properties[b.a].mass && incident[b.a]++) ||
+            (properties[b.b].mass && incident[b.b]++)) {
+            independent = false;
+            break;
+        }
+    }
     required.points = std::max(required.points, used.points);
     required.rows = std::max(required.rows, used.rows);
     required.events = std::max(required.events, used.events);
@@ -676,14 +688,26 @@ Result World::step(const Gravity &gravity, const CoverageQuery &coverage) {
                 return result;
         }
         const auto blocks = std::span(p.blocks).first(count);
-        for (const auto &block : blocks)
-            solver.warm(block);
-        for (unsigned iteration = 0; iteration < x.timing.iterations; ++iteration) {
-            bool changed = false;
-            for (auto &block : blocks)
-                changed |= solver.solve(block) == Solver::Change::applied;
-            if (!changed)
-                break;
+        if (x.independent) {
+            for (auto &block : blocks) {
+                solver.warm(block);
+                for (unsigned iteration = 0; iteration < x.timing.iterations; ++iteration)
+                    if (solver.solve(block) == Solver::Change::unchanged)
+                        break;
+                solver.save(block,*next);
+            }
+        } else {
+            for (const auto &block : blocks)
+                solver.warm(block);
+            for (unsigned iteration = 0; iteration < x.timing.iterations; ++iteration) {
+                bool changed = false;
+                for (auto &block : blocks)
+                    changed |= solver.solve(block) == Solver::Change::applied;
+                if (!changed)
+                    break;
+            }
+            for (const auto &block : blocks)
+                solver.save(block, *next);
         }
         if (x.integrate(coverage) == Coverage::pending) {
             for (auto &s : x.states)
@@ -691,8 +715,6 @@ Result World::step(const Gravity &gravity, const CoverageQuery &coverage) {
             result.status = Status::waitingForCoverage;
             return result;
         }
-        for (const auto &block : blocks)
-            solver.save(block, *next);
         if (step + 1 == x.timing.substeps)
             x.commit(*next, used);
         else {
