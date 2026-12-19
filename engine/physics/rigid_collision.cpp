@@ -1,4 +1,4 @@
-#include "engine/physics/rigid_geometry.hpp"
+#include "engine/physics/continuous.hpp"
 #include <algorithm>
 #include <bit>
 #include <cmath>
@@ -86,27 +86,44 @@ struct Poly {
     V p;
     R r;
     V half;
+    const Facet *facet{};
+    V front;
+
+    explicit Poly(const Facet &f)
+        : hull{}, facet(&f), front(glm::normalize(glm::cross(f.b - f.a, f.c - f.a))) {}
+    bool box() const { return !hull && !facet; }
+    V corner(unsigned i) const { return i == 0 ? facet->a : (i == 1 ? facet->b : facet->c); }
 
     Poly(const Shape &s, V position, const R &rotation)
         : hull(std::get_if<ConvexHull>(&s)), p(position), r(rotation) {
         if (!hull)
             half = std::get<Box>(s).half;
     }
-    unsigned faceCount() const { return hull ? unsigned(hull->faces().size()) : 6; }
+    unsigned faceCount() const { return facet ? 2 : hull ? unsigned(hull->faces().size()) : 6; }
     V normal(unsigned i) const {
+        if (facet)
+            return i == 0 ? front : -front;
         return hull ? r * hull->normals()[i] : (i % 2 ? r[i/2] : -r[i/2]);
     }
     std::span<const unsigned> face(unsigned i) const {
+        if (facet) {
+            static constexpr unsigned winding[2][3]{{0,1,2},{0,2,1}};
+            return winding[i];
+        }
         if (hull)
             return hull->faces()[i];
         return faces[i];
     }
     V vertex(unsigned i) const {
+        if (facet)
+            return corner(i);
         if (hull)
             return p + r * hull->vertices()[i];
         return p + r * V(i & 1 ? half.x : -half.x, i & 2 ? half.y : -half.y, i & 4 ? half.z : -half.z);
     }
     float maximum(V n) const {
+        if (facet)
+            return std::max({glm::dot(n,facet->a),glm::dot(n,facet->b),glm::dot(n,facet->c)});
         const V d = glm::transpose(r) * n;
         float projection;
         if (hull) {
@@ -119,21 +136,27 @@ struct Poly {
         return glm::dot(n, p) + projection;
     }
     float plane(unsigned i) const {
-        return hull ? glm::dot(vertex(face(i).front()), normal(i)) : glm::dot(p, normal(i)) + half[i/2];
+        return !box() ? glm::dot(vertex(face(i).front()), normal(i)) : glm::dot(p, normal(i)) + half[i/2];
     }
-    unsigned edgeCount() const { return hull ? unsigned(hull->edges().size()) : 12; }
+    unsigned edgeCount() const { return facet ? 3 : hull ? unsigned(hull->edges().size()) : 12; }
     Segment edge(unsigned i) const {
+        if (facet)
+            return {corner(i),corner((i+1)%3)};
         const auto e = hull ? hull->edges()[i] : edges[i];
         return {vertex(e.a), vertex(e.b)};
     }
     unsigned directionCount() const { return hull ? edgeCount() : 3; }
     V direction(unsigned i) const {
+        if (facet)
+            return glm::normalize(corner((i+1)%3)-corner(i));
         if (!hull)
             return r[i];
         const auto e = hull->edges()[i];
         return glm::normalize(r * (hull->vertices()[e.b] - hull->vertices()[e.a]));
     }
     unsigned supportEdge(unsigned directionIndex, V n) const {
+        if (facet)
+            return directionIndex;
         const V d = glm::transpose(r) * n;
         if (!hull) {
             const unsigned axis0 = directionIndex == 0 ? 1 : 0;
@@ -277,10 +300,15 @@ Result alignedBoxes(const Poly &a, const Poly &b, float skin) {
     return patch;
 }
 
-Result polyPair(const Poly &a, const Poly &b, float skin) {
-    if (!a.hull && !b.hull && a.r == b.r)
-        return alignedBoxes(a, b, skin);
+struct Axis {
+    V normal;
+    float separation;
+    unsigned ref;
+    bool fromB;
+    std::optional<std::pair<unsigned, unsigned>> edge;
+};
 
+std::optional<Axis> polyAxis(const Poly &a, const Poly &b, float skin) {
     float gap = -infinity;
     unsigned ref = 0;
     bool fromB = false;
@@ -324,13 +352,24 @@ Result polyPair(const Poly &a, const Poly &b, float skin) {
             }
         }
     }
-    if (edgeNormal) {
-        const unsigned x = a.supportEdge(edgeA, *edgeNormal);
-        const unsigned y = b.supportEdge(edgeB, -*edgeNormal);
+    if (edgeNormal)
+        return Axis{*edgeNormal,edgeGap,ref,fromB,std::pair{edgeA,edgeB}};
+    return Axis{fromB ? -b.normal(ref) : a.normal(ref),gap,ref,fromB,std::nullopt};
+}
+
+Result polyPair(const Poly &a, const Poly &b, float skin) {
+    if (a.box() && b.box() && a.r == b.r)
+        return alignedBoxes(a, b, skin);
+    const auto axis = polyAxis(a,b,skin);
+    if (!axis)
+        return std::nullopt;
+    if (axis->edge) {
+        const unsigned x = a.supportEdge(axis->edge->first,axis->normal);
+        const unsigned y = b.supportEdge(axis->edge->second,-axis->normal);
         const auto pair = closest(a.edge(x), b.edge(y));
-        return Patch{*edgeNormal, 1, {{{pair.a, pair.b, (Id{3} << 40) | (Id{x} << 16) | y}}}};
+        return Patch{axis->normal, 1, {{{pair.a, pair.b, (Id{3} << 40) | (Id{x} << 16) | y}}}};
     }
-    return fromB ? reversed(clip(b, ref, a, skin)) : clip(a, ref, b, skin);
+    return axis->fromB ? reversed(clip(b, axis->ref, a, skin)) : clip(a, axis->ref, b, skin);
 }
 
 // The face candidate is the projection of the rounded core clipped to the
@@ -359,7 +398,7 @@ Result faceRound(const Poly &poly, unsigned ref, Round round, float skin) {
         }
         return t0 <= t1;
     };
-    if (!poly.hull) {
+    if (poly.box()) {
         const auto u = glm::transpose(poly.r) * (p - poly.p);
         const auto v = glm::transpose(poly.r) * (q - poly.p);
         for (unsigned i = 0; i < 3; ++i)
@@ -422,6 +461,26 @@ Result polyRound(const Poly &poly, Round round, float skin) {
     // face or on one of the polyhedron edges. Inside, use penetration SAT.
     const V segment = q - p;
     const auto intersectsCore = [&] {
+        if (poly.facet) {
+            // A triangle has no volume. If the core crosses its plane
+            // outside the finite face the nearest edge still supplies the gap.
+            const float d0 = glm::dot(poly.front,p - poly.facet->a);
+            const float d1 = glm::dot(poly.front,q - poly.facet->a);
+            if (!face)
+                return false;
+            if (d0 == d1)
+                return d0 == 0;
+            const float t = d0/(d0-d1);
+            if (t < 0 || t > 1)
+                return false;
+            const auto x = p + t*segment;
+            for (unsigned i = 0; i != 3; ++i) {
+                const auto edge = poly.edge(i);
+                if (glm::dot(glm::cross(edge.b - edge.a, x - edge.a),poly.front) < 0)
+                    return false;
+            }
+            return true;
+        }
         float enter = 0, leave = 1;
         for (unsigned i = 0; i < poly.faceCount(); ++i) {
             const V n = poly.normal(i);
@@ -480,8 +539,8 @@ Result polyRound(const Poly &poly, Round round, float skin) {
         const V n = poly.normal(ref);
         const V projected = p + (poly.plane(ref) - glm::dot(n,p)) * n;
         auto polygon = poly.face(ref);
-        float distance2 = infinity;
-        V boundary;
+        V boundary = poly.vertex(polygon.front());
+        float distance2 = squared(projected-boundary);
         unsigned edge = 0;
         for (unsigned i = 0; i < polygon.size(); ++i) {
             const V a = poly.vertex(polygon[i]);
@@ -543,4 +602,66 @@ Result collide(const Shape &a, V posA, R rotA, const Shape &b, V posB, R rotB, f
         return translated(reversed(polyRound(Poly(b, V(0), rotB), rounded(a, posA - posB, rotA), skin)), posB);
     return polyPair(Poly(a, posA, rotA), Poly(b, posB, rotB), skin);
 }
+
+std::optional<Patch> collideFacet(const Shape &s, V center, R rotation, const Facet &f, float skin) {
+    // Subtract the dynamic centre before fitting a facet plane or clipping.
+    // Both windings are real support faces of a zero-thickness triangle.
+    const Facet relative{f.a-center,f.b-center,f.c-center};
+    const Poly triangle(relative);
+    if (std::holds_alternative<Ball>(s) || std::holds_alternative<Capsule>(s))
+        return translated(reversed(polyRound(triangle,rounded(s,V(0),rotation),skin)),center);
+    return translated(reversed(polyPair(triangle, Poly(s,V(0),rotation),skin)),center);
+}
+namespace continuous_detail {
+namespace {
+bool roundShape(const Shape &s) {
+    return std::holds_alternative<Ball>(s) || std::holds_alternative<Capsule>(s);
+}
+Gap polyGap(const Poly &a, const Poly &b) {
+    const auto axis = polyAxis(a,b,infinity).value();
+    return {axis.normal,axis.separation};
+}
+Gap roundedGap(const Poly &poly, Round core) {
+    const auto patch = polyRound(poly,core,infinity).value();
+    float distance = infinity;
+    for (unsigned i=0; i<patch.count; ++i) {
+        auto &p = patch.points[i];
+        distance = std::min(distance,glm::dot(p.b-p.a,patch.normal));
+    }
+    return {patch.normal,distance};
+}
+} // namespace
+
+Gap separation(const MovingShape &a, const MovingShape &b) {
+    const bool ra = roundShape(a.shape), rb = roundShape(b.shape);
+    if (ra && rb) {
+        const auto x = rounded(a.shape,{},a.rotation);
+        const auto y = rounded(b.shape,b.center-a.center,b.rotation);
+        const auto p = closest(x.core,y.core);
+        const V d = p.b - p.a;
+        const float len = glm::length(d);
+        // Coincident cores overlap: advancement only needs their signed gap.
+        if (len == 0)
+            return {d,-x.radius-y.radius};
+        return {d/len,len-x.radius-y.radius};
+    }
+    if (ra) {
+        const auto gap = roundedGap(Poly(b.shape,{},b.rotation),
+                                    rounded(a.shape,a.center-b.center,a.rotation));
+        return {-gap.axis,gap.distance};
+    }
+    if (rb)
+        return roundedGap(Poly(a.shape,{},a.rotation),rounded(b.shape,b.center-a.center,b.rotation));
+    return polyGap(Poly(a.shape,{},a.rotation),Poly(b.shape,b.center-a.center,b.rotation));
+}
+Gap separation(const MovingShape &a,const Facet &b) {
+    const Facet relative{b.a-a.center,b.b-a.center,b.c-a.center};
+    const Poly triangle(relative);
+    if (roundShape(a.shape)) {
+        const auto gap = roundedGap(triangle,rounded(a.shape,{},a.rotation));
+        return {-gap.axis,gap.distance};
+    }
+    return polyGap(Poly(a.shape,{},a.rotation),triangle);
+}
+} // namespace continuous_detail
 } // namespace omg::physics::rigid
