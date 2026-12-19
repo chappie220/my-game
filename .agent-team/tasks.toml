@@ -1897,3 +1897,17 @@ evidence = "e0655d4，双会话 120/240 Hz 逐帧比较香洲网格，角色定�
 [task.gate.performance]
 result = "passed"
 evidence = "build/c4-final-summary.csv、c4-final-crt-summary.csv。展示更新 p95 7.8 / 5.4 / 6.1 µs，三类分配计数全零，完整网格另计。"
+
+[[task]]
+id = "OMG-PLANET-CHARACTER-001"
+title = "可玩星球地表物理与角色展示"
+team = "Engine"
+owner = "physics-engineer"
+implementer = "physics-engineer"
+input = "ecd246d，角色四阶段、行星活动瓦片与 DX12 会话"
+output = "可玩地表运行时、物理与展示闭环"
+paths = ["game/runtime", "engine/physics", "engine/terrain", "engine/input/input.hpp", "tests/planet_character.cpp", "CMakeLists.txt", "docs/CHARACTER_CONTROLLER.md"]
+depends = ["OMG-CHARACTER-004"]
+acceptance = ["活动瓦片","水陆交接","推箱攀爬","角色回归","DX12 截屏目视"]
+branch = "codex/omg-character-001"
+status = "In Progress"
