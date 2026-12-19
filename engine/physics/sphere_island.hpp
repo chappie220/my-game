@@ -60,8 +60,8 @@ class SphereIsland {
     [[nodiscard]] StepResult step(const Environment &);
     std::span<const BodyId> ids() const { return ids_; }
     Pose sample(std::size_t index, double alpha) const;
-    glm::vec3 velocity(std::size_t index) const { return velocity_.at(index + 1); }
-    glm::vec3 spin(std::size_t index) const { return spin_.at(index + 1); }
+    glm::vec3 velocity(std::size_t index) const { return velocity_[slot(index)]; }
+    glm::vec3 spin(std::size_t index) const { return spin_[slot(index)]; }
 
   private:
     template<class T> using Array = std::pmr::vector<T>;
@@ -77,6 +77,7 @@ class SphereIsland {
         Array<glm::quat> rotation;
         Array<Contact> first, second;
     };
+    std::size_t slot(std::size_t index) const;
     void generate(std::span<const Contact> last, Array<Contact> &out, StepResult &);
     glm::vec3 relative(const Contact &) const;
     void apply(const Contact &, glm::vec3);

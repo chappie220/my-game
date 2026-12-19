@@ -108,8 +108,10 @@ TEST(Physics, InitialOverlapSettlesWithoutBounce) {
 TEST(Physics, FallingSphereSettlesAndDampingReducesMotion) {
     Sphere ball{1, {{0, 0, 1.5}}, .5f, 1};
     SphereIsland drop({&ball, 1}, floorPlane, rough);
-    for (int i = 0; i < 240; ++i)
+    for (int i = 0; i < 240; ++i) {
         ASSERT_EQ(drop.step(earth).status, StepStatus::advanced);
+        EXPECT_GE(drop.sample(0, 1).center.z, .5 - 1.e-6);
+    }
     EXPECT_NEAR(drop.sample(0, 1).center.z, .5, .0001);
     EXPECT_NEAR(drop.velocity(0).z, 0, .001);
     ball.velocity.x = 1;
@@ -156,6 +158,13 @@ TEST(Physics, MissingNeighbourRollsBackEntireIslandAndResumesOnce) {
 
 TEST(Physics, RejectsBrokenProducerContracts) {
     Sphere ball{1, {{0, 0, .5}}, .5f, 1};
+    SphereIsland valid({&ball, 1}, floorPlane, rough);
+    EXPECT_THROW(valid.velocity(std::numeric_limits<std::size_t>::max()), std::out_of_range);
+    const Environment broken{[](glm::dvec3) {
+        return glm::vec3(std::numeric_limits<float>::quiet_NaN());
+    }, ready};
+    EXPECT_THROW({ [[maybe_unused]] auto result = valid.step(broken); }, std::domain_error);
+    EXPECT_EQ(valid.sample(0, 1).center, ball.pose.center);
     std::array duplicate{ball, ball};
     EXPECT_THROW(SphereIsland(duplicate, floorPlane, rough), std::invalid_argument);
     ball.mass = 0;

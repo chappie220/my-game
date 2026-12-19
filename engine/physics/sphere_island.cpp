@@ -76,10 +76,17 @@ SphereIsland::SphereIsland(std::span<const Sphere> input, Plane plane, Material 
     work_.second.reserve(pairs);
 }
 
+std::size_t SphereIsland::slot(std::size_t index) const {
+    if (index >= ids_.size())
+        throw std::out_of_range("invalid island body index");
+    return index + 1;
+}
+
 Pose SphereIsland::sample(std::size_t index, double alpha) const {
-    assert(index < ids_.size() && alpha >= 0 && alpha <= 1);
-    const auto &a = previous_[index + 1];
-    const auto &b = current_[index + 1];
+    assert(alpha >= 0 && alpha <= 1);
+    const auto i = slot(index);
+    const auto &a = previous_[i];
+    const auto &b = current_[i];
     return {a.center + alpha * (b.center - a.center),
             glm::normalize(glm::slerp(a.rotation, b.rotation, static_cast<float>(alpha)))};
 }
@@ -111,7 +118,8 @@ void SphereIsland::generate(std::span<const Contact> last, Array<Contact> &out, 
             if (a == 0) {
                 normal = plane_.normal;
                 gap = float(glm::dot(base, glm::dvec3(normal))) + glm::dot(delta, normal) - reach;
-                if (gap > skin)
+                // Include an approaching plane before the predicted drift crosses it.
+                if (gap > skin && gap + h * glm::dot(work_.velocity[b], normal) > 0)
                     continue;
             } else {
                 const auto offset = glm::vec3(base) + delta;
@@ -178,7 +186,10 @@ StepResult SphereIsland::step(const Environment &env) {
     for (unsigned sub = 0; sub < substeps; ++sub) {
         for (std::size_t i = 1; i < n; ++i) {
             const auto p = current_[i].center + glm::dvec3(work_.displacement[i]);
-            work_.velocity[i] = (work_.velocity[i] + h * env.gravity(p)) /
+            const auto gravity = env.gravity(p);
+            if (!finite(gravity))
+                throw std::domain_error("non-finite acceleration from gravity field");
+            work_.velocity[i] = (work_.velocity[i] + h * gravity) /
                                 (1.f + h * material_.linearDamping);
             work_.spin[i] /= 1.f + h * material_.angularDamping;
         }
