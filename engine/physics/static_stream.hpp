@@ -72,6 +72,7 @@ class StaticView {
     StaticView &operator=(const StaticView &) = delete;
     ~StaticView();
     std::uint64_t epoch() const;
+    bool unchanged(const Sweep &, std::uint64_t since) const;
     Coverage coverage(const Sweep &) const;
     using Visitor = void (*)(void *, const CookedChunk &, const WorldTriangle &);
     void visit(glm::dvec3 lo, glm::dvec3 hi, void *context, Visitor callback) const;

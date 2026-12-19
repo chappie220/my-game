@@ -81,7 +81,7 @@ Status World::Impl::appendStatic(const StaticView &view, std::span<const Contact
     const auto initialCount = used.points;
     while (!old.empty() && !old.front().streamed)
         old = old.subspan(1);
-    for (const auto &s : states) {
+    for (const auto &s : awake()) {
         const auto i = s.handle.slot;
         const auto &body = properties[i];
         if (body.motion != Motion::dynamic || !(body.filter.mask & 1u))

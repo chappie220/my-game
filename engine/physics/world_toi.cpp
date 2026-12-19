@@ -71,7 +71,7 @@ Status World::Impl::integrate(const StepView &view, Result &result) try {
     };
     while (remaining > 0) {
         Search search{remaining, {}};
-        for (const auto &s : states) {
+        for (const auto &s : awake()) {
             const auto i = s.handle.slot;
             const auto &p = properties[i];
             if (p.motion != Motion::dynamic || p.filter.layer == Layer::trigger)
@@ -127,7 +127,7 @@ Status World::Impl::integrate(const StepView &view, Result &result) try {
         if (result.ccdBodies) {
             // Impulses may have redirected either endpoint. Refit once per
             // remaining interval, not once per source; include moving targets.
-            for (const auto &s : states) {
+            for (const auto &s : awake()) {
                 const auto i = s.handle.slot;
                 const auto &p = properties[i];
                 if (p.motion == Motion::fixed)
@@ -137,7 +137,7 @@ Status World::Impl::integrate(const StepView &view, Result &result) try {
                 tree.update(i, p.id, glm::min(start, end) - radius, glm::max(start, end) + radius,
                             glm::abs(end - start) + skin);
             }
-            for (const auto &s : states) {
+            for (const auto &s : awake()) {
                 const auto i = s.handle.slot;
                 if (!selected[i])
                     continue;
@@ -153,7 +153,7 @@ Status World::Impl::integrate(const StepView &view, Result &result) try {
         }
 
         if (view.chunks && result.ccdBodies) {
-            for (const auto &s : states) {
+            for (const auto &s : awake()) {
                 const auto i = s.handle.slot;
                 const auto &p = properties[i];
                 if (!selected[i] || !(p.filter.mask & 1u))
@@ -174,6 +174,14 @@ Status World::Impl::integrate(const StepView &view, Result &result) try {
                 return Status::waitingForCoverage;
             break;
         }
+        const auto &hit = *search.earliest;
+        for (auto i : {hit.a, hit.b}) {
+            if (i != fixed && asleep(i)) {
+                wake(islands[i].root);
+                restart = true;
+                return Status::advanced;
+            }
+        }
         if (result.toiEvents == timing.toiBudget)
             return Status::ccdBudgetExhausted;
         const auto &e = *search.earliest;
@@ -182,7 +190,7 @@ Status World::Impl::integrate(const StepView &view, Result &result) try {
             if (drift(view, t) == Coverage::pending)
                 return Status::waitingForCoverage;
             remaining -= t;
-            for (const auto &s : states)
+            for (const auto &s : awake())
                 updateOrientation(s.handle.slot);
         }
         ++result.toiEvents;

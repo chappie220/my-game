@@ -90,18 +90,24 @@ struct Result {
     std::size_t active{}, sleeping{}, islands{}, colors{}, wideBatches{};
 };
 
+class LocalGrid;
 class Gravity {
   public:
     explicit Gravity(glm::vec3 acceleration);
     Gravity(glm::dvec3 center, float magnitude);
+    // The grid is immutable and borrowed for the lifetime of this field.
+    Gravity(const LocalGrid &, glm::dvec3 worldAcceleration);
+    bool movingFrame() const { return grid_ != nullptr; }
+    bool varying() const { return radial() || movingFrame(); }
     glm::vec3 uniform() const { return acceleration_; }
     bool radial() const { return center_.has_value(); }
     bool operator==(const Gravity &) const = default;
-    glm::vec3 at(glm::dvec3 position) const;
+    glm::vec3 at(glm::dvec3 position, glm::vec3 velocity = {}) const;
 
   private:
     std::optional<glm::dvec3> center_;
     glm::vec3 acceleration_;
+    const LocalGrid *grid_{};
 };
 using CoverageQuery = std::function<Coverage(const Sweep &)>;
 class StaticView;
@@ -121,6 +127,7 @@ class World {
     void impulse(BodyHandle, glm::vec3 linearImpulse);
     void replaceShape(BodyHandle, std::vector<Part>);
     bool sleeping(BodyHandle) const;
+    static float radius(Body);
     BodyId island(BodyHandle) const;
     void reframe(LocalFrame);
     void reserve(Budget);

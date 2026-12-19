@@ -30,6 +30,10 @@ class DynamicTree {
     // Sorted by stable id. Storage is supplied by the owner, one entry per slot.
     [[nodiscard]] std::span<const std::uint32_t> swept(glm::vec3 lo, glm::vec3 hi,
                                                      std::span<std::uint32_t> slots) const;
+    [[nodiscard]] auto overlaps(std::uint32_t i, std::span<std::uint32_t> slots) const {
+        const auto &box = proxies_[i].tight;
+        return swept(box.lo, box.hi, slots);
+    }
     std::size_t reinsertions() const { return reinsertions_; }
 
   private:

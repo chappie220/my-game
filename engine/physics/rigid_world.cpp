@@ -1,3 +1,4 @@
+#include "engine/physics/physics_space.hpp"
 #include "engine/physics/rigid_internal.hpp"
 #include <algorithm>
 #include <cassert>
@@ -50,6 +51,7 @@ Properties assemble(Body &body) {
     glm::dmat3 tensor(0);
     Properties result{};
     result.continuous = body.continuous;
+    result.allowSleep = body.allowSleep;
     result.halfThickness = std::numeric_limits<float>::max();
     for (std::size_t i = 0; i < masses.size(); ++i) {
         const auto &p = masses[i];
@@ -123,7 +125,12 @@ Gravity::Gravity(D center, float magnitude) : center_(center), acceleration_(mag
     if (!finite(center) || !(magnitude > 0 && std::isfinite(magnitude)))
         throw std::invalid_argument("invalid radial field");
 }
-V Gravity::at(D position) const {
+Gravity::Gravity(const LocalGrid &grid, D acceleration) : Gravity(V(acceleration)) {
+    grid_ = &grid;
+}
+V Gravity::at(D position, V velocity) const {
+    if (grid_)
+        return V(grid_->acceleration(position, D(velocity), D(acceleration_)));
     if (!center_)
         return acceleration_;
     const D delta = *center_ - position;
@@ -154,6 +161,8 @@ BodyHandle World::create(Body body) {
         throw std::length_error("retired rigid body slots exhausted capacity");
     }
     x.properties[handle.slot] = std::move(properties);
+    x.dirty = true;
+    x.islands[handle.slot] = {body.id};
     x.states.insert(pos, State{body.id, handle, body.pose, body.pose, body.velocity, body.spin});
     return handle;
 }
@@ -167,19 +176,88 @@ void World::destroy(BodyHandle handle) {
     if (!key)
         throw std::invalid_argument("stale rigid body handle");
     const BodyId id = *key;
+    x.wakeSupport(handle.slot);
+    x.dirty = true;
     x.states.erase(std::ranges::lower_bound(x.states, id, {}, &State::id));
     x.handles.erase(handle);
     auto &retired = x.properties[handle.slot];
     if (retired.indexed)
         x.tree.erase(handle.slot);
     retired.pieces.clear();
+    x.invalidate(id);
+}
+
+void World::Impl::invalidate(BodyId id) {
     auto remove = [id](auto &items, std::size_t count) {
         return std::size_t(std::remove_if(items.begin(), items.begin() + count,
                                           [id](const auto &c) { return c.a == id || c.b == id; }) -
                            items.begin());
     };
-    x.cached = remove(x.history, x.cached);
-    x.published = remove(x.events, x.published);
+    cached = remove(history, cached);
+    published = remove(events, published);
+}
+
+Index World::Impl::lookup(BodyHandle handle) const {
+    const auto *id = handles.get(handle);
+    if (!id)
+        throw std::invalid_argument("stale rigid body handle");
+    return Index(std::ranges::lower_bound(states, *id, {}, &State::id) - states.begin());
+}
+
+bool World::sleeping(BodyHandle handle) const {
+    return impl_->islands[impl_->states[impl_->lookup(handle)].handle.slot].sleeping;
+}
+BodyId World::island(BodyHandle handle) const {
+    return impl_->islands[impl_->states[impl_->lookup(handle)].handle.slot].root;
+}
+float World::radius(Body body) {
+    return assemble(body).radius;
+}
+void World::execution(Execution policy) {
+    if ((policy.workers != 1 && policy.workers != 2 && policy.workers != 4) || !policy.colorThreshold)
+        throw std::invalid_argument("invalid island policy");
+    auto &x = *impl_;
+    x.workers.resize(policy.workers);
+    if (!policy.sleeping && x.sleepers) {
+        for (auto &node : x.islands) {
+            node.sleeping = false;
+            node.quiet = 0;
+        }
+        x.sleepers = 0;
+        x.dirty = true;
+    }
+    x.policy = policy;
+}
+void World::setVelocity(BodyHandle handle, V linear, V angular) {
+    auto &x = *impl_;
+    auto &s = x.states[x.lookup(handle)];
+    if (!finite(linear) || !finite(angular) || x.properties[handle.slot].motion == Motion::fixed)
+        throw std::invalid_argument("invalid velocity edit");
+    x.wakeSupport(handle.slot);
+    s.velocity = linear;
+    s.spin = angular;
+}
+void World::impulse(BodyHandle handle, V value) {
+    auto &x = *impl_;
+    auto &s = x.states[x.lookup(handle)];
+    const auto &p = x.properties[handle.slot];
+    if (!finite(value) || !p.mass)
+        throw std::invalid_argument("invalid impulse");
+    x.wakeSupport(handle.slot);
+    s.velocity += value * p.mass;
+}
+void World::replaceShape(BodyHandle handle, std::vector<Part> parts) {
+    auto &x = *impl_;
+    auto &s = x.states[x.lookup(handle)];
+    auto &p = x.properties[handle.slot];
+    Body replacement{s.id,     std::move(parts), s.current,  s.velocity,   s.spin,
+                     p.motion, p.filter,         p.material, p.continuous, p.allowSleep};
+    auto next = assemble(replacement);
+    x.wakeSupport(handle.slot);
+    if (p.indexed)
+        x.tree.erase(handle.slot);
+    p = std::move(next);
+    x.invalidate(s.id);
 }
 
 void World::configure(Schedule timing, std::optional<Spring> spring) {
@@ -249,9 +327,10 @@ void World::Impl::resetTrial() {
     // Keep the spatial index in a persistent frame. If the active group
     // outgrows it, recenter on the extent of the entire group, not one ID.
     if (!states.empty()) {
+        const auto prior = anchor;
         const auto toLocal = glm::transpose(frame.axes);
         D lo = toLocal * (states.front().current.center - frame.origin), hi = lo;
-        for (const auto &s : states) {
+        for (const auto &s : awake()) {
             const D p = toLocal * (s.current.center - frame.origin);
             lo = glm::min(lo, p);
             hi = glm::max(hi, p);
@@ -261,8 +340,22 @@ void World::Impl::resetTrial() {
         if (!anchor || glm::any(glm::greaterThan(hi - *anchor, D(256))) ||
             glm::any(glm::greaterThan(*anchor - lo, D(256))))
             anchor = (hi + lo) * .5;
+        if (sleepers && anchor != prior) {
+            wakeAll();
+            collectActive();
+            // Recompute the bounds including all formerly sleeping proxies.
+            lo = hi = toLocal * (states.front().current.center - frame.origin);
+            for (const auto &s : states) {
+                auto p = toLocal * (s.current.center - frame.origin);
+                lo = glm::min(lo, p);
+                hi = glm::max(hi, p);
+            }
+            if (glm::any(glm::greaterThan(hi - lo, D(512))))
+                throw std::out_of_range("rigid group exceeds 512 m local extent");
+            anchor = (hi + lo) * .5;
+        }
     }
-    for (const auto &s : states) {
+    for (const auto &s : awake()) {
         const Index i = s.handle.slot;
         base[i] = V(glm::transpose(frame.axes) * (s.current.center - frame.origin) - *anchor);
         dx[i] = V(0);
@@ -275,42 +368,55 @@ void World::Impl::resetTrial() {
 void World::Impl::predict(const Gravity &gravity, bool index) {
     const M local(glm::transpose(frame.axes));
     const V uniform = local * gravity.uniform();
-    for (const auto &s : states) {
-        const auto i = s.handle.slot;
-        auto &p = properties[i];
-        const auto &m = p.material;
-        if (p.motion == Motion::dynamic) {
-            const V g =
-                gravity.radial() ? local * gravity.at(s.current.center + frame.offset(dx[i])) : uniform;
-            velocity[i] = (velocity[i] + h * g) / (1 + h * m.linearDamping);
-            spin[i] /= 1 + h * m.angularDamping;
+    workers.batch(active.size(), [&](std::size_t begin, std::size_t end, auto &) {
+        for (auto k = begin; k < end; ++k) {
+            const auto &s = states[active[k]];
+            const auto i = s.handle.slot;
+            auto &p = properties[i];
+            const auto &m = p.material;
+            if (p.motion == Motion::dynamic) {
+                const V g = gravity.varying() ? local * gravity.at(s.current.center + frame.offset(dx[i]),
+                                                                   M(frame.axes) * velocity[i])
+                                              : uniform;
+                velocity[i] = (velocity[i] + h * g) / (1 + h * m.linearDamping);
+                spin[i] /= 1 + h * m.angularDamping;
+            }
+            const M r = local * glm::mat3_cast(rotations[i]);
+            axes[i] = r;
+            inverse[i] = r * p.inverse * glm::transpose(r);
+            if (!index)
+                continue;
+            V lo(std::numeric_limits<float>::max()), hi(-lo);
+            for (const auto &part : p.pieces) {
+                const auto box = bounds(part.shape, r * part.axes);
+                const V center = r * part.offset;
+                lo = glm::min(lo, center + box.lo);
+                hi = glm::max(hi, center + box.hi);
+            }
+            // Index only the interval starting at the committed state. No
+            // speculative substep pose is ever written to the persistent tree.
+            const float dt = float(timing.fixedDelta);
+            const V travel = velocity[i] * dt;
+            const float turn = glm::length(spin[i]) * p.radius * dt;
+            const V accel =
+                p.motion == Motion::dynamic
+                    ? glm::abs(gravity.varying() ? local * gravity.at(s.current.center, s.velocity)
+                                                 : uniform) *
+                          dt * (dt - h)
+                    : V(0);
+            const V band = V(skin + turn) + accel;
+            const V margin = skin + glm::abs(travel) + turn;
+            boundsPage[i] = {base[i] + lo + glm::min(travel, V(0)) - band,
+                             base[i] + hi + glm::max(travel, V(0)) + band, margin};
         }
-        const M r = local * glm::mat3_cast(rotations[i]);
-        axes[i] = r;
-        inverse[i] = r * p.inverse * glm::transpose(r);
-        if (!index)
-            continue;
-        V lo(std::numeric_limits<float>::max()), hi(-lo);
-        for (const auto &part : p.pieces) {
-            const auto box = bounds(part.shape, r * part.axes);
-            const V center = r * part.offset;
-            lo = glm::min(lo, center + box.lo);
-            hi = glm::max(hi, center + box.hi);
+    });
+    if (index) {
+        for (const auto &s : awake()) {
+            const auto i = s.handle.slot;
+            const auto &box = boundsPage[i];
+            tree.update(i, s.id, box.lo, box.hi, box.margin);
+            properties[i].indexed = true;
         }
-        // Index only the interval starting at the committed state. No
-        // speculative substep pose is ever written to the persistent tree.
-        const float dt = float(timing.fixedDelta);
-        const V travel = velocity[i] * dt;
-        const float turn = glm::length(spin[i]) * p.radius * dt;
-        const V accel =
-            p.motion == Motion::dynamic
-                ? glm::abs(gravity.radial() ? local * gravity.at(s.current.center) : uniform) * dt * (dt - h)
-                : V(0);
-        const V band = V(skin + turn) + accel;
-        const V margin = skin + glm::abs(travel) + turn;
-        tree.update(i, s.id, base[i] + lo + glm::min(travel, V(0)) - band,
-                    base[i] + hi + glm::max(travel, V(0)) + band, margin);
-        p.indexed = true;
     }
 }
 
@@ -386,7 +492,56 @@ Status World::Impl::build(std::span<const Contact> old, Array<Contact> &out, Sol
         return Status::insufficientCapacity;
     result.warmStarts = 0;
     std::size_t touching = 0;
-    for (const auto [a, b] : std::span(pages.pairs).first(used.pairs)) {
+    workers.batch(used.pairs, [&](std::size_t begin, std::size_t end, auto &) {
+        auto prior = old;
+        if (begin < end && substep) {
+            auto pair = pages.pairs[begin];
+            auto key = std::pair{properties[pair.a].id, properties[pair.b].id};
+            while (!prior.empty() && !prior.front().streamed &&
+                   std::pair{prior.front().a, prior.front().b} < key)
+                prior = prior.subspan(1);
+        }
+        for (auto k = begin; k < end; ++k) {
+            const auto [a, b] = pages.pairs[k];
+            const auto &x = properties[a], &y = properties[b];
+            const auto &f = x.filter, &g = y.filter;
+            if (!(f.group & g.mask) || !(g.group & f.mask))
+                continue;
+            const bool trigger = f.layer == Layer::trigger || g.layer == Layer::trigger;
+            if (!trigger && !responds(x, y) && !responds(y, x))
+                continue;
+            if (substep)
+                while (!prior.empty() && !prior.front().streamed &&
+                       std::pair{prior.front().a, prior.front().b} < std::pair{x.id, y.id})
+                    prior = prior.subspan(1);
+            const V relative = (base[b] - base[a]) + (dx[b] - dx[a]);
+            auto &surface = pages.surfaces[k];
+            surface.count = 0;
+            const bool refresh = substep && !trigger && !prior.empty() && !prior.front().streamed &&
+                                 prior.front().a == x.id && prior.front().b == y.id &&
+                                 glm::dot(rotations[a], initial[a]) > .99995f &&
+                                 glm::dot(rotations[b], initial[b]) > .99995f;
+            if (refresh) {
+                for (const auto &c : prior) {
+                    if (c.streamed || c.a != x.id || c.b != y.id)
+                        break;
+                    const V ra = axes[a] * c.anchorA;
+                    const V rb = axes[b] * c.anchorB;
+                    const V delta = relative + rb - ra;
+                    if (glm::dot(delta, c.normal) > skin || glm::dot(delta, delta) > .0001f) {
+                        surface.count = 0;
+                        break;
+                    }
+                    surface.add({{ra, relative + rb, c.feature}, c.normal, c.partA, c.partB});
+                }
+            }
+            surface.reused = surface.count != 0;
+            if (!surface.reused)
+                surface = narrow(a, b, trigger ? 0.f : skin);
+        }
+    });
+    for (std::size_t k = 0; k < used.pairs; ++k) {
+        const auto [a, b] = pages.pairs[k];
         const auto &x = properties[a], &y = properties[b];
         const auto &f = x.filter, &g = y.filter;
         if (!(f.group & g.mask) || !(g.group & f.mask))
@@ -398,32 +553,12 @@ Status World::Impl::build(std::span<const Contact> old, Array<Contact> &out, Sol
         while (!old.empty() && std::pair{old.front().a, old.front().b} < std::pair{x.id, y.id})
             old = old.subspan(1);
         const V relative = (base[b] - base[a]) + (dx[b] - dx[a]);
-        Surface surface;
-        const bool refresh = substep && !trigger && !old.empty() && !old.front().streamed &&
-                             old.front().a == x.id && old.front().b == y.id &&
-                             glm::dot(rotations[a], initial[a]) > .99995f &&
-                             glm::dot(rotations[b], initial[b]) > .99995f;
-        if (refresh) {
-            for (const auto &c : old) {
-                if (c.streamed || c.a != x.id || c.b != y.id)
-                    break;
-                const V ra = axes[a] * c.anchorA;
-                const V rb = axes[b] * c.anchorB;
-                const V delta = relative + rb - ra;
-                if (glm::dot(delta, c.normal) > skin || glm::dot(delta, delta) > .0001f) {
-                    surface.count = 0;
-                    break;
-                }
-                surface.add({{ra, relative + rb, c.feature}, c.normal, c.partA, c.partB});
-            }
-        }
-        const bool reused = surface.count != 0;
+        auto &surface = pages.surfaces[k];
+        const bool reused = surface.reused;
         if (reused)
             result.anchorRefreshes += surface.count;
-        else {
-            surface = narrow(a, b, trigger ? 0.f : skin);
+        else
             ++result.narrowTests;
-        }
         if (!surface.count)
             continue;
         if (trigger) {
@@ -515,16 +650,6 @@ Status World::Impl::build(std::span<const Contact> old, Array<Contact> &out, Sol
         }
     }
     completePatches = touching == used.pairs;
-    // Fuse warm start, iterations and writeback when no mutable body is
-    // shared. Count read-only dynamic endpoints too (one-way debris).
-    independent = true;
-    std::ranges::fill(incident, 0);
-    for (const auto &b : std::span(pages.blocks).first(blocks)) {
-        if ((properties[b.a].mass && incident[b.a]++) || (properties[b.b].mass && incident[b.b]++)) {
-            independent = false;
-            break;
-        }
-    }
     required.points = std::max(required.points, used.points);
     required.rows = std::max(required.rows, used.rows);
     required.events = std::max(required.events, used.events);
@@ -536,29 +661,40 @@ Status World::Impl::build(std::span<const Contact> old, Array<Contact> &out, Sol
 
 Coverage World::Impl::drift(const StepView &coverage, float duration) {
     const M world(frame.axes);
-    for (const auto &s : states) {
+    workers.batch(active.size(), [&](std::size_t begin, std::size_t end, auto &) {
+        for (auto k = begin; k < end; ++k) {
+            const auto &s = states[active[k]];
+            const auto i = s.handle.slot;
+            const auto &p = properties[i];
+            if (p.motion == Motion::fixed)
+                continue;
+            boundsPage[i].lo = dx[i];
+            dx[i] += duration * velocity[i];
+            if (spin[i] != V(0)) {
+                auto &q = rotations[i];
+                const float rate = glm::length(spin[i]);
+                if (rate > 0)
+                    q = glm::normalize(glm::angleAxis(rate * duration, (world * spin[i]) / rate) * q);
+            }
+        }
+    });
+    // A user coverage callback may be stateful. Preserve stable owner order.
+    for (const auto &s : awake()) {
         const auto i = s.handle.slot;
         const auto &p = properties[i];
         if (p.motion == Motion::fixed)
             continue;
-        const D from = s.current.center + frame.offset(dx[i]);
-        dx[i] += duration * velocity[i];
+        const D from = s.current.center + frame.offset(boundsPage[i].lo);
         const D to = s.current.center + frame.offset(dx[i]);
         if (coverage({from, to, coverage.chunks ? p.radius + skin : p.radius}) == Coverage::pending)
             return Coverage::pending;
-        if (spin[i] != V(0)) {
-            auto &q = rotations[i];
-            const float rate = glm::length(spin[i]);
-            if (rate > 0)
-                q = glm::normalize(glm::angleAxis(rate * duration, (world * spin[i]) / rate) * q);
-        }
     }
     return Coverage::ready;
 }
 
 void World::Impl::commit(Array<Contact> &last, Budget used) {
     const M world(frame.axes);
-    for (auto &s : states) {
+    for (auto &s : awake()) {
         const auto i = s.handle.slot;
         if (properties[i].motion == Motion::fixed)
             continue;
@@ -592,99 +728,107 @@ Result World::advance(const Gravity &gravity, const CoverageQuery *custom, const
     const StepView view{custom, chunks};
     auto &x = *impl_;
     auto &p = x.pages;
-    x.resetTrial();
-    Solver solver{x.velocity, x.spin, p.rows, x.soft};
-    Result result{Status::advanced, {}, 0, 0, 0};
-    std::ranges::fill(x.selected, 0);
-    auto old = contacts();
-    const auto dynamicCount = std::size_t(std::ranges::find(old, true, &Contact::streamed) - old.begin());
     const auto epoch = chunks ? std::optional(chunks->epoch()) : std::nullopt;
-    if (x.staticEpoch != epoch)
-        old = old.first(dynamicCount);
-    if (chunks) {
-        const double dt = x.timing.fixedDelta;
-        for (const auto &s : x.states) {
-            const auto &body = x.properties[s.handle.slot];
-            if (body.motion == Motion::fixed)
-                continue;
-            const D start = s.current.center;
-            const double accel = body.motion == Motion::dynamic ? glm::length(D(gravity.at(start))) : 0.;
-            if (chunks->coverage({start, start + dt * D(s.velocity),
-                                  body.radius + skin + float(dt * dt * accel)}) == Coverage::pending) {
-                x.freeze();
-                x.cached = dynamicCount;
-                result.status = Status::waitingForCoverage;
-                return result;
+    if (x.sleepers) {
+        if (x.priorGravity != gravity || bool(x.staticEpoch) != bool(epoch))
+            x.wakeAll();
+        else if (chunks && x.staticEpoch != epoch) {
+            for (const auto &s : x.states) {
+                const auto i = s.handle.slot;
+                if (x.asleep(i) &&
+                    !chunks->unchanged({s.current.center, s.current.center, x.properties[i].radius + skin},
+                                       *x.staticEpoch))
+                    x.wake(x.islands[i].root);
             }
         }
     }
-    auto *next = &p.first;
-    float ratio = x.cached ? x.h / x.lastH : 1.f;
-    Budget used{};
-    std::size_t count = 0;
-    x.completePatches = false;
-    for (unsigned step = 0; step < x.timing.substeps; ++step) {
-        const auto before = x.tree.reinsertions();
-        x.predict(gravity, step == 0);
-        if (step == 0) {
-            result.reinsertions = x.tree.reinsertions() - before;
-            result.required.pairs = x.tree.pairs(p.pairs);
-        }
-        if (!x.completePatches || !x.refresh(old, *next, result, count)) {
-            count = 0;
-            used = {};
-            used.events = result.required.events;
-            result.status = x.build(old, *next, solver, result, used, count, ratio, step);
-            if (result.status == Status::insufficientCapacity)
-                return result;
-        }
+    struct Trial {
+        Impl &impl;
+        ~Trial() { impl.rollbackWake(); }
+    } trial{x};
+    // Each additional trial strictly increases the active set. A CCD
+    // redirection may hit a sleeping island after the discrete solve.
+    for (;;) {
+        x.restart = false;
+        x.collectActive();
+        x.resetTrial();
+        Solver solver{x.velocity, x.spin, p.rows, x.soft};
+        Result result{Status::advanced, {}, 0, 0, 0};
+        std::ranges::fill(x.selected, 0);
+        auto old = contacts();
+        const auto dynamicCount = std::size_t(std::ranges::find(old, true, &Contact::streamed) - old.begin());
+        if (x.staticEpoch != epoch)
+            old = old.first(dynamicCount);
         if (chunks) {
-            result.status = x.appendStatic(*chunks, old, *next, solver, result, used, count, ratio, step);
-            if (result.status == Status::insufficientCapacity)
-                return result;
-            x.completePatches = false;
-            x.independent = false;
-        }
-        const auto blocks = std::span(p.blocks).first(count);
-        if (x.independent) {
-            for (auto &block : blocks) {
-                solver.warm(block);
-                for (unsigned iteration = 0; iteration < x.timing.iterations; ++iteration)
-                    if (solver.solve(block) == Solver::Change::unchanged)
-                        break;
-                solver.save(block, *next);
+            const double dt = x.timing.fixedDelta;
+            for (const auto &s : x.awake()) {
+                const auto &body = x.properties[s.handle.slot];
+                if (body.motion == Motion::fixed)
+                    continue;
+                const D start = s.current.center;
+                const double accel =
+                    body.motion == Motion::dynamic ? glm::length(D(gravity.at(start, s.velocity))) : 0.;
+                if (chunks->coverage({start, start + dt * D(s.velocity),
+                                      body.radius + skin + float(dt * dt * accel)}) == Coverage::pending) {
+                    x.freeze();
+                    x.cached = dynamicCount;
+                    result.status = Status::waitingForCoverage;
+                    return result;
+                }
             }
-        } else {
-            for (const auto &block : blocks)
-                solver.warm(block);
-            for (unsigned iteration = 0; iteration < x.timing.iterations; ++iteration) {
-                bool changed = false;
-                for (auto &block : blocks)
-                    changed |= solver.solve(block) == Solver::Change::applied;
-                if (!changed)
+        }
+        auto *next = &p.first;
+        float ratio = x.cached ? x.h / x.lastH : 1.f;
+        Budget used{};
+        std::size_t count = 0;
+        x.completePatches = false;
+        for (unsigned step = 0; step < x.timing.substeps; ++step) {
+            const auto before = x.tree.reinsertions();
+            x.predict(gravity, step == 0);
+            if (step == 0) {
+                result.reinsertions = x.tree.reinsertions() - before;
+                result.required.pairs = x.pairs(x.restart);
+                if (x.restart)
                     break;
             }
-            for (const auto &block : blocks)
-                solver.save(block, *next);
+            if (!x.completePatches || !x.refresh(old, *next, result, count)) {
+                count = 0;
+                used = {};
+                used.events = result.required.events;
+                result.status = x.build(old, *next, solver, result, used, count, ratio, step);
+                if (result.status == Status::insufficientCapacity)
+                    return result;
+            }
+            if (chunks) {
+                result.status = x.appendStatic(*chunks, old, *next, solver, result, used, count, ratio, step);
+                if (result.status == Status::insufficientCapacity)
+                    return result;
+                x.completePatches = false;
+            }
+            x.solve(solver, count, *next, result);
+            result.status = x.integrate(view, result);
+            if (x.restart)
+                break;
+            if (result.status == Status::waitingForCoverage) {
+                x.freeze();
+                if (x.staticEpoch != epoch)
+                    x.cached = dynamicCount;
+                return result;
+            }
+            if (result.status == Status::ccdBudgetExhausted)
+                return result;
+            if (step + 1 == x.timing.substeps) {
+                x.commit(*next, used);
+                x.rest(result, count, gravity);
+                x.staticEpoch = epoch;
+            } else {
+                old = std::span(*next).first(used.points);
+                next = next == &p.first ? &p.second : &p.first;
+                ratio = 1.f;
+            }
         }
-        result.status = x.integrate(view, result);
-        if (result.status == Status::waitingForCoverage) {
-            x.freeze();
-            if (x.staticEpoch != epoch)
-                x.cached = dynamicCount;
+        if (!x.restart)
             return result;
-        }
-        if (result.status == Status::ccdBudgetExhausted)
-            return result;
-        if (step + 1 == x.timing.substeps) {
-            x.commit(*next, used);
-            x.staticEpoch = epoch;
-        } else {
-            old = std::span(*next).first(used.points);
-            next = next == &p.first ? &p.second : &p.first;
-            ratio = 1.f;
-        }
     }
-    return result;
 }
 } // namespace omg::physics::rigid

@@ -24,7 +24,7 @@ struct Page {
     std::vector<Command> commands;
 };
 struct Entry {
-    Tick generation{1};
+    Tick generation{1}, changed{};
     ChunkKey key{};
     Lease chunk;
     Index node = none;
@@ -413,6 +413,7 @@ Commit commit(StaticTable &table, PagePair &pair, Tick tick) {
             e.chunk = std::move(m->chunk);
         else
             x.retired[tail++ % x.retired.size()] = std::move(e.chunk);
+        e.changed = page.epoch;
         e.generation = e.stagedGeneration;
         e.key = e.stagedKey;
         if (e.node != none)
@@ -442,6 +443,12 @@ StaticView::~StaticView() {
 }
 Tick StaticView::epoch() const {
     return owner_.impl_->epoch;
+}
+
+bool StaticView::unchanged(const Sweep &s, Tick since) const {
+    auto stable = [since](const Entry &e) { return e.chunk && e.changed <= since; };
+    return owner_.impl_->query(glm::min(s.start, s.end) - double(s.radius),
+                               glm::max(s.start, s.end) + double(s.radius), stable);
 }
 
 Coverage StaticView::coverage(const Sweep &s) const {

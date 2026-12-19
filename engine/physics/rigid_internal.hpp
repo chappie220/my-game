@@ -1,9 +1,11 @@
 #pragma once
-#include "engine/physics/rigid_solver.hpp"
-#include "engine/physics/dynamic_tree.hpp"
-#include "engine/physics/static_stream.hpp"
 #include "engine/physics/continuous.hpp"
+#include "engine/physics/dynamic_tree.hpp"
+#include "engine/physics/rigid_solver.hpp"
+#include "engine/physics/rigid_workers.hpp"
+#include "engine/physics/static_stream.hpp"
 #include <algorithm>
+#include <ranges>
 
 namespace omg::physics::rigid {
 namespace runtime {
@@ -20,7 +22,7 @@ struct Piece {
 };
 struct Properties {
     BodyId id;
-    bool indexed, continuous;
+    bool indexed, continuous, allowSleep;
     float halfThickness;
     std::vector<Piece> pieces;
     M inverse;
@@ -35,17 +37,7 @@ inline bool responds(const Properties &body, const Properties &other) {
 
 // Buffers are sized once, indexed by count and reset by moving the cursors.
 // Contact history and event publication have separate committed pages.
-struct Pages {
-    Array<Pair> pairs;
-    Array<Contact> first, second;
-    Array<Row> rows;
-    Array<Block> blocks;
-    Array<Event> events;
-    Pages(Budget b, std::pmr::memory_resource &r)
-        : pairs(b.pairs, &r), first(b.points, &r), second(b.points, &r), rows(b.rows / 3, &r),
-          blocks(b.rows / 3, &r), events(b.events, &r) {}
-};
-
+struct Surface;
 struct Candidate {
     Point point;
     V normal;
@@ -60,6 +52,7 @@ struct Candidate {
 struct Surface {
     Candidate data[5];
     unsigned count{};
+    bool reused{};
     void add(Candidate point) {
         data[count] = point;
         if (count < 4) {
@@ -91,6 +84,31 @@ struct Surface {
         data[discard] = point;
     }
 };
+struct Pages {
+    Array<Pair> pairs;
+    Array<Contact> first, second;
+    Array<Row> rows;
+    Array<Block> blocks;
+    Array<Event> events;
+    Array<Surface> surfaces;
+    Array<Index> order, color, offsets;
+    Pages(Budget b, std::pmr::memory_resource &r)
+        : pairs(b.pairs, &r), first(b.points, &r), second(b.points, &r), rows(b.rows / 3, &r),
+          blocks(b.rows / 3, &r), events(b.events, &r), surfaces(b.pairs, &r), order(b.rows / 3, &r),
+          color(b.rows / 3, &r), offsets(2 * (b.rows / 3) + 2, &r) {}
+};
+
+struct Island {
+    BodyId root;
+    double quiet{};
+    bool sleeping{}, waking{};
+    Index parent{}, size{}, begin{}, end{};
+    std::uint64_t mask{};
+    bool supported{}, stable{};
+};
+struct ProxyBounds {
+    V lo, hi, margin;
+};
 struct StepView {
     const CoverageQuery *custom;
     const StaticView *chunks;
@@ -120,7 +138,33 @@ struct World::Impl {
     Array<V> base, dx, velocity, spin;
     Array<glm::quat> rotations, initial;
     Array<M> axes, inverse;
-    Array<unsigned char> incident, selected;
+    Array<unsigned char> selected;
+    Array<runtime::Island> islands;
+    Array<runtime::ProxyBounds> boundsPage;
+    Array<Index> active, small;
+    Execution policy{};
+    std::optional<Gravity> priorGravity;
+    bool dirty = true;
+    std::size_t sleepers{};
+    runtime::Workers workers;
+
+    auto awake() {
+        return active | std::views::transform([this](Index j) -> State & { return states[j]; });
+    }
+    Index lookup(BodyHandle) const;
+    void wake(BodyId root);
+    bool asleep(Index i) const { return islands[i].sleeping && !islands[i].waking; }
+    void collectActive();
+    void partition(std::size_t count, Result &);
+    void solve(Solver &, std::size_t, Array<Contact> &, Result &);
+    void rest(Result &, std::size_t, const Gravity &);
+    void invalidate(BodyId id);
+    std::size_t pairs(bool &restart);
+    bool restart{};
+    bool stagedWake{};
+    void rollbackWake();
+    void wakeAll();
+    void wakeSupport(Index);
     Array<Contact> history;
     Array<Event> events;
     Array<Index> hits;
@@ -132,13 +176,16 @@ struct World::Impl {
     Softness soft{};
     float h{}, lastH{};
     std::size_t cached{}, published{};
-    bool completePatches{}, independent{};
+    bool completePatches{};
 
     Impl(std::size_t n, Budget b, std::pmr::memory_resource &r)
         : resource(r), properties(n, &r), states(&r), base(n, &r), dx(n, &r), velocity(n + 1, &r),
-          spin(n + 1, &r), rotations(n, &r), initial(n, &r), axes(n, &r), inverse(n, &r), incident(n, &r),
-          selected(n, &r), history(b.points, &r), events(b.events, &r), hits(n, &r), tree(n, r), pages(b, r) {
+          spin(n + 1, &r), rotations(n, &r), initial(n, &r), axes(n, &r), inverse(n, &r), selected(n, &r),
+          islands(n, &r), boundsPage(n, &r), active(&r), small(&r), history(b.points, &r),
+          events(b.events, &r), hits(n, &r), tree(n, r), pages(b, r) {
         states.reserve(n);
+        active.reserve(n);
+        small.reserve(n);
     }
 
     void resetTrial();
