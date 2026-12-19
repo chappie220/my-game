@@ -440,8 +440,10 @@ bool World::Impl::refresh(std::span<const Contact> old, Array<Contact> &out, Res
             const float gap = glm::dot(displacement,b.normal);
             if (gap > skin || glm::dot(displacement,displacement) > .0001f)
                 return false;
-            const V v = velocity[j] - velocity[a] + glm::cross(spin[j],r.rb) - glm::cross(spin[a],r.ra);
-            if (glm::dot(v,b.normal) < -.5f)
+            r.momentA = glm::cross(r.ra,b.normal);
+            r.momentB = glm::cross(r.rb,b.normal);
+            if (glm::dot(velocity[j]-velocity[a],b.normal)+glm::dot(spin[j],r.momentB)-
+                glm::dot(spin[a],r.momentA) < -.5f)
                 return false;
             out[k] = c;
             result.maxDepth = std::max(result.maxDepth,-gap);

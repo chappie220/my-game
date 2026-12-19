@@ -23,6 +23,7 @@ struct Arms {
     V ra, rb;
 };
 struct Row : Arms {
+    V momentA, momentB;
     float diagonal, target, normal;
     float coupling, determinant;
     bool impact;
@@ -54,6 +55,8 @@ struct Solver {
     void save(const Block &, std::span<Contact>) const;
 
   private:
+    float normalSpeed(const Block &, const Row &) const;
+    void push(const Block &, const Row &, float impulse);
     V relative(const Block &, const Arms &) const;
     void apply(const Block &, const Arms &, V impulse);
 };

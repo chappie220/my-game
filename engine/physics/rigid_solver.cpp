@@ -16,6 +16,21 @@ V Solver::relative(const Block &b, const Arms &r) const {
     return (v[b.b] - v[b.a]) + (glm::cross(w[b.b], r.rb) - glm::cross(w[b.a], r.ra));
 }
 
+float Solver::normalSpeed(const Block &b, const Row &r) const {
+    return glm::dot(v[b.b]-v[b.a],b.normal)+glm::dot(w[b.b],r.momentB)-glm::dot(w[b.a],r.momentA);
+}
+
+void Solver::push(const Block &b, const Row &r, float impulse) {
+    if (b.left.mass > 0) {
+        v[b.a] -= (impulse*b.left.mass)*b.normal;
+        w[b.a] -= b.left.inertia*(impulse*r.momentA);
+    }
+    if (b.right.mass > 0) {
+        v[b.b] += (impulse*b.right.mass)*b.normal;
+        w[b.b] += b.right.inertia*(impulse*r.momentB);
+    }
+}
+
 void Solver::apply(const Block &b, const Arms &r, V impulse) {
     if (b.left.mass > 0) {
         v[b.a] -= impulse * b.left.mass;
@@ -31,7 +46,9 @@ void Solver::prepare(Block &b, std::span<const Contact> contacts, float restitut
     for (unsigned i = 0; i < b.count; ++i) {
         const auto k = b.first + i;
         Row &r = rows[k];
-        const float vn = glm::dot(relative(b, r), b.normal);
+        r.momentA = glm::cross(r.ra,b.normal);
+        r.momentB = glm::cross(r.rb,b.normal);
+        const float vn = normalSpeed(b,r);
         r.impact = vn < -.5f;
         // Capture approach speed before applying any cached impulses.
         if (r.impact)
@@ -68,7 +85,7 @@ void Solver::prepare(Block &b, std::span<const Contact> contacts, float restitut
 
 void Solver::warm(const Block &b) {
     for (auto &r : rows.subspan(b.first, b.count))
-        apply(b, r, r.normal * b.normal);
+        push(b, r, r.normal);
     if (b.friction != glm::vec2(0))
         apply(b, b.center, b.basis.expand(b.friction));
 }
@@ -79,13 +96,13 @@ Solver::Change Solver::solve(Block &b) {
     // together avoids a spurious rocking torque on a symmetric support face.
     for (unsigned i = 0; i < b.count;) {
         Row &x = rows[b.first + i];
-        const float dx = x.target - glm::dot(relative(b, x), b.normal) - soft.gamma * x.normal;
+        const float dx = x.target - normalSpeed(b,x) - soft.gamma * x.normal;
         if (i % 2 == 1 || i + 1 == b.count ||
             x.determinant <= 1.e-6f * x.diagonal * rows[b.first + i + 1].diagonal) {
             // One point or nearly dependent rows: projected scalar Gauss-Seidel.
             const float next = std::max(0.f, x.normal + dx / x.diagonal);
             if (next != x.normal) {
-                apply(b, x, (next - x.normal) * b.normal);
+                push(b, x, next - x.normal);
                 changed = Change::applied;
             }
             x.normal = next;
@@ -93,7 +110,7 @@ Solver::Change Solver::solve(Block &b) {
             continue;
         }
         Row &y = rows[b.first + i + 1];
-        const float dy = y.target - glm::dot(relative(b, y), b.normal) - soft.gamma * y.normal;
+        const float dy = y.target - normalSpeed(b,y) - soft.gamma * y.normal;
         const float a = x.diagonal, d = y.diagonal, c = x.coupling;
         float nx = x.normal + (d * dx - c * dy) / x.determinant;
         float ny = y.normal + (a * dy - c * dx) / x.determinant;
@@ -108,8 +125,8 @@ Solver::Change Solver::solve(Block &b) {
             }
         }
         if (nx != x.normal || ny != y.normal) {
-            apply(b, x, (nx - x.normal) * b.normal);
-            apply(b, y, (ny - y.normal) * b.normal);
+            push(b, x, nx - x.normal);
+            push(b, y, ny - y.normal);
             changed = Change::applied;
         }
         x.normal = nx;
