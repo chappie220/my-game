@@ -52,6 +52,12 @@ MotionState LocalGrid::enter(MotionState world) const {
             V(toLocal * (D(world.spin) - spin_))};
 }
 
+glm::vec3 Gravity::referenceAcceleration() const {
+    if (!movingFrame())
+        throw std::logic_error("no moving frame");
+    return V(glm::transpose(grid_->frame().axes) * D(acceleration_));
+}
+
 MotionState LocalGrid::leave(MotionState local) const {
     validate(local);
     const D r = frame_.axes * local.pose.center;

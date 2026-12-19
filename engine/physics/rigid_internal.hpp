@@ -172,6 +172,13 @@ struct World::Impl {
     Array<Event> events;
     Array<Index> hits;
     DynamicTree tree;
+    // Solver proxies are speculative and may be redirected by CCD. This
+    // world-axis index belongs only to the committed previous/current pair.
+    DynamicTree committed;
+    D queryOrigin{};
+    std::uint64_t revision{};
+    void indexPublished(const State &);
+    State *findPublished(BodyHandle);
     Pages pages;
     LocalFrame frame;
     std::optional<D> anchor;
@@ -185,7 +192,7 @@ struct World::Impl {
         : resource(r), properties(n, &r), states(&r), base(n, &r), dx(n, &r), velocity(n + 1, &r),
           spin(n + 1, &r), rotations(n, &r), initial(n, &r), axes(n, &r), inverse(n, &r), selected(n, &r),
           islands(n, &r), boundsPage(n, &r), active(&r), small(&r), history(b.points, &r),
-          events(b.events, &r), hits(n, &r), tree(n, r), pages(b, n, r) {
+          events(b.events, &r), hits(n, &r), tree(n, r), committed(n, r), pages(b, n, r) {
         states.reserve(n);
         active.reserve(n);
         small.reserve(n);

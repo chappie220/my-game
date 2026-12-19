@@ -27,6 +27,7 @@ std::optional<Impact> sweep(const MovingShape &, const Facet &, float duration);
 // the mover and touching it is blocking only in the closing direction.
 using LinearCast = std::variant<std::monostate, Impact, SweepExhausted>;
 LinearCast sweepLinear(const MovingShape &, const Facet &, float limit);
+LinearCast sweepLinear(const MovingShape &, const MovingShape &stationary, float limit);
 std::optional<Patch> collideFacet(const Shape &, glm::vec3 center, glm::mat3 rotation, const Facet &,
                                   float skin);
 namespace continuous_detail {

@@ -18,6 +18,7 @@ class LocalGrid {
               glm::dvec3 acceleration, glm::dvec3 angularAcceleration);
     MotionState enter(MotionState world) const;
     MotionState leave(MotionState local) const;
+    const LocalFrame &frame() const { return frame_; }
     glm::dvec3 acceleration(glm::dvec3 localPosition, glm::dvec3 localVelocity,
                             glm::dvec3 worldAcceleration) const;
 

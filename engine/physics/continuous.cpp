@@ -236,17 +236,10 @@ std::optional<Impact> sweep(const MovingShape &a, const MovingShape &b, float du
                    duration);
 }
 
-LinearCast sweepLinear(const MovingShape &a, const Facet &b, float limit) {
+namespace {
+template <class Target>
+LinearCast linearAdvance(const MovingShape &a, const Target &b, float limit) {
     assert(a.spin == V(0) && limit >= 0 && limit <= 1);
-    // Reject tangential passes at the supporting plane before a shared
-    // diagonal can contribute a spurious edge normal.
-    const V n = glm::normalize(glm::cross(b.b - b.a, b.c - b.a));
-    const float d = glm::dot(n, a.center - b.a);
-    const float end = d + limit * glm::dot(n, a.velocity);
-    if (std::min(d, end) >= Projection(a, -n).peak - tolerance ||
-        std::max(d, end) <= -Projection(a, n).peak + tolerance)
-        return {};
-
     MovingShape sample = a;
     float time = 0;
     for (unsigned iteration = 0; iteration < 32; ++iteration) {
@@ -271,6 +264,24 @@ LinearCast sweepLinear(const MovingShape &a, const Facet &b, float limit) {
         sample.center = a.center + time * a.velocity;
     }
     return SweepExhausted{};
+}
+} // namespace
+
+LinearCast sweepLinear(const MovingShape &a, const MovingShape &b, float limit) {
+    assert(b.velocity == V(0) && b.spin == V(0));
+    return linearAdvance(a, b, limit);
+}
+
+LinearCast sweepLinear(const MovingShape &a, const Facet &b, float limit) {
+    // Reject tangential passes at the supporting plane before a shared
+    // diagonal can contribute a spurious edge normal.
+    const V n = glm::normalize(glm::cross(b.b - b.a, b.c - b.a));
+    const float d = glm::dot(n, a.center - b.a);
+    const float end = d + limit * glm::dot(n, a.velocity);
+    if (std::min(d, end) >= Projection(a, -n).peak - tolerance ||
+        std::max(d, end) <= -Projection(a, n).peak + tolerance)
+        return {};
+    return linearAdvance(a, b, limit);
 }
 
 std::optional<Impact> sweep(const MovingShape &a, const Facet &b, float duration) {

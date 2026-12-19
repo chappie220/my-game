@@ -163,7 +163,11 @@ BodyHandle World::create(Body body) {
     x.properties[handle.slot] = std::move(properties);
     x.dirty = true;
     x.islands[handle.slot] = {body.id};
-    x.states.insert(pos, State{body.id, handle, body.pose, body.pose, body.velocity, body.spin});
+    if (x.states.empty())
+        x.queryOrigin = body.pose.center;
+    const auto added =
+        x.states.insert(pos, State{body.id, handle, body.pose, body.pose, body.velocity, body.spin});
+    x.indexPublished(*added);
     return handle;
 }
 
@@ -180,6 +184,7 @@ void World::destroy(BodyHandle handle) {
     x.dirty = true;
     x.states.erase(std::ranges::lower_bound(x.states, id, {}, &State::id));
     x.handles.erase(handle);
+    x.committed.erase(handle.slot);
     auto &retired = x.properties[handle.slot];
     if (retired.indexed)
         x.tree.erase(handle.slot);
@@ -246,6 +251,76 @@ void World::impulse(BodyHandle handle, V value) {
     x.wakeSupport(handle.slot);
     s.velocity += value * p.mass;
 }
+
+State *World::Impl::findPublished(BodyHandle handle) {
+    if (!handle.owner || !handle.generation || handle.slot == UINT32_MAX)
+        throw std::invalid_argument("malformed rigid body handle");
+    const auto *id = handles.get(handle);
+    if (!id)
+        return nullptr;
+    const auto it = std::ranges::lower_bound(states, *id, {}, &State::id);
+    assert(it != states.end() && it->handle == handle);
+    return &*it;
+}
+
+const State *World::state(BodyHandle handle) const {
+    return impl_->findPublished(handle);
+}
+
+std::uint64_t World::revision() const {
+    return impl_->revision;
+}
+
+ImpulseStatus World::impulseAt(BodyHandle handle, V impulse, D point) {
+    if (!finite(impulse) || !finite(point))
+        throw std::invalid_argument("invalid contact impulse");
+    auto &x = *impl_;
+    auto *s = x.findPublished(handle);
+    if (!s)
+        return ImpulseStatus::staleHandle;
+    const auto &p = x.properties[handle.slot];
+    if (p.motion != Motion::dynamic)
+        return ImpulseStatus::immovable;
+
+    // Rotation and inverse inertia belong to the committed body, not to
+    // the most recent solver substep (which may have rolled back).
+    const M axes = glm::mat3_cast(s->current.rotation);
+    const V torque = glm::cross(V(point - s->current.center), impulse);
+    const V angular = s->spin + axes * (p.inverse * (glm::transpose(axes) * torque));
+    const V linear = s->velocity + p.mass * impulse;
+    if (!finite(angular) || !finite(linear))
+        throw std::overflow_error("contact impulse outside velocity range");
+    x.wakeSupport(handle.slot);
+    s->velocity = linear;
+    s->spin = angular;
+    return ImpulseStatus::applied;
+}
+
+void World::Impl::indexPublished(const State &s) {
+    const auto slot = s.handle.slot;
+    const auto &p = properties[slot];
+    const D a = s.previous.center - queryOrigin, b = s.current.center - queryOrigin;
+    // Enclose every orientation of a rotating compound. Form both ends
+    // in double before rounding so a distant origin cannot shrink a bound.
+    const double extent = double(p.radius) + skin;
+    committed.update(slot, s.id, V(glm::min(a, b) - extent), V(glm::max(a, b) + extent),
+                     glm::abs(V(b - a)) + skin);
+}
+
+void World::visitParts(D lo, D hi, void *context, PartVisitor visitor) const {
+    if (!finite(lo) || !finite(hi) || glm::any(glm::greaterThan(lo, hi)) || !visitor)
+        throw std::invalid_argument("invalid rigid part query");
+    auto &x = *impl_;
+    const auto slots = x.committed.swept(V(lo - x.queryOrigin), V(hi - x.queryOrigin), x.hits);
+    for (const auto slot : slots) {
+        const auto &p = x.properties[slot];
+        const auto state = std::ranges::lower_bound(x.states, p.id, {}, &State::id);
+        assert(state != x.states.end() && state->handle.slot == slot);
+        for (const auto &part : p.pieces)
+            visitor(context, {*state, part.shape, part.offset, part.axes, p.motion, p.filter, p.mass});
+    }
+}
+
 void World::replaceShape(BodyHandle handle, std::vector<Part> parts) {
     auto &x = *impl_;
     auto &s = x.states[x.lookup(handle)];
@@ -257,6 +332,7 @@ void World::replaceShape(BodyHandle handle, std::vector<Part> parts) {
     if (p.indexed)
         x.tree.erase(handle.slot);
     p = std::move(next);
+    x.indexPublished(s);
     x.invalidate(s.id);
 }
 
@@ -727,12 +803,16 @@ void World::Impl::commit(Array<Contact> &last, Budget used) {
         const auto i = s.handle.slot;
         if (properties[i].motion == Motion::fixed)
             continue;
+        const bool translated = s.previous.center != s.current.center || dx[i] != V(0);
         s.previous = s.current;
         s.current.center += frame.offset(dx[i]);
         s.current.rotation = rotations[i];
         s.velocity = world * velocity[i];
         s.spin = world * spin[i];
+        if (translated)
+            indexPublished(s);
     }
+    ++revision;
     history.swap(last);
     cached = used.points;
     events.swap(pages.events);
@@ -749,8 +829,12 @@ Result World::step(const Gravity &gravity, const StaticView &view) {
 }
 
 void World::Impl::freeze() {
-    for (auto &s : states)
+    for (auto &s : states) {
+        const bool translated = s.previous.center != s.current.center;
         s.previous = s.current;
+        if (translated)
+            indexPublished(s);
+    }
 }
 
 Result World::advance(const Gravity &gravity, const CoverageQuery *custom, const StaticView *chunks) {

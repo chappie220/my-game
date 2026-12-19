@@ -99,6 +99,7 @@ class Gravity {
     Gravity(const LocalGrid &, glm::dvec3 worldAcceleration);
     Gravity(const LocalGrid &&, glm::dvec3) = delete;
     bool movingFrame() const { return grid_ != nullptr; }
+    glm::vec3 referenceAcceleration() const;
     bool varying() const { return radial() || movingFrame(); }
     glm::vec3 uniform() const { return acceleration_; }
     bool radial() const { return center_.has_value(); }
@@ -150,6 +151,7 @@ class World {
     std::size_t capacity() const;
     [[nodiscard]] Result step(const Gravity &, const CoverageQuery &);
     [[nodiscard]] Result step(const Gravity &, const StaticView &);
+    std::uint64_t revision() const; // increments only on successful fixed steps
     Snapshot snapshot() const;
     std::span<const Contact> contacts() const;
     std::span<const Event> triggers() const;
