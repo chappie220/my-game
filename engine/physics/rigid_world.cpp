@@ -575,6 +575,8 @@ Result World::step(const Gravity &gravity, const CoverageQuery &coverage) {
                 break;
         }
         if (x.integrate(coverage) == Coverage::pending) {
+            for (auto &s : x.states)
+                s.previous = s.current;
             result.status = Status::waitingForCoverage;
             return result;
         }

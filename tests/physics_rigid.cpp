@@ -206,7 +206,7 @@ TEST(PhysicsRigid, CoverageAndCapacityAreAtomic) {
     auto unchanged = [&] {
         const auto &s = w.snapshot().bodies[2];
         EXPECT_EQ(s.current.center, before.current.center);
-        EXPECT_EQ(s.previous.center, before.previous.center);
+        EXPECT_EQ(s.previous.center, before.current.center);
         EXPECT_EQ(s.velocity, before.velocity);
         EXPECT_EQ(s.spin, before.spin);
         EXPECT_EQ(w.contacts().size(), 4u);
@@ -219,6 +219,12 @@ TEST(PhysicsRigid, CoverageAndCapacityAreAtomic) {
     for (int i = 0; i < 600; ++i) {
         ASSERT_EQ(w.step(earth, missing).status, Status::waitingForCoverage);
         unchanged();
+        for (const double alpha : {0., .25, .5, 1.}) {
+            std::array<Pose,3> poses;
+            w.snapshot().interpolate(alpha, poses);
+            EXPECT_EQ(poses[2].center, before.current.center);
+            EXPECT_EQ(poses[2].rotation, before.current.rotation);
+        }
     }
     EXPECT_EQ(memory.allocations(), count);
     for (const Budget small : {Budget{1, 8, 24, 0}, Budget{2, 4, 24, 0}, Budget{2, 8, 12, 0}}) {
