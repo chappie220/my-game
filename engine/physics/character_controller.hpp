@@ -3,6 +3,9 @@
 #include "engine/physics/static_stream.hpp"
 
 namespace omg::physics {
+namespace character_detail {
+struct Update;
+}
 enum class Stance { standing, crouching };
 enum class Support { grounded, tooSteep, airborne };
 enum class StanceChange { unchanged, changed, blockedByCeiling };
@@ -39,6 +42,8 @@ class CharacterController {
     Support support() const { return support_; }
 
   private:
+    friend class CharacterLocomotion;
+    void publish(const character_detail::Update &);
     CharacterConfig config_;
     float slopeCos_;
     CharacterPose previous_, current_;
