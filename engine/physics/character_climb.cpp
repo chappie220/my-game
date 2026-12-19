@@ -22,7 +22,8 @@ Trial<std::optional<rigid::Hit>> ray(const Motor &m, V p, V direction, float len
 Trial<Plan> plan(Motor m, V start, const Contact &wall, V across, float crest,
                  State state, Stance stance, float maxDrop) {
     m.height = stance == Stance::standing ? m.cfg.standingHeight : m.cfg.crouchingHeight;
-    Traversal path{{}, 0, stance, state, wall.chunk, wall.feature, wall.revision,
+    const auto &source = std::get<TriangleSource>(wall.source);
+    Traversal path{{}, 0, stance, state, source.chunk, source.feature, source.revision,
                    m.scene.scene(), m.scene.epoch(), m.world(wall.point)};
     V at = start;
     for (unsigned i = 0; i <= 4; ++i) {
@@ -74,6 +75,8 @@ Trial<Plan> detect(const Motor &m, V start, V direction, const LocomotionConfig 
     if (!*front)
         return Reason::noLedge;
     const Contact &wall = **front;
+    if (!std::holds_alternative<TriangleSource>(wall.source))
+        return Reason::pathBlocked;
     const float incidence = -glm::dot(direction, wall.normal);
     if (incidence < .7f || std::abs(wall.normal.z) > .25f)
         return Reason::oblique;
@@ -149,13 +152,13 @@ Trial<Plan> detect(const Motor &m, V start, V direction, const LocomotionConfig 
 
 Trial<Progress> follow(const Motor &m, CharacterPose pose, Traversal &path, float speed) {
     const auto &scene = m.scene;
+    if (scene.scene() != path.scene)
+        return abortAt(m, pose, Reason::targetChanged);
     const Sweep wall{path.contact, path.contact, m.cfg.skin};
     const D target = path.waypoints.back();
     const Sweep landing{target, target + m.frame.axes[2] * double(m.height), m.radius()};
     if (scene.coverage(wall) == Coverage::pending || scene.coverage(landing) == Coverage::pending)
         return std::unexpected(Status::waitingForCoverage);
-    if (scene.scene() != path.scene)
-        return abortAt(m, pose, Reason::targetChanged);
     if (!scene.unchanged(wall, path.epoch)) {
         struct Source {
             const Traversal &path;

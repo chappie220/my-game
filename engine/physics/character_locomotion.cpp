@@ -110,23 +110,40 @@ CharacterLocomotion::CharacterLocomotion(CharacterPose initial, LocomotionConfig
 
 LocomotionResult CharacterLocomotion::step(const rigid::StaticView &view, const rigid::Gravity &field,
                                             const LocomotionEnvironment &env, LocomotionInput input) {
+    validate(env, input);
+    return advance(view, field, env, input, nullptr);
+}
+
+void CharacterLocomotion::validate(const LocomotionEnvironment &env, LocomotionInput input) {
     using namespace character_detail;
     if (!(glm::length(input.move) <= 1 + tolerance && std::abs(input.swimVertical) <= 1 &&
           std::isfinite(input.yaw) && input.gait >= Gait::Walk && input.gait <= Gait::Crouch &&
           env.water && env.friction))
         throw std::invalid_argument("invalid locomotion input or sampling contract");
+}
+
+LocomotionResult CharacterLocomotion::advance(const rigid::StaticView &view, const rigid::Gravity &field,
+                                              const LocomotionEnvironment &env, LocomotionInput input,
+                                              character_detail::Interactions *interactions) {
+    using namespace character_detail;
     const auto &c = config_;
     auto pose = controller_.current();
     const V velocity = controller_.velocity();
     const V acceleration = field.at(pose.foot, velocity);
-    const float gravity = glm::length(acceleration);
-    if (!(gravity > 0 && std::isfinite(gravity)))
+    // Cabin orientation follows physical gravity. The floor supplies the
+    // static reaction; free motion also sees frame acceleration and spin.
+    const V reference = field.movingFrame() ? field.referenceAcceleration() : acceleration;
+    const float magnitude = glm::length(reference);
+    if (!(magnitude > 0 && std::isfinite(magnitude) && std::isfinite(glm::length(acceleration))))
         throw std::domain_error("locomotion requires finite nonzero gravity");
 
     const float limit = state_ == State::Sliding
         ? std::cos(glm::radians(c.body.maxSlopeDegrees - c.slopeHysteresisDegrees))
         : controller_.slopeCos_;
-    Motor motor = align(view, c.body, limit, pose, acceleration, gravity, input.yaw);
+    Motor motor = align(view, c.body, limit, pose, reference, magnitude, input.yaw);
+    motor.interactions = interactions;
+    const float gravity = -glm::dot(acceleration, pose.up);
+    const V drift = tangent(acceleration - reference, pose.up) * c.body.fixedDelta;
     auto freeze = [&](Status status) {
         controller_.previous_ = controller_.current_;
         return LocomotionResult{status, state_, state_, Action::none, {}, StanceChange::unchanged};
@@ -196,7 +213,7 @@ LocomotionResult CharacterLocomotion::step(const rigid::StaticView &view, const 
             if (input.jump)
                 action = Action::rejected;
             const float verticalThrust = mode == State::Underwater ? input.swimVertical : 0.f;
-            return swim(motor, *start, velocity, wish, **water, c, gravity, verticalThrust);
+            return swim(motor, *start, velocity + drift, wish, **water, c, gravity, verticalThrust);
         }
         const bool late = mode == State::Airborne && grace != 0;
         if (input.jump && !input.climb) {
@@ -209,7 +226,9 @@ LocomotionResult CharacterLocomotion::step(const rigid::StaticView &view, const 
                 action = Action::rejected;
             }
         }
-        const V desired = drive(c, mode, *start, velocity, wish, input.gait, *water, env.friction, tick_);
+        V desired = drive(c, mode, *start, velocity, wish, input.gait, *water, env.friction, tick_);
+        if (mode == State::Airborne || mode == State::Sliding || action == Action::jumped)
+            desired += drift;
         const float oldSpeed = controller_.support() == Support::grounded ? 0.f : glm::dot(velocity, pose.up);
         return integrate(motor, *start, oldSpeed, desired, action == Action::jumped ? c.jumpSpeed : 0.f,
                          gravity, late);

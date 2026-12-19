@@ -6,6 +6,7 @@
 #include <algorithm>
 #include <cmath>
 #include <expected>
+#include <functional>
 #include <stdexcept>
 #include <utility>
 
@@ -24,13 +25,21 @@ inline glm::mat3 basis(const CharacterPose &p) {
     return {p.forward, glm::cross(p.up, p.forward), p.up};
 }
 
+struct TriangleSource {
+    rigid::ChunkKey chunk;
+    rigid::FeatureId feature;
+    std::uint64_t revision;
+};
+struct BodySource {
+    std::reference_wrapper<const rigid::State> state;
+    float inverseMass;
+};
+struct DoorSource {};
 struct Contact {
     float fraction;
     V normal, point;
     bool edge;
-    rigid::ChunkKey chunk;
-    rigid::FeatureId feature;
-    std::uint64_t revision;
+    std::variant<TriangleSource, BodySource, DoorSource> source;
 };
 using Hit = std::optional<Contact>;
 struct Probe {
@@ -38,7 +47,14 @@ struct Probe {
     V normal;
     V foot;
     float surface{};
+    std::optional<Contact> contact{};
 };
+
+struct Interactions;
+struct Motor;
+Trial<Hit> obstacles(const Motor &, const Interactions &, const rigid::MovingShape &);
+Status separate(const Motor &, const Interactions &, const rigid::MovingShape &, float &depth, V &correction);
+void record(Interactions &, const Motor &, const Contact &, V velocity);
 
 // The whole trial, including rejected stair paths, reads one immutable lease.
 struct Motor {
@@ -47,6 +63,7 @@ struct Motor {
     rigid::LocalFrame frame;
     float limit;
     float height;
+    Interactions *interactions{};
 
     D world(V p) const { return frame.origin + frame.offset(p); }
     float radius() const { return cfg.radius + cfg.skin; }
@@ -96,6 +113,12 @@ struct Motor {
             };
             if (!visit(foot, {}, resolve))
                 return std::unexpected(Status::waitingForCoverage);
+            if (interactions) {
+                const rigid::MovingShape mover{shape, foot + vertical * (.5f * height), glm::mat3(1), {}, {}};
+                const auto status = separate(*this, *interactions, mover, depth, correction);
+                if (status != Status::advanced)
+                    return std::unexpected(status);
+            }
             if (depth == tolerance)
                 return foot;
             if (depth > budget || pass == 6)
@@ -125,14 +148,21 @@ struct Motor {
             if (!best || impact->time < best->fraction ||
                 (impact->time == best->fraction &&
                  (best->edge != edge ? !edge : n.z > best->normal.z))) {
-                best = Contact{impact->time, n, impact->b, edge,
-                               chunk.key, id, chunk.geometryRevision};
+                best.emplace(Contact{impact->time, n, impact->b, edge,
+                                     TriangleSource{chunk.key, id, chunk.geometryRevision}});
             }
         };
         if (!visit(foot, delta, check))
             return std::unexpected(Status::waitingForCoverage);
         if (exhausted)
             return std::unexpected(Status::sweepExhausted);
+        if (interactions) {
+            const auto other = obstacles(*this, *interactions, mover);
+            if (!other)
+                return std::unexpected(other.error());
+            if (*other && (!best || (**other).fraction < best->fraction))
+                return other;
+        }
         return best;
     }
 
@@ -146,7 +176,9 @@ struct Motor {
         const auto &hit = **cast;
         const V foot = start + down * hit.fraction;
         if (hit.normal.z >= limit)
-            return Probe{Support::grounded, hit.normal, foot, hit.point.z};
+            return Probe{Support::grounded, hit.normal, foot, hit.point.z, hit};
+        if (!std::holds_alternative<TriangleSource>(hit.source))
+            return Probe{Support::tooSteep, hit.normal, foot};
 
         // A hemisphere resting on the lip sees a steep radial normal. Require
         // a real tread just inside it, never infer one from a wall normal.
@@ -182,6 +214,8 @@ struct Motor {
                 break;
             }
             const auto &hit = **cast;
+            if (interactions)
+                record(*interactions, *this, hit, remaining / cfg.fixedDelta);
             motion.foot += hit.fraction * remaining;
             remaining *= 1 - hit.fraction;
             V n = hit.normal;

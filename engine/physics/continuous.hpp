@@ -26,6 +26,8 @@ std::optional<Impact> sweep(const MovingShape &, const Facet &, float duration);
 // Fixed orientation, displacement over [0,1]. The inflated skin belongs to
 // the mover and touching it is blocking only in the closing direction.
 using LinearCast = std::variant<std::monostate, Impact, SweepExhausted>;
+// Includes spin and offsets. Accept closing contact within the skin band.
+LinearCast sweepMotion(const MovingShape &, const MovingShape &, float duration, float skin);
 LinearCast sweepLinear(const MovingShape &, const Facet &, float limit);
 LinearCast sweepLinear(const MovingShape &, const MovingShape &stationary, float limit);
 std::optional<Patch> collideFacet(const Shape &, glm::vec3 center, glm::mat3 rotation, const Facet &,

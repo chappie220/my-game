@@ -43,6 +43,11 @@ class CharacterController {
 
   private:
     friend class CharacterLocomotion;
+    friend class CharacterCoupling;
+    void transfer(const rigid::LocalGrid &, bool entering);
+    void carry(glm::dvec3 foot, glm::quat turn, glm::vec3 previousPointVelocity);
+    void inherit(const CharacterPose &previous, glm::vec3 pointVelocity);
+    void freeze() { previous_ = current_; }
     void publish(const character_detail::Update &);
     CharacterConfig config_;
     float slopeCos_;

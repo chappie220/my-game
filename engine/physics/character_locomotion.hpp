@@ -56,6 +56,7 @@ struct LocomotionResult {
 };
 
 namespace character_detail {
+struct Interactions;
 struct Traversal {
     std::array<glm::dvec3, 6> waypoints;
     unsigned segment;
@@ -78,6 +79,11 @@ class CharacterLocomotion {
     std::uint64_t tick() const { return tick_; }
 
   private:
+    friend class CharacterCoupling;
+    static void validate(const LocomotionEnvironment &, LocomotionInput);
+    LocomotionResult advance(const rigid::StaticView &, const rigid::Gravity &,
+                             const LocomotionEnvironment &, LocomotionInput,
+                             character_detail::Interactions *);
     CharacterController controller_;
     LocomotionConfig config_;
     LocomotionState state_ = LocomotionState::Airborne;

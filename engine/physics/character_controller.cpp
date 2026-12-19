@@ -1,4 +1,4 @@
-#include "engine/physics/character_motor.hpp"
+#include "engine/physics/character_obstacles.hpp"
 
 namespace omg::physics {
 namespace character_detail {
@@ -71,6 +71,8 @@ Trial<Update> integrate(const Motor &motor, const Start &initial, float oldSpeed
         }
     }
 
+    const auto prior = motor.interactions ? motor.interactions->obstruction : Obstruction::clear;
+    const auto priorCount = motor.interactions ? motor.interactions->count : 0;
     const auto motion = motor.slide(start, dt * velocity);
     if (!motion)
         return std::unexpected(motion.error());
@@ -79,6 +81,11 @@ Trial<Update> integrate(const Motor &motor, const Start &initial, float oldSpeed
         const auto stepped = motor.stair(start, dt * drive, end);
         if (!stepped)
             return std::unexpected(stepped.error());
+        if (motor.interactions && *stepped != end) {
+            // The direct slide was speculative. Only its alternative won.
+            motor.interactions->count = priorCount;
+            motor.interactions->obstruction = prior;
+        }
         end = *stepped;
     }
 

@@ -68,6 +68,7 @@ class CharacterCoupling {
     CouplingConfig config_;
     CharacterLocomotion locomotion_;
     std::optional<Anchor> anchor_;
+    std::uint64_t owner_{}, revision_{};
     std::array<PushRequest, 8> requests_;
     bool local_{};
 };

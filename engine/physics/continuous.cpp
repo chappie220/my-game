@@ -146,9 +146,15 @@ bool separatingBall(const MovingShape &platform, const MovingShape &ball, V n, f
     return speed >= curvature*duration;
 }
 
-template <class PathB>
-std::optional<Impact> advance(const MotionPath &a, const PathB &b, V relativeVelocity, V anchor,
-                              float duration) {
+template <bool skinCast = false, class PathB>
+auto advance(const MotionPath &a, const PathB &b, V relativeVelocity, V anchor,
+             float duration, float skin = 0) -> std::conditional_t<skinCast, LinearCast, std::optional<Impact>> {
+    auto failure = []() -> std::conditional_t<skinCast, LinearCast, std::optional<Impact>> {
+        if constexpr (skinCast)
+            return SweepExhausted{};
+        else
+            throw SweepExhausted{};
+    };
     assert(duration >= 0 && std::isfinite(duration));
     const float angular = a.angularSpeedBound + b.angularSpeedBound;
     // Bound residual normal travel by float precision over a local metre
@@ -162,12 +168,12 @@ std::optional<Impact> advance(const MotionPath &a, const PathB &b, V relativeVel
         const auto [axis, gap] = separation(x, y);
         if (gap <= tolerance) {
             if (t == 0 && gap < -tolerance && angular == 0)
-                return std::nullopt;
+                return {};
             // Reconstruct the actual features. Face-on contact applies the
             // resultant at the centroid, avoiding a fictitious corner torque.
             const auto patch = contact(x, y, 2 * tolerance);
             if (!patch)
-                throw SweepExhausted{};
+                return failure();
             float fastest = -std::numeric_limits<float>::infinity();
             V pa(0), pb(0);
             unsigned count = 0;
@@ -188,25 +194,28 @@ std::optional<Impact> advance(const MotionPath &a, const PathB &b, V relativeVel
             }
             if (fastest <= 0 || (t == 0 && fastest * duration <= residual)) {
                 if (angular == 0 || t == duration)
-                    return std::nullopt;
+                    return {};
                 if constexpr (std::is_same_v<PathB,MotionPath>) {
                     if (separatingBall(x,y,axis,duration-t) || separatingBall(y,x,-axis,duration-t))
-                        return std::nullopt;
+                        return {};
                 }
-                const float dt = departureTime(x, y, axis, relativeVelocity, gap);
+                // A departing contact may rotate back towards the capsule.
+                // Spend at most a quarter of its inflated shell on this
+                // bound instead of advancing one rounding unit at a time.
+                const float dt = departureTime(x, y, axis, relativeVelocity, gap + .25f * skin);
                 if (dt > duration - t)
-                    return std::nullopt;
+                    return {};
                 if (t + dt <= t)
-                    throw SweepExhausted{};
+                    return failure();
                 t += dt;
                 continue;
             }
             if (t == 0 && gap < -tolerance)
-                return std::nullopt; // closing initial penetration belongs to the discrete solver
+                return {}; // closing initial penetration belongs to the discrete solver
             // A nearby shared edge can enter the tolerance band before its
             // neighbour's supporting face. Resolve any representable positive
             // distance before sorting the two impact times.
-            if (gap > 0.f && t < duration) {
+            if (!skinCast && gap > 0.f && t < duration) {
                 const float bound = glm::dot(relativeVelocity, axis) + angular;
                 if (bound > 0.f && t + gap / bound > t) {
                     t = std::min(duration, t + gap / bound);
@@ -217,19 +226,39 @@ std::optional<Impact> advance(const MotionPath &a, const PathB &b, V relativeVel
             return Impact{t, patch->normal, anchor + pa / float(count), anchor + pb / float(count)};
         }
 
+        // For near-tangent published motion the absolute angular bound can
+        // dwarf the closing speed. Bound the rotating supports on this
+        // separating axis instead, including their curvature.
+        if constexpr (skinCast) {
+            if (angular > 0) {
+                const float dt = departureTime(x, y, axis, relativeVelocity, gap);
+                if (dt > duration - t)
+                    return {};
+                if (t + dt <= t)
+                    return failure();
+                t += dt;
+                continue;
+            }
+        }
+
         // A fixed separating plane cannot close faster than the COM speed
         // along its normal plus both maximum angular point speeds.
         const float closing = glm::dot(relativeVelocity, axis) + angular;
         if (closing <= 0 || gap > closing * (duration - t) + tolerance)
-            return std::nullopt;
+            return {};
         const float next = std::min(duration, t + gap / closing);
         if (next <= t)
-            throw SweepExhausted{};
+            return failure();
         t = next;
     }
-    throw SweepExhausted{};
+    return failure();
 }
 } // namespace
+
+LinearCast sweepMotion(const MovingShape &a, const MovingShape &b, float duration, float skin) {
+    return advance<true>(MotionPath(a, a.center), MotionPath(b, a.center), a.velocity - b.velocity,
+                         a.center, duration, skin);
+}
 
 std::optional<Impact> sweep(const MovingShape &a, const MovingShape &b, float duration) {
     return advance(MotionPath(a, a.center), MotionPath(b, a.center), a.velocity - b.velocity, a.center,
