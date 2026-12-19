@@ -2,6 +2,8 @@
 #include "engine/renderer/material.hpp"
 #include "engine/renderer/mesh.hpp"
 #include <array>
+#include <glm/gtc/quaternion.hpp>
+#include <optional>
 #include <cstdint>
 #include <string>
 #include <vector>
@@ -30,7 +32,22 @@ void adjust(Profile&, Field, int delta) noexcept;
 bool valid(const Profile&) noexcept;
 Profile randomize(std::uint64_t seed) noexcept;
 
-struct Pose { float gait_phase{}, gait_weight{}; bool seated{}; };
+// Local rotations about the morphed bind joints, in glTF coordinates.
+struct LegRotations {
+    glm::quat hip{1,0,0,0}, knee{1,0,0,0}, ankle{1,0,0,0};
+    bool operator==(const LegRotations&) const = default;
+};
+struct MotionPose {
+    std::array<LegRotations,2> legs;
+    float pelvis{}, turn{}, crouch{}, swim{}, climb{}, slide{}, air{};
+    bool operator==(const MotionPose&) const = default;
+};
+struct Pose {
+    float gait_phase{}, gait_weight{};
+    bool seated{};
+    std::optional<MotionPose> motion{};
+    bool operator==(const Pose&) const = default;
+};
 struct Part {
     omg::Mesh mesh;
     omg::Material material;

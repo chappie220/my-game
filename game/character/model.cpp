@@ -72,13 +72,22 @@ void poseHand(std::vector<mat4>& m,const std::vector<vec3>& bind,unsigned elbow,
     }
 }
 
-std::vector<mat4> articulate(const GltfCharacter& model,const Profile& profile,Pose pose) {
-    if(model.jointOrigins.empty()) return {};
+std::vector<vec3> origins(const GltfCharacter& model,const Profile& profile) {
     auto bind=model.jointOrigins;
     for(const auto& [name,deltas]:model.jointMorphs) {
         const float w=weight(profile,name);
         for(unsigned i=0;i<bind.size();++i) bind[i]+=w*deltas[i];
     }
+    return bind;
+}
+
+mat4 pivot(vec3 origin,glm::quat q) {
+    return glm::translate(glm::translate(mat4(1),origin)*glm::mat4_cast(q),-origin);
+}
+
+std::vector<mat4> articulate(const GltfCharacter& model,const Profile& profile,const Pose& pose) {
+    if(model.jointOrigins.empty()) return {};
+    const auto bind=origins(model,profile);
     const vec3 x{1,0,0},y{0,1,0},z{0,0,1};
     const float stride=std::sin(pose.gait_phase)*pose.gait_weight;
     std::vector<mat4> m(bind.size(),mat4(1));
@@ -86,6 +95,11 @@ std::vector<mat4> articulate(const GltfCharacter& model,const Profile& profile,P
     // the hips with both feet planted and counter-tilt at the neck.
     const float idle=pose.seated || bind.size()!=fullRig ? 0.f : 1.f-pose.gait_weight;
     m[0]=around(bind[0],.021f*idle,z);
+    if(pose.motion) {
+        const auto& a=*pose.motion;
+        const float lean=.47f*a.crouch+.7f*a.swim+.18f*a.climb-.13f*a.slide+.05f*a.air;
+        m[0]=glm::translate(mat4(1),y*a.pelvis)*m[0]*around(bind[0],lean,x)*around(bind[0],.16f*a.turn,y);
+    }
     m[1]=m[0]*around(bind[1],-.034f*idle,z)*around(bind[1],stride*.045f,y);
     m[2]=m[1]*around(bind[2],-.023f*stride,y)*around(bind[2],.013f*idle,x);
     // Keep curled tips clear of denim as shoulder span, arm length and
@@ -103,11 +117,20 @@ std::vector<mat4> articulate(const GltfCharacter& model,const Profile& profile,P
         const float elbow=.49f-.18f*pose.gait_weight-idle*(.255f+.02f*sign);
         m[i]=m[0]*around(bind[i],pose.seated?-.65f:pitch,x)
             *around(bind[i],-sign*(pose.seated?.73f:armDrop),z);
+        if(pose.motion)
+            m[i]=m[i]*around(bind[i],-2.2f*pose.motion->climb-.8f*pose.motion->swim,x);
         m[i+1]=m[i]*around(bind[i+1],pose.seated?-.38f:elbow,x)
             *around(bind[i+1],-sign*(.10f-.032f*idle),z)
             *around(bind[i+1],.14f*sign,y);
         if(bind.size()==fullRig)
             poseHand(m,bind,i+1,bodyJoints+(i==3?0:handJoints),sign,swing,idle,pose);
+        if(pose.motion) {
+            const auto& leg=pose.motion->legs[i==3?0:1];
+            m[i+2]=glm::translate(mat4(1),y*pose.motion->pelvis)*pivot(bind[i+2],leg.hip);
+            m[i+3]=m[i+2]*pivot(bind[i+3],leg.knee);
+            m[i+4]=m[i+3]*pivot(bind[i+4],leg.ankle);
+            continue;
+        }
         m[i+2]=around(bind[i+2],pose.seated?-1.43f:-.41f*swing-.15f*lift,x)
             *around(bind[i+2],-sign*.064f,z);
         m[i+3]=m[i+2]*around(bind[i+3],pose.seated?1.17f:.58f*lift,x);
@@ -165,6 +188,13 @@ Model::Model(const std::filesystem::path& overridePath) {
             throw std::runtime_error("missing character skin bind origins");
 }
 
+BindLegs Model::legs(const Profile& profile) const {
+    assert(valid(profile));
+    if(asset.jointOrigins.empty()) throw std::logic_error("leg animation requires a skinned model");
+    const auto b=origins(asset,profile);
+    return {{{b[5],b[6],b[7]},{b[10],b[11],b[12]}}};
+}
+
 std::vector<Part> Model::evaluate(const Profile& profile,Pose pose) const {
     assert(valid(profile));
     const auto matrices=articulate(asset,profile,pose);
@@ -182,6 +212,9 @@ std::vector<Part> Model::evaluate(const Profile& profile,Pose pose) const {
         customize(part,profile);
     }
     if(parts.empty()) throw std::runtime_error("character has no geometry for selected style");
+    // Animated feet are already relative to the simulation sole plane.
+    // Recentering on the lowest vertex would erase steps and pelvis travel.
+    if(pose.motion) floor=0;
     // Right-handed glTF (+Y up, +Z facing viewer) to the Z-up walkable world.
     auto rotate=[](vec3 v){return vec3(-v.x,v.z,v.y);};
     for(auto& part:parts) {
