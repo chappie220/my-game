@@ -251,8 +251,10 @@ target_link_libraries(omg_character_presentation PUBLIC omg_character omg_physic
 target_link_libraries(omg_character_bench PRIVATE omg_character_presentation)
 if(BUILD_TESTING)
   add_executable(omg_presentation_tests tests/character_camera.cpp tests/character_sweep.cpp
-      tests/character_animation.cpp)
-  target_link_libraries(omg_presentation_tests PRIVATE omg_character_presentation GTest::gtest_main)
+      tests/character_animation.cpp tests/character_presentation.cpp game/xiangzhou/presentation.cpp
+      game/settlement/xiangzhou_site.cpp game/settlement/walkable_plan.cpp)
+  target_compile_definitions(omg_presentation_tests PRIVATE OMG_TEST_CHARACTER_GLB="${PROJECT_SOURCE_DIR}/assets/character/human.glb")
+  target_link_libraries(omg_presentation_tests PRIVATE omg_character_presentation omg_home GTest::gtest_main)
   gtest_discover_tests(omg_presentation_tests DISCOVERY_MODE PRE_TEST)
 endif()
 option(OMG_TRACY "Enable CPU frame tracing with a system Tracy client" OFF)

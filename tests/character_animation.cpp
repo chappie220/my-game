@@ -56,7 +56,7 @@ D sole(const c::BindLeg& leg,const c::MotionPose& motion,unsigned i,
 }
 
 TEST(CharacterPresentation, SolvedSolesLockOnTerrainAndTurningDeck) {
-    const c::Model model;
+    const c::Model model(OMG_TEST_CHARACTER_GLB);
     const auto legs=model.legs({});
     const r::Gravity gravity(V(0,0,-9.81f));
     for(auto path:{Course::flat,Course::stairs,Course::ramp,Course::deck}) {
@@ -188,7 +188,7 @@ TEST(CharacterPresentation, ReloadedSupportDoesNotReuseStaleHeightOrSnap) {
 }
 
 TEST(CharacterPresentation, MorphLengthsAndSkinnedAnimationRemainFinite) {
-    c::Model model;
+    c::Model model(OMG_TEST_CHARACTER_GLB);
     const auto profile=c::randomize(71);
     auto legs=model.legs(profile);
     auto broken=legs;
