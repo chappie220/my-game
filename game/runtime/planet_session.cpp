@@ -1,4 +1,5 @@
 #include "game/runtime/planet_session.hpp"
+#include "game/runtime/planet_water.hpp"
 #include "engine/planet/coordinates.hpp"
 #include "engine/renderer/render_world.hpp"
 #include "engine/terrain/collision.hpp"
@@ -46,7 +47,14 @@ double urbanSkyglow(const city::Snapshot &survey) {
   const double buildings = double(survey.buildings.size());
   return buildings / (buildings + 125.);
 }
+bool playable(const RuntimeConfig &c) {
+  return c.route == "fixed" && (c.surfacePlay || !c.frames);
+}
 Site startingSite(const RuntimeConfig &c) {
+  if (c.surfacePlay && c.site == "globe") {
+    const auto site = replaySite(c.surfaceReplay);
+    return {site.up, 1.75, site.heading, .06};
+  }
   if (c.route == "settlements" || c.route == "unified-handoff" || c.route == "land-coast")
     return sites.at("globe");
   if (c.route == "walk")
@@ -103,7 +111,8 @@ Session::Session(const RuntimeConfig &c, ResourceManager &catalog, Scene &scene,
         def.effort = c.aiEffort;
         return def;
       }()),
-      stream_(catalog, def_, 16, 48, 960),
+      stream_(catalog, def_, 16, 48, 960, playable(c) ? playableTerrain : generate,
+              playable(c) ? "hydraulic/" : ""),
       debug_(c.tileDebug) {
   const auto site = startingSite(c);
   if (def_.macro.tier || c.planetMacro)
@@ -234,7 +243,7 @@ void Session::navigate(const Window &window, const FrameTiming &time,
     if (altitude > 2.)
       u = to;
     else if (auto tile = support(stream_.active(), to);
-             tile && tile->patch.tile.level >= 18) {
+             !playable(config_) && tile && tile->patch.tile.level >= 18) {
       auto hit = ground(def_, *tile, to);
       if (hit && glm::dot(hit->normal, to) > .60 &&
           sample(def_, to).water < .5f)
@@ -316,6 +325,8 @@ bool Session::land(Frame &frame, const city::Lease &lease, unsigned index) {
   syncPlayer(1.75);
   environment_->initializeSite(state_.up);
   speed_ = 0.;
+  surface_.reset();
+  frame.overlay.reset();
   mode_ = Mode::GroundedDistrict;
   departing_ = false;
   lift_ = !config_.headless && presented_ && !district_->inCreator() ? 1. : 0.;
@@ -435,7 +446,17 @@ void Session::update(Frame &frame, Scene &scene, const Window &window,
     }
   }
   const bool wasGrounded = state_.altitude <= 2.;
-  if (ready_ && !landing_)
+  const auto &input = window.input();
+  const bool launch = input.button(Key::o).pressed || input.mouseWheel().y < 0;
+  const bool destination = civilization_ && (input.button(Key::enter).pressed ||
+                         input.button(Key::g).pressed || input.button(Key::c).pressed);
+  if (surface_ && (launch || destination)) {
+    surface_.reset();
+    frame.overlay.reset();
+    if (launch)
+      desiredHeight_ = input.button(Key::o).pressed ? 65. : state_.altitude;
+  }
+  if (ready_ && !landing_ && !surface_)
     navigate(window, time, index);
   FlightPose camera{state_.up, east_, state_.altitude, state_.heading, pitch_};
   const auto key = [&](Key k) {
@@ -452,7 +473,7 @@ void Session::update(Frame &frame, Scene &scene, const Window &window,
   }
   const bool coastalReplay=config_.route=="land-coast";
   bool published = !civilization_ ||
-                   civilization_->update(camera, window, index, time.elapsed, globePresented_);
+                   civilization_->update(camera, window, index, time.elapsed, globePresented_, bool(surface_));
   state_.up = camera.up;
   state_.altitude = camera.altitude;
   state_.heading = camera.heading;
@@ -503,7 +524,8 @@ void Session::update(Frame &frame, Scene &scene, const Window &window,
                            .24 * glm::smoothstep(0., 6., std::log(altitude)) +
                            1.2 * glm::smoothstep(8., 14.3, std::log(altitude));
   const double dip = std::clamp(basePitch + pitch_, -1.45, 1.5707);
-  const auto forward = facing * std::cos(dip) - up * std::sin(dip);
+  D forward = facing * std::cos(dip) - up * std::sin(dip);
+  D cameraUp = glm::normalize(up * std::cos(dip) + facing * std::sin(dip));
   D eye = up * (def_.radius + surface.height + altitude);
   View view{eye, forward, lens.verticalFov, double(h), speed_, surface.height};
   view.leadSeconds = std::clamp(stream_.stats().latencyMs * .001, .04, .5);
@@ -524,7 +546,16 @@ void Session::update(Frame &frame, Scene &scene, const Window &window,
     auto hit = ground(def_, *footing_, up);
     if (!hit)
       throw std::runtime_error("hole in active collision cover");
-    scene.transform(player_).position = hit->position;
+    if (!surface_ && playable(config_) && ready_ && !landing_ && altitude <= 2. &&
+        (!desiredHeight_ || *desiredHeight_ <= 2.) && footing_->patch.tile.level >= 18 &&
+        !destination && !(civilization_ && civilization_->travelling())) {
+      desiredHeight_.reset();
+      const auto profile = slot_ ? slot_->profile : character::randomize(def_.seed);
+      const bool third = slot_ && state_.revision ? slot_->thirdPerson : config_.surfacePlay;
+      surface_ = std::make_unique<PlanetSurface>(def_, stream_, *hit, facing, config_, profile, third, -dip);
+    }
+    if (!surface_)
+      scene.transform(player_).position = hit->position;
     if (coastalReplay && !ready_ && settled && civilization_->coastalArrived() &&
         altitude<=2. && footing_->patch.tile.level>=18) {
       if (surface.water>=.5f || glm::dot(hit->normal,up)<=.60)
@@ -548,7 +579,25 @@ void Session::update(Frame &frame, Scene &scene, const Window &window,
       }
     }
   }
-  if (civilization_ && !debug_) {
+  if (surface_) {
+    const auto before = surface_->walked();
+    surface_->update(stream_, input, time);
+    const auto &actor = surface_->pose();
+    scene.transform(player_).position = actor.foot;
+    // Flight and save data mirror the committed foot. Never feed the
+    // interpolated camera position back to the simulation.
+    state_.up = unitDirection(actor.foot);
+    east_ = Tangent::at(state_.up).axes[0];
+    state_.heading = std::atan2(glm::dot(D(actor.forward), east_),
+                               glm::dot(D(actor.forward), glm::cross(state_.up, east_)));
+    pitch_ = std::clamp(-surface_->pitch() - basePitch, -1.2, 1.2);
+    if (slot_) slot_->thirdPerson = surface_->thirdPerson();
+    walked_ += surface_->walked() - before;
+    speed_ = surface_->speed();
+    eye = surface_->camera().eye;
+    forward = surface_->camera().forward;
+    cameraUp = surface_->camera().up;
+  } else if (civilization_ && !debug_) {
     double original = glm::length(eye) - def_.radius - altitude;
     auto survey = civilization_->elevation(up, original);
     if (survey != original) {
@@ -559,14 +608,18 @@ void Session::update(Frame &frame, Scene &scene, const Window &window,
   auto &pose = scene.transform(camera_);
   const PlanetFrame system{config_.farOrigin ? D{1.e9, -2.e9, 3.e9} : D{}};
   pose.position = system.global(eye);
-  pose.rotation = glm::quat(glm::quatLookAtRH(
-      forward, glm::normalize(up * std::cos(dip) + facing * std::sin(dip))));
-  lens.nearPlane = static_cast<float>(std::clamp(altitude * .001, .08, 1000.));
+  pose.rotation = glm::quat(glm::quatLookAtRH(forward, cameraUp));
+  // The entire near rectangle must fit inside the swept 90 mm eye sphere.
+  const float corner = std::tan(.5f * lens.verticalFov) * std::hypot(1.f, float(w) / h);
+  lens.nearPlane = surface_ ? .085f / std::hypot(1.f, corner)
+                            : static_cast<float>(std::clamp(altitude * .001, .08, 1000.));
   lens.farPlane = 6.e7f;
   frame.viewProjection =
       scene.cameraViewProjection(camera_, float(w) / h, pose.position);
   frame.reverseNear = lens.nearPlane;
   draw(frame, system.planet(pose.position), forward);
+  if (surface_ && ready_)
+    surface_->draw(frame, w, h);
 }
 void Session::draw(Frame &frame, D eye, D forward) {
   frame.draws.clear();

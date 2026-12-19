@@ -22,7 +22,7 @@ public:
   const Place &primaryPlace() const;
   void requestDistrict(std::optional<glm::dvec3> resume, bool animate);
   bool update(planet::FlightPose &, const Window &, unsigned frame,
-              double seconds, bool globePresented = false);
+              double seconds, bool globePresented = false, bool groundControls = false);
   double elevation(glm::dvec3 up, double fallback) const {
     return metropolis_.elevation(up, fallback);
   }

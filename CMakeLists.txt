@@ -246,9 +246,20 @@ include(game/highrise/targets.cmake)
 include(game/shop/targets.cmake)
 target_link_libraries(omg_highrise_core PUBLIC omg_shop_core)
 include(game/settlement/walkable_targets.cmake)
+add_library(omg_planet_physics game/runtime/planet_physics.cpp game/runtime/planet_collision.cpp
+    game/runtime/planet_water.cpp)
+target_link_libraries(omg_planet_physics PUBLIC omg_physics omg_planet)
+if(BUILD_TESTING)
+  add_executable(omg_planet_character_tests tests/planet_character.cpp tests/planet_cover.cpp tests/planet_climb.cpp
+      tests/planet_water.cpp)
+  target_link_libraries(omg_planet_character_tests PRIVATE omg_planet_physics omg_world_save GTest::gtest_main)
+  gtest_discover_tests(omg_planet_character_tests DISCOVERY_MODE PRE_TEST)
+endif()
 add_library(omg_character_presentation game/character/camera.cpp game/character/animation.cpp)
 target_link_libraries(omg_character_presentation PUBLIC omg_character omg_physics)
 target_link_libraries(omg_character_bench PRIVATE omg_character_presentation)
+target_sources(omg_runtime PRIVATE game/runtime/planet_surface.cpp game/runtime/planet_cargo.cpp)
+target_link_libraries(omg_runtime PRIVATE omg_planet_physics omg_character_presentation)
 if(BUILD_TESTING)
   add_executable(omg_presentation_tests tests/character_camera.cpp tests/character_sweep.cpp
       tests/character_animation.cpp tests/character_presentation.cpp game/xiangzhou/presentation.cpp

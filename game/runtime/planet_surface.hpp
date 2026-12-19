@@ -1,0 +1,60 @@
+#pragma once
+
+#include "engine/core/frame_clock.hpp"
+#include "engine/input/input.hpp"
+#include "game/character/animation.hpp"
+#include "game/character/camera.hpp"
+#include "game/runtime/planet_physics.hpp"
+#include "game/runtime/runtime.hpp"
+#include "game/xiangzhou/presentation.hpp"
+
+namespace omg::planet {
+struct SurfaceSite {
+    glm::dvec3 up;
+    double heading;
+};
+SurfaceSite replaySite(std::string_view);
+
+class PlanetSurface {
+  public:
+    PlanetSurface(const Definition &, const TileStream &, const Hit &, glm::dvec3 facing,
+                  const RuntimeConfig &, character::Profile, bool third, double pitch);
+    void update(const TileStream &, const InputState &, const FrameTiming &);
+    void draw(Frame &, unsigned width, unsigned height);
+    const character::CameraView &camera() const { return cameraView_; }
+    const physics::CharacterPose &pose() const { return sim_.current(); }
+    bool thirdPerson() const { return third_; }
+    double pitch() const { return pitch_; }
+    double speed() const { return animation_.speed; }
+    double walked() const { return sim_.walked(); }
+
+  private:
+    const RuntimeConfig &config_;
+    PlanetPhysics sim_;
+    character::Profile profile_;
+    character::Model model_;
+    character::CharacterAnimationDriver driver_;
+    character::CharacterCamera camera_;
+    character::CameraView cameraView_{};
+    character::AnimationFrame animation_;
+    physics::CharacterPose sample_;
+    physics::CharacterStepStatus status_{physics::CharacterStepStatus::advanced};
+    SurfaceInput input_;
+    bool third_;
+    double pitch_;
+    std::optional<character::Pose> skinned_;
+    xiangzhou::AvatarMeshes meshes_;
+    std::string_view label_;
+    unsigned hudWidth_{}, hudHeight_{};
+    bool hudThird_{};
+    std::shared_ptr<const Overlay> hud_;
+    std::array<physics::Pose, 2> cargo_;
+    std::array<unsigned, 2> indices_;
+    std::size_t count_{};
+
+    void tick();
+    void present(double alpha, double elapsed);
+    void replayInputs(std::string_view);
+    std::string_view label() const;
+};
+} // namespace omg::planet

@@ -242,12 +242,12 @@ omg::RuntimeConfig parse(int argc, char **argv) {
             config.terrainOnly=true;
         else if (arg == "--planet-play")
             config.planet = config.surfacePlay = true;
-        else if (arg == "--surface-demo" && i + 1 < argc) {
-            if (!config.surfaceDemo.empty()) throw std::invalid_argument("duplicate --surface-demo");
-            config.surfaceDemo = argv[++i];
+        else if (arg == "--surface-replay" && i + 1 < argc) {
+            if (!config.surfaceReplay.empty()) throw std::invalid_argument("duplicate --surface-replay");
+            config.surfaceReplay = argv[++i];
             static const std::set<std::string> cases{"hill", "wade", "swim", "jump", "crouch",
                                                      "before", "push", "arm", "mantle", "dive"};
-            if (!cases.contains(config.surfaceDemo)) throw std::invalid_argument("unknown --surface-demo");
+            if (!cases.contains(config.surfaceReplay)) throw std::invalid_argument("unknown --surface-replay");
         }
         else if (arg == "--planet")
             config.planet = true;
@@ -439,10 +439,10 @@ omg::RuntimeConfig parse(int argc, char **argv) {
         config.industrialCity || !config.settlement.empty() || config.triangle || config.moveCamera ||
         config.orthographic || config.checkWindow))
         throw std::invalid_argument("--planet-play requires a fixed planet surface session");
-    if (!config.surfaceDemo.empty() && (!config.surfacePlay || !config.headless || !config.frames ||
+    if (!config.surfaceReplay.empty() && (!config.surfacePlay || !config.headless || !config.frames ||
         config.paused || config.timeScale != 1. || !config.worldState.empty() || !config.worldSave.empty() ||
         config.site != "globe" || explicitSeed || config.planetMacro.enabled.value_or(false)))
-        throw std::invalid_argument("--surface-demo requires --planet-play --headless --frames N and the default planet");
+        throw std::invalid_argument("--surface-replay requires --planet-play --headless --frames N and the default planet");
     const bool weatherDrive=config.xiangzhouView=="cockpit-rain" || config.xiangzhouView=="wheel-spray";
     const bool drying=config.xiangzhouView=="transition-drying";
     if(weatherDrive && !config.stormToRainbow && !sceneOptions.contains("--weather")) config.weather=omg::env::WeatherKind::rainstorm;

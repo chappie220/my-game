@@ -9,6 +9,7 @@
 #include "engine/scene/scene.hpp"
 #include "engine/streaming/tiles.hpp"
 #include "game/runtime/runtime.hpp"
+#include "game/runtime/planet_surface.hpp"
 #include "game/runtime/walkable_view.hpp"
 #include <fstream>
 namespace omg::planet {
@@ -42,6 +43,7 @@ class Session {
     std::optional<city::CivilizationSession> civilization_;
     Definition def_;
     TileStream stream_;
+    std::unique_ptr<PlanetSurface> surface_;
     std::optional<env::EnvironmentView> environment_;
     Expedition state_;
     std::optional<WorldSave> slot_;

@@ -235,7 +235,7 @@ void CivilizationSession::land(planet::FlightPose &state, D up,
 }
 bool CivilizationSession::update(planet::FlightPose &state,
                                  const Window &window, unsigned frame,
-                                 double seconds, bool globePresented) {
+                                 double seconds, bool globePresented, bool groundControls) {
   jumped_ = false;
   if (flight_) {
     // The checked headless recipe clocks the same spherical flight without
@@ -252,7 +252,8 @@ bool CivilizationSession::update(planet::FlightPose &state,
   }
   auto &keys = window.input();
   auto pressed = [&](Key key) {
-    return interactive_ && keys.button(key).pressed;
+    const bool movement = key == Key::space || key == Key::right || key == Key::left;
+    return interactive_ && !(groundControls && movement) && keys.button(key).pressed;
   };
   for (unsigned i = 0; i < 8; ++i)
     if (pressed(Key(i ? 29 + i : 39)))
