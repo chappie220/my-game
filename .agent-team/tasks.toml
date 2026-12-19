@@ -1692,3 +1692,44 @@ evidence = "P1 球体与室内实现无改动，真实 TileStream 上传阶段�
 [task.gate.performance]
 result = "passed"
 evidence = "docs/PHYSICS.md，build/p3-final-summary.csv 与 p3-rigid-summary.csv。256 体三轮 p95 933.7/830.7/1067.0 µs，64 命令挂卸最大 11.2 µs，512 体 4×2 p95 ≤1267.7 µs。PMR、进程 new 与调试 CRT 步内零分配。"
+
+[[task]]
+id = "OMG-PHYSICS-004"
+title = "大规模 CCD 与读者同步、分岛休眠、并行宽求解和移动空间"
+team = "Engine"
+owner = "physics-engineer"
+implementer = "physics-engineer"
+input = "2386d15，P3 刚体、流送覆盖、静态租约"
+output = "物理并行运行时、宽求解、活动泡、移动网格与量化基准"
+paths = ["engine/physics", "tests/physics_islands.cpp", "tests/physics_pages.cpp", "tests/physics_bvh.cpp", "tests/physics_snapshot.cpp", "tests/physics_space.cpp", "tests/physics_wide.cpp", "tools/island_bench.cpp", "CMakeLists.txt", "docs/PHYSICS.md", "docs/ARCHITECTURE.md"]
+depends = ["OMG-PHYSICS-003"]
+acceptance = ["万体唤醒与读者安全","万步确定性","大岛与休眠","活动泡与移动空间","零分配和时延","独立测试和审查"]
+branch = "codex/omg-physics-001"
+candidate = "64e078f3ede21fdb872020ce68eceb0e444d0ccfbc922f69acb930bbc3881426"
+status = "Completed"
+
+[task.gate.build]
+result = "passed"
+evidence = "64e078f，Windows x64 MSVC 14.52 CMake + Ninja Release，四套测试与基准已链接，build/p4-build.log。"
+
+[task.gate.test]
+result = "passed"
+by = "test-engineer"
+evidence = "64e078f，build/p4-independent-ctest.log 107/107，独立物理乱序 450/450。另跑 MSVC ASan 90 项物理和 17 项相关回归，build/p4-asan.log 与 p4-extra.log。无 TSan。"
+
+[task.gate.review]
+result = "passed"
+by = "independent-code-reviewer"
+evidence = "64e078f 独立复审通过。修复固定几何唤醒、回滚代理、临时网格借用、工人异常清理、固定触发器、泡内换形、容量和连续缺块问题。"
+
+[task.gate.static]
+result = "passed"
+evidence = "git diff --check 2386d15..64e078f 通过，Release 构建无新增警告。"
+
+[task.gate.interface]
+result = "passed"
+evidence = "P1 与室内源文件保持原样。万步 1/2/4 工人结果一致，10⁷ m 千轮活动泡与移动网格进出稳定，睡眠支承万轮缺块零下落。"
+
+[task.gate.performance]
+result = "passed"
+evidence = "build/p4-summary.csv、p4-samples.csv、p4-heap.csv 与 p4-node4.log。4 工人混合场景 p95 ≤ 1276.1 µs，9,000 体纯休眠 p95 ≤ 0.7 µs。PMR、进程 new 和调试 CRT 步内零分配。"

@@ -2,7 +2,7 @@
 
 **决策**　先建立可跑的数值对照组，保留同一组夹具逐步替换宽相、接触几何和调度器。优先守住两个约束：未就绪的地表不能被当成空地，渲染原点迁移不能改变物理轨迹。物理采用米、千克、秒、弧度和右手系。
 
-**当前交付**　`omg_physics` 提供 [P1 球体对照组](../engine/physics/sphere_island.hpp)、[通用刚体](../engine/physics/rigid_world.hpp) 及 [P3 分块静态场景](../engine/physics/static_stream.hpp)。保留 P1 的 60 Hz 4×2，通用世界默认 60 Hz 1×8。已通过独立无头用例接入真实地形租约，未改玩家移动或将新刚体接入游戏呈现循环。下面的数据流包含 P4 多岛规划。
+**当前交付**　`omg_physics` 提供 [P1 球体对照组](../engine/physics/sphere_island.hpp)、[通用刚体](../engine/physics/rigid_world.hpp) 及 [P3 分块静态场景](../engine/physics/static_stream.hpp)。保留 P1 的 60 Hz 4×2，通用世界默认 60 Hz 1×8。已通过独立无头用例接入真实地形租约，未改玩家移动或将新刚体接入游戏呈现循环。P4 已接入分岛、驻留工人、休眠、宽求解、活动泡和移动空间。
 
 ## 1　从区块到可见位姿
 
@@ -17,7 +17,7 @@ flowchart TD
     G --> H["稳定配对、连通分量与局部帧"]
     H --> I["岛工作区 · float 接触和子步冲量"]
     I --> J{"完整扫掠覆盖已就绪？"}
-    J -->|否| K["撤销候选岛、请求缺块、保持前态"]
+    J -->|否| K["撤销整组试步、请求缺块、保持前态"]
     J -->|是| L["提交 double 位移增量、缓存、事件"]
     L --> M["渲染只读 · 前后位姿、alpha"]
     K --> M
@@ -93,15 +93,15 @@ auto advance = [&](double elapsed) -> Result {
 
 - [几何](../engine/physics/rigid_geometry.hpp) 的 Ball、Box、Capsule 分别使用半径、半尺寸和沿本地 Z 的半段长加两端半球。ConvexHull 接受 4–32 个顶点，面朝外逆时针，闭合且共面多边形已合并。构造时验证拓扑和几何。胶囊分解为圆柱与两个半球，凸包用四面体积分求一阶、二阶矩。复合体按各子件密度、旋转和平行轴定理合成惯量，重叠部分质量相加。传入的 pose.center 表示组装后的质心。子步更新世界逆惯量 R·I⁻¹·Rᵀ。
 - 世界状态使用 double 中心及世界朝向。在 LocalFrame 轴系内取整组中心范围的中点作锚点，覆盖 ±256 m 期间保持不变。换帧或越出后重新选点，单轴跨度超过 512 m 时显式失败。双精度减去锚点后才转 float。当前每个 World 是单个有界组。位置增量、速度、角速度、转动矩阵和逆惯量分列连续，碰撞和约束只在局部 float 中执行。提交时位置仅加 `axes * dvec3(dx)`。换轴先将旧二维冲量展开成向量，和法线一起转入新基底并重投影，锚点仍在物体局部空间。Gravity 区分匀强和向心场，场配置只在构造时验证，行星中心无方向显式失败。
-- [DynamicTree](../engine/physics/dynamic_tree.cpp) 使用 2N−1 个平坦节点，目前同树容纳静态、动态、运动学代理。紧界含接触带，胖界另加裕量及 `(|v| + |ω|r) × fixedDelta`。紧界未越出胖界只更新紧界。叶对二次比较紧界，遍历按最低公共祖先唯一产出，再按稳定 ID 对排序。最坏候选仍为平方级。双方掩码同时许可才进入窄相。单向碎片从核心接收速度影响，核心一侧响应为零，碎片无法向两个核心传递冲量。P2 尚不建岛。
+- [DynamicTree](../engine/physics/dynamic_tree.cpp) 使用 2N−1 个平坦节点，目前同树容纳静态、动态、运动学代理。紧界含接触带，胖界另加裕量及 `(|v| + |ω|r) × fixedDelta`。紧界未越出胖界只更新紧界。叶对二次比较紧界，遍历按最低公共祖先唯一产出，再按稳定 ID 对排序。最坏候选仍为平方级。双方掩码同时许可才进入窄相。单向碎片从核心接收速度影响，核心一侧响应为零，碎片无法向两个核心传递冲量。P4 在窄相完成后由约束块建岛。
 - [窄相](../engine/physics/rigid_collision.cpp) 对球与胶囊使用线段最近点，对多面体使用面轴、边叉积 SAT 和参考面裁剪，同向箱有解析路径。单一凸接触多边形按对角线两侧最远点选最大面积四边形。复合体多子件的离散接触集合以保留最深点和增大覆盖面积为准，增量压缩到每体对四点，不保证枚举全部子件组合后的全局最优。重合圆形核心无唯一法线时显式失败。
 
 ### 约束、存储和提交
 
 1. [World::step](../engine/physics/rigid_world.cpp) 每个固定步从已提交起点按预测整步扫掠包围盒更新动态树并配对一次。每子步积分外力，持续贴合时直接从局部锚点更新力臂、法向雅可比与分离量。新候选、转动过大、特征分离或滑出容差时再做窄相。按有序 ID、子件、特征、局部锚点与法线匹配旧流形。无共享动态端点时逐接触块连续执行热启动、迭代和写回。仅持续支撑沿用冲量并按新旧 h 比缩放。法向入射速度超过 0.5 m/s 时单独计算恢复目标，与穿透修正取较大值，不叠加能量。撞击行的支撑与切向缓存写零。
-2. [速度求解器](../engine/physics/rigid_solver.cpp) 将相对的支撑点组成双行互补问题，近奇异或单点采用标量投影。硬接触每子步采用 0.8% 穿透偏置。可通过 `configure(schedule, Spring{k,c})` 启用柔性法向行，γ=1/[h(c+hk)]、β=hk/(c+hk)，分母增加 γ、残差减去 γλ，法向累计冲量非负。切向按整个支承面在中心求解二维有效质量，抗扭冲量除以接触半径后与平动共用静锥预算，超限投影到动锥。切向缓存按支撑力分摊回各点。迭代数是上限，只有整轮所有冲量精确不变才提前退出。
+2. [速度求解器](../engine/physics/rigid_solver.cpp) 将相对的支撑点组成双行互补问题，近奇异或单点采用标量投影。硬接触每子步采用 0.8% 穿透偏置。可通过 `configure(schedule, Spring{k,c})` 启用柔性法向行，γ=1/[h(c+hk)]、β=hk/(c+hk)，分母增加 γ、残差减去 γλ，法向累计冲量非负。切向按整个支承面在中心求解二维有效质量，抗扭冲量除以接触半径后与平动共用静锥预算，超限投影到动锥。切向缓存按支撑力分摊回各点。小岛可在整轮所有冲量精确不变时提前退出，着色批次固定迭代次数。
 3. 候选对、接触点、行、事件各有独立的预分配 PMR 连续页，以活动计数 O(1) 复位。Budget.rows 每点预留三标量的预算，切向在面内合并。跨帧流形加两张候选页，事件采用提交页和写页。触发器按子步、ID 对记录每次重叠，不施加冲量。容量不足返回 insufficientCapacity 与到达首个失败阶段的精确需求，步间 reserve 后整步重试。构造新页全部成功后才替换旧页。
-4. 步进不向动态树写入试探子步姿态，外部只能读取已提交的位姿和事件。缺块折叠渲染前后帧，插值在任意 alpha 静止，不补算冻结时间。容量不足与 TOI 耗尽保持完整旧快照。球心在斜面凸包内部且投影越过面边界时，按最小穿透支承面及最近边界点生成接触。
+4. 动态树为所有者私有，拒绝试步后重建受影响的已提交代理，外部只能读取已提交的位姿和事件。缺块折叠渲染前后帧，插值在任意 alpha 静止，不补算冻结时间。容量不足与 TOI 耗尽保持完整旧快照。球心在斜面凸包内部且投影越过面边界时，按最小穿透支承面及最近边界点生成接触。
 
 ### Phase 3 静态覆盖与固定步
 
@@ -132,43 +132,26 @@ if (publication == Publish::accepted) {
 3. **封页与挂卸**　单资源生产者按 epoch 与 applyTick 封存整批命令。free → writing → sealed → reading → free，release 发布、acquire 获取，页持有租约。busy 时保留源批次，superseded 时丢弃过时代次，insufficientCapacity 在提交前显式报告。物理所有者只在固定步间隙消费。提交先取得读者屏障，再校验代次、几何归属、整组 LOD 与退休空间。旧视图未退出、时机未到、退休队列暂满时分别返回 readersActive、deferred、retirementFull，原页保留重试。常规槽摘除 O(1)，K 条命令 O(K)，球面另更新深度至多 24 的祖先路径。资源线程调用 `table.reclaim()` 释放退休租约，物理线程不构树、不做最后一次大对象释放。关闭前停止生产、排空任务和借用视图、回收退休页，最后析构表。
 4. **空间与查询**　Grid 以最小角为原点，用 [splitPosition](../engine/world/coordinates.hpp) 取扫掠闭区间，线性槽为 x + nx·(y + ny·z)。PlanetCover 在建表时传入可挂载 Patch 目录，用行星方向张成的闭锥保守覆盖六个面。父子替换须整批完成。射线先验证有限原点、非零有限方向及非负有限最大距离。按进入距离查询单元和节点。最近命中之前或同距离有未知区间即返回 Pending，整段已知且未命中才是 Miss。等距按对象和特征确定顺序。网格外部仍是 Pending，未登记格键用 face=UINT32_MAX，x/y/level 保存格坐标 x/y/z 的有符号位模式。
 5. **事务与静态接触**　预测检查包含平移、重力位移界、几何包围半径和接触带。每段实际漂移再查覆盖，撞击改变速度后重新检查。缺块时冻结整个 World，将 previous 折叠到 current，保留已提交速度，清退过期静态支撑。epoch 改变时当前实现保守失效整组静态缓存，新接触还按 geometryRevision、对象、部件和特征匹配。[流送接触](../engine/physics/stream_contacts.cpp) 合并同位置同法线的共享点，球面对同一支承平面保留最近特征，楼层按真实高度参与检测。每体静态支撑最多四点。动态、运动学与流送接触在同一迭代中求解。独立的 `Motion::fixed` 小型凸体仍可放入动态索引。门扇可通过 `Motion::kinematic`、角速度和偏心子件描述，玩家控制器依然使用原有 `interior_motion`。
-6. **选择性 CCD**　[事件循环](../engine/physics/world_toi.cpp) 先解离散初始重叠。显式 `Body::continuous` 或相对位移加旋转弧长超过最小半厚度时启用扫掠。动态候选先用整步树识别相对运动，再对被选中的体按新速度重查其余代理，避免反弹时沿用旧候选。动态重查成本与选中体数量及总刚体数的乘积相关。静态访问使用覆盖表与四路树。按时间、有序体对、几何特征及子件比较最早事件，全组推进至命中，解硬冲量，再处理剩余时间。撞击冲量不写入支撑热启动。旋转扫掠使用角速度运动路径和支撑点曲率界，覆盖先离开再接近的情况。
+6. **选择性 CCD**　[事件循环](../engine/physics/world_toi.cpp) 先解离散初始重叠。显式 `Body::continuous` 或相对位移加旋转弧长超过最小半厚度时启用扫掠。动态候选先用整步树识别相对运动，再对被选中的体按新速度重查其余代理，避免反弹时沿用旧候选。每个剩余时间段重拟合活动代理一次，按选中体的扫掠 AABB 查询 DynamicTree，命中槽按 BodyId 排序。密集重叠时查询仍可能退化为全体命中。静态访问使用覆盖表与四路树。按时间、有序体对、几何特征及子件比较最早事件，全组推进至命中，解硬冲量，再处理剩余时间。撞击冲量不写入支撑热启动。旋转扫掠使用角速度运动路径和支撑点曲率界，覆盖先离开再接近的情况。
 7. **失败与重试**　`Schedule::toiBudget` 默认 4，跨整个固定步计数。需要第 5 次事件或单次保守推进 64 次仍未收敛时，返回 `Status::ccdBudgetExhausted`，调用方按更细固定步重试同一段时间。原位姿、速度、缓存、触发记录都不提交。几何收敛带为 2 µm。容量不足仍返回 `insufficientCapacity` 与需求。工作页、树节点和事件页均在步外预留。
 
-### 多岛调度与扩展（P4 设计草案）
+### Phase 4 多岛并行与所有权
 
-```cpp
-// P4 algorithm sketch. All page sizes are fixed before dispatch.
-for (auto island : islandsByMinimumId) {
-    auto trial = beginTrial(island, workerPage);
-    if (coverage(trial.sweptBounds(), view) == Coverage::pending) {
-        freezeAndRequest(island);
-        continue;
-    }
-    for (unsigned s = 0; s < substeps; ++s) {
-        trial.integrateForces(field, h);
-        trial.refreshAnchorsAndNewPairs(view, h);
-        trial.warmStart();
-        for (unsigned pass = 0; pass < iterations; ++pass)
-            trial.solveColoredRows(h);
-        trial.advanceWithSelectedTOI(view, h);
-    }
-    if (coverage(trial.path(), view) == Coverage::pending)
-        freezeAndRequest(island);
-    else
-        commitDeltasAndEvents(trial);
-}
-```
+`World::execution({4, true, true, 16})` 在步间选择四个执行线程、允许休眠、开启宽约束，并将至少 16 个动态体的连通分量送入着色路径。默认值为单线程、关闭休眠、启用可用的宽指令、阈值 16，以保留旧夹具全活跃时的可比性。步长仍由 `configure` 管理。工作页和索引容量在构造或步间 `reserve` 时确定。打开休眠后，要求持续模拟的成员可设置 `Body::allowSleep = false`，阻止所属岛入睡。
 
-- **多岛与关节**　P4 在单组解算验证后按稳定键建岛，跨岛的新对必须合并并重算受影响的候选。长链超出单帧精度时需要更细的锚点，不能切断约束。车辆悬挂先用标量行，缩减坐标树按稳定根与关节拓扑独占自由度，只向接触行提供有效质量和冲量响应。
-- **移动空间**　行星适配器复用 [PlanetFrame / Tangent](../engine/planet/coordinates.hpp)。载具内部的 LocalGrid 保存局部帧、线速度、角速度、线加速度和角加速度。进入时减车体线速度和 ω×r，再转轴。加速度减原点加速度、2ω×v、ω×(ω×r) 和角加速度叉乘 r。退出做逆变换，跨门槛保持世界速度连续。
-- **岛与并行**　以动态双向约束并查集建岛，静态地面不能把整座城连成一岛。根取最小 ID，约束按稳定键排序。睡眠候选要求全岛连续 0.5 s 满足 |v| < 0.01 m/s、|ω| < 0.02 rad/s 且支承稳定。睡眠只保留代理和依赖索引。触碰、外力、运动学支承变化、重力或几何版本变化唤醒。P4 使用预分配工作索引、无共享写集和分批屏障，无锁性需在目标平台验证原子类型。大岛按固定顺序贪心着色，同色不共享可写体，颜色之间屏障。四路或八路约束按同色打包法线分量、有效质量、冲量和索引，标量尾部保持顺序，指令集按能力探测。
-- **内存**　P4 持久页保存形状、代理、睡眠和跨帧流形。每工人预留对齐线性区，按计数前缀和划出候选对、岛索引、约束行和事件，平凡元素按游标 O(1) 复位。预检失败发布容量需求、保持上个快照，由所有者步外扩容重试。禁止隐式上游堆分配、截断对数或在同一步内部分提交后才报告不足。
-- **活动泡**　复用 [Fidelity 和 Schedule](../engine/world/fidelity.hpp) 的单所有者原则。初始实验半径 128 m 内完整模拟、128–512 m 运动学或降频、之外退还世界层，20 m 滞回，按速度扩大预取距离。玩家、在途碰撞和整条受约束链提升到最高所需层级。脱水保存稳定 ID、权威位姿、速度、形状版本和 tick，恢复先对齐世界时间并等待覆盖，绝不双写或补算冻结期自由落体。
+1. **试步与排序**　所有者按稳定 ID 排列已提交状态，工人分段预测并写各槽的局部速度、旋转和包围盒，所有者更新动态树。动态候选和静态三角接触按有序对或活动槽分别写入独占的 Surface。两段复用同一页。完整流形匹配、约束行和触发器按固定顺序汇总。后续子步并行刷新锚点，失去相干性才重新裁剪。工人并行积分增量，覆盖回调、TOI 的最早事件选择及最终提交在所有者线程执行。跨岛新接触在下一次组装约束时合并。CCD 的即时冲量在全组时间轴上处理。
+2. **连通性和写集**　[分岛实现](../engine/physics/rigid_islands.cpp) 只合并两端都可写的动态接触，根取较小 ID。固定体、运动学体、触发器、流送支承和单向读端不连通两个核心岛。小岛以稳定顺序分给工人，独立执行热启动、迭代和保存。大岛按块依次选择两个可写端都空闲的最低颜色，前 64 色用位掩码，超高连接度另给独占颜色。按颜色前缀和稳定排列块索引，同色分组并行，颜色间屏障。碎片在核心求解后单独分批，零逆质量端包括抗扭在内均不写入。
+3. **驻留和向量化**　[工人池](../engine/physics/rigid_workers.hpp) 的 1、2、4 工人含所有者。每工人独占按 64 B 对齐的 4 KiB 线性页，按批重建 PMR 游标，上游为 null_memory_resource。任务通过原子代次发布，短暂 pause 后等待，所有工人确认结束再复用页或重抛异常。物理步不调用 TaskSystem::submit。[CPU 探测](../engine/physics/wide.hpp) 选择可用路径。约束在 SSE2 上四路并行计算单行或双行法向互补解，混合行数的剩余部分、近奇异行、切向和抗扭按标量求解。Node4 对三个轴上的四个子界做双精度比较，AVX2 一组四路，SSE2 两组双路，其他构建保留标量。求解器开关与静态查询单独计量。
+4. **休眠与唤醒**　全岛线速低于 0.01 m/s、角速低于 0.02 rad/s 且存在稳定的承载冲量，连续满 0.5 s 才休眠。运动支承和非惯性场阻止休眠。保留静止代理、岛成员链和静态覆盖依赖，退出活动列表，跳过重力、常规窄相和求解。所有者的 `setVelocity`、`impulse`、`replaceShape` 以及移除支承在步间生效。接触或改向撞击唤醒关联岛时重建完整试步，每次重建严格增加活动集。重力场或场景改变唤醒整组，场景内 epoch 变化只检查睡眠体覆盖的格或行星锥，比较最后变更代次。缺块保持整组冻结。拒绝试步时恢复已提交代理和休眠成员。自定义 CoverageQuery 没有版本通知，流送支承用 StaticView。
+5. **活动泡**　[PhysicsBubble](../engine/physics/physics_space.hpp) 按 [Fidelity](../engine/world/fidelity.hpp) 的单所有者原则管理一个有界 World 内的动态成员。步间用同一固定步长的 `update(tick, observer, coverage, links)` 调度，只有 ready 时才推进。128 m 内为 Local，离开超过 148 m 降到 Street。中景由世界层运动学推进，超过 532 m 脱水，回到 512 m 内恢复中景。首次选择以 128/512 m 为界。玩家、已连接的岛、显式约束链及相向的扫掠球体提升层级。预取包含下一步与额外 0.5 s 的速度距离。记录含稳定 ID、double 位置、朝向、线角速度、形状版本和 tick。外部通过 write 更新世界所有的记录，受管几何通过泡的 replaceShape 修改。先检查覆盖和容量，再释放离开的槽，最后物化到达者。冻结或远景不补算自由落体。成员变更和形状装配允许在步外分配。
+6. **移动空间**　[LocalGrid](../engine/physics/physics_space.cpp) 按不可变载具采样在门槛调用 enter/leave。进入减车体线速度和 ω×r，角速度减车体角速度，位姿和速度转入舱内坐标。舱内 World 使用相对位姿，`Gravity(grid, worldAcceleration)` 每子步把世界加速度转轴，并计入 −a₀ − 2ω×v − ω×(ω×r) − α×r。退出做逆变换。网格须覆盖借用它的重力场生命周期。载具轨迹由调用方提供，未实现舱内对车体的反作用。
+7. **跨线程发布与停机**　[SnapshotExchange](../engine/physics/snapshot_exchange.hpp) 在步间复制已提交的有序视图，三页轮换。读端 acquire 得到只移动的 Lease 或明确的不可用状态，借用视图随租约结束。除当前页外都被持有时 publish 返回 busy，容量不足或停机另行报告。拷贝在元数据锁外执行，成本随体数线性增长，未计入步进时间。静态表的 commit 仅在固定步间、工人及旧视图退出后执行，读者与写标记相遇时原子等待唤醒。停机先停止接单和封页，等待在途固定步与后台生产者退出，关闭快照接收，排空并加入读者，回收退休块，释放世界与线程池，最后释放借用的 PMR 资源。
+
+边界仍是一组共用 LocalFrame、单轴跨度至多 512 m 的刚体。一个 World 按整组回滚，休眠和分岛不改变覆盖事务的粒度。更长约束链的多帧协调、缩减坐标关节、会话自动注册与游戏画面接线尚未交付。
 
 ## 4　分阶段验收
 
-每阶段保留前一阶段夹具。下列预算是首轮工程目标，固定 Release、同一 CPU、同编译选项、无渲染、预热 600 步再取 3,000 步，独立运行三轮，按每轮 p95 验收，另记 p50、最大值、候选数、接触数、堆分配数。时间指单个固定步的墙钟微秒，120 Hz 档每步模拟 1/120 s，单列的提交或查询另计。P4 是计划，给出的 CTest 名为届时需要提供的独立入口。
+每阶段保留前一阶段夹具。下列预算是首轮工程目标，固定 Release、同一 CPU、同编译选项、无渲染、预热 600 步再取 3,000 步，独立运行三轮，按每轮 p95 验收，另记 p50、最大值、候选数、接触数、堆分配数。时间指单个固定步的墙钟微秒，120 Hz 档每步模拟 1/120 s，单列的提交或查询另计。四阶段均提供独立 CTest 入口。
 
 | 阶段与独立夹具 | 正确性与稳定性门槛 | 平移、流送与调度门槛 | p95 预算 |
 |---|---|---|---|
@@ -177,16 +160,19 @@ for (auto island : islandsByMinimumId) {
 | **P3** `PhysicsStreaming.*` 真实瓦片、建筑、流送与选择性 CCD | 缝合三角面 10 万射线与现有 raycast 对照，命中距离误差 < 0.5 mm。100 m/s、半径 1 cm 穿过 2 cm 厚墙的 1 万次试验漏撞 0。跨缝 8 层箱堆稳态穿透 < 1 mm。 | 10⁷ m 锚点，跨面、跨 LOD、负坐标和楼层。受控任务乱序、取消、晚到与重挂 10,000 轮，未就绪时下落 0，重复接触 0。相同生效 tick 的事件摘要一致。 | 单线程 256 体、64 块、16 个 CCD 体 ≤ 1,800 µs，另测 64 条挂卸提交 ≤ 100 µs |
 | **P4** `PhysicsIslands.*` 休眠、并行、活动泡、移动空间 | 1/2/4 工人同构建 1 万步状态和事件逐步一致。20 层箱堆、单大岛彩色批次稳态穿透 < 2 mm，静止 2 s 后 ≥ 95% 休眠，支承变更一固定步内唤醒或冻结。 | 在 10⁷ m 坐标经历 1,000 次活动泡、移动空间进出，静止相对误差 < 1 mm，速度跳变 < 1 mm/s。对睡眠支承异步装卸 1 万轮零掉穿，TSan 无竞态。 | 4 工人，1,024 活跃、9,000 休眠、128 岛 ≤ 2,500 µs，纯睡眠 9,000 体 ≤ 100 µs |
 
-CachyOS 原生复跑 Phase 1 至 Phase 3，沿用项目依赖与预设。
+CachyOS 原生复跑 Phase 1 至 Phase 4，沿用项目依赖与预设。
 
 ```bash
 cmake --preset release
-cmake --build --preset release --target omg_physics_tests omg_physics_bench omg_rigid_tests omg_rigid_bench omg_streaming_tests omg_streaming_bench omg_home_tests omg_planet_tests
-ctest --preset release -N -R 'Physics|PhysicsRigid|PhysicsStreaming|Interior|PlanetTerrain'
-ctest --preset release --no-tests=error --output-on-failure -R 'Physics|PhysicsRigid|PhysicsStreaming|Interior|PlanetTerrain'
+cmake --build --preset release --target omg_physics_tests omg_physics_bench omg_rigid_tests omg_rigid_bench omg_streaming_tests omg_streaming_bench omg_island_tests omg_island_bench omg_home_tests omg_planet_tests
+ctest --preset release -N -R 'Physics|PhysicsRigid|PhysicsStreaming|PhysicsIslands|Interior|PlanetTerrain'
+ctest --preset release --no-tests=error --output-on-failure -R 'Physics|PhysicsRigid|PhysicsStreaming|PhysicsIslands|Interior|PlanetTerrain'
 ./build/release/omg_physics_tests --gtest_output=xml:build/physics.xml
 ./build/release/omg_rigid_tests --gtest_output=xml:build/rigid.xml
 ./build/release/omg_streaming_tests --gtest_output=xml:build/streaming.xml
+./build/release/omg_island_tests --gtest_output=xml:build/p4.xml
+./build/release/omg_island_tests '--gtest_filter=PhysicsIslands.Node4*' > build/p4-node4.log
+./build/release/omg_island_bench build/p4-samples.csv > build/p4-summary.csv
 ./build/release/omg_streaming_bench build/p3-final-samples.csv > build/p3-final-summary.csv
 ./build/release/omg_rigid_bench all all build/p3-rigid-samples.csv > build/p3-rigid-summary.csv
 for i in 1 2 3; do ./build/release/omg_physics_bench > "build/physics-$i.csv"; done
@@ -276,13 +262,51 @@ for i in 1 2 3; do ./build/release/omg_physics_bench > "build/physics-$i.csv"; d
 | [受控异步重放](../tests/physics_pages.cpp) | 负千万米锚点、两工人门控、跨面混合 LOD 和双层支承。10,000 轮乱序、排队取消、晚到、卸载和重挂，对照相同生效 tick 的同步版本。缺块位移变化为 0，每步两个独立支撑、重复接触 0，逐轮摘要一致，最终值 16819662335600311328。复用预烘焙块，不包含万次重新生成地形。另测 10,000 轮同槽修订号切换。 |
 | 独立测试和审查 | CTest 78/78，含原 52 项、2 项前置新增和 24 项流送。三套物理程序种子 4216 乱序 10 轮共 610/610。MSVC AddressSanitizer 覆盖物理及其 61 项测试，61/61。行星和基础库链接现有 Release 二进制，未对它们重新插桩。独立审查通过。 |
 
-本机数据在 `build/p3-final-{summary,samples}.csv`、`build/p3-rigid-{summary,samples}.csv`、`build/p3-independent-*`、`build/p3-asan.log` 与 `build/p3-heap.log`，不提交生成物。Windows 室内测试沿用前期 mkdtemp 构建适配。尚未实测 CachyOS、Clang、TSan 或交互游戏会话。静态场景需要调用方登记覆盖、提交租约并在步间回收，预烘焙建筑夹具不等于全城建筑已自动接线。P4 的睡眠、分岛、图着色及移动空间尚未实现。
+本机数据在 `build/p3-final-{summary,samples}.csv`、`build/p3-rigid-{summary,samples}.csv`、`build/p3-independent-*`、`build/p3-asan.log` 与 `build/p3-heap.log`，不提交生成物。Windows 室内测试沿用前期 mkdtemp 构建适配。尚未实测 CachyOS、Clang、TSan 或交互游戏会话。静态场景需要调用方登记覆盖、提交租约并在步间回收，预烘焙建筑夹具不等于全城建筑已自动接线。后续调度与移动空间的结果单列如下。
 
+
+### Phase 4 实测与限制
+
+代码候选 `64e078f`，Windows x64，Intel Core i7-6800K，MSVC 14.52，Ninja Release，物理库 /O2 /Ob3 /fp:precise。以下均为当前机器的无头固定步墙钟时间。P2、P3 上表保留各自提交时的原始数据。
+
+**正确性和并发**
+
+| 夹具 | 实测 |
+|---|---|
+| [分岛与并行](../tests/physics_islands.cpp) | 同一构建分别用 1、2、4 工人运行 10,000 步。12 层大岛和三个 4 层小岛、固定地面、传感器及周期冲量，逐步比较全部前后位姿、线角速度和事件字段。每组 50,000 条事件，分歧 0。 |
+| 着色与休眠 | 20 个 1 m 箱体组成单岛，4 工人、阈值 16。关闭休眠跑满 3,600 步，末 600 步峰值穿透 0.000954 mm。随后启用休眠，2 s 时 20/20 入睡。支承移动、冲量、重力和几何更换在下一固定步生效。 |
+| 扫掠与回滚 | [万代理](../tests/physics_bvh.cpp) 逐行检查 10,000 个命中槽，漏检 0。10,000 个动态体含 9,000 个睡眠体，另加固定地板，100 m/s 抛射体命中后只唤醒目标，8,999 个继续休眠。反弹夹具先碰墙，再碰初始扫掠外的休眠球，预算 1 时整步撤销，恢复预算后 2 次 TOI。 |
+| 异步支承和租约 | 10⁷ m 锚点，每轮异步烘焙不同修订、等待休眠、卸载、检查冻结再重挂，10,000 轮下落 0。另跑 [10,000 次并发换代](../tests/physics_pages.cpp)，两个读者和独立回收线程未观测到撕裂。[快照](../tests/physics_snapshot.cpp) 验证页占满、并发读取、停机拒收和排空，析构后 PMR 活跃字节 0。 |
+| [活动泡与载具](../tests/physics_space.cpp) | 10⁷ m 坐标下 1,000 轮物化、脱水、等待和转轴往返，另有 1,000 次随车进出，车速向量 (300,180,−60) m/s。两组位置偏差与速度跳变按六位小数显示均为 0.000000 mm 和 0.000000 mm/s。四个子步独立对照非惯性加速度。 |
+
+**吞吐与分配**
+
+[基准工具](../tools/island_bench.cpp) 每轮重新建场。128 组各 8 个直径 1 m 的动态球共用固定地板，禁止这 1,024 个球休眠，另有 9,000 个分散的可休眠球。60 Hz 1×8，颜色阈值 8，使每组都执行着色。每档预热 600 步、采样 3,000 步，共 3 轮。混合场景每步 1,024 个候选、1,024 个接触点和 1,024 个实际热启动点。宽路径每步调度 256 个四路组，未乘迭代数。纯休眠场景三个计数均为零。下表每格按三轮顺序给出 µs，p95 取排序后第 2,850 个样本。
+
+| 场景 / 工人 / 约束 | p50 | p95 | max |
+|---|---:|---:|---:|
+| 混合 / 1 / 标量 | 1392.9 / 1391.9 / 1389.7 | 1498.2 / 1499.6 / 2357.9 | 2185.4 / 1975.8 / 11296.5 |
+| 混合 / 1 / SIMD | 1375.2 / 1382.7 / 1374.0 | 1460.1 / 1463.0 / 2188.2 | 2218.0 / 2031.1 / 7601.9 |
+| 混合 / 2 / 标量 | 1247.2 / 1252.1 / 1241.7 | 1355.0 / 1342.8 / 1382.8 | 1969.1 / 2110.2 / 2496.2 |
+| 混合 / 2 / SIMD | 1235.1 / 1243.3 / 1236.5 | 1333.2 / 1328.6 / 1822.0 | 1768.1 / 1806.2 / 5548.8 |
+| 混合 / 4 / 标量 | 1165.2 / 1174.3 / 1176.2 | 1254.1 / 1258.1 / 1398.6 | 2362.9 / 1867.8 / 10156.1 |
+| 混合 / 4 / SIMD | 1176.8 / 1162.8 / 1167.2 | 1275.7 / 1271.2 / 1276.1 | 1808.7 / 2003.7 / 1815.9 |
+| 纯睡眠 / 4 / SIMD | 0.4 / 0.4 / 0.4 | 0.7 / 0.5 / 0.5 | 3.3 / 17.9 / 17.2 |
+
+4 工人启用 SIMD 时三轮混合 p95 最高 1,276.1 µs，纯睡眠最高 0.7 µs。按三轮 p95 的中位数，宽路径 1、2、4 工人依次为 1,463.0、1,333.2、1,275.7 µs，1 到 4 工人加速约 1.15 倍。4 工人标量的中位 p95 低约 1.4%，这组实测不支持把四路求解当成普遍加速。第三轮部分对照组出现明显长尾，表中保留所有样本，未定位系统调度与算法各自的贡献。
+
+已从 63,000 行原始采样复核分位数和最大值。21 组 Release 预热和采样区间 PMR 增量、全进程普通和对齐 new 调用均为 0。另以 /MDd、/O2 和调试 CRT 钩子运行 `--probe`，混合与纯睡眠各预热 60、采样 60 步，覆盖所有工人，PMR、new、CRT 分配与扩容均为 0。CRT 计数来自独立插桩构建。
+
+**Node4 对照**　[宽路径测试](../tests/physics_wide.cpp) 对 2,047 个三角形、10⁷ m 锚点的场景做 10,000 组射线与 AABB 闭边界对照，命中、特征、距离和访问摘要一致。独立微基准每次 256 条射线和 256 个重叠查询，预热 20 次、采样 100 次、交替次序三轮。标量 p50 为 270.9/270.7/270.8 µs，p95 为 290.0/288.9/298.0 µs。AVX2 p50 为 199.6/199.5/199.7 µs，p95 为 206.9/204.1/209.8 µs。
+
+**验证范围**　Release CTest 正则共 107/107，其中四套物理 10+28+25+27，室内及相关街景 12，PlanetTerrain 5。全组再用 CTest 随机顺序逐项重复两次，107 项均通过。物理四套种子 4216–4220 乱序 450/450。MSVC ASan 覆盖 90 项物理，另对室内和地形 17 项乱序 5 轮通过。ASan 编译物理、GoogleTest、室内移动和部分地形源，外围依赖复用 Release 库，关闭标准容器注解。Windows 室内兼容头沿用本机临时构建适配。未在 CachyOS、完整 Clang 构建、纯 SSE2 或非 x86 主机、交互游戏进程实测。本机 MSVC 工具链无 TSan，未配置 WSL 发行版。并发压力验证不能证明不存在数据竞争。
+
+未提交的本机证据位于 `build/p4-independent-*`、`build/p4-shuffled-ctest.log`、`build/p4.xml`、`build/p4-summary.csv`、`build/p4-samples.csv`、`build/p4-node4.log`、`build/p4-heap.csv`、`build/p4-asan.log` 和 `build/p4-extra.log`。
 
 ## 5　最易出错的五处
 
 1. **先转 float 再减原点** 会抹掉厘米级位移。先用 double 求差，最终只提交增量，平移与重定位都用同轨迹对照。
-2. **把缺块判为未命中** 会让物体从边界落下。覆盖按扫掠体积、版本和支承判断，缺块冻结整个依赖岛，入射与反弹路径分开检查。
+2. **把缺块判为未命中** 会让物体从边界落下。覆盖按扫掠体积、版本和支承判断，缺块冻结整个 World，入射与反弹路径分开检查。
 3. **热启动复用过期约束** 会把偏置或旧地面冲量注入新物体。使用几何版本、局部锚点和法线一致性，记录整段峰值及能量，不能只看末帧。
 4. **后台完成顺序影响解算** 会把调度噪声写进存档。稳定 ID、固定步提交、确定性着色、按键合并事件，并记录覆盖的生效时间。
 5. **在热路径隐含分配与释放** 会放大长尾。预留持久页、按工人重置暂存区，限制任务提交、延迟回收最后一个租约，PMR 与进程分配探针交叉核实。
