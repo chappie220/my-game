@@ -50,6 +50,8 @@ Properties assemble(Body &body) {
     const D com = first / total;
     glm::dmat3 tensor(0);
     Properties result{};
+    auto pieces = std::make_shared<std::vector<Piece>>();
+    pieces->reserve(masses.size());
     result.continuous = body.continuous;
     result.allowSleep = body.allowSleep;
     result.halfThickness = std::numeric_limits<float>::max();
@@ -85,10 +87,12 @@ Properties assemble(Body &body) {
             part.shape);
         result.halfThickness = std::min(result.halfThickness, thickness);
         result.radius = std::max(result.radius, glm::length(extent));
-        result.pieces.push_back({std::move(part.shape), offset, axes});
+        pieces->push_back({std::move(part.shape), offset, axes});
     }
     if (!(glm::determinant(tensor) > 0 && std::isfinite(result.radius)))
         throw std::invalid_argument("singular assembly inertia");
+    result.geometry = std::move(pieces);
+    result.pieces = *result.geometry;
     result.id = body.id;
     result.motion = body.motion;
     result.material = m;
@@ -188,7 +192,8 @@ void World::destroy(BodyHandle handle) {
     auto &retired = x.properties[handle.slot];
     if (retired.indexed)
         x.tree.erase(handle.slot);
-    retired.pieces.clear();
+    retired.pieces = {};
+    retired.geometry.reset();
     x.invalidate(id);
 }
 
@@ -319,6 +324,13 @@ void World::visitParts(D lo, D hi, void *context, PartVisitor visitor) const {
         for (const auto &part : p.pieces)
             visitor(context, {*state, part.shape, part.offset, part.axes, p.motion, p.filter, p.mass});
     }
+}
+
+Geometry World::geometry(BodyHandle handle) const {
+    const auto &x = *impl_;
+    if (!x.handles.get(handle))
+        throw std::invalid_argument("stale geometry handle");
+    return x.properties[handle.slot].geometry;
 }
 
 void World::replaceShape(BodyHandle handle, std::vector<Part> parts) {

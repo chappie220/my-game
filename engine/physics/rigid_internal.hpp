@@ -15,17 +15,13 @@ using D = glm::dvec3;
 template <class T> using Array = std::pmr::vector<T>;
 constexpr float skin = .0005f;
 
-struct Piece {
-    Shape shape;
-    V offset;
-    M axes;
-};
 struct Properties {
     BodyId id;
     bool indexed, continuous, allowSleep;
     bool shapeChanged = true;
     float halfThickness;
-    std::vector<Piece> pieces;
+    Geometry geometry;
+    std::span<const Piece> pieces;
     M inverse;
     float mass, radius;
     Motion motion;

@@ -114,6 +114,13 @@ class Gravity {
 using CoverageQuery = std::function<Coverage(const Sweep &)>;
 class StaticView;
 enum class ImpulseStatus { applied, staleHandle, immovable };
+// Immutable, COM-relative collision pieces shared with presentation leases.
+struct Piece {
+    Shape shape;
+    glm::vec3 offset;
+    glm::mat3 axes;
+};
+using Geometry = std::shared_ptr<const std::vector<Piece>>;
 struct PartView {
     const State &state;
     const Shape &shape;
@@ -142,6 +149,7 @@ class World {
     // Borrowed, owner-thread only. Do not mutate or nest queries in the callback.
     void visitParts(glm::dvec3 lo, glm::dvec3 hi, void *, PartVisitor) const;
     const State *state(BodyHandle) const; // null for expired handles
+    Geometry geometry(BodyHandle) const;
     void replaceShape(BodyHandle, std::vector<Part>);
     bool sleeping(BodyHandle) const;
     static float radius(Body);
