@@ -154,6 +154,23 @@ TEST(PhysicsIslands, BubbleHysteresisWorldAuthorityAndNoCatchUp) {
                  std::invalid_argument);
 }
 
+TEST(PhysicsIslands, FullBubbleRetiresBeforeLowerIdArrives) {
+    World w(1, budget);
+    PhysicsBubble bubble(w);
+    bubble.add(member(1, 700), 1);
+    bubble.add(member(2), 1);
+    ASSERT_EQ(bubble.update(0, anchor, covered), BubbleStatus::ready);
+    ASSERT_EQ(w.snapshot().bodies.front().id, 2u);
+    const auto previous = bubble.handle(2).value();
+    ASSERT_EQ(bubble.update(1, anchor + D(700, 0, 0), pending), BubbleStatus::waitingForCoverage);
+    EXPECT_TRUE(w.alive(previous));
+    ASSERT_EQ(bubble.update(2, anchor + D(700, 0, 0), covered), BubbleStatus::ready);
+    EXPECT_FALSE(w.alive(previous));
+    ASSERT_EQ(w.snapshot().bodies.size(), 1u);
+    EXPECT_EQ(w.snapshot().bodies.front().id, 1u);
+    EXPECT_EQ(bubble.tier(2), Level::Distant);
+}
+
 TEST(PhysicsIslands, WaitingMiddleTierNeverReplaysFrozenMotion) {
     World w(1, budget);
     PhysicsBubble bubble(w);

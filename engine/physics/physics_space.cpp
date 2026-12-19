@@ -246,19 +246,28 @@ BubbleStatus PhysicsBubble::update(std::uint64_t tick, D observer, const Coverag
         }
     }
 
+    // Release outgoing handles first. A full world can exchange a resident
+    // for a lower-ID arrival without an extra slot or order-dependent failure.
     for (std::size_t i = 0; i < entries_.size(); ++i) {
         auto &e = entries_[i];
-        const auto &s = plan_[i].state;
         const auto level = plan_[root(i)].level;
-        if (level != Level::Local) {
-            if (auto *h = std::get_if<BodyHandle>(&e.owner))
-                physics_.destroy(*h);
-            e.owner = WorldRecord{e.id, s, e.revision, tick};
-        } else if (std::holds_alternative<WorldRecord>(e.owner)) {
+        if (level == Level::Local)
+            continue;
+        if (auto *h = std::get_if<BodyHandle>(&e.owner))
+            physics_.destroy(*h);
+        e.owner = WorldRecord{e.id, plan_[i].state, e.revision, tick};
+        e.tier = level;
+    }
+    for (std::size_t i = 0; i < entries_.size(); ++i) {
+        auto &e = entries_[i];
+        if (plan_[root(i)].level != Level::Local)
+            continue;
+        if (std::holds_alternative<WorldRecord>(e.owner)) {
+            const auto &s = plan_[i].state;
             e.owner = physics_.create({e.id, e.parts, s.pose, s.velocity, s.spin, Motion::dynamic, e.filter,
                                        e.material, e.continuous, e.allowSleep});
         }
-        e.tier = level;
+        e.tier = Level::Local;
     }
     tick_ = tick;
     frozen_ = false;
