@@ -236,6 +236,43 @@ std::optional<Impact> sweep(const MovingShape &a, const MovingShape &b, float du
                    duration);
 }
 
+LinearCast sweepLinear(const MovingShape &a, const Facet &b, float limit) {
+    assert(a.spin == V(0) && limit >= 0 && limit <= 1);
+    // Reject tangential passes at the supporting plane before a shared
+    // diagonal can contribute a spurious edge normal.
+    const V n = glm::normalize(glm::cross(b.b - b.a, b.c - b.a));
+    const float d = glm::dot(n, a.center - b.a);
+    const float end = d + limit * glm::dot(n, a.velocity);
+    if (std::min(d, end) >= Projection(a, -n).peak - tolerance ||
+        std::max(d, end) <= -Projection(a, n).peak + tolerance)
+        return {};
+
+    MovingShape sample = a;
+    float time = 0;
+    for (unsigned iteration = 0; iteration < 32; ++iteration) {
+        // The current separating plane bounds the earliest possible impact.
+        // Unlike rotating rigid pairs we need no angular bound or torque
+        // centroid. Stop within the skin instead of chasing a sub-ulp root.
+        const auto [axis, gap] = separation(sample, b);
+        const float closing = glm::dot(a.velocity, axis);
+        if (closing <= tolerance || gap > closing * (limit - time) + tolerance)
+            return {};
+        if (gap <= tolerance) {
+            const auto patch = contact(sample, b, 2 * tolerance);
+            if (!patch)
+                return SweepExhausted{};
+            const auto &p = patch->points[0];
+            return Impact{time, axis, p.a, p.b};
+        }
+        const float next = std::min(limit, time + gap / closing);
+        if (next <= time)
+            return SweepExhausted{};
+        time = next;
+        sample.center = a.center + time * a.velocity;
+    }
+    return SweepExhausted{};
+}
+
 std::optional<Impact> sweep(const MovingShape &a, const Facet &b, float duration) {
     const WallPath wall{{b.a - a.center, b.b - a.center, b.c - a.center}};
     const MotionPath path(a, a.center);

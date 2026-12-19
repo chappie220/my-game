@@ -23,6 +23,10 @@ struct Impact {
 // yields time zero only if approaching. No callback or heap allocation.
 std::optional<Impact> sweep(const MovingShape &, const MovingShape &, float duration);
 std::optional<Impact> sweep(const MovingShape &, const Facet &, float duration);
+// Fixed orientation, displacement over [0,1]. The inflated skin belongs to
+// the mover and touching it is blocking only in the closing direction.
+using LinearCast = std::variant<std::monostate, Impact, SweepExhausted>;
+LinearCast sweepLinear(const MovingShape &, const Facet &, float limit);
 std::optional<Patch> collideFacet(const Shape &, glm::vec3 center, glm::mat3 rotation, const Facet &,
                                   float skin);
 namespace continuous_detail {
