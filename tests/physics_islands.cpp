@@ -299,4 +299,45 @@ TEST(PhysicsIslands, WorkerExceptionRejoinsBeforeNextDispatch) {
     w.execution({1, true});
     EXPECT_EQ(w.step(earth, ready).status, Status::advanced);
 }
+
+TEST(PhysicsIslands, RedirectedShotWakesEarliestMemberAndRollsBackOnBudget) {
+    World w(5, budget);
+    w.execution({4, true});
+    w.create(floorBody());
+    auto target = w.create({2, {{Ball{.5f}}}, {{1.65, 0, .5}}});
+    auto other = w.create({3, {{Ball{.5f}}}, {{4, 0, .5}}});
+    w.create({4, {{Box{{.05f, 1, 1}}}}, {{0, 0, .5}}, {}, {}, Motion::fixed});
+    for (unsigned i = 0; i < 60; ++i)
+        ASSERT_EQ(w.step(earth, ready).status, Status::advanced);
+    ASSERT_TRUE(w.sleeping(target));
+    Body shot{5, {{Ball{.1f}}}, {{.35, 0, .5}}, {-100, 0, 0}};
+    shot.material = {0, 0, 1};
+    w.create(shot);
+    w.configure({1. / 60, 1, 8, 1});
+    ASSERT_EQ(w.step(earth, ready).status, Status::ccdBudgetExhausted);
+    EXPECT_TRUE(w.sleeping(target));
+    EXPECT_EQ(w.snapshot().bodies.back().current.center, D(.35, 0, .5));
+    w.configure({});
+    auto r = w.step(earth, ready);
+    ASSERT_EQ(r.status, Status::advanced);
+    EXPECT_EQ(r.toiEvents, 2u);
+    EXPECT_FALSE(w.sleeping(target));
+    EXPECT_TRUE(w.sleeping(other));
+    EXPECT_GT(w.snapshot().bodies[1].velocity.x, 0.f);
+}
+
+TEST(PhysicsIslands, ParallelAnchorRefreshOnMultipleSubsteps) {
+    World w(17, budget);
+    w.execution({4, false});
+    w.configure({1. / 60, 4, 2});
+    w.create(floorBody());
+    for (int i = 0; i < 16; ++i)
+        w.create({unsigned(2 + i), {{Ball{.5f}}}, {{2. * i, 0, .5}}});
+    for (int k = 0; k < 150; ++k) {
+        auto r = w.step(earth, ready);
+        ASSERT_EQ(r.status, Status::advanced);
+        ASSERT_EQ(r.anchorRefreshes, 48u);
+        ASSERT_EQ(r.islands, 16u);
+    }
+}
 } // namespace

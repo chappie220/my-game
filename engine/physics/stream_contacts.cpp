@@ -16,7 +16,7 @@ struct Gather {
     D origin;
     glm::dmat3 local;
     M rotation;
-    Surface surface{};
+    Surface &surface;
 
     void accept(Candidate point) {
         for (unsigned i = 0; i < surface.count; ++i) {
@@ -81,33 +81,49 @@ Status World::Impl::appendStatic(const StaticView &view, std::span<const Contact
     const auto initialCount = used.points;
     while (!old.empty() && !old.front().streamed)
         old = old.subspan(1);
-    for (const auto &s : awake()) {
+    workers.batch(active.size(), [&](std::size_t begin, std::size_t end, auto &) {
+        auto prior = old;
+        for (auto k = begin; k < end; ++k) {
+            const auto &s = states[active[k]];
+            const auto i = s.handle.slot;
+            const auto &body = properties[i];
+            if (body.motion != Motion::dynamic || !(body.filter.mask & 1u))
+                continue;
+            const D origin = s.current.center + frame.offset(dx[i]);
+            const D extent(body.radius + skin);
+            auto &surface = pages.surfaces[k];
+            surface.count = 0;
+            Gather gather{body, origin, local, axes[i], surface};
+            while (!prior.empty() && prior.front().a < s.id)
+                prior = prior.subspan(1);
+            if (substep && !selected[i] && glm::dot(rotations[i], initial[i]) > .99995f) {
+                for (const auto &c : prior) {
+                    if (c.a != s.id)
+                        break;
+                    const V a = axes[i] * c.anchorA;
+                    const V b = (c.anchorB - base[i]) - dx[i];
+                    if (squared(b - a) > .0001f || glm::dot(b - a, c.normal) > skin) {
+                        surface.count = 0;
+                        break;
+                    }
+                    surface.add({{a, b, c.feature}, c.normal, c.partA, c.partB, c.b, c.revision});
+                }
+            }
+            surface.reused = surface.count != 0;
+            if (!surface.reused)
+                view.visit(origin - extent, origin + extent, &gather, Gather::triangle);
+        }
+    });
+    for (std::size_t slot = 0; slot < active.size(); ++slot) {
+        const auto &s = states[active[slot]];
         const auto i = s.handle.slot;
         const auto &body = properties[i];
         if (body.motion != Motion::dynamic || !(body.filter.mask & 1u))
             continue;
-        const D origin = s.current.center + frame.offset(dx[i]);
-        const D extent(body.radius + skin);
-        Gather gather{body, origin, local, axes[i]};
-        auto &surface = gather.surface;
+        auto &surface = pages.surfaces[slot];
         while (!old.empty() && old.front().a < s.id)
             old = old.subspan(1);
-        if (substep && !selected[i] && glm::dot(rotations[i], initial[i]) > .99995f) {
-            for (const auto &c : old) {
-                if (c.a != s.id)
-                    break;
-                const V a = axes[i] * c.anchorA;
-                const V b = (c.anchorB - base[i]) - dx[i];
-                if (squared(b - a) > .0001f || glm::dot(b - a, c.normal) > skin) {
-                    surface.count = 0;
-                    break;
-                }
-                surface.add({{a, b, c.feature}, c.normal, c.partA, c.partB, c.b, c.revision});
-            }
-        }
-        if (!surface.count)
-            view.visit(origin - extent, origin + extent, &gather, Gather::triangle);
-        else
+        if (surface.reused)
             result.anchorRefreshes += surface.count;
         if (!surface.count)
             continue;

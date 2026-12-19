@@ -92,10 +92,10 @@ struct Pages {
     Array<Event> events;
     Array<Surface> surfaces;
     Array<Index> order, color, offsets;
-    Pages(Budget b, std::pmr::memory_resource &r)
+    Pages(Budget b, std::size_t bodies, std::pmr::memory_resource &r)
         : pairs(b.pairs, &r), first(b.points, &r), second(b.points, &r), rows(b.rows / 3, &r),
-          blocks(b.rows / 3, &r), events(b.events, &r), surfaces(b.pairs, &r), order(b.rows / 3, &r),
-          color(b.rows / 3, &r), offsets(b.rows / 3 + 2, &r) {}
+          blocks(b.rows / 3, &r), events(b.events, &r), surfaces(std::max(bodies, b.pairs), &r),
+          order(b.rows / 3, &r), color(b.rows / 3, &r), offsets(b.rows / 3 + 2, &r) {}
 };
 
 struct Island {
@@ -185,7 +185,7 @@ struct World::Impl {
         : resource(r), properties(n, &r), states(&r), base(n, &r), dx(n, &r), velocity(n + 1, &r),
           spin(n + 1, &r), rotations(n, &r), initial(n, &r), axes(n, &r), inverse(n, &r), selected(n, &r),
           islands(n, &r), boundsPage(n, &r), active(&r), small(&r), history(b.points, &r),
-          events(b.events, &r), hits(n, &r), tree(n, r), pages(b, r) {
+          events(b.events, &r), hits(n, &r), tree(n, r), pages(b, n, r) {
         states.reserve(n);
         active.reserve(n);
         small.reserve(n);

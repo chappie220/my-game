@@ -305,7 +305,7 @@ void World::reserve(Budget b) {
     auto &x = *impl_;
     if (b.points < x.cached || b.events < x.published)
         throw std::invalid_argument("budget cannot evict a published page");
-    Pages replacement(b, x.resource);
+    Pages replacement(b, x.properties.size(), x.resource);
     Array<Contact> history(b.points, &x.resource);
     Array<Event> events(b.events, &x.resource);
     std::copy_n(x.history.begin(), x.cached, history.begin());
@@ -396,8 +396,8 @@ void World::Impl::predict(const Gravity &gravity, bool index) {
                 lo = glm::min(lo, center + box.lo);
                 hi = glm::max(hi, center + box.hi);
             }
-            // Index only the interval starting at the committed state. No
-            // speculative substep pose is ever written to the persistent tree.
+            // Candidate generation starts at the committed pose. Redirected
+            // sweeps refit these proxies during continuous collision detection.
             const float dt = float(timing.fixedDelta);
             const V travel = velocity[i] * dt;
             const float turn = glm::length(spin[i]) * p.radius * dt;
@@ -446,42 +446,68 @@ Surface World::Impl::narrow(Index a, Index b, float band) const {
 // loses coherence, build() can still reuse the other pairs independently.
 bool World::Impl::refresh(std::span<const Contact> old, Array<Contact> &out, Result &result,
                           std::size_t count) {
-    result.warmStarts = 0;
-    for (auto &b : std::span(pages.blocks).first(count)) {
-        const auto a = b.a, j = b.b;
-        if (glm::dot(rotations[a], initial[a]) < .99995f || glm::dot(rotations[j], initial[j]) < .99995f)
-            return false;
-        const V relative = base[j] - base[a] + (dx[j] - dx[a]);
-        b.center = {};
-        b.friction = {};
-        b.twist = 0;
-        for (auto k = b.first; k < b.first + b.count; ++k) {
-            const auto &c = old[k];
-            Row &r = pages.rows[k];
-            r.ra = axes[a] * c.anchorA;
-            r.rb = axes[j] * c.anchorB;
-            const V displacement = relative + (r.rb - r.ra);
-            const float gap = glm::dot(displacement, b.normal);
-            if (gap > skin || glm::dot(displacement, displacement) > .0001f)
-                return false;
-            r.momentA = glm::cross(r.ra, b.normal);
-            r.momentB = glm::cross(r.rb, b.normal);
-            if (glm::dot(velocity[j] - velocity[a], b.normal) + glm::dot(spin[j], r.momentB) -
-                    glm::dot(spin[a], r.momentA) <
-                -.5f)
-                return false;
-            out[k] = c;
-            result.maxDepth = std::max(result.maxDepth, -gap);
-            r.target = -gap * (gap > 0 ? 1.f / h : soft.biasRate);
-            r.normal = c.support;
-            r.impact = false;
-            result.warmStarts += c.support > 0;
-            b.friction += c.tangent;
-            b.center.ra += r.ra;
-            b.center.rb += r.rb;
+    struct alignas(64) Stats {
+        float maxDepth{};
+        std::size_t warmStarts{};
+        bool coherent = true;
+    };
+    Stats parts[4]{};
+    workers.batch(policy.workers, [&](std::size_t begin, std::size_t end, auto &) {
+        for (auto lane = begin; lane < end; ++lane) {
+            auto &stats = parts[lane];
+            const auto first = count * lane / policy.workers;
+            const auto last = count * (lane + 1) / policy.workers;
+            for (auto &b : std::span(pages.blocks).subspan(first, last - first)) {
+                const auto a = b.a, j = b.b;
+                if (glm::dot(rotations[a], initial[a]) < .99995f ||
+                    glm::dot(rotations[j], initial[j]) < .99995f) {
+                    stats.coherent = false;
+                    return;
+                }
+                const V relative = base[j] - base[a] + (dx[j] - dx[a]);
+                b.center = {};
+                b.friction = {};
+                b.twist = 0;
+                for (auto k = b.first; k < b.first + b.count; ++k) {
+                    const auto &c = old[k];
+                    Row &r = pages.rows[k];
+                    r.ra = axes[a] * c.anchorA;
+                    r.rb = axes[j] * c.anchorB;
+                    const V displacement = relative + (r.rb - r.ra);
+                    const float gap = glm::dot(displacement, b.normal);
+                    if (gap > skin || glm::dot(displacement, displacement) > .0001f) {
+                        stats.coherent = false;
+                        return;
+                    }
+                    r.momentA = glm::cross(r.ra, b.normal);
+                    r.momentB = glm::cross(r.rb, b.normal);
+                    if (glm::dot(velocity[j] - velocity[a], b.normal) + glm::dot(spin[j], r.momentB) -
+                            glm::dot(spin[a], r.momentA) <
+                        -.5f) {
+                        stats.coherent = false;
+                        return;
+                    }
+                    out[k] = c;
+                    stats.maxDepth = std::max(stats.maxDepth, -gap);
+                    r.target = -gap * (gap > 0 ? 1.f / h : soft.biasRate);
+                    r.normal = c.support;
+                    r.impact = false;
+                    stats.warmStarts += c.support > 0;
+                    b.friction += c.tangent;
+                    b.center.ra += r.ra;
+                    b.center.rb += r.rb;
+                }
+                b.center.ra /= float(b.count);
+                b.center.rb /= float(b.count);
+            }
         }
-        b.center.ra /= float(b.count);
-        b.center.rb /= float(b.count);
+    });
+    result.warmStarts = 0;
+    for (const auto &part : parts) {
+        if (!part.coherent)
+            return false;
+        result.maxDepth = std::max(result.maxDepth, part.maxDepth);
+        result.warmStarts += part.warmStarts;
     }
     result.anchorRefreshes += old.size();
     return true;
