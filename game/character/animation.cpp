@@ -129,8 +129,10 @@ AnimationFrame CharacterAnimationDriver::update(const physics::CharacterSnapshot
     blend(motion.air,state==State::Airborne);
     blend(pose.gait_weight,walk ? std::min(1.f,frame.speed/.8f) : 0.f);
     constexpr float stride=.96f;
-    if(walk && p.foot!=snap.previous.foot)
-        pose.gait_phase=float(std::fmod(pose.gait_phase+dt*frame.speed*(2*pi/stride),2*pi));
+    if (p.foot!=snap.previous.foot && (walk || state==State::Swimming || state==State::Underwater)) {
+        const float frequency = walk ? frame.speed/stride : .48f + frame.speed*.17f;
+        pose.gait_phase=float(std::fmod(pose.gait_phase+dt*frequency*2*pi,2*pi));
+    }
 
     const V travel=frame.speed>1.e-4f ? local*(speed/frame.speed) : front;
     std::array<V,2> goals,normals;
@@ -142,8 +144,10 @@ AnimationFrame CharacterAnimationDriver::update(const physics::CharacterSnapshot
         const float lift=swing*swing*pose.gait_weight;
         const V step=travel*(stride*.25f*std::sin(phase)*pose.gait_weight);
         const V sole=V(leg.ankle.x,0,leg.ankle.z)+step;
-        const V freeFoot=sole+up*(leg.ankle.y+.15f*lift+.12f*motion.air+.2f*motion.climb)
-                         -front*(.36f*motion.swim);
+        const float lead=i ? -1.f : 1.f;
+        const V freeFoot=sole+up*(leg.ankle.y+.15f*lift+(.18f+.07f*lead)*motion.air+
+                                  .2f*motion.climb+(.34f+.075f*std::sin(phase))*motion.swim)
+                         +front*(.24f*lead*motion.air-.55f*motion.swim);
         auto& plant=plants_[i];
         const auto& old=plant.contact;
         const bool stance=swing==0 || pose.gait_weight<.05f;

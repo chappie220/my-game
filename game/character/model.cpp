@@ -95,13 +95,16 @@ std::vector<mat4> articulate(const GltfCharacter& model,const Profile& profile,c
     // the hips with both feet planted and counter-tilt at the neck.
     const float idle=pose.seated || bind.size()!=fullRig ? 0.f : 1.f-pose.gait_weight;
     m[0]=around(bind[0],.021f*idle,z);
+    // Keep the shoulders near the waterline as the legs trail behind.
+    const float pelvis=pose.motion ? pose.motion->pelvis+.12f*pose.motion->swim : 0.f;
     if(pose.motion) {
         const auto& a=*pose.motion;
-        const float lean=.47f*a.crouch+.7f*a.swim+.18f*a.climb-.13f*a.slide+.05f*a.air;
-        m[0]=glm::translate(mat4(1),y*a.pelvis)*m[0]*around(bind[0],lean,x)*around(bind[0],.16f*a.turn,y);
+        const float lean=.47f*a.crouch+.52f*a.swim+.18f*a.climb-.13f*a.slide+.05f*a.air;
+        m[0]=glm::translate(mat4(1),y*pelvis)*m[0]*around(bind[0],lean,x)*around(bind[0],.16f*a.turn,y);
     }
     m[1]=m[0]*around(bind[1],-.034f*idle,z)*around(bind[1],stride*.045f,y);
     m[2]=m[1]*around(bind[2],-.023f*stride,y)*around(bind[2],.013f*idle,x);
+    if(pose.motion) m[2]=m[2]*around(bind[2],-.42f*pose.motion->swim,x);
     // Keep curled tips clear of denim as shoulder span, arm length and
     // thigh volume change. Preserve the body-only rig's original arm angles.
     const float armDrop=bind.size()==fullRig ?
@@ -117,8 +120,12 @@ std::vector<mat4> articulate(const GltfCharacter& model,const Profile& profile,c
         const float elbow=.49f-.18f*pose.gait_weight-idle*(.255f+.02f*sign);
         m[i]=m[0]*around(bind[i],pose.seated?-.65f:pitch,x)
             *around(bind[i],-sign*(pose.seated?.73f:armDrop),z);
-        if(pose.motion)
-            m[i]=m[i]*around(bind[i],-2.2f*pose.motion->climb-.8f*pose.motion->swim,x);
+        if(pose.motion) {
+            const auto& a=*pose.motion;
+            const float pull=sign*std::sin(pose.gait_phase);
+            m[i]=m[i]*around(bind[i],-2.2f*a.climb-(1.84f+.66f*pull)*a.swim+.7f*sign*a.air,x)
+                     *around(bind[i],sign*(.17f*a.swim+.25f*a.air),z);
+        }
         m[i+1]=m[i]*around(bind[i+1],pose.seated?-.38f:elbow,x)
             *around(bind[i+1],-sign*(.10f-.032f*idle),z)
             *around(bind[i+1],.14f*sign,y);
@@ -126,7 +133,7 @@ std::vector<mat4> articulate(const GltfCharacter& model,const Profile& profile,c
             poseHand(m,bind,i+1,bodyJoints+(i==3?0:handJoints),sign,swing,idle,pose);
         if(pose.motion) {
             const auto& leg=pose.motion->legs[i==3?0:1];
-            m[i+2]=glm::translate(mat4(1),y*pose.motion->pelvis)*pivot(bind[i+2],leg.hip);
+            m[i+2]=glm::translate(mat4(1),y*pelvis)*pivot(bind[i+2],leg.hip);
             m[i+3]=m[i+2]*pivot(bind[i+3],leg.knee);
             m[i+4]=m[i+3]*pivot(bind[i+4],leg.ankle);
             continue;
