@@ -1,6 +1,6 @@
 #pragma once
 
-#include "engine/physics/character_controller.hpp"
+#include "engine/physics/character_locomotion.hpp"
 #include "engine/physics/continuous.hpp"
 
 #include <algorithm>
@@ -25,11 +25,6 @@ inline glm::mat3 basis(const CharacterPose &p) {
     return {p.forward, glm::cross(p.up, p.forward), p.up};
 }
 
-struct TriangleSource {
-    rigid::ChunkKey chunk;
-    rigid::FeatureId feature;
-    std::uint64_t revision;
-};
 struct BodySource {
     std::reference_wrapper<const rigid::State> state;
     float inverseMass;

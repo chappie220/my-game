@@ -1,14 +1,21 @@
 #include "engine/physics/character_climb.hpp"
+#include "engine/physics/character_obstacles.hpp"
+#include "engine/physics/character_snapshot.hpp"
 
 namespace omg::physics::character_detail {
 namespace {
 using Reason = ClimbRejection;
 using State = LocomotionState;
 
-Trial<std::optional<rigid::Hit>> ray(const Motor &m, V p, V direction, float length) {
+// The torso sweep already chose the wall. Probe that exact assembly so a
+// nearby box or an unrelated deck cannot supply its top or far edge.
+Trial<std::optional<rigid::Hit>> ray(const Motor &m, const std::optional<DeckSnapshot> &deck,
+                                     V p, V direction, float length) {
     const D start = m.world(p), axis = m.frame.offset(direction);
     if (m.scene.coverage({start, start + double(length) * axis, 0}) == Coverage::pending)
         return std::unexpected(Status::waitingForCoverage);
+    if (deck)
+        return deck->probe({start, axis, length}, 1);
     const auto result = rigid::cast(m.scene, {start, axis, length});
     if (std::holds_alternative<rigid::Pending>(result))
         return std::unexpected(Status::waitingForCoverage);
@@ -22,9 +29,13 @@ Trial<std::optional<rigid::Hit>> ray(const Motor &m, V p, V direction, float len
 Trial<Plan> plan(Motor m, V start, const Contact &wall, V across, float crest,
                  State state, Stance stance, float maxDrop) {
     m.height = stance == Stance::standing ? m.cfg.standingHeight : m.cfg.crouchingHeight;
-    const auto &source = std::get<TriangleSource>(wall.source);
-    Traversal path{{}, 0, stance, state, source.chunk, source.feature, source.revision,
-                   m.scene.scene(), m.scene.epoch(), m.world(wall.point)};
+    const auto ledge = [&]() -> Ledge {
+        if (const auto *triangle = std::get_if<TriangleSource>(&wall.source))
+            return *triangle;
+        const auto &s = std::get<BodySource>(wall.source).state.get();
+        return BodyLedge{s.handle, s.current, m.interactions->world.geometry(s.handle)};
+    };
+    Traversal path{{}, 0, stance, state, ledge(), m.scene.scene(), m.scene.epoch(), m.world(wall.point)};
     V at = start;
     for (unsigned i = 0; i <= 4; ++i) {
         const float t = float(i) * .25f;
@@ -43,6 +54,13 @@ Trial<Plan> plan(Motor m, V start, const Contact &wall, V across, float crest,
     if (landing->support != Support::grounded ||
         (state == State::Mantle && landing->foot.z <= start.z + m.cfg.stepHeight))
         return Reason::noLanding;
+    if (state == State::Mantle) {
+        if (const auto *box = std::get_if<BodyLedge>(&path.wall)) {
+            const auto *body = landing->contact ? std::get_if<BodySource>(&landing->contact->source) : nullptr;
+            if (!body || body->state.get().handle != box->handle)
+                return Reason::noLanding;
+        }
+    }
     path.waypoints.back() = m.world(landing->foot);
     return path;
 }
@@ -75,19 +93,26 @@ Trial<Plan> detect(const Motor &m, V start, V direction, const LocomotionConfig 
     if (!*front)
         return Reason::noLedge;
     const Contact &wall = **front;
-    if (!std::holds_alternative<TriangleSource>(wall.source))
+    if (std::holds_alternative<DoorSource>(wall.source))
         return Reason::pathBlocked;
+    std::optional<DeckSnapshot> deck;
+    if (const auto *body = std::get_if<BodySource>(&wall.source)) {
+        const auto &s = body->state.get();
+        if (glm::length(pointVelocity(s, m.world(wall.point))) * m.cfg.fixedDelta > m.cfg.skin)
+            return Reason::targetChanged;
+        deck.emplace(m.interactions->world, s.handle, Status::advanced);
+    }
     const float incidence = -glm::dot(direction, wall.normal);
     if (incidence < .7f || std::abs(wall.normal.z) > .25f)
         return Reason::oblique;
     const float distance = glm::dot(start - wall.point, wall.normal) / incidence;
     const V lip = start + direction * distance;
     const V above = lip + vertical * (cfg.maxMantle + .02f);
-    const auto top = ray(m, above + direction * .01f, -vertical, cfg.maxMantle + .02f);
+    const auto top = ray(m, deck, above + direction * .01f, -vertical, cfg.maxMantle + .02f);
     if (!top)
         return std::unexpected(top.error());
     if (!*top || m.frame.point((**top).point).z <= start.z + tolerance) {
-        const auto high = ray(m, above - direction * .03f, direction, .06f);
+        const auto high = ray(m, deck, above - direction * .03f, direction, .06f);
         if (!high)
             return std::unexpected(high.error());
         return *high ? Reason::tooHigh : Reason::noLedge;
@@ -107,7 +132,7 @@ Trial<Plan> detect(const Motor &m, V start, V direction, const LocomotionConfig 
     float last = .01f, level = height, highest = height;
     std::optional<float> edge;
     auto sample = [&](float offset) {
-        return ray(m, lip + direction * offset + vertical * (level + .1f), -vertical, .2f);
+        return ray(m, deck, lip + direction * offset + vertical * (level + .1f), -vertical, .2f);
     };
     while (last < span) {
         const float x = std::min(last + .05f, span);
@@ -159,16 +184,31 @@ Trial<Progress> follow(const Motor &m, CharacterPose pose, Traversal &path, floa
     const Sweep landing{target, target + m.frame.axes[2] * double(m.height), m.radius()};
     if (scene.coverage(wall) == Coverage::pending || scene.coverage(landing) == Coverage::pending)
         return std::unexpected(Status::waitingForCoverage);
-    if (!scene.unchanged(wall, path.epoch)) {
+    if (const auto *body = std::get_if<BodyLedge>(&path.wall)) {
+        const auto &world = m.interactions->world;
+        const auto *s = world.state(body->handle);
+        if (!s || world.geometry(body->handle) != body->geometry)
+            return abortAt(m, pose, Reason::targetChanged);
+        // Compare the original material points, not per-step increments.
+        // A slowly creeping or tipping box must invalidate a world-space arc.
+        const auto turn = glm::dquat(s->current.rotation) * glm::inverse(glm::dquat(body->pose.rotation));
+        auto changed = [&](D p) {
+            const auto offset = p - body->pose.center;
+            return glm::length((s->current.center - body->pose.center) + (turn * offset - offset)) >
+                   m.cfg.skin;
+        };
+        if (changed(path.contact) || changed(target))
+            return abortAt(m, pose, Reason::targetChanged);
+    } else if (!scene.unchanged(wall, path.epoch)) {
         struct Source {
-            const Traversal &path;
+            const TriangleSource &triangle;
             bool found{};
-        } source{path};
+        } source{std::get<TriangleSource>(path.wall)};
         scene.visit(path.contact - double(m.cfg.skin), path.contact + double(m.cfg.skin), &source,
                     [](void *ctx, const rigid::CookedChunk &chunk, const rigid::WorldTriangle &tri) {
                         auto &s = *static_cast<Source *>(ctx);
-                        s.found |= chunk.key == s.path.wall && tri.feature == s.path.feature &&
-                                   chunk.geometryRevision == s.path.revision;
+                        s.found |= chunk.key == s.triangle.chunk && tri.feature == s.triangle.feature &&
+                                   chunk.geometryRevision == s.triangle.revision;
                     });
         if (!source.found)
             return abortAt(m, pose, Reason::targetChanged);

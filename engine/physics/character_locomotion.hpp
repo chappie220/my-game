@@ -57,14 +57,24 @@ struct LocomotionResult {
 
 namespace character_detail {
 struct Interactions;
+struct TriangleSource {
+    rigid::ChunkKey chunk;
+    rigid::FeatureId feature;
+    std::uint64_t revision;
+};
+struct BodyLedge {
+    rigid::BodyHandle handle;
+    Pose pose;
+    rigid::Geometry geometry;
+};
+using Ledge = std::variant<TriangleSource, BodyLedge>;
 struct Traversal {
     std::array<glm::dvec3, 6> waypoints;
     unsigned segment;
     Stance stance;
     LocomotionState state;
-    rigid::ChunkKey wall;
-    rigid::FeatureId feature;
-    std::uint64_t revision, scene, epoch;
+    Ledge wall;
+    std::uint64_t scene, epoch;
     glm::dvec3 contact;
 };
 } // namespace character_detail
