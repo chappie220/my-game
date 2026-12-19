@@ -1,4 +1,5 @@
 #include "engine/physics/rigid_solver.hpp"
+#include "engine/physics/wide.hpp"
 #include <algorithm>
 #include <cmath>
 
@@ -79,8 +80,8 @@ void Solver::prepare(Block &b, std::span<const Contact> contacts, float restitut
     const auto [u, t] = b.basis;
     const auto &center = b.center;
     const float ut = response(b, center, u, center, t);
-    b.tangentMass =
-        glm::inverse(glm::mat2(response(b, center, u, center, u), ut, ut, response(b, center, t, center, t)));
+    b.tangentMass = glm::inverse(
+        glm::mat2(response(b, center, u, center, u), ut, ut, response(b, center, t, center, t)));
 }
 
 void Solver::warm(const Block &b) {
@@ -90,11 +91,12 @@ void Solver::warm(const Block &b) {
         apply(b, b.center, b.basis.expand(b.friction));
 }
 
-Solver::Change Solver::solve(Block &b) {
-    Change changed = Change::unchanged;
+Solver::Change Solver::solve(Block &b) { return solveFrom(b, 0, Change::unchanged); }
+
+Solver::Change Solver::solveFrom(Block &b, unsigned first, Change changed) {
     // Opposite corners form a two-row complementarity problem. Solving them
     // together avoids a spurious rocking torque on a symmetric support face.
-    for (unsigned i = 0; i < b.count;) {
+    for (unsigned i = first; i < b.count;) {
         Row &x = rows[b.first + i];
         const float dx = x.target - normalSpeed(b, x) - soft.gamma * x.normal;
         if (i % 2 == 1 || i + 1 == b.count ||
@@ -162,11 +164,129 @@ Solver::Change Solver::solve(Block &b) {
     }
     if (twist != b.twist) {
         const V torque = (twist - b.twist) * b.normal;
-        w[b.a] -= b.left.inertia * torque;
-        w[b.b] += b.right.inertia * torque;
+        if (b.left.mass > 0)
+            w[b.a] -= b.left.inertia * torque;
+        if (b.right.mass > 0)
+            w[b.b] += b.right.inertia * torque;
         b.twist = twist;
         changed = Change::applied;
     }
+    return changed;
+}
+
+bool wideAvailable() { return wide::available() != wide::Isa::scalar; }
+
+#ifdef OMG_PHYSICS_SSE2
+namespace {
+struct Triple {
+    __m128 x, y, z;
+};
+
+template <typename F> __m128 pack(F read) { return _mm_setr_ps(read(0), read(1), read(2), read(3)); }
+
+// glm::vec3 is a packed 12-byte object. Loading a fourth component would
+// overread the final element of each velocity array.
+template <typename F> Triple gather(F read) {
+    const V a = read(0), b = read(1), c = read(2), d = read(3);
+    return {_mm_setr_ps(a.x, b.x, c.x, d.x), _mm_setr_ps(a.y, b.y, c.y, d.y),
+            _mm_setr_ps(a.z, b.z, c.z, d.z)};
+}
+
+__m128 dot4(Triple a, Triple b) {
+    return _mm_add_ps(_mm_add_ps(_mm_mul_ps(a.x, b.x), _mm_mul_ps(a.y, b.y)), _mm_mul_ps(a.z, b.z));
+}
+
+struct WideRow {
+    __m128 error, normal, diagonal;
+};
+} // namespace
+#endif
+
+Solver::Change Solver::solve4(Block *const *four) {
+    Change changed = Change::unchanged;
+    unsigned first = 0;
+#ifdef OMG_PHYSICS_SSE2
+    const auto n = gather([&](int i) { return four[i]->normal; });
+    const auto gamma = _mm_set1_ps(soft.gamma);
+    for (;;) {
+        // Pack a common prefix. Unmatched tails and rank-deficient blocks
+        // use the same projected scalar sweep as solve().
+        bool single = true, paired = true;
+        Row *r[4];
+        for (int i = 0; i < 4; ++i) {
+            const unsigned remaining = four[i]->count - first;
+            r[i] = rows.data() + four[i]->first + first;
+            single &= remaining == 1;
+            paired &= remaining >= 2 && r[i]->determinant > 1.e-6f * r[i]->diagonal * r[i][1].diagonal;
+        }
+        if (!paired && !single)
+            break;
+        const auto linear = dot4(n, gather([&](int i) { return v[four[i]->b] - v[four[i]->a]; }));
+        const auto a = gather([&](int i) { return w[four[i]->a]; });
+        const auto b = gather([&](int i) { return w[four[i]->b]; });
+        auto assemble = [&](unsigned j) {
+            const auto spinA = dot4(a, gather([&](int i) { return r[i][j].momentA; }));
+            const auto spinB = dot4(b, gather([&](int i) { return r[i][j].momentB; }));
+            const auto speed = _mm_sub_ps(_mm_add_ps(linear, spinB), spinA);
+            const auto target = pack([&](int i) { return r[i][j].target; });
+            const auto normal = pack([&](int i) { return r[i][j].normal; });
+            return WideRow{_mm_sub_ps(_mm_sub_ps(target, speed), _mm_mul_ps(gamma, normal)), normal,
+                           pack([&](int i) { return r[i][j].diagonal; })};
+        };
+        const WideRow x = assemble(0);
+        alignas(16) float nx[4], ny[4];
+        if (single) {
+            _mm_store_ps(
+                nx, _mm_max_ps(_mm_add_ps(x.normal, _mm_div_ps(x.error, x.diagonal)), _mm_setzero_ps()));
+        } else {
+            const WideRow y = assemble(1);
+            const auto c = pack([&](int i) { return r[i]->coupling; });
+            const auto det = pack([&](int i) { return r[i]->determinant; });
+            auto update = [&](WideRow u, WideRow t) {
+                const auto numerator = _mm_sub_ps(_mm_mul_ps(t.diagonal, u.error), _mm_mul_ps(c, t.error));
+                return _mm_add_ps(u.normal, _mm_div_ps(numerator, det));
+            };
+            auto nextX = update(x, y), nextY = update(y, x);
+            const auto zero = _mm_setzero_ps();
+            const auto constrained = _mm_or_ps(_mm_cmplt_ps(nextX, zero), _mm_cmplt_ps(nextY, zero));
+            if (_mm_movemask_ps(constrained)) {
+                // Match the left-associated scalar products, including the
+                // order of x and y for the second complementarity equation.
+                const auto p = _mm_add_ps(_mm_add_ps(x.error, _mm_mul_ps(x.diagonal, x.normal)),
+                                          _mm_mul_ps(c, y.normal));
+                const auto q = _mm_add_ps(_mm_add_ps(y.error, _mm_mul_ps(c, x.normal)),
+                                          _mm_mul_ps(y.diagonal, y.normal));
+                const auto px = _mm_max_ps(_mm_div_ps(p, x.diagonal), zero);
+                const auto py = _mm_max_ps(_mm_div_ps(q, y.diagonal), zero);
+                const auto useY = _mm_cmplt_ps(_mm_mul_ps(c, px), q);
+                nextX = _mm_or_ps(_mm_andnot_ps(constrained, nextX),
+                                  _mm_andnot_ps(useY, _mm_and_ps(constrained, px)));
+                nextY = _mm_or_ps(_mm_andnot_ps(constrained, nextY),
+                                  _mm_and_ps(useY, _mm_and_ps(constrained, py)));
+            }
+            _mm_store_ps(nx, nextX);
+            _mm_store_ps(ny, nextY);
+        }
+        for (int i = 0; i < 4; ++i) {
+            auto &block = *four[i];
+            if (nx[i] != r[i]->normal || (paired && ny[i] != r[i][1].normal)) {
+                push(block, r[i][0], nx[i] - r[i]->normal);
+                if (paired)
+                    push(block, r[i][1], ny[i] - r[i][1].normal);
+                changed = Change::applied;
+            }
+            r[i]->normal = nx[i];
+            if (paired)
+                r[i][1].normal = ny[i];
+        }
+        first += paired ? 2 : 1;
+        if (single || first == 4)
+            break;
+    }
+#endif
+    for (int i = 0; i < 4; ++i)
+        if (solveFrom(*four[i], first, changed) == Change::applied)
+            changed = Change::applied;
     return changed;
 }
 

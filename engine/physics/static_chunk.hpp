@@ -48,7 +48,7 @@ struct CookedChunk {
 std::shared_ptr<const CookedChunk> cook(ChunkKey key, std::uint64_t revision, LocalFrame frame,
                                         std::span<const WorldTriangle> triangles);
 // Internal traversal: caller validates the ray and normalizes direction once.
-std::optional<Hit> raycastChunk(const CookedChunk &, const WorldRay &);
+std::optional<Hit> raycastChunk(const CookedChunk &, const WorldRay &, bool simd = true);
 void visit(const CookedChunk &, glm::dvec3 lo, glm::dvec3 hi, void *context,
-           void (*callback)(void *, const WorldTriangle &));
+           void (*callback)(void *, const WorldTriangle &), bool simd = true);
 } // namespace omg::physics::rigid

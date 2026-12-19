@@ -2,6 +2,7 @@
 #include "engine/physics/rigid_world.hpp"
 
 namespace omg::physics::rigid::solver {
+bool wideAvailable();
 using V = glm::vec3;
 using M = glm::mat3;
 struct Basis {
@@ -52,9 +53,13 @@ struct Solver {
     void warm(const Block &);
     enum class Change { unchanged, applied };
     Change solve(Block &);
+    // Exactly four independent blocks from one color. No writable endpoint
+    // may also appear as a read-only endpoint in another lane.
+    Change solve4(Block *const *four);
     void save(const Block &, std::span<Contact>) const;
 
   private:
+    Change solveFrom(Block &, unsigned first, Change);
     float normalSpeed(const Block &, const Row &) const;
     void push(const Block &, const Row &, float impulse);
     V relative(const Block &, const Arms &) const;

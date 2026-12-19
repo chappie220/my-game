@@ -1,4 +1,5 @@
 #include "engine/physics/static_chunk.hpp"
+#include "engine/physics/wide.hpp"
 #include <algorithm>
 #include <cmath>
 #include <limits>
@@ -76,11 +77,87 @@ Index split(CookedChunk &result, Index first, Index count, Box3 extent) {
     return index;
 }
 
-bool finite(D point) {
-    return std::isfinite(point.x) && std::isfinite(point.y) && std::isfinite(point.z);
+bool finite(D point) { return std::isfinite(point.x) && std::isfinite(point.y) && std::isfinite(point.z); }
+
+#ifdef OMG_PHYSICS_SSE2
+// The slabs stay double precision even for a near-parallel ray with an
+// origin many kilometres outside the node. One mask bit per child.
+OMG_AVX2_FUNCTION unsigned ray4(const Node4 &node, D p, D direction, double limit, double *entry) {
+    auto near = _mm256_set1_pd(-1.e-8), far = _mm256_set1_pd(limit);
+    int mask = 15;
+    for (int k = 0; k < 3; ++k) {
+        const auto lo = _mm256_cvtps_pd(_mm_loadu_ps(&node.lo[k].x));
+        const auto hi = _mm256_cvtps_pd(_mm_loadu_ps(&node.hi[k].x));
+        const auto o = _mm256_set1_pd(p[k]);
+        if (direction[k] == 0) {
+            mask &= _mm256_movemask_pd(
+                _mm256_and_pd(_mm256_cmp_pd(lo, o, _CMP_LE_OQ), _mm256_cmp_pd(o, hi, _CMP_LE_OQ)));
+        } else {
+            const auto d = _mm256_set1_pd(direction[k]);
+            const auto a = _mm256_div_pd(_mm256_sub_pd(lo, o), d);
+            const auto b = _mm256_div_pd(_mm256_sub_pd(hi, o), d);
+            near = _mm256_max_pd(near, _mm256_min_pd(a, b));
+            far = _mm256_min_pd(far, _mm256_max_pd(a, b));
+        }
+    }
+    _mm256_storeu_pd(entry, near);
+    return mask & _mm256_movemask_pd(_mm256_cmp_pd(near, far, _CMP_LE_OQ));
 }
 
+OMG_AVX2_FUNCTION unsigned box4(const Node4 &node, D lo, D hi) {
+    int mask = 15;
+    for (int k = 0; k < 3; ++k) {
+        const auto a = _mm256_cvtps_pd(_mm_loadu_ps(&node.lo[k].x));
+        const auto b = _mm256_cvtps_pd(_mm_loadu_ps(&node.hi[k].x));
+        mask &= _mm256_movemask_pd(_mm256_and_pd(_mm256_cmp_pd(a, _mm256_set1_pd(hi[k]), _CMP_LE_OQ),
+                                                 _mm256_cmp_pd(_mm256_set1_pd(lo[k]), b, _CMP_LE_OQ)));
+    }
+    return mask;
+}
+
+__m128d half(const glm::vec4 &values, int i) { return _mm_setr_pd(values[i], values[i + 1]); }
+
+unsigned rayPairs(const Node4 &node, D p, D direction, double limit, double *entry) {
+    unsigned bits = 0;
+    for (int i = 0; i < 4; i += 2) {
+        auto near = _mm_set1_pd(-1.e-8), far = _mm_set1_pd(limit);
+        int mask = 3;
+        for (int k = 0; k < 3; ++k) {
+            const auto lo = half(node.lo[k], i), hi = half(node.hi[k], i);
+            const auto o = _mm_set1_pd(p[k]);
+            if (direction[k] == 0) {
+                mask &= _mm_movemask_pd(_mm_and_pd(_mm_cmple_pd(lo, o), _mm_cmple_pd(o, hi)));
+            } else {
+                const auto d = _mm_set1_pd(direction[k]);
+                const auto a = _mm_div_pd(_mm_sub_pd(lo, o), d);
+                const auto b = _mm_div_pd(_mm_sub_pd(hi, o), d);
+                near = _mm_max_pd(near, _mm_min_pd(a, b));
+                far = _mm_min_pd(far, _mm_max_pd(a, b));
+            }
+        }
+        _mm_storeu_pd(entry + i, near);
+        bits |= (mask & _mm_movemask_pd(_mm_cmple_pd(near, far))) << i;
+    }
+    return bits;
+}
+
+unsigned boxPairs(const Node4 &node, D lo, D hi) {
+    unsigned bits = 0;
+    for (int i = 0; i < 4; i += 2) {
+        int mask = 3;
+        for (int k = 0; k < 3; ++k) {
+            const auto a = _mm_cmple_pd(half(node.lo[k], i), _mm_set1_pd(hi[k]));
+            const auto b = _mm_cmple_pd(_mm_set1_pd(lo[k]), half(node.hi[k], i));
+            mask &= _mm_movemask_pd(_mm_and_pd(a, b));
+        }
+        bits |= mask << i;
+    }
+    return bits;
+}
+#endif
+
 struct RayQuery {
+    wide::Isa isa;
     const CookedChunk &chunk;
     const WorldRay &ray;
     D origin, direction;
@@ -129,6 +206,22 @@ struct RayQuery {
         return near;
     }
 
+    unsigned childrenMask(const Node4 &node, D p, double *entries) const {
+#ifdef OMG_PHYSICS_SSE2
+        if (isa == wide::Isa::avx2)
+            return ray4(node, p, direction, limit, entries);
+        if (isa == wide::Isa::sse2)
+            return rayPairs(node, p, direction, limit, entries);
+#endif
+        unsigned bits = 0;
+        for (Index i = 0; i < node.size; ++i)
+            if (const auto near = entry(node, i, p)) {
+                bits |= 1u << i;
+                entries[i] = *near;
+            }
+        return bits;
+    }
+
     void traverse(Index index) {
         const auto &node = chunk.nodes[index];
         const D p = origin - node.center;
@@ -136,16 +229,18 @@ struct RayQuery {
             double near;
             Index i;
         };
+        double entries[4];
+        const auto mask = childrenMask(node, p, entries);
         Child children[4];
         unsigned count = 0;
         for (Index i = 0; i < node.size; ++i) {
-            if (const auto near = entry(node, i, p)) {
+            if (mask & (1u << i)) {
                 unsigned j = count++;
-                while (j && children[j - 1].near > *near) {
+                while (j && children[j - 1].near > entries[i]) {
                     children[j] = children[j - 1];
                     --j;
                 }
-                children[j] = {*near, i};
+                children[j] = {entries[i], i};
             }
         }
         for (unsigned j = 0; j < count && children[j].near <= limit; ++j) {
@@ -159,17 +254,32 @@ struct RayQuery {
 };
 
 struct OverlapQuery {
+    wide::Isa isa;
     const CookedChunk &chunk;
     Box3 local;
     void *context;
     void (*callback)(void *, const WorldTriangle &);
 
+    unsigned childrenMask(const Node4 &node, D lo, D hi) const {
+#ifdef OMG_PHYSICS_SSE2
+        if (isa == wide::Isa::avx2)
+            return box4(node, lo, hi);
+        if (isa == wide::Isa::sse2)
+            return boxPairs(node, lo, hi);
+#endif
+        unsigned bits = 0;
+        for (Index i = 0; i < node.size; ++i)
+            if (hi.x >= node.lo[0][i] && lo.x <= node.hi[0][i] && hi.y >= node.lo[1][i] &&
+                lo.y <= node.hi[1][i] && hi.z >= node.lo[2][i] && lo.z <= node.hi[2][i])
+                bits |= 1u << i;
+        return bits;
+    }
+
     void traverse(Index index) const {
         const auto &node = chunk.nodes[index];
-        const D lo = local.lo - node.center, hi = local.hi - node.center;
+        const auto mask = childrenMask(node, local.lo - node.center, local.hi - node.center);
         for (Index i = 0; i < node.size; ++i) {
-            if (hi.x < node.lo[0][i] || lo.x > node.hi[0][i] || hi.y < node.lo[1][i] ||
-                lo.y > node.hi[1][i] || hi.z < node.lo[2][i] || lo.z > node.hi[2][i])
+            if (!(mask & (1u << i)))
                 continue;
             if (node.count[i]) {
                 const auto &t = chunk.leaves[node.first[i]];
@@ -228,20 +338,31 @@ std::shared_ptr<const CookedChunk> cook(ChunkKey key, std::uint64_t revision, Lo
     return result;
 }
 
-std::optional<Hit> raycastChunk(const CookedChunk &chunk, const WorldRay &ray) {
+std::optional<Hit> raycastChunk(const CookedChunk &chunk, const WorldRay &ray, bool simd) {
     const auto local = glm::transpose(chunk.frame.axes);
-    RayQuery query{chunk,           ray, local * (ray.origin - chunk.frame.origin), local * ray.direction,
-                   ray.maxDistance, {}};
+    RayQuery query{simd ? wide::available() : wide::Isa::scalar,
+                   chunk,
+                   ray,
+                   local * (ray.origin - chunk.frame.origin),
+                   local * ray.direction,
+                   ray.maxDistance,
+                   {}};
     query.traverse(0);
     return query.hit;
 }
 
 void visit(const CookedChunk &chunk, D lo, D hi, void *context,
-           void (*callback)(void *, const WorldTriangle &)) {
+           void (*callback)(void *, const WorldTriangle &), bool simd) {
     const auto local = glm::transpose(chunk.frame.axes);
     const D half = .5 * (hi - lo);
     const D center = local * ((lo - chunk.frame.origin) + half);
-    const D radius = glm::abs(local[0]) * half.x + glm::abs(local[1]) * half.y + glm::abs(local[2]) * half.z;
-    OverlapQuery{chunk, {center - radius, center + radius}, context, callback}.traverse(0);
+    const D radius =
+        glm::abs(local[0]) * half.x + glm::abs(local[1]) * half.y + glm::abs(local[2]) * half.z;
+    OverlapQuery{simd ? wide::available() : wide::Isa::scalar,
+                 chunk,
+                 {center - radius, center + radius},
+                 context,
+                 callback}
+        .traverse(0);
 }
 } // namespace omg::physics::rigid
