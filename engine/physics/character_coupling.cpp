@@ -103,15 +103,23 @@ CoupledResult CharacterCoupling::step(const rigid::StaticView &scene, const rigi
             return rollback(crossed.error());
         if (*crossed) {
             const auto &arrival = **crossed;
-            ctx.exclude = std::get<BodySource>(arrival.contact.source).state.get().handle;
+            const auto pusher = std::get<BodySource>(arrival.contact.source).state.get().handle;
             record(ctx, motor, arrival.contact, glm::transpose(glm::mat3(motor.frame.axes)) *
                                                controller().velocity());
             destination += motor.frame.offset(arrival.displacement);
+            // The redirected path must also clear any other moving body.
+            const auto pinch = incoming(motor, ctx, motor.frame.point(destination), pusher);
+            if (!pinch)
+                return rollback(pinch.error());
+            if (*pinch)
+                return rollback(Status::trapped);
             ctx.obstruction = Obstruction::blocked;
         }
     }
     if (destination != previous.foot) {
+        ctx.checkingTransport = true;
         const auto transportHit = motor.sweep({}, motor.frame.point(destination));
+        ctx.checkingTransport = false;
         if (!transportHit)
             return rollback(transportHit.error());
         if (*transportHit)

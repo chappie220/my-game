@@ -4,6 +4,9 @@
 namespace omg::physics::character_detail {
 namespace {
 using M = glm::mat3;
+bool moved(const rigid::State &s) {
+    return s.current.center != s.previous.center || s.current.rotation != s.previous.rotation;
+}
 bool solid(const rigid::PartView &part, const Interactions &ctx) {
     return part.filter.layer == rigid::Layer::core && (part.filter.mask & 1u) &&
            part.filter.group && ctx.exclude != part.state.handle;
@@ -16,7 +19,9 @@ void visit(const Motor &m, const Interactions &ctx, const rigid::MovingShape &mo
     const D start = m.world(mover.center), end = start + m.frame.offset(mover.velocity);
     const M local(glm::transpose(m.frame.axes));
     auto inspect = [&](const rigid::PartView &part) {
-        if (!solid(part, ctx))
+        // During transport the moving bodies have already been swept in
+        // relative motion. Their end poses apply only to subsequent input.
+        if (!solid(part, ctx) || (ctx.checkingTransport && moved(part.state)))
             return;
         const auto &pose = part.state.current;
         const M axes = local * glm::mat3_cast(pose.rotation);
@@ -43,7 +48,8 @@ void visit(const Motor &m, const Interactions &ctx, const rigid::MovingShape &mo
 
 // A body may have crossed the entire character since its last
 // tick. Sweep the published interval before testing input against its end.
-Trial<std::optional<Arrival>> incoming(const Motor &m, const Interactions &ctx, V carry) {
+Trial<std::optional<Arrival>> incoming(const Motor &m, const Interactions &ctx, V carry,
+                                       std::optional<rigid::BodyHandle> pusher) {
     const rigid::Shape capsule = m.capsule();
     const rigid::MovingShape passenger{capsule, vertical * (m.height * .5f), M(1), carry, {}};
     const D extent = glm::abs(m.frame.axes[2]) * double(m.height * .5f - m.cfg.radius) + double(m.radius());
@@ -54,8 +60,7 @@ Trial<std::optional<Arrival>> incoming(const Motor &m, const Interactions &ctx, 
     bool exhausted = false;
     auto inspect = [&](const rigid::PartView &part) {
         const auto &s = part.state;
-        if (!solid(part, ctx) || part.motion == rigid::Motion::fixed ||
-            (s.current.center == s.previous.center && s.current.rotation == s.previous.rotation))
+        if (!solid(part, ctx) || !moved(s) || pusher == s.handle)
             return;
         const auto &prior = s.previous;
         const M start = local * glm::mat3_cast(prior.rotation);

@@ -21,6 +21,7 @@ struct Interactions {
     V transport{};
     std::size_t count{};
     Obstruction obstruction = Obstruction::clear;
+    bool checkingTransport{};
 };
 inline V pointVelocity(const rigid::State &s, D p) {
     return s.velocity + glm::cross(s.spin, V(p - s.current.center));
@@ -31,5 +32,6 @@ struct Arrival {
     Contact contact;
     V displacement;
 };
-Trial<std::optional<Arrival>> incoming(const Motor &, const Interactions &, V carry);
+Trial<std::optional<Arrival>> incoming(const Motor &, const Interactions &, V carry,
+                                       std::optional<rigid::BodyHandle> pusher = {});
 } // namespace omg::physics::character_detail

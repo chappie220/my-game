@@ -176,20 +176,25 @@ TEST(CharacterCoupling, FerryRetainsRotatingFootAnchorAndLaunchMomentum) {
     EXPECT_GT(player.controller().velocity().z, 5.f);
 }
 
-TEST(CharacterCoupling, CoMovingRailCannotCarryPassengerTwice) {
+void rideWithRail(float metersPerSecond, int ticks) {
     Room room(base);
     r::World world(2, budget, {base});
-    const V speed(6, 0, 0);
+    const V speed(metersPerSecond, 0, 0);
     world.create({1, {{r::Box{{2, 2, .2f}}}}, {base + D(0, 0, 1)}, speed, {}, r::Motion::kinematic});
     world.create({2, {{r::Box{{.1f, 1, .5f}}}}, {base + D(-.4, 0, 1.8)}, speed, {}, r::Motion::kinematic});
     CharacterCoupling player(7, {base + D(0, 0, 1.201)});
     const auto view = room.scene.view();
     ASSERT_EQ(player.step(view, world, gravity, {}, {}).movement.status, ok);
-    for (int i = 1; i <= 50; ++i) {
+    for (int i = 1; i <= ticks; ++i) {
         ASSERT_EQ(world.step(gravity, ready).status, r::Status::advanced);
         ASSERT_EQ(player.step(view, world, gravity, {}, {}).movement.status, ok);
-        ASSERT_NEAR(player.controller().current().foot.x - base.x, .1 * i, .0001);
+        ASSERT_NEAR(player.controller().current().foot.x - base.x, metersPerSecond * i / 60., .0001);
     }
+}
+
+TEST(CharacterCoupling, CoMovingRailCannotCarryPassengerTwice) {
+    rideWithRail(6, 50);
+    rideWithRail(48, 25);
 }
 
 TEST(CharacterCoupling, DynamicDeckSupportsWalkingAndTakeoff) {
@@ -272,6 +277,22 @@ TEST(CharacterCoupling, IncomingPanelStartingInsideSkinCannotPassThrough) {
     ASSERT_EQ(hit.obstruction, Obstruction::blocked);
     EXPECT_TRUE(hit.pushes.empty());
     EXPECT_GE(player.controller().current().foot.x - world.state(panel)->current.center.x, .36);
+}
+
+TEST(CharacterCoupling, RedirectedTransportCannotPassThroughOpposingPanel) {
+    Room room(base);
+    r::World world(2, budget, {base});
+    for (int sign : {-1, 1})
+        world.create({sign < 0 ? 1u : 2u, {{r::Box{{.1f, 1, 1}}}},
+                      {base + D(sign * 1.5, 0, 1)}, V(-75.f * sign, 0, 0), {}, r::Motion::kinematic});
+    CharacterCoupling player(1, {base + D(0, 0, .001)});
+    const auto before = player.controller().current();
+    ASSERT_EQ(world.step(gravity, ready).status, r::Status::advanced);
+    auto result = player.step(room.scene.view(), world, gravity, {}, {});
+    EXPECT_EQ(result.movement.status, CharacterStepStatus::trapped);
+    EXPECT_EQ(player.controller().current().foot, before.foot);
+    EXPECT_EQ(player.locomotion().tick(), 0u);
+    EXPECT_TRUE(result.pushes.empty());
 }
 
 TEST(CharacterCoupling, DoorCannotCrossPlayerAlreadyInContactSkin) {
