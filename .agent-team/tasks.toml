@@ -1733,3 +1733,17 @@ evidence = "P1 与室内源文件保持原样。万步 1/2/4 工人结果一致�
 [task.gate.performance]
 result = "passed"
 evidence = "build/p4-summary.csv、p4-samples.csv、p4-heap.csv 与 p4-node4.log。4 工人混合场景 p95 ≤ 1276.1 µs，9,000 体纯休眠 p95 ≤ 0.7 µs。PMR、进程 new 和调试 CRT 步内零分配。"
+
+[[task]]
+id = "OMG-CHARACTER-001"
+title = "角色控制器四阶段契约与运动学胶囊内核"
+team = "Engine"
+owner = "physics-engineer"
+implementer = "physics-engineer"
+input = "e5005a8，StaticView、连续碰撞、局部帧与重力场"
+output = "Stage 1 运动学内核、独立测试、基准与四阶段设计"
+paths = ["engine/physics/character_controller.hpp", "engine/physics/character_controller.cpp", "tests/character_kernel.cpp", "tools/character_bench.cpp", "CMakeLists.txt", "docs/CHARACTER_CONTROLLER.md"]
+depends = ["OMG-PHYSICS-004"]
+acceptance = ["墙角与跨缝","台阶与坡度","蹲起净空","球面精度","缺块冻结与插值","三轮 p95 和零分配","独立回归和审查"]
+branch = "codex/omg-character-001"
+status = "InProgress"
