@@ -1,4 +1,5 @@
 #include "engine/terrain/diffusion_terrain.hpp"
+#include "engine/terrain/hydrograph.hpp"
 #include "engine/planet/macro_field.hpp"
 #include <algorithm>
 #include <array>
@@ -149,8 +150,7 @@ void requirePrepared(const Definition& world) {
     if(world.macro.tier && (!world.field||world.field->options!=world.macro||world.field->seed!=world.seed))
         throw std::invalid_argument("prepare the selected planet AI field before sampling");
 }
-Surface evaluate(const Definition &world, D d, const Plates &plates) {
-    auto land = relief(world, d, plates);
+Surface evaluate(const Definition &world, D d, const Plates &plates, Land land) {
     Surface s;
     s.height = std::max(0., land.bed);
     s.incision = static_cast<float>(land.incision);
@@ -230,10 +230,63 @@ Surface sample(const Definition &world, D d) {
     double len = glm::length(d);
     if (!(len > 0 && std::isfinite(len)))
         throw std::invalid_argument("invalid surface direction");
-    return evaluate(world, d / len, Plates(world.seed));
+    const Plates plates(world.seed);
+    d /= len;
+    return evaluate(world, d, plates, relief(world, d, plates));
 }
 
-Terrain generate(const Definition &world, Patch patch) {
+namespace {
+// Small, closed headwater basins. Use a fixed survey grid, independent of
+// the currently selected render LOD. Cache the last survey per terrain job.
+struct BasinSurvey {
+    std::optional<Tile> cell;
+    double spill{};
+    std::uint64_t id{};
+
+    void update(const Definition &world, D radial, const Plates &plates) {
+        const auto tile = locate(radial, 16);
+        if (cell == tile)
+            return;
+        cell = tile;
+        const double floor = relief(world, direction(tile), plates).bed;
+        spill = 0;
+        if (floor < 8.)
+            return;
+        double level = floor + 8.;
+        for (unsigned i = 0; i < cells; ++i) {
+            for (D d : {direction(tile, i, 0), direction(tile, cells, i),
+                        direction(tile, cells - i, cells), direction(tile, 0, cells - i)}) {
+                level = std::min(level, relief(world, d, plates).bed);
+                if (level < floor + .5)
+                    return;
+            }
+        }
+        // Leave a freeboard below the lowest sampled sill.
+        spill = floor + .75 * (level - floor);
+        id = (std::uint64_t(tile.face + 1) << 32) | (std::uint64_t(tile.x) << 16) | tile.y;
+    }
+};
+
+std::optional<WaterColumn> column(const Definition &world, D d, const Plates &plates,
+                                  const Surface &s, BasinSurvey &basin) {
+    if (s.height == 0)
+        return WaterColumn{WaterKind::ocean, 1, 0., d, {}, 1025.f};
+    basin.update(world, d, plates);
+    if (basin.spill > s.height)
+        return WaterColumn{WaterKind::lake, basin.id, basin.spill, d, {}, 1000.f};
+
+    // Incision is the terrain generator's meandering river network. Cut
+    // the submerged channel below the surveyed bank elevation. Its free
+    // surface inherits the one-metre metric gradient of the valley.
+    if (s.incision <= .94)
+        return {};
+    const D downhill = s.normal * glm::dot(s.normal, d) - d;
+    const double slope = glm::length(downhill);
+    const D flow = downhill * (12. / std::sqrt(1. + 16. * slope * slope));
+    return WaterColumn{WaterKind::river, 2, s.height, s.normal, glm::vec3(flow), 1000.f};
+}
+
+Terrain buildTerrain(const Definition &world, Patch patch, bool hydraulic) {
     world.validate();
     requirePrepared(world);
     patch.tile.validate();
@@ -246,9 +299,27 @@ Terrain generate(const Definition &world, Patch patch) {
     const Plates plates(world.seed);
     std::array<Surface, count> values;
     std::array<D, count> positions;
+    std::array<double, count> depths{};
+    BasinSurvey basin;
     for (unsigned i = 0; i < count; ++i) {
         const auto d = direction(patch.tile, i % stride, i / stride);
-        values[i] = evaluate(world, d, plates);
+        const auto land = relief(world, d, plates);
+        auto &s = values[i];
+        s = evaluate(world, d, plates, land);
+        if (hydraulic) {
+            if (const auto wet = column(world, d, plates, s, basin)) {
+                depths[i] = wet->kind == WaterKind::river
+                    ? 3.5 * ramp(.94, .998, s.incision) * ramp(0., 3., s.height)
+                    : wet->elevation - land.bed;
+                s.height = wet->elevation;
+                s.normal = wet->normal;
+                s.water = float(.5 + .5 * ramp(0., 2., depths[i]));
+                s.color = glm::mix(glm::vec3(.027f, .24f, .25f), glm::vec3(.008f, .055f, .14f),
+                                   float(ramp(0., 8., depths[i])));
+            } else {
+                s.water = 0;
+            }
+        }
         positions[i] = d * (world.radius + values[i].height);
     }
     if (patch.tile.level >= 11 &&
@@ -274,6 +345,11 @@ Terrain generate(const Definition &world, Patch patch) {
                                  {s.water, 1.f + float(s.height) / 65536.f},
                                  uv,
                                  {glm::vec3(east(s.normal)), 1.f}});
+        if (hydraulic) {
+            hash(std::bit_cast<uint64_t>(depths[i]));
+            if (depths[i] > 0.)
+                positions[i] -= direction(patch.tile, i % stride, i / stride) * depths[i];
+        }
         for (int k = 0; k < 3; ++k) {
             hash(std::bit_cast<uint64_t>(positions[i][k]));
             hash(std::bit_cast<uint64_t>(s.normal[k]));
@@ -313,5 +389,19 @@ Terrain generate(const Definition &world, Patch patch) {
     result.meshMs = Ms(built - sampled).count();
     result.collisionMs = Ms(Clock::now() - built).count();
     return result;
+}
+} // namespace
+
+std::optional<WaterColumn> waterColumn(const Definition &world, D radial) {
+    const auto s = sample(world, radial);
+    BasinSurvey survey;
+    return column(world, radial, Plates(world.seed), s, survey);
+}
+
+Terrain generate(const Definition &world, Patch patch) {
+    return buildTerrain(world, patch, false);
+}
+Terrain generateHydraulic(const Definition &world, Patch patch) {
+    return buildTerrain(world, patch, true);
 }
 } // namespace omg::planet
