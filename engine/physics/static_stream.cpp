@@ -147,6 +147,9 @@ Publish seal(PagePair &pair, Batch batch) {
 }
 
 struct StaticTable::Impl {
+    // Epochs are table-local. Do not retain table pointers across leases.
+    static inline std::atomic<Tick> nextScene{1};
+    const Tick scene = nextScene.fetch_add(1, std::memory_order_relaxed);
     mutable std::atomic<Index> readers{};
     std::vector<Entry> slots;
     std::vector<Lease> retired;
@@ -440,6 +443,9 @@ StaticView::StaticView(const StaticTable &table) : owner_(table) {
 }
 StaticView::~StaticView() {
     owner_.impl_->readers.fetch_sub(1, std::memory_order_release);
+}
+Tick StaticView::scene() const {
+    return owner_.impl_->scene;
 }
 Tick StaticView::epoch() const {
     return owner_.impl_->epoch;

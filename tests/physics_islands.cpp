@@ -250,4 +250,53 @@ TEST(PhysicsIslands, SleepingSupportTenThousandAsyncRevisions) {
     EXPECT_EQ(failures.load(), 0u);
     RecordProperty("frozen_rounds", 10000);
 }
+
+TEST(PhysicsIslands, ChangedFixedShapeAndRejectedWake) {
+    World w(4, budget);
+    w.execution({2, true});
+    w.create(floorBody());
+    auto ball = w.create({2, {{Ball{.5f}}}, {{0, 0, .5}}});
+    for (unsigned i = 0; i < 60; ++i)
+        ASSERT_EQ(w.step(earth, ready).status, Status::advanced);
+    ASSERT_TRUE(w.sleeping(ball));
+    auto wall = w.create({3, {{Box{{.1f, 1, 1}}}}, {{1, 0, 1}}, {}, {}, Motion::fixed});
+    ASSERT_EQ(w.step(earth, ready).sleeping, 1u);
+    w.replaceShape(wall, {{Box{{.501f, 1, 1}}}});
+    w.reserve({0, 4, 12, 1});
+    ASSERT_EQ(w.step(earth, ready).status, Status::insufficientCapacity);
+    EXPECT_TRUE(w.sleeping(ball));
+    EXPECT_EQ(w.snapshot().bodies[1].current.center, D(0, 0, .5));
+    w.reserve(budget);
+    auto r = w.step(earth, ready);
+    EXPECT_EQ(r.status, Status::advanced);
+    EXPECT_EQ(r.active, 1u);
+    EXPECT_LT(w.snapshot().bodies[1].velocity.x, 0.f);
+}
+
+TEST(PhysicsIslands, FixedSensorUnaffectedByDistantSleep) {
+    World w(3, budget);
+    w.execution({4, true});
+    w.create(floorBody());
+    Body sensor{2, {{Ball{.25f}}}, {{3, 0, 0}}, {}, {}, Motion::fixed};
+    sensor.filter.layer = Layer::trigger;
+    w.create(sensor);
+    auto h = w.create({3, {{Ball{.5f}}}, {{0, 0, .5}}});
+    for (unsigned i = 0; i < 60; ++i) {
+        ASSERT_EQ(w.step(earth, ready).status, Status::advanced);
+        ASSERT_EQ(w.triggers().size(), 1u);
+    }
+    EXPECT_TRUE(w.sleeping(h));
+}
+
+TEST(PhysicsIslands, WorkerExceptionRejoinsBeforeNextDispatch) {
+    World w(2, budget);
+    w.execution({4, true});
+    w.create({1, {{Ball{.5f}}}, {{2, 0, 0}}});
+    w.create({2, {{Ball{.5f}}}, {{0, 0, 0}}});
+    EXPECT_THROW({ [[maybe_unused]] auto r = w.step(Gravity(D(0), 9.8f), ready); }, std::domain_error);
+    EXPECT_EQ(w.snapshot().bodies.front().current.center, D(2, 0, 0));
+    EXPECT_EQ(w.step(earth, ready).status, Status::advanced);
+    w.execution({1, true});
+    EXPECT_EQ(w.step(earth, ready).status, Status::advanced);
+}
 } // namespace

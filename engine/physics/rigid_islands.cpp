@@ -19,22 +19,47 @@ void World::Impl::collectActive() {
 }
 
 // Wakes discovered in the trial are provisional until the whole tick commits.
-void World::Impl::wake(BodyId root) {
-    for (const auto &s : states) {
-        auto &island = islands[s.handle.slot];
-        if (island.root == root && island.sleeping)
-            island.waking = true;
-    }
+void World::Impl::wake(Index i) {
+    assert(asleep(i));
+    for (auto j = islands[i].head; j != UINT32_MAX; j = islands[j].next)
+        islands[j].waking = true;
     dirty = stagedWake = true;
 }
 
-void World::Impl::rollbackWake() {
+// Restore committed bounds, including trial wakes that failed preflight.
+// An owner edit immediately after a rejected step may query the tree.
+void World::Impl::rollback() {
+    if (anchor) {
+        for (const auto &s : awake())
+            indexAtRest(s);
+    }
     if (stagedWake) {
         for (auto &island : islands)
             island.waking = false;
         stagedWake = false;
         dirty = true;
     }
+}
+
+void World::Impl::indexAtRest(const State &s) {
+    const auto i = s.handle.slot;
+    const M local(glm::transpose(frame.axes));
+    base[i] = V(glm::transpose(frame.axes) * (s.current.center - frame.origin) - *anchor);
+    velocity[i] = local * s.velocity;
+    spin[i] = local * s.spin;
+    dx[i] = V(0);
+    rotations[i] = s.current.rotation;
+    updateOrientation(i);
+    auto &p = properties[i];
+    V lo(std::numeric_limits<float>::max()), hi(-lo);
+    for (const auto &part : p.pieces) {
+        auto box = bounds(part.shape, axes[i] * part.axes);
+        const auto center = axes[i] * part.offset;
+        lo = glm::min(lo, center + box.lo);
+        hi = glm::max(hi, center + box.hi);
+    }
+    tree.update(i, p.id, base[i] + lo - skin, base[i] + hi + skin, V(skin));
+    p.indexed = true;
 }
 
 void World::Impl::wakeAll() {
@@ -49,25 +74,49 @@ void World::Impl::wakeAll() {
 // External edits take effect at the owner barrier. A support can touch
 // several islands without becoming a node of their union-find graph.
 void World::Impl::wakeSupport(Index i) {
-    const auto root = islands[i].root;
-    const auto release = [&](BodyId id) {
-        for (const auto &s : states) {
-            auto &island = islands[s.handle.slot];
-            if (island.root != id)
-                continue;
-            island.quiet = 0;
-            if (island.sleeping) {
-                --sleepers;
-                island.sleeping = false;
-                dirty = true;
-            }
+    auto release = [&](Index member) {
+        for (Index j = islands[member].head; j != UINT32_MAX; j = islands[j].next) {
+            auto &node = islands[j];
+            node.quiet = 0;
+            node.sleeping = false;
+            --sleepers;
         }
+        dirty = true;
     };
-    release(root);
-    if (sleepers && properties[i].indexed)
+    islands[i].quiet = 0;
+    if (asleep(i))
+        release(i);
+    if (sleepers && properties[i].indexed && !properties[i].mass)
         for (auto j : tree.overlaps(i, hits))
-            if (asleep(j))
-                release(islands[j].root);
+            if (asleep(j) && narrow(i, j, skin).count)
+                release(j);
+}
+
+bool World::Impl::crossesSleeper(Index i, Index j) const {
+    const auto &a = properties[i], &b = properties[j];
+    if (!(a.filter.group & b.filter.mask) || !(b.filter.group & a.filter.mask))
+        return false;
+    if (narrow(i, j, skin).count)
+        return true;
+    const auto travel =
+        float(timing.fixedDelta) * (glm::length(velocity[i]) + glm::length(spin[i]) * a.radius);
+    if (a.motion == Motion::dynamic && a.filter.layer != Layer::trigger &&
+        (a.continuous || travel > a.halfThickness))
+        return false; // TOI wakes only the earliest actual target after redirections.
+    // Kinematic or relatively fast (thin target) pairs must enter the
+    // active candidate list even if the source alone would not select CCD.
+    const V d = base[j] - base[i];
+    for (const auto &x : a.pieces) {
+        const V ra = axes[i] * x.offset;
+        const MovingShape first{x.shape, ra, axes[i] * x.axes, velocity[i], spin[i], ra};
+        for (const auto &y : b.pieces) {
+            const V rb = axes[j] * y.offset;
+            const MovingShape second{y.shape, d + rb, axes[j] * y.axes, V(0), V(0), rb};
+            if (sweep(first, second, float(timing.fixedDelta)))
+                return true;
+        }
+    }
+    return false;
 }
 
 std::size_t World::Impl::pairs(bool &retry) {
@@ -78,21 +127,24 @@ std::size_t World::Impl::pairs(bool &retry) {
     for (const auto &s : awake()) {
         const auto i = s.handle.slot;
         const auto &p = properties[i];
-        if (p.motion == Motion::fixed)
+        if (p.motion == Motion::fixed && !p.shapeChanged && p.filter.layer != Layer::trigger)
             continue;
         for (auto j : tree.overlaps(i, hits)) {
             const auto &target = properties[j];
             if (asleep(j)) {
-                if ((p.filter.group & target.filter.mask) && (target.filter.group & p.filter.mask) &&
-                    (p.motion != Motion::kinematic || velocity[i] != V(0) || spin[i] != V(0)) &&
-                    narrow(i, j, skin).count) {
-                    wake(islands[j].root);
+                if ((p.shapeChanged || p.motion == Motion::dynamic || velocity[i] != V(0) ||
+                     spin[i] != V(0)) &&
+                    crossesSleeper(i, j)) {
+                    wake(j);
                     retry = true;
-                    return 0;
                 }
                 continue;
             }
-            if (target.motion != Motion::fixed && p.id >= target.id)
+            if (p.motion == Motion::fixed) {
+                if (target.motion != Motion::fixed || p.filter.layer != Layer::trigger ||
+                    (target.filter.layer == Layer::trigger && p.id >= target.id))
+                    continue;
+            } else if (target.motion != Motion::fixed && p.id >= target.id)
                 continue;
             if (count < pages.pairs.size())
                 pages.pairs[count] = p.id < target.id ? Pair{i, j} : Pair{j, i};
@@ -155,7 +207,7 @@ void World::Impl::solve(Solver &solver, std::size_t count, Array<Contact> &out, 
     const auto rootOf = [&](const Block &b) { return islands[b.left.mass ? b.a : b.b].parent; };
     // Small islands run to completion on one lane. Colour large graphs
     // globally, reserving a separate phase for debris reading moving cores.
-    Index colors = 0;
+    Index coreColors = 0, debrisColors = 0;
     constexpr Index serial = UINT32_MAX;
     for (Index k = 0; k < count; ++k) {
         const auto &b = p.blocks[k];
@@ -167,22 +219,19 @@ void World::Impl::solve(Solver &solver, std::size_t count, Array<Contact> &out, 
         }
         const auto a = b.left.mass ? b.a : b.b;
         const auto j = b.right.mass ? b.b : a;
+        auto &extent = properties[root.parent].filter.layer == Layer::debris ? debrisColors : coreColors;
         Index color = std::countr_one(islands[a].mask | islands[j].mask);
         if (color < 64) {
             islands[a].mask |= std::uint64_t{1} << color;
             islands[j].mask |= std::uint64_t{1} << color;
         } else {
             // An arbitrarily high degree is legal. Spill to exclusive colours.
-            color = colors;
+            color = extent;
         }
-        colors = std::max(colors, color + 1);
+        extent = std::max(extent, color + 1);
         p.color[k] = color;
     }
     // A one-way endpoint must never read a core during a core write.
-    Index coreColors = 0;
-    for (Index k = 0; k < count; ++k)
-        if (p.color[k] != serial && properties[rootOf(p.blocks[k])].filter.layer != Layer::debris)
-            coreColors = std::max(coreColors, p.color[k] + 1);
     Index cursor = 0;
     for (const auto &s : awake()) {
         auto i = s.handle.slot;
@@ -195,13 +244,13 @@ void World::Impl::solve(Solver &solver, std::size_t count, Array<Contact> &out, 
         }
     }
     // Debris uses a disjoint interval of colours.
-    colors = coreColors;
+    const auto colors = coreColors + debrisColors;
+    assert(colors <= count);
     for (Index k = 0; k < count; ++k) {
         if (p.color[k] == serial)
             continue;
         if (properties[rootOf(p.blocks[k])].filter.layer == Layer::debris) {
             p.color[k] += coreColors;
-            colors = std::max(colors, p.color[k] + 1);
         }
     }
     result.colors = std::max(result.colors, std::size_t(colors));
@@ -304,6 +353,7 @@ void World::Impl::rest(Result &result, std::size_t count, const Gravity &gravity
     }
     for (auto &s : awake()) {
         auto &node = islands[s.handle.slot];
+        properties[s.handle.slot].shapeChanged = false;
         if (!properties[s.handle.slot].mass)
             continue;
         auto &root = islands[node.parent];
@@ -314,20 +364,14 @@ void World::Impl::rest(Result &result, std::size_t count, const Gravity &gravity
         node.quiet = root.quiet;
         if (node.quiet + 1.e-12 >= .5) {
             node.sleeping = true;
-            const auto i = s.handle.slot;
-            spin[i] = velocity[i] = s.spin = s.velocity = V(0);
-            base[i] += dx[i];
-            dx[i] = V(0);
-            updateOrientation(i);
-            const auto &p = properties[i];
-            V lo(std::numeric_limits<float>::max()), hi(-lo);
-            for (const auto &part : p.pieces) {
-                const auto box = bounds(part.shape, axes[i] * part.axes);
-                const auto center = axes[i] * part.offset;
-                lo = glm::min(lo, center + box.lo);
-                hi = glm::max(hi, center + box.hi);
+            node.head = node.parent;
+            node.next = UINT32_MAX;
+            if (s.handle.slot != node.head) {
+                node.next = root.next;
+                root.next = s.handle.slot;
             }
-            tree.update(i, p.id, base[i] + lo - skin, base[i] + hi + skin, V(skin));
+            s.spin = s.velocity = V(0);
+            indexAtRest(s);
             s.previous = s.current;
             ++sleepers;
             dirty = true;
@@ -335,7 +379,10 @@ void World::Impl::rest(Result &result, std::size_t count, const Gravity &gravity
             ++result.active;
     }
     result.sleeping = sleepers;
-    priorGravity = gravity;
+    if (sleepers)
+        priorGravity = gravity;
+    else
+        priorGravity.reset();
     stagedWake = false;
 }
 } // namespace omg::physics::rigid

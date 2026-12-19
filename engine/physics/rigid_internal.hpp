@@ -23,6 +23,7 @@ struct Piece {
 struct Properties {
     BodyId id;
     bool indexed, continuous, allowSleep;
+    bool shapeChanged = true;
     float halfThickness;
     std::vector<Piece> pieces;
     M inverse;
@@ -37,7 +38,6 @@ inline bool responds(const Properties &body, const Properties &other) {
 
 // Buffers are sized once, indexed by count and reset by moving the cursors.
 // Contact history and event publication have separate committed pages.
-struct Surface;
 struct Candidate {
     Point point;
     V normal;
@@ -95,13 +95,14 @@ struct Pages {
     Pages(Budget b, std::pmr::memory_resource &r)
         : pairs(b.pairs, &r), first(b.points, &r), second(b.points, &r), rows(b.rows / 3, &r),
           blocks(b.rows / 3, &r), events(b.events, &r), surfaces(b.pairs, &r), order(b.rows / 3, &r),
-          color(b.rows / 3, &r), offsets(2 * (b.rows / 3) + 2, &r) {}
+          color(b.rows / 3, &r), offsets(b.rows / 3 + 2, &r) {}
 };
 
 struct Island {
     BodyId root;
     double quiet{};
     bool sleeping{}, waking{};
+    Index head = UINT32_MAX, next = UINT32_MAX;
     Index parent{}, size{}, begin{}, end{};
     std::uint64_t mask{};
     bool supported{}, stable{};
@@ -152,7 +153,9 @@ struct World::Impl {
         return active | std::views::transform([this](Index j) -> State & { return states[j]; });
     }
     Index lookup(BodyHandle) const;
-    void wake(BodyId root);
+    void wake(Index);
+    void indexAtRest(const State &);
+    bool crossesSleeper(Index, Index) const;
     bool asleep(Index i) const { return islands[i].sleeping && !islands[i].waking; }
     void collectActive();
     void partition(std::size_t count, Result &);
@@ -162,7 +165,7 @@ struct World::Impl {
     std::size_t pairs(bool &restart);
     bool restart{};
     bool stagedWake{};
-    void rollbackWake();
+    void rollback();
     void wakeAll();
     void wakeSupport(Index);
     Array<Contact> history;
@@ -202,6 +205,7 @@ struct World::Impl {
     void updateOrientation(Index);
     void freeze();
     std::optional<std::uint64_t> staticEpoch;
+    std::uint64_t scene{};
     void commit(Array<Contact> &last, Budget used);
 };
 

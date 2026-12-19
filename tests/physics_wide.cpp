@@ -88,7 +88,7 @@ TEST(PhysicsIslands, Node4SlabsMatchScalarOnClosedEdges) {
         }
     // Leave a partial last packet as well as completely full interior nodes.
     triangles.pop_back();
-    const auto scene = cook({1, 2}, 3, {origin, glm::dmat3(1.)}, triangles);
+    const auto scene = cook({1, 2, 0, 0, 0, 0, 0}, 3, {origin, glm::dmat3(1.)}, triangles);
     std::mt19937 rng(7363);
     const auto draw = [&]() { return static_cast<double>(rng() % 35001) / 1000. - 1.; };
     std::array<Sample, 256> samples;

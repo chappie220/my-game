@@ -177,7 +177,7 @@ Status World::Impl::integrate(const StepView &view, Result &result) try {
         const auto &hit = *search.earliest;
         for (auto i : {hit.a, hit.b}) {
             if (i != fixed && asleep(i)) {
-                wake(islands[i].root);
+                wake(i);
                 restart = true;
                 return Status::advanced;
             }

@@ -4,6 +4,7 @@
 #include <exception>
 #include <memory_resource>
 #include <thread>
+#include <utility>
 #if defined(_M_X64) || defined(__SSE2__)
 #include <emmintrin.h>
 #endif
@@ -99,7 +100,7 @@ class Workers {
         std::exception_ptr error;
         for (unsigned i = 0; i < width; ++i)
             if (lanes[i].error)
-                error = std::move(lanes[i].error);
+                error = std::exchange(lanes[i].error, nullptr);
         if (error)
             std::rethrow_exception(error);
     }
