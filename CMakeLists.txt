@@ -56,6 +56,7 @@ if(BUILD_TESTING)
 endif()
 include(engine/foundation.cmake)
 add_library(omg_physics engine/physics/sphere_island.cpp engine/physics/dynamic_tree.cpp
+    engine/physics/character_controller.cpp
     engine/physics/rigid_geometry.cpp engine/physics/rigid_collision.cpp
     engine/physics/snapshot_exchange.cpp engine/physics/rigid_islands.cpp engine/physics/physics_space.cpp
     engine/physics/rigid_world.cpp engine/physics/rigid_solver.cpp
@@ -66,6 +67,7 @@ target_compile_options(omg_physics PRIVATE ${omg_precise})
 if(MSVC)
   target_compile_options(omg_physics PRIVATE $<$<CONFIG:Release>:/Ob3>)
 endif()
+add_executable(omg_physics_bench tools/physics_bench.cpp)
 add_executable(omg_physics_bench tools/physics_bench.cpp)
 target_link_libraries(omg_physics_bench PRIVATE omg_physics)
 add_executable(omg_island_bench tools/island_bench.cpp)
@@ -78,6 +80,7 @@ if(BUILD_TESTING)
   add_executable(omg_island_tests tests/physics_islands.cpp tests/physics_snapshot.cpp
       tests/physics_space.cpp tests/physics_wide.cpp)
   target_link_libraries(omg_island_tests PRIVATE omg_physics GTest::gtest_main)
+  gtest_discover_tests(omg_island_tests DISCOVERY_MODE PRE_TEST)
   gtest_discover_tests(omg_island_tests DISCOVERY_MODE PRE_TEST)
   add_executable(omg_streaming_tests tests/physics_streaming.cpp tests/physics_chunk.cpp
       tests/physics_pages.cpp tests/physics_continuous.cpp)
