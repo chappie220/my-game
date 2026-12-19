@@ -250,6 +250,7 @@ TEST(PhysicsIslands, MiddleTierReportsPendingMovement) {
     bubble.add(body, 1);
     ASSERT_EQ(bubble.update(0, anchor, covered), BubbleStatus::ready);
     EXPECT_EQ(bubble.update(1, anchor, pending), BubbleStatus::waitingForCoverage);
+    EXPECT_EQ(bubble.update(2, anchor, pending), BubbleStatus::waitingForCoverage);
     EXPECT_EQ(bubble.update(300, anchor, covered), BubbleStatus::ready);
     EXPECT_EQ(bubble.record(17)->state.pose.center, body.pose.center);
 }

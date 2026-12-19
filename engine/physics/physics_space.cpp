@@ -234,12 +234,12 @@ BubbleStatus PhysicsBubble::update(std::uint64_t tick, D observer, const Coverag
                 throw std::invalid_argument("world record ahead of bubble clock");
             // Only the middle tier advances kinematically. A dormant or
             // frozen interval never accumulates any integration debt.
-            if (!frozen_ && e.tier == Level::Street && tick > record->tick) {
-                const double elapsed = dt_ * double(tick - record->tick);
+            if (e.tier == Level::Street && (frozen_ || tick > record->tick)) {
+                const double elapsed = frozen_ ? dt_ : dt_ * double(tick - record->tick);
                 const D next = state.pose.center + D(state.velocity) * elapsed;
                 if (coverage({state.pose.center, next, e.radius + .0005f}) == Coverage::pending)
                     pending = true;
-                else {
+                else if (!frozen_) {
                     state.pose.center = next;
                     const double rate = glm::length(D(state.spin));
                     if (rate > 0) {
