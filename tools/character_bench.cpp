@@ -1,5 +1,5 @@
 #include "engine/memory/counting_resource.hpp"
-#include "engine/physics/character_locomotion.hpp"
+#include "engine/physics/character_coupling.hpp"
 #include "tools/physics_allocations.hpp"
 #include <array>
 #include <chrono>
@@ -63,6 +63,14 @@ struct Probes {
     }
 };
 
+std::size_t mount(StaticTable &table, const std::vector<WorldTriangle> &faces, D origin) {
+    const Command command = Mount{{0, 1}, cook({1, 1}, 1, {origin, glm::dmat3(1)}, faces)};
+    PagePair pages(1);
+    if (seal(pages, {1, 1, {&command, 1}}) != Publish::accepted || commit(table, pages, 1) != Commit::applied)
+        throw std::runtime_error("course mount failed");
+    return faces.size();
+}
+
 std::size_t mountCourse(StaticTable &table, bool mixed) {
     std::vector<WorldTriangle> faces;
     auto quad = [&](D a, D b, D c, D d) {
@@ -122,17 +130,33 @@ std::size_t mountCourse(StaticTable &table, bool mixed) {
                 quad({a, y, deck}, {b, y, deck}, {b, y, deck + 6}, {a, y, deck + 6});
             }
     }
-    const Command mount = Mount{{0, 1}, cook({1, 1}, 1, {anchor, glm::dmat3(1)}, faces)};
-    PagePair pages(1);
-    if (seal(pages, {1, 1, {&mount, 1}}) != Publish::accepted || commit(table, pages, 1) != Commit::applied)
-        throw std::runtime_error("course mount failed");
-    return faces.size();
+    return mount(table, faces, anchor);
+}
+
+// Cabin-local metres; the vehicle itself starts at the world anchor.
+std::size_t mountCabin(StaticTable &table) {
+    std::vector<WorldTriangle> faces;
+    auto quad = [&](D a, D b, D c, D d) {
+        faces.push_back({a, b, c, faces.size()});
+        faces.push_back({a, c, d, faces.size()});
+    };
+    for (int x = -8; x < 7; ++x)
+        for (int y = -4; y < 4; ++y) {
+            const D p(x * .5, y * .5, 0);
+            quad(p, p + D(.5, 0, 0), p + D(.5, .5, 0), p + D(0, .5, 0));
+        }
+    quad({3.5, -2, 0}, {3.5, -2, 3}, {3.5, 2, 3}, {3.5, 2, 0});
+    return mount(table, faces, {});
 }
 
 struct Sample {
     double us;
     D foot;
     std::optional<State> state;
+    double totalUs{};
+    float angle{};
+    unsigned applied{};
+    bool doorBlocked{};
 };
 using Trace = std::array<Sample, samples>;
 
@@ -235,21 +259,114 @@ unsigned measureLocomotion(const StaticView &scene, const Gravity &gravity,
     return traversals;
 }
 
-bool run(unsigned round, std::ofstream &raw, bool mixed) {
-    StaticTable table(Grid{anchor - D(mixed ? 10 : 8), mixed ? 48. : 32., {1, 1, 1}}, 1);
-    const auto triangles = mountCourse(table, mixed);
+struct Cabin {
+    World world{33, {64, 128, 384, 0}};
+    CharacterCoupling player{1, CharacterPose{anchor}};
+    static constexpr float openAngle = -1.57079633f;
+    DoorLeaf door{{D(-1.5, -.86, 0)}, {{0, .86f, 1.05f}, {.03f, .86f, 1.05f}},
+                  {{0, 1.58f, 1.02f}, {.096f, .083f, .061f}}, openAngle};
+
+    // A rotating lift accelerates from rest to 132 m/s during the trial.
+    static LocalGrid lift(double seconds) {
+        const double a = .03 * seconds;
+        const glm::dmat3 axes{{std::cos(a), std::sin(a), 0}, {-std::sin(a), std::cos(a), 0}, {0, 0, 1}};
+        return {{anchor + D(0, 0, 1.1 * seconds * seconds), axes},
+                {0, 0, 2.2 * seconds}, {0, 0, .03}, {0, 0, 2.2}, {}};
+    }
+
+    Cabin() {
+        Body crate{2, {{Box{{.5f, .8f, .625f}}}}, {D(2.93, 0, .626)}};
+        crate.parts.front().density = 80.f; // 160 kg, 7 cm before the rear stop
+        world.create(std::move(crate));
+        for (unsigned i = 0; i < 32; ++i) {
+            Body post{3 + i, {{Box{{.1f, .1f, 1.4f}}}}, {D(-3.8 + .45 * (i / 2), i % 2 ? 1.9 : -1.9, 1.4)}};
+            post.motion = Motion::fixed;
+            world.create(std::move(post));
+        }
+        player.enter(lift(0));
+    }
+
+    unsigned measure(const StaticView &scene, const LocomotionEnvironment &env, Trace &trace) {
+        enum class Leg { push, approachDoor, close, reopen };
+        Leg leg = Leg::push;
+        unsigned presses{}, traversals{};
+        std::span<const PushRequest> pending;
+        for (unsigned tick = 0; tick < warmup + samples; ++tick) {
+            const auto begin = Clock::now();
+            const auto grid = lift(double(tick) / 60.);
+            const Gravity gravity(grid, D(0, 0, -9.81));
+            for (const auto &request : pending) {
+                const float magnitude = glm::length(request.impulse);
+                if (request.tick + 1 != tick || !(magnitude > 0 && magnitude <= 20.0001f) ||
+                    world.impulseAt(request.target, request.impulse, request.point) != ImpulseStatus::applied)
+                    throw std::runtime_error("invalid deferred push");
+            }
+            const auto applied = unsigned(pending.size());
+            if (world.step(gravity, scene).status != Status::advanced)
+                throw std::runtime_error("rigid cabin failed to advance");
+
+            const D foot = player.controller().current().foot;
+            if (leg == Leg::approachDoor && foot.x <= -.64)
+                leg = Leg::close;
+            const float drive = leg == Leg::push ? 1.f : leg == Leg::approachDoor ? -1.f : 0.f;
+            const float target = leg == Leg::close ? std::min(0.f, door.angle() + .07f)
+                                                   : std::max(openAngle, door.angle() - .07f);
+            const auto start = Clock::now();
+            const auto result = player.step(scene, world, gravity, env, {{drive, 0, 0}}, DoorMotion{door, target});
+            const auto end = Clock::now();
+            const D p = player.controller().current().foot;
+            if (result.movement.status != CharacterStepStatus::advanced ||
+                !(p.x > -1.5 && p.x < 3 && std::abs(p.y) < .5 && std::abs(p.z) < .02)) {
+                std::fprintf(stderr, "tick=%u status=%d leg=%d foot=(%.6f,%.6f,%.6f) door=%f\n", tick,
+                             int(result.movement.status), int(leg), p.x, p.y, p.z, door.angle());
+                throw std::runtime_error("invalid coupled step");
+            }
+            pending = result.pushes;
+            const bool blocked = result.door == DoorStatus::doorBlocked;
+            if (leg == Leg::push && !pending.empty() && ++presses == 18) {
+                if (p.x < 1.5)
+                    throw std::runtime_error("did not reach cargo");
+                presses = 0;
+                leg = Leg::approachDoor;
+            } else if (leg == Leg::close && blocked) {
+                leg = Leg::reopen;
+            } else if (leg == Leg::reopen && door.angle() <= openAngle + .00001f) {
+                if (tick >= warmup)
+                    ++traversals;
+                leg = Leg::push;
+            }
+            if (tick >= warmup)
+                trace[tick - warmup] = {std::chrono::duration<double, std::micro>(end - start).count(),
+                                       p, std::nullopt, std::chrono::duration<double, std::micro>(end - begin).count(),
+                                       door.angle(), applied, blocked};
+            if (tick + 1 == warmup + samples)
+                player.leave(grid);
+        }
+        return traversals;
+    }
+};
+
+bool run(unsigned round, std::ofstream &raw, bool mixed, bool coupling) {
+    const D origin = coupling ? D(-8) : anchor - D(mixed ? 10 : 8);
+    StaticTable table(Grid{origin, mixed ? 48. : 32., {1, 1, 1}}, 1);
+    const auto triangles = coupling ? mountCabin(table) : mountCourse(table, mixed);
     const auto scene = table.view();
     const Gravity gravity(glm::vec3(0, 0, -9.81f));
     LocomotionEnvironment environment;
-    environment.water = pool;
+    if (mixed)
+        environment.water = pool;
     Trace trace;
     Probes probes;
     probes.verify();
+    std::optional<Cabin> cabin;
+    if (coupling)
+        cabin.emplace();
     const auto beforePmr = probes.pmr.allocations(), beforeNew = newCalls.load();
 #if defined(_MSC_VER) && defined(_DEBUG)
     const auto beforeCrt = crtCalls.load();
 #endif
-    const unsigned traversals = mixed ? measureLocomotion(scene, gravity, environment, trace)
+    const unsigned traversals = coupling ? cabin->measure(scene, environment, trace)
+                              : mixed ? measureLocomotion(scene, gravity, environment, trace)
                                       : measureKernel(scene, gravity, trace);
     const auto pmr = probes.pmr.allocations() - beforePmr, heap = newCalls.load() - beforeNew;
 #if defined(_MSC_VER) && defined(_DEBUG)
@@ -260,10 +377,14 @@ bool run(unsigned round, std::ofstream &raw, bool mixed) {
     const std::string crtReport = "unavailable";
     const bool allocated = pmr || heap;
 #endif
-    std::array<double, samples> timings;
+    std::array<double, samples> timings, totals;
+    unsigned pushes{}, blocks{};
     std::array<unsigned, 8> counts{};
     for (unsigned i = 0; i < samples; ++i) {
-        const auto &[us, p, state] = trace[i];
+        const auto &[us, p, state, total, angle, applied, blocked] = trace[i];
+        totals[i] = total;
+        pushes += applied;
+        blocks += blocked;
         timings[i] = us;
         if (state)
             ++counts[unsigned(*state)];
@@ -271,6 +392,8 @@ bool run(unsigned round, std::ofstream &raw, bool mixed) {
             raw << round << ',' << i << ',' << us << ',' << p.x << ',' << p.y << ',' << p.z;
             if (state)
                 raw << ',' << unsigned(*state);
+            if (coupling)
+                raw << ',' << total << ',' << angle << ',' << applied << ',' << blocked;
             raw << '\n';
         }
     }
@@ -281,8 +404,14 @@ bool run(unsigned round, std::ofstream &raw, bool mixed) {
     if (mixed)
         for (unsigned count : counts)
             std::printf(",%u", count);
+    if (coupling) {
+        std::ranges::sort(totals);
+        std::printf(",%.3f,%.3f,%.3f,%u,%u", totals[samples / 2 - 1], totals[samples * 95 / 100 - 1],
+                    totals.back(), pushes, blocks);
+    }
     std::puts("");
-    if (traversals < (mixed ? 2u : 8u) || (mixed && std::ranges::min(counts) == 0)) {
+    if (traversals < (mixed || coupling ? 2u : 8u) || (mixed && std::ranges::min(counts) == 0) ||
+        (coupling && (!pushes || !blocks))) {
         const D p = trace.back().foot;
         std::fprintf(stderr, "insufficient progress, last foot=(%.6f,%.6f,%.6f)\n", p.x, p.y, p.z);
         return false;
@@ -290,27 +419,30 @@ bool run(unsigned round, std::ofstream &raw, bool mixed) {
 #ifdef _DEBUG
     return !allocated; // CRT instrumentation is not the Release timing gate.
 #else
-    return !allocated && p95 <= 150.;
+    return !allocated && p95 <= (coupling ? 180. : 150.);
 #endif
 }
 } // namespace
 
 int main(int argc, char **argv) try {
     const bool mixed = argc > 1 && std::string_view(argv[1]) == "--locomotion";
-    const int path = mixed ? 2 : 1;
+    const bool coupling = argc > 1 && std::string_view(argv[1]) == "--coupling";
+    const int path = mixed || coupling ? 2 : 1;
     if (argc > path + 1)
-        throw std::invalid_argument("usage: omg_character_bench [--locomotion] [samples.csv]");
+        throw std::invalid_argument("usage: omg_character_bench [--locomotion|--coupling] [samples.csv]");
     std::ofstream raw;
     if (argc > path) {
         raw.exceptions(std::ios::badbit | std::ios::failbit);
         raw.open(argv[path]);
-        raw << "round,tick,us,x,y,z" << (mixed ? ",state\n" : "\n");
+        raw << "round,tick,us,x,y,z"
+            << (mixed ? ",state\n" : coupling ? ",total_us,angle,applied,door_blocked\n" : "\n");
     }
     std::printf("round,triangles,warmup,samples,traversals,p50_us,p95_us,max_us,pmr_allocs,new_calls,crt_allocs");
-    std::puts(mixed ? ",grounded,sliding,airborne,mantle,vault,wading,swimming,underwater" : "");
+    std::puts(mixed ? ",grounded,sliding,airborne,mantle,vault,wading,swimming,underwater"
+              : coupling ? ",total_p50_us,total_p95_us,total_max_us,applied,door_blocked" : "");
     bool ok = true;
     for (unsigned round = 1; round <= 3; ++round)
-        ok &= run(round, raw, mixed);
+        ok &= run(round, raw, mixed, coupling);
     if (raw.is_open())
         raw.close();
     return ok ? EXIT_SUCCESS : EXIT_FAILURE;
