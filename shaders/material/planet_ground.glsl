@@ -74,8 +74,9 @@ void planetGroundSurface(vec3 geom, vec4 climate, float elevation, float pixel, 
     float aa = .035 + min(.21,.65*dh);
     float saline = 1.-smoothstep(2.,6.,elevation);
     bool submerged = scene.weatherSurface.w < 0.;
-    water = submerged ? 0. : mix(smoothstep(.16,.53,surfaceData.x),
-                                 1.-smoothstep(-aa,aa,shore),saline);
+    float inland = smoothstep(.16,.5,surfaceData.x);
+    float ocean = 1.-smoothstep(-aa,aa,shore);
+    water = submerged ? 0. : max(inland,ocean);
     float damp = 1.-smoothstep(.30,1.80,shore+.22*fine);
     float stone = smoothstep(.22,.63,slope+.29*mottling+.20*curvature);
     float rock = max(stone,substrate.x);
@@ -91,7 +92,7 @@ void planetGroundSurface(vec3 geom, vec4 climate, float elevation, float pixel, 
         (1.-snow)*(1.-rock)*sand*(1.-damp),dry*gravel,
         dry*(1.-gravel)*(1.-green)*(.55+.45*substrate.y),
         rock*(1.-snow),snow,(1.-snow)*(1.-rock)*sand*damp);
-    float coast = saline*(1.-rock);
+    float coast = saline*(1.-rock)*(1.-inland);
     coverage = detail;
     orm = vec4(1.,1.,0.,1.);
     albedo *= 1.+detail*(.42*macro+.31*patchNoise);
@@ -138,11 +139,14 @@ void planetGroundSurface(vec3 geom, vec4 climate, float elevation, float pixel, 
         waves += vec2(grain(q,1.,pixel),grain(q+23.,1.,pixel))*.16;
         waves += vec2(grain(q,4.,pixel),grain(q+43.,4.,pixel))*.12;
         N = normalize(mix(N,scene.sky.xyz+waves.x*T+waves.y*B,water));
-        float depth = mix(6.*max(0.,surfaceData.x-.5),max(0.,-shore),saline);
+        float depth = max(-shore,6.*max(0.,surfaceData.x-.5));
         vec3 column = mix(vec3(.043,.29,.245),vec3(.006,.054,.136),1.-exp(-depth*.31));
         // The opaque water skin and the bed share this draw. Integrate
         // transmittance over the shallow column without a second depth layer.
+        // Even the shallowest lake/river vertices have a water tint
+        // from the hydraulic survey, independent of their altitude.
         vec3 coastal = mix(albedo,column,1.-exp(-depth*2.7));
+        coastal = mix(coastal,vertexColor,inland);
         float wash = 1.-smoothstep(.02,.16,abs(shore+.08*waves.y));
         float bubbles = grain(p,16.,pixel);
         float foam = wash*smoothstep(-.30,.28,fine+waves.x+.56*bubbles)*coast*detail;

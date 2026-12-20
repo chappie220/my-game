@@ -711,6 +711,7 @@ void main() {
         vec4 field = mix(mix(unpackUnorm4x8(c.x), unpackUnorm4x8(c.y), texCoord.x),
                          mix(unpackUnorm4x8(c.z), unpackUnorm4x8(c.w), texCoord.x), texCoord.y);
         float land = 1. - smoothstep(.08,.6,surfaceData.x);
+        if (groundPBR) land *= smoothstep(-.12,.12,elevation);
         wet = field.x * land;
         vec3 leaves = mix(vec3(.062,.175,.038), vec3(.44,.169,.037),field.w);
         vec3 seasonal = mix(vec3(.32,.215,.114), leaves, smoothstep(.02,.53,field.z));

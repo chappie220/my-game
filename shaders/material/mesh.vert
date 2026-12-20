@@ -70,6 +70,9 @@ void main() {
         // a small offset around 1.0 to keep shoreline derivatives stable.
         ecology.w += substrate.w;
         substrate.w = (legacyMetalRough.y-1.)*65536.;
+        // Separate inland free surfaces BEFORE interpolation. A triangle with
+        // one ocean vertex must not leak a barycentric mask onto the beach.
+        surfaceData.x = substrate.w>0. && legacyMetalRough.x>=.5 ? legacyMetalRough.x : 0.;
     }
     // Only legacy tiles use the interior projection marker. Authored
     // maps and cutouts use the same mesh UVs as the shadow pass.
