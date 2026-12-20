@@ -59,6 +59,12 @@ Power transmission(Vehicle &v, float dt, double speed) {
             shaft += out.wheels[i].omega;
             ++driven;
         }
+    if (out.fault != EngineFault::none) {
+        out.rpm = 0;
+        out.brakeLights = v.input.brake > 0 || v.input.handbrake;
+        v.nextDelay = v.shiftDelay;
+        return {0, 0, v.input.brake};
+    }
     shaft /= driven;
     int gear = std::min(out.gear, int(d.gears)); // a gearbox exchange can reduce the number of gears
     const bool changing = v.input.reverse != (gear < 0);
@@ -190,7 +196,8 @@ void Vehicle::updateReach() {
 }
 std::optional<rigid::World::TrialMotion> solve(Vehicle &v, const rigid::State &body,
                                                const rigid::StaticView &view, V gravity,
-                                               RoadWeather weather, Wrench extra, float dt) {
+                                               RoadWeather weather, Wrench extra, float dt,
+                                               const WaterQuery *water, std::uint64_t tick) {
     const auto &s = v.spec;
     const auto &pose = body.current;
     const glm::dmat3 axes = glm::mat3_cast(glm::normalize(glm::dquat(pose.rotation)));
@@ -209,20 +216,14 @@ std::optional<rigid::World::TrialMotion> solve(Vehicle &v, const rigid::State &b
         return {};
     auto &out = v.trial;
     out = v.current;
-    const double speed = glm::dot(axes[0], D(body.velocity));
-    const auto power = transmission(v, dt, speed);
-    const double mu = (1. - .34 * weather.wetness) * (1. - .61 * weather.snow) * (1. - .86 * weather.glaze);
-    std::array<Patch, maxWheels> patches{};
+    out.waterDepth = out.intakeDepth = out.submergence = out.thrust = 0;
+    out.restart = RestartResult::none;
+    // Use this tick's actual suspension stroke for both displaced volume
+    // and tire response, including the first tick after a wheel edit.
+    std::array<std::optional<rigid::Hit>, maxWheels> hits;
     for (unsigned i = 0; i < s.count; ++i) {
-        auto &p = patches[i];
         const auto &w = s.wheels[i];
         auto &wheel = out.wheels[i];
-        const float target =
-            w.steering
-                ? float(v.input.steer * w.maxSteer / (1 + speed * speed / (s.steerSpeed * s.steerSpeed)))
-                : 0;
-        const float change = dt * (std::abs(target) < std::abs(wheel.steer) ? s.returnRate : s.steerRate);
-        wheel.steer += std::clamp(target - wheel.steer, -change, change);
         const D axis = axes * D(w.axis);
         const auto ray =
             rigid::WorldRay{pose.center + axes * D(w.mount - s.com), axis, double(w.travel) + w.radius};
@@ -230,14 +231,54 @@ std::optional<rigid::World::TrialMotion> solve(Vehicle &v, const rigid::State &b
         if (std::holds_alternative<rigid::Pending>(result))
             return {};
         wheel.compression = 0;
+        wheel.waterDepth = 0;
+        if (auto *hit = std::get_if<rigid::Hit>(&result);
+            hit && glm::dot(hit->normal, axis) < -.25 && glm::dot(hit->normal, axes[2]) > .1) {
+            hits[i] = *hit;
+            wheel.compression = float(w.travel - std::max(0., hit->distance - w.radius));
+        }
+    }
+    if (water) {
+        Wrench fluidForce;
+        if (fluid(v, body, *water, tick, gravity, fluidForce, dt) == Coverage::pending)
+            return {};
+        m.velocity += D(fluidForce.force) * (double(dt) / s.mass);
+        m.spin += inv * D(fluidForce.torque) * double(dt);
+    } else if (v.restartRequested || v.current.waterDepth > 0)
+        ignition(v, dt);
+    if (!s.count) {
+        out.reverseLights = v.input.reverse;
+        out.gear = v.input.reverse ? -1 : 1;
+        out.brakeLights = v.input.brake > 0;
+        out.rpm =
+            out.fault == EngineFault::none ? std::lerp(s.drive.idle, s.drive.redline, v.input.throttle) : 0;
+        return rigid::World::TrialMotion{v.body, V(m.velocity), V(m.spin)};
+    }
+    const double speed = glm::dot(axes[0], D(body.velocity));
+    auto power = transmission(v, dt, speed);
+    if (s.marine && out.thrust != 0) {
+        // Share the same drive demand during the shore transition.
+        power.torque *= 1. - std::min(1., double(out.submergence) * 2.);
+    }
+    const double mu = (1. - .34 * weather.wetness) * (1. - .61 * weather.snow) * (1. - .86 * weather.glaze);
+    std::array<Patch, maxWheels> patches{};
+    for (unsigned i = 0; i < s.count; ++i) {
+        auto &p = patches[i];
+        const auto &w = s.wheels[i];
+        auto &wheel = out.wheels[i];
+        const float target = w.steering ? float(v.input.steer * w.maxSteer * w.steerRatio /
+                                                (1 + speed * speed / (s.steerSpeed * s.steerSpeed)))
+                                        : 0;
+        const float change = dt * (std::abs(target) < std::abs(wheel.steer) ? s.returnRate : s.steerRate);
+        wheel.steer += std::clamp(target - wheel.steer, -change, change);
+        const D axis = axes * D(w.axis);
         wheel.load = wheel.friction = wheel.slip = wheel.slipAngle = 0;
         wheel.contact = WheelContactState::airborne;
         wheel.absActive = wheel.tcsActive = false;
         double torque = w.driven ? power.torque : 0;
         const bool park = w.parking && v.input.handbrake;
         double braking = park ? w.brakeTorque : power.brake * w.brakeTorque + (w.driven ? power.regen : 0);
-        if (auto *hit = std::get_if<rigid::Hit>(&result);
-            hit && glm::dot(hit->normal, axis) < -.25 && glm::dot(hit->normal, axes[2]) > .1) {
+        if (const auto &hit = hits[i]) {
             const D r = hit->point - pose.center, n = hit->normal;
             const D heading = axes * D(std::cos(wheel.steer), std::sin(wheel.steer), 0);
             const D side = glm::normalize(glm::cross(n, heading));
@@ -253,7 +294,6 @@ std::optional<rigid::World::TrialMotion> solve(Vehicle &v, const rigid::State &b
             const double stroke = hit->distance - w.radius;
             const double length = std::max(0., stroke);
             p.stopSpeed = glm::dot(axis, n) * stroke * (stroke < 0 ? .15 : 1.) / dt;
-            wheel.compression = float(w.travel - length);
             p.speed = std::abs(p.forward.speed(m));
             const double support = s.mass * 9.81 / s.count + w.spring * (w.staticLength - length);
             const double damper = p.normal.speed(m) < 0 ? w.compression : w.rebound;

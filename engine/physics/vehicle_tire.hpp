@@ -11,8 +11,13 @@ struct Vehicle {
     VehicleSnapshot previous{}, current{}, trial{};
     float shiftDelay{}, nextDelay{};
     float reach{};
+    bool restartRequested{};
     void updateReach();
 };
+Coverage fluid(Vehicle &, const rigid::State &, const WaterQuery &, std::uint64_t tick, glm::vec3 gravity,
+               Wrench &, float dt);
+void ignition(Vehicle &, float dt);
 std::optional<rigid::World::TrialMotion> solve(Vehicle &, const rigid::State &, const rigid::StaticView &,
-                                               glm::vec3 gravity, RoadWeather, Wrench, float dt);
+                                               glm::vec3 gravity, RoadWeather, Wrench, float dt,
+                                               const WaterQuery *, std::uint64_t tick);
 } // namespace omg::physics::vehicle::detail

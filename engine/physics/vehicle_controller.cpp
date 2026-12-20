@@ -50,6 +50,8 @@ struct VehicleSystem::Impl {
                 throw std::logic_error("vehicle handle invalidated during dispatch");
         } else if (auto *i = std::get_if<VehicleInput>(&a))
             v.input = controls(*i);
+        else if (std::holds_alternative<RestartEngine>(a))
+            v.restartRequested = true;
         else if (auto *imp = std::get_if<ApplyImpulse>(&a)) {
             if (!finite(imp->impulse) || !finite(imp->point))
                 throw std::invalid_argument("invalid vehicle impulse");
@@ -148,6 +150,16 @@ rigid::BodyHandle VehicleSystem::chassis(VehicleHandle h) const {
 
 StepStatus VehicleSystem::step(const rigid::Gravity &gravity, const rigid::StaticView &view,
                                RoadWeather weather) {
+    return advance(gravity, view, weather, nullptr);
+}
+StepStatus VehicleSystem::step(const rigid::Gravity &gravity, const rigid::StaticView &view,
+                               RoadWeather weather, const WaterQuery &water) {
+    if (!water)
+        throw std::invalid_argument("empty water callback");
+    return advance(gravity, view, weather, &water);
+}
+StepStatus VehicleSystem::advance(const rigid::Gravity &gravity, const rigid::StaticView &view,
+                                  RoadWeather weather, const WaterQuery *water) {
     auto &x = *impl_;
     const auto schedule = x.world.schedule();
     const float dt = float(schedule.fixedDelta);
@@ -172,8 +184,8 @@ StepStatus VehicleSystem::step(const rigid::Gravity &gravity, const rigid::Stati
             external.force += a.force;
             external.torque += a.torque;
         }
-        auto motion = detail::solve(v, *body, view, gravity.at(body->current.center, body->velocity),
-                                    weather, external, dt);
+        const auto g = gravity.at(body->current.center, body->velocity);
+        auto motion = detail::solve(v, *body, view, g, weather, external, dt, water, x.world.revision());
         if (motion)
             x.motions.push_back(*motion);
         else
@@ -195,6 +207,7 @@ StepStatus VehicleSystem::step(const rigid::Gravity &gravity, const rigid::Stati
         v.current.velocity = state.velocity;
         v.current.spin = state.spin;
         v.pending = {};
+        v.restartRequested = false;
         v.shiftDelay = v.nextDelay;
     });
     return status;
@@ -215,6 +228,11 @@ VehicleSnapshot interpolate(const VehicleSnapshot &a, const VehicleSnapshot &b, 
     out.velocity = a.velocity + (b.velocity - a.velocity) * u;
     out.spin = a.spin + (b.spin - a.spin) * u;
     out.rpm = std::lerp(a.rpm, b.rpm, u);
+    out.submergence = std::lerp(a.submergence, b.submergence, u);
+    out.intakeDepth = std::lerp(a.intakeDepth, b.intakeDepth, u);
+    out.waterDepth = std::lerp(a.waterDepth, b.waterDepth, u);
+    out.exposure = std::lerp(a.exposure, b.exposure, u);
+    out.thrust = std::lerp(a.thrust, b.thrust, u);
     for (unsigned i = 0; i < b.count; ++i) {
         const auto &l = a.wheels[i], &r = b.wheels[i];
         auto &w = out.wheels[i];
@@ -226,6 +244,7 @@ VehicleSnapshot interpolate(const VehicleSnapshot &a, const VehicleSnapshot &b, 
         w.slipAngle = std::lerp(l.slipAngle, r.slipAngle, u);
         w.load = std::lerp(l.load, r.load, u);
         w.friction = std::lerp(l.friction, r.friction, u);
+        w.waterDepth = std::lerp(l.waterDepth, r.waterDepth, u);
     }
     return out;
 }
