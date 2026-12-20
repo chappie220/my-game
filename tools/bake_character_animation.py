@@ -154,9 +154,9 @@ def rest_pose(bind, t, seated):
 # Seconds, source name, loop. All game travel belongs to the controller.
 CLIPS = {
     "idle": (3.4, None, True),
-    "walk": (1., "Walk_forwards", True),
-    "jog": (.70, "Run_jog_forwards", True),
-    "sprint": (.56, "Run_sprint", True),
+    "walk": (1., None, True),
+    "jog": (.70, None, True),
+    "sprint": (.56, None, True),
     "crouch_idle": (3., "Idle_crouching", True),
     "crouch_walk": (1.1, "Walk_crouched_forwards", True),
     "jump": (.28, "Jump_take_off", False),
@@ -170,7 +170,7 @@ CLIPS = {
     "seated": (3., None, True),
 }
 # Stride distance and planted fraction. Phase zero is left heel strike.
-STRIDES = {"walk": (1.35, .5), "jog": (2.31, .30), "sprint": (3.36, .22), "crouch_walk": (1.32, .5)}
+STRIDES = {"crouch_walk": (1.32, .5)}
 
 
 def planted_leg(q, bind, hip, root, target, pitch):
@@ -189,6 +189,113 @@ def planted_leg(q, bind, hip, root, target, pitch):
     q[hip] = compose(inv(q[0]), upper)
     q[hip+1] = compose(inv(upper), lower)
     q[hip+2] = compose(inv(lower), rot(X, pitch))
+
+
+# Contact sheets in glTF model axes, left foot flat at phase zero.
+# Each row is (cycle, forward ankle position, height, toe pitch in degrees).
+# During support the sole travels at -v. After toe-off the heel folds
+# behind the thigh, then the knee leads the recovery into the next plant.
+FOOT = {
+    "walk": [
+        (0, .292, .087, 0), (.46, -.329, .087, 0),
+        (.52, -.366, .148, 22), (.59, -.328, .208, 47),
+        (.67, -.194, .203, 39), (.75, .001, .155, 16),
+        (.83, .192, .143, -3), (.91, .311, .139, -13),
+        (.967, .326, .110, -8)],
+    "jog": [
+        (0, .235, .087, 0), (.25, -.3425, .087, 0),
+        (.32, -.471, .216, 45), (.40, -.545, .347, 77),
+        (.49, -.502, .426, 90), (.58, -.338, .418, 81),
+        (.67, -.100, .349, 53), (.76, .154, .264, 19),
+        (.85, .337, .202, -4), (.915, .364, .164, -10),
+        (.97, .301, .114, -4)],
+    "sprint": [
+        (0, .188, .087, 0), (.165, -.3664, .087, 0),
+        (.24, -.533, .238, 54), (.33, -.643, .403, 81),
+        (.44, -.567, .578, 101), (.54, -.387, .634, 104),
+        (.63, -.133, .544, 80), (.73, .175, .427, 36),
+        (.83, .377, .278, 3), (.89, .394, .202, -6),
+        (.96, .302, .130, -2)],
+}
+
+# Half-stride pelvis height relative to bind, in metres. A walk passes
+# over an extended support leg. Running compresses over that same leg.
+RISE = {
+    "walk": [(0, -.055), (.07, -.060), (.24, -.007), (.36, -.024), (.46, -.053)],
+    "jog": [(0, -.065), (.117, -.111), (.24, -.079), (.374, -.024), (.45, -.041)],
+    "sprint": [(0, -.059), (.078, -.099), (.18, -.073), (.327, -.002), (.425, -.018)],
+}
+
+# Shoulder extension and elbow flexion. The wrist trails the elbow,
+# crossing the hip only after the opposite leg has passed vertical.
+ARM = {
+    "walk": [(0, 21, 13), (.09, 18, 12), (.25, 1, 17), (.43, -16, 21),
+             (.53, -18, 20), (.72, -3, 16), (.90, 17, 13)],
+    "jog": [(0, 38, 71), (.14, 10, 77), (.29, -15, 85), (.415, -27, 78),
+            (.52, -20, 69), (.67, 7, 73), (.83, 38, 76), (.92, 44, 73)],
+    "sprint": [(0, 42, 70), (.12, 15, 79), (.28, -29, 87), (.39, -42, 83),
+               (.50, -27, 73), (.65, 8, 75), (.8, 49, 80), (.89, 57, 76)],
+}
+
+
+def curve(rows, phase, period=1.):
+    """Periodic, shape-preserving Hermite interpolation of authored keys."""
+    t = phase % period
+    i = next(j for j in reversed(range(len(rows))) if rows[j][0] <= t)
+
+    def key(j):
+        cycle, index = divmod(j, len(rows))
+        x, *values = rows[index]
+        return x+period*cycle, values
+
+    (a, p), (b, q), (c, r), (d, s) = (key(j) for j in range(i-1, i+3))
+    u = (t-b)/(c-b)
+
+    def slope(x, y):
+        return 2*x*y/(x+y) if x*y > 0 else 0.
+
+    def hermite(w, x, y, z):
+        chord = (y-x)/(c-b)
+        left = slope((x-w)/(b-a), chord)
+        right = slope(chord, (z-y)/(d-c))
+        return x + u*u*(3-2*u)*(y-x) + (c-b)*u*(1-u)*((1-u)*left-u*right)
+
+    return tuple(map(hermite, p, q, r, s))
+
+
+def stride_pose(bind, name, phase):
+    q = [REST]*len(bind)
+    height, = curve(RISE[name], phase, .5)
+    root = add(bind[0], (0, height, 0))
+    # Pitch, shoulder twist, roll and track width for this gait.
+    pitch, twist, roll, width = {"walk": (0., 4., 1.1, .092),
+                                 "jog": (5., 8., 1.8, .080),
+                                 "sprint": (10., 11., 2., .068)}[name]
+    extension, _ = curve(ARM[name], phase)
+    swing = extension/max(row[1] for row in ARM[name])
+    transfer, = curve([(0, 0.), (.21, 1.), (.5, 0.), (.71, -1.)], phase)
+    q[0] = compose(rot(Y, math.radians(twist*swing)),
+                   compose(rot(X, math.radians(pitch)), rot(Z, math.radians(roll*transfer))))
+    q[1] = compose(inv(q[0]), rot(Y, math.radians(twist*swing*.22)))
+    q[2] = rot(X, math.radians(pitch*.13))
+    for side, _, shoulder, wrist in SIDES:
+        t = (phase + (.5 if side < 0 else 0.)) % 1.
+        z, y, toe = curve(FOOT[name], t)
+        end, last, *_ = FOOT[name][1]
+        if t <= end:
+            z = FOOT[name][0][1] + t/end*(last-FOOT[name][0][1])
+        planted_leg(q, bind, shoulder+2, root, (side*width, y, z), math.radians(toe))
+        extension, flexion = map(math.radians, curve(ARM[name], t))
+        walk = name == "walk"
+        arm = compose(rot(X, extension), rot(Z, -side*(.515 if walk else .49)))
+        # Keep elbows close and carry the hands inward on the forward stroke.
+        inward = -.12 if walk else .14-.24*extension
+        fore = apply(rot(X, extension-flexion), (-side*inward, -1., 0.))
+        forearm = compose(align(apply(arm, sub(bind[wrist], bind[shoulder+1])), fore), arm)
+        q[shoulder] = compose(inv(q[0]), arm)
+        q[shoulder+1] = compose(inv(arm), forearm)
+        hand(q, bind, side, wrist, .04, 1.12 if walk else 1.78)
+    return root, q
 
 
 def contact_pose(name, phase, s, ref, ankle, toe):
@@ -218,9 +325,6 @@ def retarget(bind, name, ref, phase):
     twist = sub(ref["upperarm_l"], ref["upperarm_r"])
     yaw = -.6*math.atan2(twist[2], twist[0])
     lift = .0
-    if name in ("walk", "jog", "sprint"):
-        lean *= .59
-        lift = (root[1]-.97)*.64
     if name in ("crouch_idle", "crouch_walk"):
         lean *= .78
         lift = -.37 + .55*(root[1]-.45)
@@ -242,7 +346,7 @@ def retarget(bind, name, ref, phase):
         forearm = compose(align(apply(arm, sub(bind[w], bind[j+1])), lower), arm)
         q[j] = compose(inv(q[0]), arm)
         q[j+1] = compose(inv(arm), forearm)
-        hand(q, bind, s, w, .07, 1.25 if name in ("jog", "sprint") else 1.)
+        hand(q, bind, s, w, .07, 1.)
         if name in STRIDES or name in ("crouch_idle", "slide"):
             local = (phase + (0. if s == 1 else .5)) % 1.
             ankle, pitch = contact_pose(name, local, s, root, point("foot"), point("ball"))
@@ -299,6 +403,9 @@ def frames(archive, bind, name, source, loop):
         n = len(poses)-1
         for i, points in enumerate(poses):
             yield retarget(bind, name, points, i/n)
+    elif name in FOOT:
+        for i in range(101):
+            yield stride_pose(bind, name, i/100)
     elif name in ("seated", "idle"):
         for i in range(25):
             yield rest_pose(bind, i/24, name == "seated")

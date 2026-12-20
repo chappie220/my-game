@@ -116,6 +116,90 @@ TEST(CharacterPresentation, SolvedSolesLockOnTerrainAndTurningDeck) {
     }
 }
 
+// Measure the actual palette after sampling and terrain IK. A terminal
+// screenshot misses the lowest passing pose and the toe-off transition.
+TEST(CharacterAnimationClip, UprightWalkAndAlternatingRunningStride) {
+    c::Model model(OMG_TEST_CHARACTER_GLB);
+    Track track(Course::flat);
+    const auto scene=track.table.view();
+    const auto asset=omg::loadGltfCharacter(OMG_TEST_CHARACTER_GLB);
+    for(float speed:{1.f,1.35f,3.3f,6.f}) {
+        SCOPED_TRACE(speed);
+        c::CharacterAnimationDriver driver(model.legs({}),model.motions());
+        p::CharacterSnapshot snap;
+        snap.state=p::LocomotionState::Grounded;
+        snap.support=p::Support::grounded;
+        snap.velocity={speed,0,0};
+        snap.current.foot=base+D(-4,0,.001);
+        float lean=0,headPitch=0,low=2,high=0,heel=0,opposed=0;
+        unsigned samples=0;
+        for(unsigned k=0;k<480;++k) {
+            snap.previous=snap.current;
+            snap.current.foot+=D(snap.velocity)*dt;
+            snap.tick=k;
+            const auto frame=driver.update(snap,scene,1.,dt);
+            const auto palette=model.joints({},frame.pose);
+            auto point=[&](unsigned i) {
+                const V v=asset.jointOrigins[i];
+                return V(palette[i]*glm::vec4(-v.x,v.z,v.y,1));
+            };
+            const V hip=point(0);
+            low=std::min(low,hip.z);
+            high=std::max(high,hip.z);
+            lean=std::max(lean,std::abs((point(1)-hip).y));
+            headPitch=std::max(headPitch,std::abs(palette[2][1].z));
+            heel=std::max(heel,point(7).z);
+            const float feet=point(7).y-point(12).y;
+            if(std::abs(feet)>.28f) {
+                ++samples;
+                if(feet*(point(13).y-point(29).y)<0) ++opposed;
+            }
+        }
+        ASSERT_GT(samples,80u);
+        EXPECT_GT(opposed/samples,.80f);
+        EXPECT_LT(high-low,.105f);
+        if(speed<=1.35f) {
+            EXPECT_LT(lean,.025f);
+            EXPECT_LT(headPitch,.05f);
+            EXPECT_GT(low,.84f);
+        } else {
+            EXPECT_GT(heel,speed>5.f?.45f:.33f);
+        }
+        RecordProperty("stride_"+std::to_string(int(speed*100)),
+            std::to_string(lean)+","+std::to_string(low)+","+std::to_string(high)+","+std::to_string(heel));
+    }
+}
+
+TEST(CharacterAnimationClip, WalkStartsFromSupportAndSettlesAfterBraking) {
+    Track track(Course::flat);
+    const auto scene=track.table.view();
+    c::CharacterAnimationDriver driver;
+    p::CharacterSnapshot snap;
+    snap.state=p::LocomotionState::Grounded;
+    snap.support=p::Support::grounded;
+    snap.current.foot=base+D(0,0,.001);
+    const auto advance=[&](float speed) {
+        snap.previous=snap.current;
+        snap.velocity={speed,0,0};
+        snap.current.foot+=D(snap.velocity)/60.;
+        ++snap.tick;
+        return driver.update(snap,scene,1.,1./60.);
+    };
+    for(unsigned count:{11u,29u,40u,53u}) {
+        for(unsigned n=0;n<count;++n) advance(0);
+        const auto start=advance(.3f);
+        EXPECT_TRUE(start.feet[0].locked);
+        EXPECT_FALSE(start.feet[1].locked);
+        for(unsigned n=0;n<count;++n) advance(1.35f);
+        for(unsigned n=0;n<30;++n) advance(0);
+        const auto stopped=advance(0);
+        for(const auto& contact:stopped.feet) {
+            EXPECT_TRUE(contact.locked);
+            EXPECT_LT(std::abs(contact.localAnchor.x-snap.current.foot.x),.035);
+        }
+    }
+}
+
 TEST(CharacterAnimationClip, AnimatedKneeCannotCollapseIntoItsParent) {
     namespace a=omg::animation;
     const auto directory=std::filesystem::path(OMG_TEST_CHARACTER_GLB).parent_path()/"animations";

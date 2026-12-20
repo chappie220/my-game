@@ -39,12 +39,14 @@ BlendPoint MotionGraph::point(State state, float speed) const {
     };
     const auto &c = config_;
     switch (state) {
+    case State::standing:
+        return single(idle);
     case State::ground:
         if (speed < c.walk)
-            return pair(idle, 0, walk, c.walk, .5f, .5f);
+            return pair(idle, 0, walk, c.walk, .46f, .46f);
         if (speed < c.jog)
-            return pair(walk, c.walk, jog, c.jog, .5f, .30f);
-        return pair(jog, c.jog, sprint, c.sprint, .30f, .22f);
+            return pair(walk, c.walk, jog, c.jog, .46f, .25f);
+        return pair(jog, c.jog, sprint, c.sprint, .25f, .165f);
     case State::crouch:
         return pair(crouchIdle, 0, crouchWalk, c.crouch, .5f, .5f);
     case State::swim:
@@ -69,10 +71,16 @@ const LocalPose &MotionGraph::update(State state, float speed, float seconds) {
     if (!(seconds > 0 && speed >= 0 && std::isfinite(speed + seconds)))
         throw std::invalid_argument("invalid animation sample");
     const auto ground = [](State s) { return s == State::ground || s == State::crouch; };
+    if (state == State::ground && speed < .05f)
+        state = State::standing;
     if (state_ != state) {
         previous_ = output_;
         elapsed_ = state_ ? 0 : config_.fadeSeconds;
-        if (!(state_ && ground(*state_) && ground(state)))
+        // Start with the stance foot underneath the pelvis regardless
+        // of where the idle breathing loop happens to be.
+        if (state_ == State::standing && state == State::ground)
+            phase_ = .22f;
+        else if (!(state_ && ground(*state_) && ground(state)))
             phase_ = 0;
         state_ = state;
     }

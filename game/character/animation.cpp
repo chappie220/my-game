@@ -104,6 +104,7 @@ AnimationFrame CharacterAnimationDriver::update(const physics::CharacterSnapshot
     const bool walk=snap.support==physics::Support::grounded &&
                     (state==State::Grounded || state==State::Wading);
     auto& frame=output_;
+    const float previousSpeed=frame.speed;
     const bool first=!lastTick_;
     const bool fresh=lastTick_!=snap.tick;
     lastTick_=snap.tick;
@@ -201,7 +202,9 @@ AnimationFrame CharacterAnimationDriver::update(const physics::CharacterSnapshot
         const bool stance=phase<graph_.stance() || frame.speed<.05f;
         auto& plant=plants_[i];
         const auto& old=plant.contact;
-        const bool keep=stance && old.locked && scene_==scene.scene() &&
+        // Let a trailing foot return under the body when braking to idle.
+        const bool settling=frame.speed<.05f && (previousSpeed>=.05f || pose.gait_weight>.05f);
+        const bool keep=stance && !settling && old.locked && scene_==scene.scene() &&
                         (!old.body || (snap.deck && snap.deck->state().handle==*old.body));
         const D predicted=keep ? anchor(old,snap,alpha) : sample.foot+D(model*sole);
         auto contact=walk ? probe(scene,snap,alpha,predicted,D(sample.up)) : FootContact{};
@@ -216,7 +219,7 @@ AnimationFrame CharacterAnimationDriver::update(const physics::CharacterSnapshot
             const V target=local*V(anchor(contact,snap,alpha)-sample.foot)+normal*soleHeight;
             // Limit reacquisition after a gap, including a raised/lowered
             // support. Ordinary stance directly tracks the verified anchor.
-            const bool acquiring=plant.acquiring || old.status!=FootProbe::hit ||
+            const bool acquiring=settling || plant.acquiring || old.status!=FootProbe::hit ||
                                  (keep && old.localAnchor!=contact.localAnchor);
             const float distance=glm::length(target-plant.target);
             const float stepLimit=3.f*float(dt);
@@ -224,13 +227,17 @@ AnimationFrame CharacterAnimationDriver::update(const physics::CharacterSnapshot
             plant.target=ease ? glm::mix(plant.target,target,stepLimit/distance) : target;
             plant.normal=normal;
             plant.acquiring=ease;
-            contact.locked=stance;
+            contact.locked=stance && !settling;
         }
         // Acquire the next contact just before touchdown. No lateral
         // anchoring in swing. The sampled clip owns the flight trajectory.
-        const float desired=valid ? (stance ? 1.f : glm::smoothstep(.80f,.98f,phase)) : 0.f;
+        const float release=1.f-glm::smoothstep(graph_.stance(),graph_.stance()+.055f,phase);
+        const float desired=valid ? (stance ? 1.f : std::max(release,glm::smoothstep(.93f,1.f,phase))) : 0.f;
+        // Toe-off belongs to the authored cycle. A fixed wall-clock fade
+        // would drag a sprinting foot on the ground for half its swing.
+        const bool following=valid && old.status==FootProbe::hit && !plant.acquiring && !stance;
         const float rate=12.f*float(dt);
-        contact.weight=first ? desired : old.weight+std::clamp(desired-old.weight,-rate,rate);
+        contact.weight=first || following ? desired : old.weight+std::clamp(desired-old.weight,-rate,rate);
         // Short coverage gaps fade the last solution. Retain its anchor
         // only for a future probe, never as evidence of a current hit.
         if(keep && contact.status==FootProbe::pending && contact.weight>0) {

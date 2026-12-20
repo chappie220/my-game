@@ -52,7 +52,7 @@ class MotionBank {
     struct Data;
     std::shared_ptr<const Data> data_;
 };
-enum class State { ground, crouch, jump, fall, slide, mantle, vault, swim, dive };
+enum class State { ground, crouch, jump, fall, slide, mantle, vault, swim, dive, standing };
 struct GraphConfig {
     float fadeSeconds = .16f;
     float walk = 1.35f, jog = 3.3f, sprint = 6.f, crouch = 1.25f, swim = 2.f;
