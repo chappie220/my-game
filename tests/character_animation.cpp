@@ -56,7 +56,7 @@ D sole(const c::BindLeg& leg,const c::MotionPose& motion,unsigned i,
 }
 
 TEST(CharacterPresentation, SolvedSolesLockOnTerrainAndTurningDeck) {
-    const c::Model model(OMG_TEST_CHARACTER_GLB);
+    c::Model model(OMG_TEST_CHARACTER_GLB);
     const auto legs=model.legs({});
     const r::Gravity gravity(V(0,0,-9.81f));
     for(auto path:{Course::flat,Course::stairs,Course::ramp,Course::deck}) {
@@ -81,6 +81,7 @@ TEST(CharacterPresentation, SolvedSolesLockOnTerrainAndTurningDeck) {
             for(unsigned f=0;f<4;++f) {
                 const double alpha=f*.25;
                 const auto frame=driver.update(snapshot,scene,alpha,dt);
+                const auto palette=model.joints({},frame.pose);
                 for(unsigned i=0;i<2;++i) {
                     const auto& foot=frame.feet[i];
                     if(!foot.locked) {
@@ -90,6 +91,16 @@ TEST(CharacterPresentation, SolvedSolesLockOnTerrainAndTurningDeck) {
                     ASSERT_EQ(foot.body.has_value(),riding);
                     const auto point=sole(legs[i],*frame.pose.motion,i,snapshot,alpha);
                     ASSERT_TRUE(std::isfinite(glm::length(point)));
+                    const auto& ankle=legs[i].ankle;
+                    const V soleLocal=V(palette[7+5*i]*glm::vec4(-ankle.x,ankle.z,0,1));
+                    const auto sample=snapshot.sample(alpha);
+                    D rendered=sample.foot+D(glm::cross(sample.forward,sample.up)*soleLocal.x+
+                        sample.forward*soleLocal.y+sample.up*soleLocal.z);
+                    if(snapshot.deck) {
+                        const auto deck=snapshot.deck->sample(alpha);
+                        rendered=glm::inverse(glm::dquat(deck.rotation))*(rendered-deck.center);
+                    }
+                    if(foot.weight==1) EXPECT_LT(glm::length(rendered-point),.0001);
                     if(!touchdown[i]) touchdown[i]=point;
                     else error.push_back(glm::length(point-*touchdown[i]));
                 }
@@ -102,6 +113,26 @@ TEST(CharacterPresentation, SolvedSolesLockOnTerrainAndTurningDeck) {
         const double p95=error[error.size()*95/100];
         EXPECT_LT(p95,.01);
         RecordProperty("sole_p95_mm_"+std::to_string(int(path)),std::to_string(p95*1000));
+    }
+}
+
+TEST(CharacterAnimationClip, ReverseAndLateralTravelKeepHipsOverSupportingLeg) {
+    Track track(Course::flat);
+    const auto scene=track.table.view();
+    for(const auto v:{V(-1.35f,0,0),V(0,1.35f,0),V(0,-1.35f,0)}) {
+        c::CharacterAnimationDriver driver;
+        p::CharacterSnapshot snap;
+        snap.support=p::Support::grounded;
+        snap.state=p::LocomotionState::Grounded;
+        snap.velocity=v;
+        snap.current.foot=base+D(0,0,.001);
+        for(unsigned n=0;n<480;++n) {
+            snap.previous=snap.current;
+            snap.current.foot+=D(v)*dt;
+            snap.tick=n;
+            const auto f=driver.update(snap,scene,1,dt);
+            ASSERT_GT(f.pose.motion->pelvis,-.24f) << n;
+        }
     }
 }
 

@@ -2,6 +2,7 @@
 
 #include "engine/physics/character_snapshot.hpp"
 #include "game/character/model.hpp"
+#include <utility>
 
 namespace omg::character {
 enum class FootProbe { hit, airborne, pending };
@@ -29,14 +30,19 @@ class CharacterAnimationDriver {
 public:
     CharacterAnimationDriver();
     explicit CharacterAnimationDriver(BindLegs);
+    CharacterAnimationDriver(BindLegs,animation::MotionBank,animation::GraphConfig={});
+    void replace(animation::MotionBank bank) { graph_.replace(std::move(bank)); }
     [[nodiscard]] AnimationFrame update(const physics::CharacterSnapshot&,
-                                       const physics::rigid::StaticView&, double alpha, double dt);
+                                       const physics::rigid::StaticView&, double alpha, double dt,
+                                       std::optional<float> forwardSpace={});
 private:
     struct Plant {
         FootContact contact;
         bool acquiring{};
         glm::vec3 target{}, normal{0,1,0};
     };
+    animation::MotionGraph graph_;
+    float offset_{};
     BindLegs bind_;
     std::array<float,2> thigh_, shin_;
     std::array<Plant,2> plants_{};

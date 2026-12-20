@@ -1,4 +1,5 @@
 #pragma once
+#include "engine/animation/humanoid.hpp"
 #include "engine/renderer/material.hpp"
 #include "engine/renderer/mesh.hpp"
 #include <array>
@@ -40,6 +41,7 @@ struct LegRotations {
 struct MotionPose {
     std::array<LegRotations,2> legs;
     float pelvis{}, turn{}, crouch{}, swim{}, climb{}, slide{}, air{};
+    std::optional<animation::LocalPose> sampled;
     bool operator==(const MotionPose&) const = default;
 };
 struct Pose {

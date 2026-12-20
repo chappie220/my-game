@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <cmath>
 #include <numbers>
+#include <utility>
 #include <stdexcept>
 
 namespace omg::character {
@@ -26,8 +27,7 @@ glm::quat align(V from, V to) {
 
 // Law of cosines in the sagittal bend plane. Project unreachable targets
 // onto the limb's reachable shell, without stretching either segment.
-LegRotations solve(const BindLeg& bind, float a, float b, float pelvis, V target, V normal) {
-    const V toAnkle=target-bind.hip-up*pelvis;
+LegRotations solve(const BindLeg& bind, float a, float b, V toAnkle, V normal) {
     const float d=glm::length(toAnkle);
     const V axis=d>1.e-6f ? toAnkle/d : -up;
     const float reach=std::clamp(d,std::max(std::abs(a-b),1.e-6f),a+b);
@@ -72,16 +72,19 @@ D anchor(const FootContact& foot,const physics::CharacterSnapshot& snap,double a
 // Rounded neutral human.glb bind origins for callers without a loaded model.
 CharacterAnimationDriver::CharacterAnimationDriver()
     : CharacterAnimationDriver(BindLegs{{
-        {{.106177f,.920691f,-.023521f},{.149304f,.507508f,.010516f},{.186896f,.086953f,-.00461f}},
-        {{-.106177f,.920691f,-.023521f},{-.149304f,.507508f,.010516f},{-.186896f,.086953f,-.00461f}}
+        {{.106177f,.920691f,-.023521f},{.149304f,.507508f,.010516f},{.186896f,.086953f,-.00461f},{0,.928959f,-.014674f}},
+        {{-.106177f,.920691f,-.023521f},{-.149304f,.507508f,.010516f},{-.186896f,.086953f,-.00461f},{0,.928959f,-.014674f}}
     }}) {}
 
-CharacterAnimationDriver::CharacterAnimationDriver(BindLegs bind) : bind_(bind) {
+CharacterAnimationDriver::CharacterAnimationDriver(BindLegs bind)
+    : CharacterAnimationDriver(bind,defaultMotions()) {}
+CharacterAnimationDriver::CharacterAnimationDriver(BindLegs bind, animation::MotionBank bank, animation::GraphConfig config)
+    : graph_(std::move(bank),config), bind_(bind) {
     for(unsigned i=0;i<2;++i) {
         const auto& leg=bind[i];
         thigh_[i]=glm::length(leg.knee-leg.hip);
         shin_[i]=glm::length(leg.ankle-leg.knee);
-        if(!(thigh_[i]>1.e-5f && shin_[i]>1.e-5f && std::isfinite(thigh_[i]+shin_[i]) &&
+        if(!(std::isfinite(glm::length(leg.pelvis)) && thigh_[i]>1.e-5f && shin_[i]>1.e-5f && std::isfinite(thigh_[i]+shin_[i]) &&
              leg.ankle.y>0))
             throw std::invalid_argument("invalid leg bind geometry");
     }
@@ -89,9 +92,10 @@ CharacterAnimationDriver::CharacterAnimationDriver(BindLegs bind) : bind_(bind) 
 }
 
 AnimationFrame CharacterAnimationDriver::update(const physics::CharacterSnapshot& snap,
-                                                const r::StaticView& scene,double alpha,double dt) {
-    if(!(dt>0 && std::isfinite(float(dt))))
-        throw std::invalid_argument("invalid animation time step");
+                                                const r::StaticView& scene,double alpha,double dt,
+                                                std::optional<float> forwardSpace) {
+    if(!(dt>0 && std::isfinite(float(dt))) || (forwardSpace && !(*forwardSpace>0 && std::isfinite(*forwardSpace))))
+        throw std::invalid_argument("invalid animation time step or stride clearance");
     const auto sample=snap.sample(alpha);
     const auto& p=snap.current;
     const glm::mat3 model{glm::cross(sample.up,sample.forward),sample.up,sample.forward};
@@ -100,6 +104,7 @@ AnimationFrame CharacterAnimationDriver::update(const physics::CharacterSnapshot
     const bool walk=snap.support==physics::Support::grounded &&
                     (state==State::Grounded || state==State::Wading);
     auto& frame=output_;
+    const bool first=!lastTick_;
     const bool fresh=lastTick_!=snap.tick;
     lastTick_=snap.tick;
     frame.jumped=fresh && snap.action==physics::Action::jumped;
@@ -128,29 +133,70 @@ AnimationFrame CharacterAnimationDriver::update(const physics::CharacterSnapshot
     blend(motion.slide,state==State::Sliding);
     blend(motion.air,state==State::Airborne);
     blend(pose.gait_weight,walk ? std::min(1.f,frame.speed/.8f) : 0.f);
-    constexpr float stride=.96f;
-    if (p.foot!=snap.previous.foot && (walk || state==State::Swimming || state==State::Underwater)) {
-        const float frequency = walk ? frame.speed/stride : .48f + frame.speed*.17f;
-        pose.gait_phase=float(std::fmod(pose.gait_phase+dt*frequency*2*pi,2*pi));
-    }
-
-    const V travel=frame.speed>1.e-4f ? local*(speed/frame.speed) : front;
-    std::array<V,2> goals,normals;
-    float pelvis=-.34f*motion.crouch;
+    using Mode=animation::State;
+    const auto mode=[&] {
+        switch(state) {
+        case State::Grounded: case State::Wading:
+            return p.stance==physics::Stance::crouching ? Mode::crouch : Mode::ground;
+        case State::Sliding: return Mode::slide;
+        case State::Airborne: return glm::dot(snap.velocity,p.up)>0 ? Mode::jump : Mode::fall;
+        case State::Swimming: return Mode::swim;
+        case State::Underwater: return Mode::dive;
+        case State::Mantle: return Mode::mantle;
+        case State::Vault: return Mode::vault;
+        }
+        std::unreachable();
+    }();
+    auto& joints=motion.sampled.emplace(graph_.update(mode,frame.speed,float(dt)));
+    pose.gait_phase=graph_.phase()*2*pi;
+    auto& root=joints[0];
+    std::array<V,2> hips;
+    auto chains=bind_;
+    float correction=0;
     for(unsigned i=0;i<2;++i) {
-        const auto& leg=bind_[i];
-        const float phase=pose.gait_phase+(i ? pi : 0.f);
-        const float swing=std::max(0.f,std::cos(phase));
-        const float lift=swing*swing*pose.gait_weight;
-        const V step=travel*(stride*.25f*std::sin(phase)*pose.gait_weight);
-        const V sole=V(leg.ankle.x,0,leg.ankle.z)+step;
-        const float lead=i ? -1.f : 1.f;
-        const V freeFoot=sole+up*(leg.ankle.y+.15f*lift+(.18f+.07f*lead)*motion.air+
-                                  .2f*motion.climb+(.34f+.075f*std::sin(phase))*motion.swim)
-                         +front*(.24f*lead*motion.air-.55f*motion.swim);
+        auto& leg=chains[i];
+        const auto index=5+i*5;
+        auto& thigh=joints[index];
+        const auto& shin=joints[index+1];
+        const auto& foot=joints[index+2];
+        // Forward kinematics first. The probe originates at the animated
+        // sole, including heel lift, rather than at a generated stride.
+        const V origin=leg.pelvis;
+        hips[i]=origin+root.translation+root.rotation*(root.scale*(leg.hip-origin+thigh.translation));
+        const float upperScale=root.scale.x*thigh.scale.x;
+        const float lowerScale=upperScale*shin.scale.x;
+        const V upper=upperScale*(leg.knee-leg.hip+shin.translation);
+        const V lower=lowerScale*(leg.ankle-leg.knee+foot.translation);
+        const float soleHeight=leg.ankle.y*lowerScale*foot.scale.y;
+        leg.knee=leg.hip+upper;
+        leg.ankle=leg.knee+lower;
+        thigh_[i]=glm::length(upper);
+        shin_[i]=glm::length(lower);
+        auto& q=motion.legs[i];
+        q={root.rotation*thigh.rotation,shin.rotation,foot.rotation};
+        V legVector=q.hip*(upper+q.knee*lower);
+        if(walk && frame.speed>.05f) {
+            // Steer the clip's actual sagittal stride toward the travel vector.
+            // Keep the ankle's model-space orientation and authored knee flex.
+            const V direction=local*(speed/frame.speed);
+            V aimed=legVector+(direction-front)*legVector.z;
+            // Reserve shoe length when approaching or pushing a solid load.
+            if(forwardSpace) aimed.z=std::min(aimed.z,*forwardSpace-.23f-hips[i].z);
+            if(glm::length(aimed)>1.e-5f && glm::length(legVector)>1.e-5f) {
+                const auto footRotation=q.hip*q.knee*q.ankle;
+                const auto change=align(legVector,aimed);
+                legVector=change*legVector;
+                q.hip=change*q.hip;
+                q.ankle=glm::conjugate(q.hip*q.knee)*footRotation;
+                thigh.rotation=glm::conjugate(root.rotation)*q.hip;
+                joints[index+2].rotation=q.ankle;
+            }
+        }
+        const V sole=hips[i]+legVector-(q.hip*q.knee*q.ankle)*up*soleHeight;
+        const float phase=std::fmod(graph_.phase()+.5f*i,1.f);
+        const bool stance=phase<graph_.stance() || frame.speed<.05f;
         auto& plant=plants_[i];
         const auto& old=plant.contact;
-        const bool stance=swing==0 || pose.gait_weight<.05f;
         const bool keep=stance && old.locked && scene_==scene.scene() &&
                         (!old.body || (snap.deck && snap.deck->state().handle==*old.body));
         const D predicted=keep ? anchor(old,snap,alpha) : sample.foot+D(model*sole);
@@ -163,7 +209,7 @@ AnimationFrame CharacterAnimationDriver::update(const physics::CharacterSnapshot
                glm::length(contact.localAnchor-old.localAnchor)<1.e-5)
                 contact.localAnchor=old.localAnchor;
             const V normal=local*contact.normal;
-            const V target=local*V(anchor(contact,snap,alpha)-sample.foot)+normal*leg.ankle.y;
+            const V target=local*V(anchor(contact,snap,alpha)-sample.foot)+normal*soleHeight;
             // Limit reacquisition after a gap, including a raised/lowered
             // support. Ordinary stance directly tracks the verified anchor.
             const bool acquiring=plant.acquiring || old.status!=FootProbe::hit ||
@@ -176,9 +222,11 @@ AnimationFrame CharacterAnimationDriver::update(const physics::CharacterSnapshot
             plant.acquiring=ease;
             contact.locked=stance;
         }
-        const float desired=valid ? 1.f-glm::smoothstep(0.f,.85f,swing*pose.gait_weight) : 0.f;
+        // Acquire the next contact just before touchdown. No lateral
+        // anchoring in swing. The sampled clip owns the flight trajectory.
+        const float desired=valid ? (stance ? 1.f : glm::smoothstep(.80f,.98f,phase)) : 0.f;
         const float rate=12.f*float(dt);
-        contact.weight=old.weight+std::clamp(desired-old.weight,-rate,rate);
+        contact.weight=first ? desired : old.weight+std::clamp(desired-old.weight,-rate,rate);
         // Short coverage gaps fade the last solution. Retain its anchor
         // only for a future probe, never as evidence of a current hit.
         if(keep && contact.status==FootProbe::pending && contact.weight>0) {
@@ -186,20 +234,55 @@ AnimationFrame CharacterAnimationDriver::update(const physics::CharacterSnapshot
             plant.contact.weight=contact.weight;
         } else plant.contact=contact;
         frame.feet[i]=contact;
-        goals[i]=glm::mix(freeFoot,plant.target,contact.weight);
-        normals[i]=glm::normalize(glm::mix(up,plant.normal,contact.weight));
-        // Lower the hips just enough for the more extended leg.
-        const V delta=goals[i]-leg.hip;
-        const float reach=thigh_[i]+shin_[i];
-        const float vertical=std::sqrt(std::max(0.f,reach*reach-delta.x*delta.x-delta.z*delta.z));
-        pelvis=std::min(pelvis,delta.y+vertical);
+        if(contact.weight>0) {
+            // Decouple the stance hip from the torso's yaw on this single-spine rig.
+            // Translate in the parent's local frame so the palette and solver use
+            // exactly the same pelvis-relative pivot.
+            const V locked=leg.hip+root.translation;
+            thigh.translation+=glm::conjugate(root.rotation)*(locked-hips[i])*contact.weight/root.scale;
+            hips[i]=glm::mix(hips[i],locked,contact.weight);
+            const V delta=plant.target-hips[i];
+            const float reach=thigh_[i]+shin_[i];
+            const float vertical=std::sqrt(std::max(0.f,reach*reach-delta.x*delta.x-delta.z*delta.z));
+            correction=std::min(correction,(delta.y+vertical)*contact.weight);
+        }
     }
     scene_=scene.scene();
-    pelvis=std::max(-.45f,pelvis);
-    if(pelvis<motion.pelvis) motion.pelvis=pelvis;
-    else blend(motion.pelvis,pelvis);
-    for(unsigned i=0;i<2;++i)
-        motion.legs[i]=solve(bind_[i],thigh_[i],shin_[i],motion.pelvis,goals[i],normals[i]);
+    correction=std::max(-.45f,correction);
+    if(correction<offset_) offset_=correction;
+    else blend(offset_,correction);
+    root.translation.y+=offset_;
+    motion.pelvis=root.translation.y;
+    for(unsigned i=0;i<2;++i) {
+        const float w=frame.feet[i].weight;
+        if(w==0 && frame.feet[i].status!=FootProbe::hit) continue;
+        const auto& plant=plants_[i];
+        auto& q=motion.legs[i];
+        const auto& leg=chains[i];
+        const V groundTarget=plant.target-hips[i]-offset_*up;
+        if(w>0) {
+            const auto solved=solve(leg,thigh_[i],shin_[i],groundTarget,plant.normal);
+            q.hip=glm::slerp(q.hip,solved.hip,w);
+            q.knee=glm::slerp(q.knee,solved.knee,w);
+            q.ankle=glm::slerp(q.ankle,solved.ankle,w);
+        }
+        // Lowering the pelvis for the stance foot can put a swinging heel
+        // below its own support. Lift only the penetrating part of the arc.
+        if(w<1 && frame.feet[i].status==FootProbe::hit && !plant.acquiring) {
+            const V ankle=q.hip*(leg.knee-leg.hip+q.knee*(leg.ankle-leg.knee));
+            const auto orientation=q.hip*q.knee*q.ankle;
+            const float tilt=glm::dot(orientation*front,plant.normal);
+            const float lift=glm::dot(groundTarget-ankle,plant.normal)+std::max(.06f*tilt,-.16f*tilt);
+            if(lift>0) {
+                q=solve(leg,thigh_[i],shin_[i],ankle+plant.normal*lift,plant.normal);
+                q.ankle=glm::conjugate(q.hip*q.knee)*orientation;
+            }
+        }
+        const auto index=5+i*5;
+        joints[index].rotation=glm::conjugate(root.rotation)*q.hip;
+        joints[index+1].rotation=q.knee;
+        joints[index+2].rotation=q.ankle;
+    }
     return frame;
 }
 } // namespace omg::character

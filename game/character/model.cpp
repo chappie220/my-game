@@ -29,82 +29,6 @@ float weight(const Profile& profile, std::string_view name) {
     return 0.f;
 }
 
-// The original 13 body joints are followed by a wrist and 3 joints for each
-// of thumb, index, middle, ring and little finger, first left then right.
-constexpr unsigned bodyJoints=13, handJoints=16, fullRig=bodyJoints+2*handJoints;
-
-vec3 jointAxis(vec3 a,vec3 b) {
-    const auto axis=glm::cross(a,b);
-    const auto length=glm::length(axis);
-    if(!(length>0 && std::isfinite(length))) throw std::domain_error("degenerate hand joint axis");
-    return axis/length;
-}
-
-// Forward kinematics in bind space. A joint centre follows the parent,
-// while its orientation also includes its own rotation. This avoids
-// forming T(p) R T(-p) and multiplying full 4x4 matrices for every pivot.
-struct Rig {
-    std::span<const vec3> bind;
-    std::span<mat4> m;
-    std::array<glm::quat,fullRig> rotations;
-
-    void place(unsigned index,glm::quat orientation,vec3 centre) {
-        rotations[index]=orientation;
-        auto& joint=m[index];
-        joint=glm::mat4_cast(orientation);
-        joint[3]=glm::vec4(centre-glm::mat3(joint)*bind[index],1.f);
-    }
-    void root(unsigned index,glm::quat rotation,float pelvis) {
-        place(index,rotation,bind[index]+vec3(0,pelvis,0));
-    }
-    void child(unsigned index,unsigned parent,glm::quat local) {
-        const vec3 centre=vec3(m[parent]*glm::vec4(bind[index],1.f));
-        place(index,rotations[parent]*local,centre);
-    }
-};
-
-void poseHand(Rig& rig,unsigned elbow,
-              unsigned wrist,float sign,float swing,float idle,const Pose& pose) {
-    const auto bind=rig.bind;
-    const auto origin=bind[wrist];
-    const auto index=bind[wrist+4], little=bind[wrist+13];
-    // Derive axes in morphed bind space. Both palms face inward, so only
-    // the palm normal needs a handedness correction.
-    const auto palm=-sign*jointAxis(index-origin,little-origin);
-    const auto bend=jointAxis(bind[wrist+7]-origin,palm);
-    // Let the wrist straighten at rest while retaining the finger cascade.
-    const float flex=pose.seated?.14f:.07f+.06f*swing-idle*(.065f+.018f*sign);
-    rig.child(wrist,elbow,glm::angleAxis(flex,bend));
-
-    // Relaxed grip deepens towards the little finger. The thumb opposes
-    // the fingers instead of rotating about their knuckle axis.
-    constexpr float curl[]{.42f,.72f,.86f,1.f,1.06f};
-    for(unsigned digit=0;digit<5;++digit) {
-        const unsigned root=wrist+1+digit*3;
-        const auto direction=bind[root+1]-bind[root];
-        const auto axis=jointAxis(direction,digit==0?index-bind[root]:palm);
-        const float grip=curl[digit]*(pose.seated?1.55f:1.f+.16f*pose.gait_weight+.08f*swing);
-        const auto flexion=glm::angleAxis(.19f*grip,axis);
-        rig.child(root,wrist,flexion);
-        rig.child(root+1,root,glm::angleAxis(.36f*grip,axis));
-        rig.child(root+2,root+1,flexion);
-    }
-}
-
-// Wrist and finger angles depend only on grip (seat, stride and gait
-// weight). Cache the exact relaxed chain relative to each elbow. Turning,
-// IK and arm motion still move all 32 joints through their posed parents.
-void bindHands(std::span<const vec3> bind,std::span<mat4> relaxed) {
-    std::array<mat4,fullRig> local;
-    Rig rig{bind,local,{}};
-    for(unsigned side=0;side<2;++side) {
-        const auto elbow=side==0?4u:9u;
-        rig.root(elbow,glm::quat(1,0,0,0),0);
-        poseHand(rig,elbow,bodyJoints+side*handJoints,side==0?1.f:-1.f,0,1,Pose{});
-    }
-    std::copy_n(local.begin()+bodyJoints,relaxed.size(),relaxed.begin());
-}
-
 void origins(const GltfCharacter& model,const Profile& profile,std::span<vec3> bind) {
     std::ranges::copy(model.jointOrigins,bind.begin());
     for(const auto& [name,deltas]:model.jointMorphs) {
@@ -113,73 +37,75 @@ void origins(const GltfCharacter& model,const Profile& profile,std::span<vec3> b
     }
 }
 
-void articulate(std::span<const vec3> bind,const Profile& profile,const Pose& pose,std::span<mat4> m,
-                std::span<const mat4> relaxed={}) {
-    if(bind.empty()) return;
-    Rig rig{bind,m,{}};
-    using glm::angleAxis;
-    constexpr vec3 x{1,0,0},y{0,1,0},z{0,0,1};
-    const float cycle=std::sin(pose.gait_phase);
-    const float stride=cycle*pose.gait_weight;
-    // The torso is one rigid channel from pelvis to clavicles. Lean from
-    // the hips with both feet planted and counter-tilt at the neck.
-    const float idle=pose.seated || bind.size()!=fullRig ? 0.f : 1.f-pose.gait_weight;
-    auto torso=angleAxis(.021f*idle,z);
-    // Keep the shoulders near the waterline as the legs trail behind.
-    const float pelvis=pose.motion ? pose.motion->pelvis+.12f*pose.motion->swim : 0.f;
+// Convert glTF bind axes to the canonical model-space axes once per profile.
+// Morph deltas move the centres of rotation, never the skin joint order.
+void prepare(const GltfCharacter& asset, std::span<const vec3> bind, std::span<mat4> inverseBind) {
+    const auto& lib=asset.library;
+    std::vector<mat4> world(lib.nodes.size());
+    for(unsigned i:lib.order) {
+        const auto& node=lib.nodes[i];
+        auto m=glm::mat4_cast(node.rest.rotation);
+        for(unsigned k=0;k<3;++k) m[k]*=node.rest.scale[k];
+        m[3]={node.rest.translation,1};
+        world[i]=node.parent<0 ? m : world[node.parent]*m;
+    }
+    for(unsigned j=0;j<bind.size();++j) {
+        auto basis=world[lib.joints[j]];
+        basis[3]={asset.jointOrigins[j]-bind[j],1};
+        inverseBind[j]=basis*lib.inverseBindMatrices[j];
+    }
+}
+
+// Preview callers supply a phase and blend weight instead of a live graph.
+animation::LocalPose preview(const animation::MotionBank& bank,const Pose& pose) {
+    using enum animation::Action;
+    std::vector<animation::Transform> scratch(bank.workspace());
+    const float phase=pose.gait_phase/glm::two_pi<float>();
+    if(pose.seated) return bank.pose(seated,0,scratch);
+    auto local=bank.pose(idle,phase,scratch);
+    if(pose.gait_weight>0) animation::blend(local,bank.pose(walk,phase,scratch),pose.gait_weight);
     if(pose.motion) {
-        const auto& a=*pose.motion;
-        const float lean=.47f*a.crouch+.52f*a.swim+.18f*a.climb-.13f*a.slide+.05f*a.air;
-        torso=torso*angleAxis(lean,x)*angleAxis(.16f*a.turn,y);
+        const auto& motion=*pose.motion;
+        auto mix=[&](animation::Action action,float w) {
+            if(w>0) animation::blend(local,bank.pose(action,phase,scratch),w);
+        };
+        mix(crouchIdle,motion.crouch);
+        mix(swim,motion.swim);
+        mix(mantle,motion.climb);
+        mix(slide,motion.slide);
+        mix(jump,motion.air);
+        local[0].translation.y=motion.pelvis;
+        for(unsigned i=0;i<2;++i) {
+            const auto& q=motion.legs[i];
+            const unsigned hip=5+5*i;
+            local[hip].rotation=glm::conjugate(local[0].rotation)*q.hip;
+            local[hip+1].rotation=q.knee;
+            local[hip+2].rotation=q.ankle;
+        }
     }
-    rig.root(0,torso,pelvis);
-    rig.child(1,0,angleAxis(-.034f*idle,z)*angleAxis(stride*.045f,y));
-    const float headPitch=.013f*idle-(pose.motion?.42f*pose.motion->swim:0.f);
-    rig.child(2,1,angleAxis(-.023f*stride,y)*angleAxis(headPitch,x));
-    // Keep curled tips clear of denim as shoulder span, arm length and
-    // thigh volume change. Preserve the body-only rig's original arm angles.
-    const auto shape=[&](Field f) { return profile.values[unsigned(f)]*.1f; };
-    const float armDrop=bind.size()==fullRig ?
-        .44f+.114f*idle+std::min(.06f,.05f*shape(gender)+.04f*shape(shoulders)
-                           +.02f*shape(height)-.02f*shape(build)) : .58f;
-    for(unsigned i:{3u,8u}) {
-        const float sign=i==3?1.f:-1.f;
-        const float swing=sign*stride;
-        const float lift=pose.gait_weight*std::max(0.f,sign*std::cos(pose.gait_phase));
-        // The bind forearms already point forward. Retain more of that
-        // flexion at rest to let the hands hang just ahead of the thighs.
-        const float pitch=swing*.31f+idle*(.035f+.03f*sign);
-        const float elbow=.49f-.18f*pose.gait_weight-idle*(.255f+.02f*sign);
-        auto shoulder=angleAxis(pose.seated?-.65f:pitch,x)*angleAxis(-sign*(pose.seated?.73f:armDrop),z);
-        if(pose.motion) {
-            const auto& a=*pose.motion;
-            const float pull=sign*cycle;
-            shoulder=shoulder*angleAxis(-2.2f*a.climb-(1.84f+.66f*pull)*a.swim+.7f*sign*a.air,x)
-                             *angleAxis(sign*(.17f*a.swim+.25f*a.air),z);
-        }
-        rig.child(i,0,shoulder);
-        rig.child(i+1,i,angleAxis(pose.seated?-.38f:elbow,x)
-            *angleAxis(-sign*(.10f-.032f*idle),z)*angleAxis(.14f*sign,y));
-        if(bind.size()==fullRig) {
-            const auto wrist=bodyJoints+(i==3?0:handJoints);
-            if(!relaxed.empty() && !pose.seated && pose.gait_weight==0) {
-                for(unsigned j=wrist;j<wrist+handJoints;++j)
-                    m[j]=m[i+1]*relaxed[j-bodyJoints];
-            } else {
-                poseHand(rig,i+1,wrist,sign,swing,idle,pose);
-            }
-        }
-        if(pose.motion) {
-            const auto& leg=pose.motion->legs[i==3?0:1];
-            rig.root(i+2,leg.hip,pelvis);
-            rig.child(i+3,i+2,leg.knee);
-            rig.child(i+4,i+3,leg.ankle);
-            continue;
-        }
-        rig.root(i+2,angleAxis(pose.seated?-1.43f:-.41f*swing-.15f*lift,x)*angleAxis(-sign*.064f,z),0);
-        rig.child(i+3,i+2,angleAxis(pose.seated?1.17f:.58f*lift,x));
-        rig.child(i+4,i+3,angleAxis(pose.seated?.25f:.29f*swing-.2f*lift,x));
+    return local;
+}
+
+void articulate(const animation::MotionBank& bank,std::span<const vec3> bind,const Profile& profile,
+                const Pose& pose,std::span<const mat4> inverseBind,std::span<mat4> matrices) {
+    animation::LocalPose sampled;
+    const auto& local=pose.motion && pose.motion->sampled ? *pose.motion->sampled : (sampled=preview(bank,pose));
+    // Fit the authored arm spacing to narrow shoulders and thicker clothing.
+    auto shape=[&](Field f){return profile.values[unsigned(f)]*.1f;};
+    const float correction=std::min(0.f,.05f*shape(gender)+.04f*shape(shoulders)
+                                                 +.02f*shape(height)-.02f*shape(build));
+    for(unsigned j=0;j<bind.size();++j) {
+        const auto& t=local[j];
+        auto q=t.rotation;
+        if(correction<0 && (j==3 || j==8))
+            q*=glm::angleAxis(j==3?-correction:correction,vec3(0,0,1));
+        auto m=glm::mat4_cast(q);
+        for(unsigned k=0;k<3;++k) m[k]*=t.scale[k];
+        const auto p=animation::parent(j);
+        m[3]={t.translation+(p<0?bind[j]:bind[j]-bind[p]),1};
+        matrices[j]=p<0?m:matrices[p]*m;
     }
+    for(unsigned j=0;j<bind.size();++j) matrices[j]*=inverseBind[j];
 }
 
 vec3 palette(const Profile& p,Field f) {
@@ -223,15 +149,52 @@ Model::Model(const std::filesystem::path& overridePath) {
         path=std::filesystem::exists(custom)?custom:directory/"human.glb";
     }
     asset=loadGltfCharacter(path);
-    if(!asset.jointOrigins.empty() && asset.jointOrigins.size()!=bodyJoints &&
-       asset.jointOrigins.size()!=fullRig)
+    if(!asset.jointOrigins.empty() && asset.jointOrigins.size()!=13 &&
+       asset.jointOrigins.size()!=animation::jointCapacity)
         throw std::runtime_error("expected OMG 13- or 45-joint character rig");
     rigOrigins.resize(asset.jointOrigins.size());
     matrices.resize(rigOrigins.size());
-    if(rigOrigins.size()==fullRig) relaxedHands.resize(2*handJoints);
+    inverseBind.resize(rigOrigins.size());
+    if(!rigOrigins.empty()) {
+        for(unsigned j=0;j<rigOrigins.size();++j)
+            if(animation::jointIndex(asset.library.nodes[asset.library.joints[j]].name)!=j)
+                throw std::runtime_error("unexpected OMG skin joint order");
+        // The stock groom is head-rigid. Bind its hanging lengths to the
+        // back below the nape so a diving head cannot drive them through
+        // the chest. Preserve artist-painted multi-joint hair.
+        for(auto& part:asset.primitives) {
+            if(!part.group.starts_with("hair") || part.jointCount!=3) continue;
+            const float neck=asset.jointOrigins[1].y, head=asset.jointOrigins[2].y;
+            for(unsigned i=0;i<part.vertices.size();++i) {
+                if(part.joints[i].x!=2 || part.weights[i].x!=1) continue;
+                const auto point=part.vertices[i].position;
+                const float back=1.f-glm::smoothstep(-.10f,.035f,point.z);
+                const float w=glm::mix(1.f,glm::smoothstep(neck-.015f,head+.04f,point.y),back);
+                part.joints[i]={2,0,0,0};
+                part.weights[i]={w,1-w,0,0};
+            }
+        }
+        bank.emplace(directory/"animations",asset.library);
+    }
     for(const auto& part:asset.primitives)
         if(part.jointCount && asset.jointOrigins.empty())
             throw std::runtime_error("missing character skin bind origins");
+}
+
+animation::MotionBank defaultMotions() {
+    static const auto directory=std::filesystem::path(OMG_CHARACTER_DIR)/"animations";
+    static const animation::MotionBank bank=[] {
+        auto target=animation::loadLibrary(directory/"locomotion.glb");
+        target.clips.clear();
+        return animation::MotionBank(directory,target);
+    }();
+    return bank;
+}
+
+animation::MotionBank Model::motions() const {return bank.value();}
+animation::MotionBank Model::reloadMotions() {
+    bank=animation::MotionBank(std::filesystem::path(OMG_CHARACTER_DIR)/"animations",asset.library);
+    return *bank;
 }
 
 BindLegs Model::legs(const Profile& profile) const {
@@ -239,17 +202,17 @@ BindLegs Model::legs(const Profile& profile) const {
     if(asset.jointOrigins.empty()) throw std::logic_error("leg animation requires a skinned model");
     std::vector<vec3> b(asset.jointOrigins.size());
     origins(asset,profile,b);
-    return {{{b[5],b[6],b[7]},{b[10],b[11],b[12]}}};
+    return {{{b[5],b[6],b[7],b[0]},{b[10],b[11],b[12],b[0]}}};
 }
 
 std::span<const mat4> Model::joints(const Profile& profile,const Pose& pose) {
     assert(valid(profile));
     if(rigProfile!=profile) {
         origins(asset,profile,rigOrigins);
-        if(!relaxedHands.empty()) bindHands(rigOrigins,relaxedHands);
+        prepare(asset,rigOrigins,inverseBind);
         rigProfile=profile;
     }
-    articulate(rigOrigins,profile,pose,matrices,relaxedHands);
+    if(bank) articulate(*bank,rigOrigins,profile,pose,inverseBind,matrices);
     // Conjugate by the glTF-to-character basis R = R^-1, including translation.
     auto rotate=[](glm::vec4 v) { return glm::vec4(-v.x,v.z,v.y,v.w); };
     for(auto& m:matrices)
@@ -306,7 +269,11 @@ std::vector<Part> Model::evaluate(const Profile& profile,Pose pose) const {
     std::vector<vec3> b(asset.jointOrigins.size());
     std::vector<mat4> transforms(b.size());
     origins(asset,profile,b);
-    articulate(b,profile,pose,transforms);
+    if(bank) {
+        std::vector<mat4> inverse(b.size());
+        prepare(asset,b,inverse);
+        articulate(*bank,b,profile,pose,inverse,transforms);
+    }
     return partsFor(asset,profile,transforms,pose.motion ? Geometry::Animated : Geometry::Preview);
 }
 
