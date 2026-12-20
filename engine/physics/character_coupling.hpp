@@ -54,6 +54,9 @@ class CharacterCoupling {
                                      LocomotionInput, std::optional<DoorMotion> = std::nullopt);
     void enter(const rigid::LocalGrid &);
     void leave(const rigid::LocalGrid &);
+    BodyId id()const{return id_;}
+    const CouplingConfig &config()const{return config_;}
+    void freeze(){locomotion_.controller_.freeze();}
     float fixedDelta() const { return config_.locomotion.body.fixedDelta; }
     bool inGrid() const { return local_; }
     const CharacterLocomotion &locomotion() const { return locomotion_; }

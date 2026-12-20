@@ -11,7 +11,7 @@ struct Vehicle {
     VehicleSnapshot previous{}, current{}, trial{};
     float shiftDelay{}, nextDelay{};
     float reach{};
-    bool restartRequested{};
+    bool restartRequested{}, rightingRequested{};
     void updateReach();
 };
 struct DriveSplit {

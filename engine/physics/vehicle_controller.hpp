@@ -2,6 +2,7 @@
 #include "engine/physics/static_stream.hpp"
 #include "engine/physics/water_query.hpp"
 #include "engine/physics/vehicle_spec.hpp"
+#include "engine/physics/character_coupling.hpp"
 #include <variant>
 
 namespace omg::physics::vehicle {
@@ -26,6 +27,36 @@ struct WheelState {
 };
 enum class EngineFault { none, flooded, isolated };
 enum class RestartResult { none, restarted, submerged };
+enum class RightingStatus { idle, queued, notOverturned, movingTooFast, waitingForCoverage, obstructed, active, completed };
+struct RequestRighting {};
+enum class OccupantState { Outside, OpeningToBoard, Seated, OpeningToExit };
+enum class BoardStatus { opening, staleHandle, invalidSeat, policyDenied, seatOccupied, busy, movingTooFast, outOfReach, doorBlocked, waitingForCoverage };
+enum class DisembarkStatus { opening, staleHandle, invalidSeat, notSeated, policyDenied, movingTooFast, allExitsBlocked, waitingForCoverage };
+struct SeatState {
+    BodyId occupant{};
+    OccupantState state=OccupantState::Outside;
+    unsigned door{};
+};
+enum class CabinStatus { entered, left, accepted, staleHandle, noCabin, outsideEntrance, busy, blocked, notAboard };
+struct VehicleHooks {
+    void *context{};
+    bool (*canEnter)(void *,VehicleHandle,BodyId,unsigned){};
+    bool (*canExit)(void *,VehicleHandle,BodyId,unsigned){};
+    VehicleInput (*modifyInput)(void *,VehicleHandle,VehicleInput){};
+};
+struct CollisionEvent {
+    VehicleHandle vehicle;
+    BodyId other;
+    glm::dvec3 point;
+    glm::vec3 normal,relativeVelocity;
+    float impulse;
+    rigid::Motion otherMotion;
+    bool streamed;
+};
+struct BoardEvent {VehicleHandle vehicle;BodyId occupant;unsigned seat,door;};
+struct DisembarkEvent {VehicleHandle vehicle;BodyId occupant;unsigned seat,door;};
+struct RolloverEvent {VehicleHandle vehicle; bool overturned;};
+using VehicleEvent=std::variant<CollisionEvent,BoardEvent,DisembarkEvent,RolloverEvent>;
 struct VehicleSnapshot {
     Pose pose{};
     glm::vec3 velocity{}, spin{};
@@ -38,6 +69,13 @@ struct VehicleSnapshot {
     RestartResult restart{};
     float submergence{}, waterDepth{}, intakeDepth{}, thrust{};
     double exposure{};
+    std::array<SeatState,maxSeats> seats{};
+    std::array<float,maxDoors> doors{};
+    std::optional<rigid::LocalGrid> grid;
+    glm::dvec3 acceleration{},angularAcceleration{};
+    bool overturned{},rightingActive{};
+    RightingStatus righting=RightingStatus::idle;
+    double invertedSeconds{};
 };
 VehicleSnapshot interpolate(const VehicleSnapshot &, const VehicleSnapshot &, double alpha);
 struct Wrench {
@@ -65,8 +103,8 @@ struct ApplyImpulse {
 };
 struct RestartEngine {};
 using Action =
-    std::variant<Spawn, Destroy, VehicleInput, TuneWheel, DrivetrainSpec, ApplyImpulse, RestartEngine>;
-enum class CommandStatus { queued, applied, staleHandle, capacity };
+    std::variant<Spawn, Destroy, VehicleInput, TuneWheel, DrivetrainSpec, ApplyImpulse, RestartEngine, RequestRighting>;
+enum class CommandStatus { queued, applied, staleHandle, capacity, occupied, notDriver };
 struct Command {
     VehicleHandle target;
     Action action;
@@ -92,6 +130,15 @@ class VehicleSystem {
     VehicleHandle spawn(const Spawn &);
     CommandStatus setInput(VehicleHandle, VehicleInput);
     void attach(ForceModule);
+    void hooks(VehicleHooks);
+    std::span<const VehicleEvent> events() const;
+    BoardStatus board(VehicleHandle,unsigned seat,CharacterCoupling &,const rigid::StaticView &,const rigid::Gravity &);
+    DisembarkStatus exit(VehicleHandle,unsigned seat,const rigid::StaticView &,const rigid::Gravity &);
+    CommandStatus drive(VehicleHandle,BodyId,VehicleInput);
+    RightingStatus rightingStatus(VehicleHandle) const;
+    CabinStatus enterCabin(VehicleHandle,CharacterCoupling &);
+    CabinStatus leaveCabin(VehicleHandle,CharacterCoupling &);
+    CabinStatus walkCabin(VehicleHandle,CharacterCoupling &, LocomotionInput);
     const VehicleSnapshot &current(VehicleHandle) const;
     const VehicleSnapshot &previous(VehicleHandle) const;
     rigid::BodyHandle chassis(VehicleHandle) const;
