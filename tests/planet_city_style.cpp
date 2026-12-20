@@ -65,6 +65,67 @@ TEST(PlanetCityGen, DistrictReorderingKeepsProgramAndFrontDoors) {
               << " upper_materials=" << materials.size() << '\n';
 }
 
+TEST(PlanetGlazing, CoreRetailPiersAndBlindReturns) {
+    unsigned buildings=0, blind=0;
+    double houseArea=0.,houseGlass=0.,mixedArea=0.,mixedGlass=0.;
+    auto area=[](const w::FacadePart &p) {
+        using enum w::Finish;
+        if(p.finish!=Window && p.finish!=Storefront && p.finish!=Patio) return 0.;
+        // Exclude skylights and entry leaves.
+        if(p.half.z<.04 || p.center.z==p.half.z) return 0.;
+        return 4.*p.half.z*std::max(p.half.x,p.half.y);
+    };
+    for(unsigned seed=0;seed<64;++seed) {
+        const auto place=city::derive(seed,251);
+        const auto district=w::plan(seed);
+        for(const auto &parcel:district.parcels) {
+            const bool shop=parcel.kind==w::Kind::Cafe || parcel.kind==w::Kind::Store;
+            const bool mixed=parcel.kind==w::Kind::MixedUse;
+            unsigned sides[2]{},front=0;
+            double glass=0.;
+            for(const auto &p:w::exterior(parcel,place)) {
+                const auto pane=area(p);
+                if(!pane) continue;
+                glass+=pane;
+                const bool side=p.half.x<p.half.y;
+                const bool frontage=!side && p.center.y<0;
+                if(frontage) ++front;
+                if(p.finish==w::Finish::Storefront || shop || (mixed && p.center.z<3.60))
+                    ASSERT_TRUE(frontage);
+                if(side) {
+                    ++sides[p.center.x>0];
+                    EXPECT_GE(p.center.z-p.half.z,1.25);
+                    EXPECT_LT(p.half.y,.85);
+                }
+            }
+            ASSERT_GT(front,0u);
+            ASSERT_TRUE(!sides[0] || !sides[1]);
+            if(!shop) EXPECT_GT(sides[0]+sides[1],0u);
+            blind+=unsigned(!sides[0])+unsigned(!sides[1]);
+            // Gross outer wall area including the slab edge, excluding the
+            // parapet and the foundation. The house steps back upstairs.
+            if(parcel.kind==w::Kind::HillsideHouse) {
+                const auto a=parcel.seed;
+                const double width=11.+.05*double(a%10), depth=9.25+.05*double((a*17)%6);
+                const double upper=7.15+.025*double((a*23)%5);
+                houseArea+=2*(width+depth)*3.05+2*(width+upper)*2.85;
+                houseGlass+=glass;
+            }
+            if(mixed) {
+                mixedArea+=2*(31.2+22.)*3.60+2*(31.2+21.8)*(parcel.floors-1)*2.97;
+                mixedGlass+=glass;
+            }
+            ++buildings;
+        }
+    }
+    for(double ratio:{houseGlass/houseArea,mixedGlass/mixedArea}) {
+        EXPECT_GE(ratio,.15);
+        EXPECT_LE(ratio,.30);
+    }
+    std::cout << "core addresses=" << buildings << " solid returns=" << blind
+              << " house WWR=" << houseGlass/houseArea << " mixed WWR=" << mixedGlass/mixedArea << '\n';
+}
+
 TEST(PlanetCityGen, SurveyPreservesGlazingAndDiversifiesRoofAndMaterial) {
     const auto world=city::planSettlements({});
     const auto place=std::ranges::max_element(world.places,{},&city::Place::residents);
