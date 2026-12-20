@@ -65,5 +65,7 @@ struct AccessNetwork {
   // Stable IDs in, dense index path out. Failure yields an empty route.
   Route route(Id from, Id to, Mode mode = Mode::Vehicle) const;
 };
+// The parcel budget survey is also the input of the local crossing inspector.
+AccessNetwork reservationAccess(const GlobalPlan &);
 AccessNetwork buildAccess(const GlobalPlan &);
 } // namespace omg::city

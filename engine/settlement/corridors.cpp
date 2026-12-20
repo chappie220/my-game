@@ -30,6 +30,8 @@ unsigned other(const Link &link, unsigned vertex) {
   return link.edge.a == vertex ? link.edge.b : link.edge.a;
 }
 
+// Pre-population surface right-of-way reservation only. These eligibility
+// limits affect land budgets, never continental connectivity or structures.
 bool blocked(const RegionProfile &r) {
   const auto &f = r.features;
   return !r.excluded.empty() || f.cover == Cover::Ocean ||

@@ -1,9 +1,11 @@
 #include "engine/settlement/regional_stream.hpp"
+#include "engine/settlement/continental_highway.hpp"
 #include "engine/environment/world.hpp"
 #include <algorithm>
 #include <cmath>
 #include <format>
 #include <map>
+#include <set>
 
 namespace omg::city {
 struct RegionalStream::Index {
@@ -21,24 +23,34 @@ struct RegionalStream::Index {
       buckets.at(c.region).center = c.id;
     for (unsigned i = 0; i < plan.places.size(); ++i)
       buckets.at(plan.places[i].region).places.push_back(i);
-    for (unsigned i = 0; i < plan.transport.corridors.size(); ++i) {
-      auto &c = plan.transport.corridors[i];
-      for (unsigned side : {c.a, c.b}) {
-        auto &b = buckets.at(side);
-        b.corridors.push_back(i);
-        // Optional alignment surveys refine counts under the same plan ID.
-        b.revision =
-            derive(derive(b.revision, c.id, c.bridges), 853, c.tunnels);
+    const auto &world = *plan.climate->snapshot;
+    auto publish = [&](unsigned region, unsigned i, const Corridor &c) {
+      auto &b = buckets.at(region);
+      b.corridors.push_back(i);
+      b.revision = derive(derive(b.revision, c.id, c.bridges), 853, c.tunnels);
+    };
+    if (auto &network = plan.transport.highways) {
+      for (unsigned i = 0; i < network->routes.size(); ++i) {
+        auto &r = network->routes[i];
+        std::set<unsigned> touched;
+        for (auto &n : r.nodes)
+          touched.insert(world.index(n.up));
+        for (unsigned region : touched)
+          publish(region, i, r.edge);
+      }
+    } else {
+      for (unsigned i = 0; i < plan.transport.corridors.size(); ++i) {
+        auto &c = plan.transport.corridors[i];
+        for (unsigned side : {c.a, c.b})
+          publish(side, i, c);
       }
     }
-    const auto &world = *plan.climate->snapshot;
     for (unsigned i = 0; i < network.nodes.size(); ++i) {
       auto &n = network.nodes[i];
       if (n.kind == AccessKind::Settlement)
         buckets.at(world.index(n.up)).nodes.push_back(i); // even isolated hubs
     }
-    // buildAccess emits links from the interior toward each portal. The two
-    // sides own disjoint links and each imports the same canonical portal.
+    // The region owning the first station imports the other endpoint.
     for (unsigned i = 0; i < network.links.size(); ++i) {
       auto &a = network.nodes.at(network.links[i].a);
       buckets.at(world.index(a.up)).links.push_back(i);
@@ -55,7 +67,9 @@ struct RegionalStream::Index {
     for (auto i : b.places)
       p.places.push_back(plan.places[i]);
     for (auto i : b.corridors)
-      p.corridors.push_back(plan.transport.corridors[i]);
+      p.corridors.push_back(plan.transport.highways
+                                ? plan.transport.highways->routes[i].edge
+                                : plan.transport.corridors[i]);
 
     p.access.radius = network.radius;
     p.access.source = network.source;

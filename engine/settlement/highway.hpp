@@ -3,6 +3,10 @@
 #include <string_view>
 
 namespace omg::city {
+struct HighwayRules {
+  double grade, radius, structure;
+};
+HighwayRules highwayRules(Road);
 enum class Crossing { Surface, RiverBridge, ValleyBridge, Viaduct, Tunnel };
 struct AlignmentNode {
   Id id{};

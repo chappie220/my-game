@@ -50,9 +50,13 @@ struct Corridor {
   bool bridge{};
   unsigned bridges{}, tunnels{};
 };
+struct ContinentalNetwork;
 struct TransportNetwork {
+  // Adjacent-region reservations used before the settlement hierarchy exists.
   std::vector<Corridor> corridors;
   unsigned components{}, expanded{}; // components with centers
+  // Published atomically with the Planet plan after the placement barrier.
+  std::shared_ptr<const ContinentalNetwork> highways;
 };
 TransportNetwork connectRegions(const planet::Definition &,
                                 std::span<const RegionProfile>,
@@ -99,4 +103,6 @@ struct GlobalPlan {
 Id planId(const GlobalConfig &);
 void populate(GlobalPlan &, GenerationQueue &);
 GlobalPlan planSettlements(const GlobalConfig & = {}, const Scheduling & = {});
+// The full transport graph is surveyed after population, including satellites.
+void planHighways(GlobalPlan &, unsigned workers = 4);
 } // namespace omg::city

@@ -1,5 +1,7 @@
 #include "engine/terrain/diffusion_terrain.hpp"
 #include "engine/terrain/hydrograph.hpp"
+#include "engine/terrain/road_sample.hpp"
+#include <cassert>
 #include "engine/planet/macro_field.hpp"
 #include <algorithm>
 #include <array>
@@ -150,10 +152,14 @@ void requirePrepared(const Definition& world) {
     if(world.macro.tier && (!world.field||world.field->options!=world.macro||world.field->seed!=world.seed))
         throw std::invalid_argument("prepare the selected planet AI field before sampling");
 }
+RoadSample survey(Land land) {
+    return {std::max(0., land.bed), float(1. - ramp(-15., 8., land.bed)), float(land.incision)};
+}
 Surface evaluate(const Definition &world, D d, const Plates &plates, Land land) {
     Surface s;
-    s.height = std::max(0., land.bed);
-    s.incision = static_cast<float>(land.incision);
+    const auto ground = survey(land);
+    s.height = ground.height;
+    s.incision = ground.incision;
     s.normal = d;
     if (land.bed > 0) {
         // A fixed metric stencil samples the same continuous field across tile and face boundaries.
@@ -171,7 +177,7 @@ Surface evaluate(const Definition &world, D d, const Plates &plates, Land land) 
     double polar = std::abs(d.y);
     double cold = ramp(2550., 3700., s.height + 3900. * std::pow(polar, 5) + land.grain * 70.);
     // Continuous weights for mutually exclusive substrates; vegetation is separate coverage.
-    s.water = static_cast<float>(1. - ramp(-15., 8., land.bed));
+    s.water = ground.water;
     double left = 1. - s.water;
     auto take = [&](double factor) {
         auto weight = left * factor;
@@ -222,6 +228,12 @@ macro::Features macroInputs(const Definition& world,D d) {
                           .14*ramp(25.,480.,.25*(a+b+c+e)-base.bed));
     const auto access=unit(.44*(1.-slope)+.32*shore+.22*basin-.20*polar);
     return {float(std::clamp(base.bed/4200.,-1.,1.)),shore,float(polar),moisture,slope,ridge,basin,access};
+}
+
+RoadSample roadSample(const Definition &world, D up) {
+    assert(std::abs(glm::dot(up, up) - 1.) < 1.e-9);
+    assert(!world.macro.tier || world.field);
+    return survey(relief(world, up, Plates(world.seed)));
 }
 
 Surface sample(const Definition &world, D d) {

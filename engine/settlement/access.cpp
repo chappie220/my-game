@@ -1,4 +1,5 @@
 #include "engine/settlement/access.hpp"
+#include "engine/settlement/continental_highway.hpp"
 #include "engine/planet/coordinates.hpp"
 #include "engine/settlement/metro/plan.hpp"
 #include <algorithm>
@@ -117,6 +118,51 @@ void validate(const AccessNetwork &n) {
 }
 } // namespace
 AccessNetwork buildAccess(const GlobalPlan &plan) {
+  if (!plan.transport.highways)
+    return reservationAccess(plan);
+  const auto &roads = *plan.transport.highways;
+  AccessNetwork n;
+  n.radius = plan.config.world.radius;
+  n.source = plan.id;
+  n.worldKey = plan.config.world.key();
+  for (auto &t : roads.towns)
+    node(n, t.id, t.up, AccessKind::Settlement);
+  // Store distances along the surveyed centreline. The routing graph
+  // contracts the interior of each page, never the ramp or a change of
+  // structure. The geometry itself remains in the immutable route.
+  for (auto &r : roads.routes) {
+    const auto &e = r.edge;
+    const bool trunk = e.road == Road::Highway;
+    const auto road = trunk                      ? Motorway
+                      : e.road == Road::Arterial ? Primary
+                                                 : Secondary;
+    unsigned prev = e.a, start = 0;
+    const unsigned end = unsigned(r.nodes.size() - 1);
+    for (unsigned k = 1; k <= end; ++k) {
+      const auto &station = r.nodes[k];
+      const bool terminal = trunk && (k == 1 || k == end - 1);
+      if (k != end && !terminal && k % 32 &&
+          station.incoming == r.nodes[k + 1].incoming)
+        continue;
+      const auto kind =
+          terminal ? AccessKind::Interchange : AccessKind::Boundary;
+      unsigned next =
+          k == end ? e.b : node(n, derive(e.id, 870, k), station.up, kind);
+      double length = station.distance - r.nodes[start].distance;
+      bool ramp = trunk && (!start || k == end);
+      n.links.push_back({derive(e.id, 871, k), e.id, prev, next,
+                         ramp ? Secondary : road, length,
+                         e.cost * (length / e.meters), ramp, false,
+                         station.incoming});
+      prev = next;
+      start = k;
+    }
+  }
+  validate(n);
+  return n;
+}
+
+AccessNetwork reservationAccess(const GlobalPlan &plan) {
   plan.config.world.validate();
   AccessNetwork n;
   n.radius = plan.config.world.radius;

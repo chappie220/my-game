@@ -190,6 +190,8 @@ add_library(omg_settlement engine/settlement/site.cpp engine/settlement/roads.cp
     engine/settlement/contact.cpp engine/settlement/interior.cpp engine/settlement/home_state.cpp engine/settlement/region.cpp engine/settlement/corridors.cpp
     engine/settlement/fields.cpp engine/settlement/global.cpp engine/settlement/generation_queue.cpp engine/settlement/survey.cpp engine/settlement/policy.cpp engine/settlement/land.cpp engine/settlement/zoning.cpp engine/settlement/population.cpp
     engine/settlement/access.cpp engine/settlement/highway.cpp engine/settlement/traversal.cpp engine/settlement/scenarios.cpp
+    engine/settlement/continental_highway.cpp engine/settlement/continental_routes.cpp
+    engine/settlement/continental_profile.cpp
     engine/settlement/agronomy.cpp engine/settlement/irrigation.cpp engine/settlement/industry.cpp
     engine/settlement/regional_stream.cpp engine/settlement/replay.cpp
     engine/settlement/metro/plan.cpp engine/settlement/metro/survey.cpp
@@ -201,6 +203,11 @@ add_library(omg_settlement engine/settlement/site.cpp engine/settlement/roads.cp
     engine/settlement/metro/woodland.cpp)
 target_link_libraries(omg_settlement PUBLIC omg_environment_core)
 target_compile_options(omg_settlement PRIVATE ${omg_no_contract})
+if(BUILD_TESTING)
+  add_executable(omg_continental_tests tests/continental_highways.cpp)
+  target_link_libraries(omg_continental_tests PRIVATE omg_settlement GTest::gtest_main)
+  gtest_discover_tests(omg_continental_tests DISCOVERY_MODE PRE_TEST)
+endif()
 add_library(omg_home engine/settlement/furnishing.cpp engine/persistence/home_save.cpp
     engine/physics/interior_motion.cpp game/gameplay/neighborhood.cpp
     game/gameplay/home_tour.cpp game/gameplay/door_controls.cpp

@@ -44,7 +44,7 @@ std::vector<CrossingSite> refineTransport(GlobalPlan &p, unsigned limit) {
   std::vector<Prospect> leads;
   // Only survey short sections of the strategic network. Cap the number of
   // planetary probes independently of the number of resident buildings.
-  auto access = buildAccess(p);
+  auto access = reservationAccess(p);
   std::map<Id, unsigned> index;
   unsigned count = 0;
   for (unsigned i = 0; i < edges.size(); ++i) {

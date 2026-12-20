@@ -3,8 +3,25 @@
 #include <cmath>
 #include <numbers>
 #include <stdexcept>
+#include <utility>
 
 namespace omg::city {
+HighwayRules highwayRules(Road road) {
+  switch (road) {
+  case Road::Highway:
+    return {.07, 125, 1.};
+  case Road::Arterial:
+    return {.10, 65, 1.2};
+  case Road::Collector:
+    return {.11, 40, 1.6};
+  case Road::Local:
+    return {.12, 22, 2.3};
+  case Road::Service:
+  case Road::Path:
+    throw std::invalid_argument("unsupported alignment road");
+  }
+  std::unreachable();
+}
 namespace {
 constexpr double inf = std::numeric_limits<double>::infinity();
 using D = glm::dvec3;
@@ -17,23 +34,7 @@ bool channel(const Ground &g) { return g.water >= .5 || g.river >= .5; }
 bool landing(const Ground &g) {
   return g.stability >= .32 && g.flood < .8 && !channel(g);
 }
-struct Rules {
-  double grade, radius, structure;
-};
-Rules rules(Road road) {
-  switch (road) {
-  case Road::Highway:
-    return {.07, 125, 1.};
-  case Road::Arterial:
-    return {.10, 65, 1.2};
-  case Road::Collector:
-    return {.11, 40, 1.6};
-  case Road::Local:
-    return {.12, 22, 2.3};
-  default:
-    throw std::invalid_argument("unsupported alignment road");
-  }
-}
+using Rules = HighwayRules;
 double surface(const Station &a, const Station &b, Rules r) {
   auto &g = b.g;
   double step = glm::distance(b.p, a.p), rise = g.height - a.g.height;
@@ -234,7 +235,7 @@ Alignment alignHighway(Id id, Point a, Point b, const Survey &sample,
   Alignment out;
   out.id = id;
   out.road = road;
-  auto rule = rules(road);
+  auto rule = highwayRules(road);
   double length = glm::distance(a, b);
   if (!sample || !(length >= 80 && length <= 6000))
     throw std::invalid_argument("invalid alignment survey");
