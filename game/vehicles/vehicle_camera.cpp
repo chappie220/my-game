@@ -61,7 +61,7 @@ VehicleCameraView VehicleCamera::update(const physics::vehicle::VehicleSnapshot 
     // Gear alone is insufficient while still rolling forwards. Use a small
     // Schmitt band about reverse creep speed to avoid hunting at a stop.
     const double along = glm::dot(axes[0], D(s.velocity));
-    reversing_ = chase && s.gear < 0 && along < (reversing_ ? -.05 : -.25);
+    reversing_ = chase && !s.controls.neutral && s.gear < 0 && along < (reversing_ ? -.05 : -.25);
     if (!input.manual && input.yaw == 0 && input.pitch == 0) {
         const double weight = blend(config_.returnRate, dt);
         reverse_ = std::lerp(reverse_, reversing_ ? pi : 0., weight);

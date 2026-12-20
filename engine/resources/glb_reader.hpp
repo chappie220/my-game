@@ -3,6 +3,8 @@
 #include <bit>
 #include <cmath>
 #include <cstring>
+#include <cstdint>
+#include <string_view>
 #include <filesystem>
 #include <fstream>
 #include <glm/vec3.hpp>
