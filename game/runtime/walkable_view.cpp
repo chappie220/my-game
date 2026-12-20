@@ -7,6 +7,8 @@
 #include "engine/settlement/glazing.hpp"
 #include "game/runtime/foliage.hpp"
 #include "game/runtime/core_street.hpp"
+#include "game/runtime/city_maps.hpp"
+#include "game/runtime/assembled_facade.hpp"
 #include "game/runtime/street_furniture.hpp"
 #include "game/runtime/planet_street_sites.hpp"
 #include "game/runtime/street_views.hpp"
@@ -45,6 +47,13 @@
 #include <type_traits>
 
 namespace omg::settlement::walkable {
+AssembledFacade assembly(const Parcel &p,city::Id place) {
+    auto style=facadeStyle(p,place);
+    auto material=env::cityAtlas();
+    material.baseColor=style.tint;
+    return {style,lettering(p,place,Finish::CafeSign),lettering(p,place,Finish::StoreSign),
+            lettering(p,place,Finish::ResidenceSign),lettering(p,place,Finish::OfficeSign),material};
+}
 namespace {
 using Clock=std::chrono::steady_clock;
 using Batches=std::vector<Draw>;
@@ -127,9 +136,33 @@ std::u32string_view words(Finish f) {
         case Finish::StoreSign: return U"OM CORNER MARKET";
         case Finish::ResidenceSign: return U"RESIDENCE ENTRY";
         case Finish::OfficeSign: return U"OM PLAZA";
-        default:return {};
+        case Finish::Wood: case Finish::Stone: case Finish::Masonry: case Finish::Trim:
+        case Finish::Window: case Finish::Door: case Finish::Storefront:
+        case Finish::Patio: case Finish::Roof: return {};
     }
+    std::unreachable();
 }
+
+FacadeFinish planetPaint(Finish f,const Parcel &p,const AssembledFacade &front) {
+    auto scan=[&](unsigned slot) {
+        return FacadeFinish{front.panel,{-2.f,float(33+slot)}};
+    };
+    switch(f) {
+        case Finish::Masonry: return scan(front.design.wall);
+        case Finish::Stone: return scan(front.design.podium);
+        case Finish::Roof: return scan(unsigned(env::CityMap::roofGravel));
+        case Finish::Trim: return scan(unsigned(env::CityMap::steel));
+        case Finish::Wood: return scan(unsigned(env::CityMap::timber));
+        case Finish::CafeSign: return {coat(front.cafe.color),{}};
+        case Finish::StoreSign: return {coat(front.store.color),{}};
+        case Finish::OfficeSign: return {coat(front.office.color),{}};
+        case Finish::ResidenceSign: return {coat(front.entry.color),{}};
+        case Finish::Storefront: case Finish::Patio: case Finish::Window: case Finish::Door:
+            return paint(f,p.kind);
+    }
+    std::unreachable();
+}
+
 std::shared_ptr<const Mesh> sign(const FacadePart &p,std::u32string_view label) {
     Mesh m;
     const float cell=std::min(float(1.7*p.half.x)/(6.f*label.size()),float(1.42*p.half.z)/7.f);
@@ -198,10 +231,10 @@ struct View::State {
     dit::ResidentModels models;
     std::shared_ptr<const Mesh> cube=std::make_shared<Mesh>(cubeMesh());
     Batches publicSpace;
-    std::size_t lampLens{};
+    std::optional<std::size_t> lampLens;
     std::optional<StreetShot> streetShot;
     std::vector<StreetProp> furniture;
-    std::map<std::uint64_t,Batches> shells;
+    std::map<std::uint64_t,Batches> shells, awnings;
     std::map<std::uint64_t,Payload> live;
     Walker walker;
     Intent input{};
@@ -318,19 +351,22 @@ struct View::State {
     void shell(const Parcel &p) {
         auto transform=placement(p);
         auto &out=shells[p.id];
-        std::map<Finish,std::shared_ptr<std::vector<glm::mat4>>> groups;
-        for(const auto &part:exterior(p)) {
-            auto &group=groups[part.finish];
+        const auto front=cityView ? std::optional{assembly(p,cityView->place)} : std::nullopt;
+        std::map<std::pair<Finish,bool>,std::shared_ptr<std::vector<glm::mat4>>> groups;
+        for(const auto &part:cityView ? exterior(p,cityView->place) : exterior(p)) {
+            auto &group=groups[{part.finish,part.awning}];
             if(!group) group=std::make_shared<std::vector<glm::mat4>>();
             group->push_back(box(part.center,part.half));
             if(auto label=words(part.finish);!label.empty()) {
+                if(cityView) label=lettering(p,cityView->place,part.finish).text;
                 auto lit=coat({.94f,.90f,.72f});
                 lit.emissive={.04f,.036f,.026f};
                 out.push_back(draw(sign(part,label),lit,transform));
             }
         }
-        for(auto &[f,group]:groups) {
-            const auto [mat,surface]=paint(f,p.kind);
+        for(auto &[key,group]:groups) {
+            const auto [f,awning]=key;
+            const auto [mat,surface]=front ? planetPaint(f,p,*front) : paint(f,p.kind);
             auto shape=cube;
             if(surface.y!=0) {
                 auto prototype=std::make_shared<Mesh>(*cube);
@@ -350,19 +386,20 @@ struct View::State {
             }
             auto d=draw(shape,mat,transform);
             d.instances=group;
+            if (awning) awnings[p.id].push_back(d);
             out.push_back(std::move(d));
         }
     }
     void streetFurniture() {
         const auto first=publicSpace.size();
-        lampLens=appendStreetFixtures(publicSpace,furniture);
+        lampLens=cityView ? appendPlanetFixtures(publicSpace,furniture) : appendStreetFixtures(publicSpace,furniture);
         log(LogLevel::info,std::format("Walkable street_props={} batches={}",furniture.size(),publicSpace.size()-first));
     }
     void emitPublicSpace(Frame &frame) const {
         const auto first=frame.draws.size();
         frame.draws.insert(frame.draws.end(),publicSpace.begin(),publicSpace.end());
         const float demand=frame.atmosphere.weatherMotion.w;
-        frame.draws[first+lampLens].material.emissive=diffuserEmission(demand);
+        if (lampLens) frame.draws[first+*lampLens].material.emissive=diffuserEmission(demand);
     }
     void illuminateStreet(Frame &frame,const glm::mat4 &model) const {
         const float demand=frame.atmosphere.weatherMotion.w;
@@ -395,6 +432,7 @@ struct View::State {
     }
     void streets() {
         appendCoreStreet(publicSpace,district,site.has_value(),cityView.has_value(),furniture);
+        if (cityView) return; // the survey owns all plants, including parcel setbacks
         std::vector<glm::mat4> trees;
         constexpr std::array<Point,12> positions{{{-40,15,-.088},{-38,31,-.088},{-3,36,-.088},
             {34,18,-.088},{46,22,-.088},{61,17,-.088},{72,33,-.088},{-35,-21,-.088},
@@ -415,6 +453,7 @@ struct View::State {
         c.seed=p.seed;
         c.highriseFloors=unsigned(p.floors);
         Payload result;
+        const auto front=cityView ? std::optional{assembly(p,cityView->place)} : std::nullopt;
         switch(p.kind) {
             case Kind::HillsideHouse:
                 c.housePlay=c.hillsideHouse=true;
@@ -424,17 +463,17 @@ struct View::State {
             case Kind::HighRise:
                 c.highrise=c.highrisePlay=true;
                 c.highriseMode="office";
-                result.high=std::make_unique<highrise::View>(c,true);
+                result.high=std::make_unique<highrise::View>(c,true,front);
                 break;
             case Kind::MixedUse:
                 c.mixedUse=c.mixedPlay=true;
-                result.high=std::make_unique<highrise::View>(c,true);
+                result.high=std::make_unique<highrise::View>(c,true,front);
                 break;
             case Kind::Cafe:
             case Kind::Store:
                 c.shop=c.shopPlay=true;
                 c.shopType=p.kind==Kind::Cafe?"cafe":"store";
-                result.high=std::make_unique<highrise::View>(c,true);
+                result.high=std::make_unique<highrise::View>(c,true,front);
                 break;
         }
         result.buildMs=std::chrono::duration<double,std::milli>(Clock::now()-start).count();
@@ -1324,7 +1363,11 @@ struct View::State {
         auto emit=[&](const Parcel &p,bool inside,bool useInterior) {
             if(auto i=live.find(p.id);useInterior && i!=live.end()) {
                 auto &b=i->second;
-                if(b.high) b.high->appendTo(frame,placement(p),inside);
+                if(b.high) {
+                    b.high->appendTo(frame,placement(p),inside);
+                    if (const auto a=awnings.find(p.id);a!=awnings.end())
+                        frame.draws.insert(frame.draws.end(),a->second.begin(),a->second.end());
+                }
                 else b.house->appendTo(frame,placement(p),inside);
             } else {
                 const auto &drawList=shells.at(p.id);

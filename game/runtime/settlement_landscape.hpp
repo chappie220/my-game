@@ -1,6 +1,7 @@
 #pragma once
 #include "engine/renderer/render_world.hpp"
 #include "engine/settlement/stream.hpp"
+#include <optional>
 
 namespace omg::city {
 glm::vec3 landColor(const Ground &g);
@@ -19,9 +20,10 @@ struct Planting {
   struct Tree {
     glm::mat4 transform;
     bool palm;
+    unsigned variant;
   };
   void draw(Frame &) const;
   std::vector<Tree> trees;
 };
-Planting plantStreets(const Snapshot &);
+Planting plantStreets(const Snapshot &, std::optional<Id> place = {});
 } // namespace omg::city

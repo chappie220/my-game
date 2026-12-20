@@ -2,6 +2,7 @@
 #include "game/runtime/street_furniture.hpp"
 #include "game/settlement/street_crossing.hpp"
 #include "game/runtime/surface_maps.hpp"
+#include "game/runtime/city_maps.hpp"
 #include "game/settlement/walkable_terrain.hpp"
 #include "game/settlement/xiangzhou_site.hpp"
 
@@ -140,7 +141,8 @@ void appendCoreStreet(std::vector<Draw> &out, const Plan &district, bool parking
         paving.span(a.x0,a.x1,a.y0,sidewalkZ,a.y1,sidewalkZ,Paving::slab);
     }
     ground.finish(out,env::meadow(),false);
-    asphalt.finish(out,env::asphalt(),false);
+    if (surveyed) env::cityPaving(asphalt.mesh);
+    asphalt.finish(out,surveyed ? env::cityAtlas() : env::asphalt(),false);
     if (!surveyed) {
         cutTreePits(paving.mesh,props,glm::mat4(1.f));
         paving.finish(out,env::concrete(),true);

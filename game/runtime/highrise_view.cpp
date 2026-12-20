@@ -82,7 +82,8 @@ std::shared_ptr<const Mesh> shellMesh(hillside::Surface surface,bool whiteUnders
     const auto matte=city::home::finish(city::home::Finish::Plaster,.92f);
     auto mesh=std::make_shared<Mesh>(cubeMesh());
     for(auto &v:mesh->vertices) {
-        v.uv.x+=10000.f; // request shared interior shader's metric world UVs
+        if(surface.metalRough.x!=-2.f)
+            v.uv.x+=10000.f; // request shared interior shader's metric world UVs
         v.metalRough=surface.metalRough;
         if(whiteUnderside) {
             if(v.normal.z<-.99f) {
@@ -172,13 +173,19 @@ std::shared_ptr<Overlay> crosshair(int w,int h,int floor,std::u32string_view pro
     return overlay;
 }
 }
-View::View(const RuntimeConfig &config, bool assembled)
+View::View(const RuntimeConfig &config, bool assembled,
+           const std::optional<settlement::walkable::AssembledFacade> &front)
     : scene_(makeScene(config)),
       motion_(scene_,!config.mixedGuest), residentAccess_(!config.mixedGuest), cube_(shellMesh(finish(scene_.mode,"entry_chrome"))),
       visibleRooms_(scene_.rooms.size()) {
     // Keep transparent fitted shop panes and real interiors, but use the
     // same exterior map and metric courses as the streamed street shells.
-    const auto wallTag=[assembled](std::string_view name) {
+    const auto wallTag=[&](std::string_view name) {
+        if (front) {
+            if (name=="extwall" || name=="shop_masonry") return 33+int(front->design.wall);
+            if (name=="shop_sill" || name=="shop_canopy") return 33+int(front->design.podium);
+            if (name=="spandrel" || name=="shop_trim" || name=="balcony_metal") return 42;
+        }
         if(!assembled) return 0;
         if(name=="extwall" || name=="shop_masonry") return 17;
         if(name=="shop_sill" || name=="shop_canopy") return 18;
@@ -207,8 +214,13 @@ View::View(const RuntimeConfig &config, bool assembled)
             if(b.material=="exit") plate.baseColor={.8f,1.f,.87f};
             if(shopSign) plate.baseColor=b.material=="shop_cafe_sign"?glm::vec3{.98,.88,.61}:glm::vec3{.98,.99,.94};
             if(entrySign) plate.baseColor={.98f,.89f,.71f};
-            const auto label=entrySign?U"RESIDENCE ENTRY":b.material=="exit"?U"EXIT":b.material=="shop_cafe_sign"?U"OM CORNER CAFE":
+            std::u32string_view label=entrySign?U"RESIDENCE ENTRY":b.material=="exit"?U"EXIT":b.material=="shop_cafe_sign"?U"OM CORNER CAFE":
                 b.material=="shop_store_sign"?U"OM CORNER MARKET":scene_.mode==Mode::Office?U"OM PLAZA":U"OM RESIDENCE";
+            if(front && b.material!="exit") {
+                label=entrySign ? front->entry.text : b.material=="shop_cafe_sign" ? front->cafe.text :
+                      b.material=="shop_store_sign" ? front->store.text : front->office.text;
+                plate.baseColor={1.f,.94f,.81f};
+            }
             opaque_.push_back({draw(lettering(label,b),plate,pose(b)),f,-1,facade});
         }
         // Level 1's slab covers the ground-level lobby: keep its warm
@@ -218,7 +230,7 @@ View::View(const RuntimeConfig &config, bool assembled)
         auto &mesh=prototypes[{b.material,white}];
         if(!mesh) {
             auto surface=s;
-            if(auto tag=wallTag(b.material)) surface.metalRough={0,tag};
+            if(auto tag=wallTag(b.material)) surface.metalRough={front ? -2.f : 0.f,tag};
             mesh=shellMesh(surface,white);
         }
         if(b.material=="glazing" || b.material=="curtain" || b.material=="glass" ||
@@ -233,7 +245,13 @@ View::View(const RuntimeConfig &config, bool assembled)
     for(const auto &[key,group]:groups) {
         const auto &[tag,f,facade,white]=key;
         auto paint=material(finish(scene_.mode,tag));
-        if(wallTag(tag)) {
+        if (front) {
+            if (wallTag(tag)) paint=front->panel;
+            if (tag=="shop_cafe_sign") paint.baseColor=front->cafe.color;
+            if (tag=="shop_store_sign") paint.baseColor=front->store.color;
+            if (tag=="mixed_entry_sign") paint.baseColor=front->entry.color;
+            if (tag=="sign" && facade) paint.baseColor=front->office.color;
+        } else if(wallTag(tag)) {
             auto color=paint.baseColor;
             paint=env::cladding();
             paint.baseColor=color;

@@ -5,11 +5,13 @@
 #include "engine/renderer/frame.hpp"
 #include "game/highrise/motion.hpp"
 #include "game/runtime/runtime.hpp"
+#include "game/runtime/assembled_facade.hpp"
 
 namespace omg::highrise {
 class View {
 public:
-    explicit View(const RuntimeConfig &, bool assembled = false);
+    explicit View(const RuntimeConfig &, bool assembled = false,
+                  const std::optional<settlement::walkable::AssembledFacade> &front = {});
     View(const View &) = delete;
     View &operator=(const View &) = delete;
     void update(Frame &, const Window &, const FrameTiming &, float aspect);

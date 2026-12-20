@@ -1211,6 +1211,7 @@ CityStyle finishSchedule(const Building &b, Id place) {
 void finishSurvey(Mesh &mesh, const Building &b, const CityStyle &style) {
   const V vertical(0,0,1);
   const V origin(b.footprint.front(),b.base);
+  constexpr V glaze[]{{.28f,.63f,1.42f},{1.f,.90f,.73f},{.52f,.68f,.83f},{.74f,.46f,.32f}};
   const V eave(glm::normalize(b.footprint[1]-b.footprint.front()),0);
   for (auto &v:mesh.vertices) {
     const auto surface = v.metalRough;
@@ -1233,6 +1234,7 @@ void finishSurvey(Mesh &mesh, const Building &b, const CityStyle &style) {
     v.uv={glm::dot(relative,tangent),glm::dot(relative,glm::cross(v.normal,tangent))};
     v.metalRough={std::max(0.f,relative.z),float(33+slot)};
     v.albedo=slot==9 ? glm::mix(V(.61f),V(.93f),v.albedo) : style.tint;
+    if (slot==11) v.albedo*=glaze[(style.key>>19)%4];
   }
 }
 }

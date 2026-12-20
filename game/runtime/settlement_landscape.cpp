@@ -96,10 +96,13 @@ std::shared_ptr<const Mesh> palm(bool near) {
 } // namespace
 
 void Planting::draw(Frame &frame) const {
-  std::vector<glm::mat4> broadleaf, palms;
+  std::vector<glm::mat4> palms;
+  std::array<std::vector<glm::mat4>,5> broadleaf;
   for (const auto &tree : trees)
-    (tree.palm ? palms : broadleaf).push_back(tree.transform);
-  env::Foliage::grove(frame, env::Foliage::geometry(env::Element::secondary), broadleaf);
+    (tree.palm ? palms : broadleaf[tree.variant]).push_back(tree.transform);
+  for (unsigned i=0; i<broadleaf.size(); ++i)
+    if (!broadleaf[i].empty())
+      env::Foliage::grove(frame, env::Foliage::geometry(env::Element::secondary,i), broadleaf[i]);
   if (!palms.empty()) {
     static const Geometry fan{palm(true), palm(false), 40};
     env::Foliage::grove(frame, fan, palms);
@@ -165,7 +168,7 @@ void surfaceLots(Mesh &m, const Snapshot &s, bool parcels, bool footprints) {
         return b.floors > 4 ? V{.08, .54, 1} : V{.29, .85, .81};
       });
 }
-Planting plantStreets(const Snapshot &s) {
+Planting plantStreets(const Snapshot &s, std::optional<Id> place) {
   Planting result;
   if (s.site.layout.rings == 1)
     return result;
@@ -177,7 +180,13 @@ Planting plantStreets(const Snapshot &s) {
     if (lot != s.parcels.end())
       walks.emplace_back(lot->access, b.entrance);
   }
+  struct Candidate { Point q; Id key; bool park, boulevard; };
+  std::vector<Candidate> candidates;
   auto plant = [&](Point q, Id key, bool park, bool boulevard) {
+    candidates.push_back({q,key,park,boulevard});
+  };
+  auto placeTree = [&](Candidate c) {
+    auto [q,key,park,boulevard]=c;
     if (std::max(std::abs(q.x), std::abs(q.y)) > grid.extent())
       return;
     if (onField(s, q))
@@ -208,7 +217,7 @@ Planting plantStreets(const Snapshot &s) {
         return;
     for (auto &b : s.buildings)
       if ((!b.serviceBay.empty() && contains(b.serviceBay, q, -1.)) ||
-          contains(b.footprint, q, -2.25) || glm::distance(b.entrance, q) < 3.1)
+          contains(b.footprint, q, place ? -3.25 : -2.25) || glm::distance(b.entrance, q) < 3.1)
         return;
     for (auto &m : result.trees)
       if (glm::length(Point(m.transform[3]) - q) < 3.9)
@@ -221,7 +230,7 @@ Planting plantStreets(const Snapshot &s) {
                    V(scale, scale, scale * (.89f + .0035f * (key % 100))));
     if (!palm)
       transform = glm::scale(glm::rotate(transform, 1.5707963f, V{1, 0, 0}), V(1.24f));
-    result.trees.push_back({transform, palm});
+    result.trees.push_back({transform, palm, place ? unsigned((key>>21)%5) : 0u});
   };
   for (auto &e : s.graph.edges) {
     if (e.road == Road::Highway || e.road == Road::Service)
@@ -231,10 +240,17 @@ Planting plantStreets(const Snapshot &s) {
       double len = glm::length(d), step = e.road <= Road::Collector ? 9. : 14.;
       auto n = Point(-d.y, d.x) / len;
       for (int side : {-1, 1})
-        for (double t = step * .5; t < len; t += step)
-          plant(a + d * (t / len) + n * (side * (e.width * .5 + 1.35)),
-                derive(e.id, 410, unsigned(t * 2) + (side == 1)), false,
-                e.road == Road::Arterial);
+        for (double t = step * .5; t < len; t += step) {
+          Id key=derive(e.id,410,unsigned(t*2)+(side==1));
+          double station=t;
+          if (place) {
+            key=derive(*place,key,i);
+            station+=step*.58*(double(key>>11)*0x1p-53-.5);
+            if(station>=len) continue;
+          }
+          plant(a + d * (station / len) + n * (side * (e.width * .5 + 1.35)),
+                key, false, e.road == Road::Arterial);
+        }
     }
   }
   for (auto &p : s.parcels) {
@@ -258,6 +274,9 @@ Planting plantStreets(const Snapshot &s) {
           plant(q, id, true, false);
       }
   }
+  // Resolve overlapping crowns in address order, independent of survey pages.
+  if(place) std::ranges::sort(candidates,{},&Candidate::key);
+  for(auto c:candidates) placeTree(c);
   return result;
 }
 } // namespace omg::city

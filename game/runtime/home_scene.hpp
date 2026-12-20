@@ -30,6 +30,6 @@ class HomeScene {
 
 public:
   void draw(Frame &, Neighborhood &, double seconds, Id inspect = 0,
-            int floor = 0, double range = 480.);
+            int floor = 0, double range = 480., std::optional<Id> planetPlace = {});
 };
 } // namespace omg::city::home

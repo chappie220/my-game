@@ -2,6 +2,7 @@
 #include "game/runtime/street_furniture.hpp"
 #include "engine/logging/log.hpp"
 #include "game/runtime/surface_maps.hpp"
+#include "game/runtime/city_maps.hpp"
 #include "engine/settlement/approach.hpp"
 #include <algorithm>
 #include <format>
@@ -31,8 +32,8 @@ PlanetCity::PlanetCity(const XiangzhouSite& site,city::Lease source,city::Id pla
     });
     // Generate once on the graded survey. The core is a section of its
     // chosen edge, including both junctions, not a second road on top.
-    s.pavement=roam.pavement(s.graph,std::cref(grid));
-    props=surveyedStreetProps(site.district,seed,roam,s.graph,s.pavement);
+    s.pavement=roam.pavement(s.graph,std::cref(grid),PlanetRoam::WalkGrade::drained);
+    props=planetStreetProps(site.district,seed,roam,s.graph,s.pavement);
     cutTreePits(s.pavement.sidewalks,props,local_);
     s.pavement.sidewalks.finalize();
     paths_=std::make_shared<Mesh>();
@@ -41,30 +42,40 @@ PlanetCity::PlanetCity(const XiangzhouSite& site,city::Lease source,city::Id pla
         const auto lot=std::ranges::find(s.parcels,b.parcel,&city::Parcel::id);
         if(lot==s.parcels.end()) throw std::logic_error("missing survey parcel");
         city::home::appendApproach(*paths_,grid,*lot,b);
-        buildings_[b.id].mesh=std::make_shared<Mesh>(city::buildingMesh(b,true));
+        buildings_[b.id].mesh=std::make_shared<Mesh>(city::buildingMesh(b,true,place));
     }
     if(!paths_->indices.empty()) roam.finishApproaches(*paths_);
     homes_.emplace(s,*paths_,[this,clear=std::move(streetClear)](D target){
         return clear(roam.local(city::Point(target),target.z));
     });
+    auto insetAt=[](Point p) { return std::min({p.x+66.,85.-p.x,47.-std::abs(p.y)}); };
+    auto cutDepth=[](double inset) {
+        return .065+.12*glm::smoothstep(0.,3.,inset);
+    };
     ground_=city::surveySurface(s);
     for(auto& v:ground_->vertices) {
         auto p=roam.local(city::Point(v.position),v.position.z);
         // The finished grade and ramps own the top surface within the cut.
-        const double inset=std::min({p.x+66.,85.-p.x,47.-std::abs(p.y)});
-        v.position.z-=float(.065+.12*glm::smoothstep(0.,3.,inset));
+        const double inset=insetAt(p);
+        v.position.z-=float(cutDepth(inset));
         v.metalRough.x=float(-inset);
     }
-    plants_=city::plantStreets(s);
+    plants_=city::plantStreets(s,place);
+    for (auto &tree:plants_.trees) {
+        auto &root=tree.transform[3];
+        root.z-=float(cutDepth(insetAt(roam.local(city::Point(root),root.z)))+.08);
+    }
     std::erase_if(plants_.trees,[&](const auto& tree){
         auto p=roam.local(city::Point(tree.transform[3]),tree.transform[3].z);
         return std::ranges::any_of(site.district.parcels,[&](const auto& lot){
             auto b=lot.footprint;
-            return p.x>b.x0-1 && p.x<b.x1+1 && p.y>b.y0-1 && p.y<b.y1+1;
-        }) || (p.x>-43 && p.x<74 && std::abs(p.y)<8.);
+            return p.x>b.x0-3 && p.x<b.x1+3 && p.y>b.y0-3 && p.y<b.y1+3;
+        }) || (p.x>-43 && p.x<74 && std::abs(p.y)<10.);
     });
     verge_.emplace(s,*paths_,*ground_,plants_);
     ground_->finalize();
+    for(auto *mesh:{&s.pavement.streets,&s.pavement.junctions,&s.pavement.sidewalks,paths_.get()})
+        env::cityPaving(*mesh);
     farms_=city::farmMesh(s);
     log(LogLevel::info,std::format("[SurveyCity] layout={} buildings={} replaced={} roads={} trees={} fields={}",
         site.surveyLayout,s.buildings.size(),source_->buildings.size()-s.buildings.size(),
@@ -88,22 +99,22 @@ void PlanetCity::draw(Frame& f,double seconds) {
     for(auto mesh:{&pavement.streets,&pavement.junctions,&pavement.sidewalks})
         if(!mesh->indices.empty())
             submitInstance(f,{{graded_,mesh},{}},glm::mat4(1),
-                           {mesh==&pavement.sidewalks ? &env::concrete() : &env::asphalt(),1},false);
+                           {&env::cityAtlas(),1},false);
     verge_->draw(f,*ground_,place);
-    if(!paths_->indices.empty()) submitInstance(f,{paths_,{}},glm::mat4(1),{&env::concrete(),1},false);
+    if(!paths_->indices.empty()) submitInstance(f,{paths_,{}},glm::mat4(1),{&env::cityAtlas(),1},false);
     if(farms_) submitInstance(f,{farms_,{}},glm::mat4(1),materials);
     plants_.draw(f);
     constexpr double range=32.;
     for(const auto& [id,lot]:homes_->lots())
         if(lot.distance(city::Point(f.eyeWorld))>range)
-            submitInstance(f,buildings_.at(id),glm::mat4(1),{&env::cladding(),1});
+            submitInstance(f,buildings_.at(id),glm::mat4(1),{&env::cityAtlas(),1});
     const auto nearStart=f.draws.size();
-    scene_.draw(f,*homes_,seconds,0,0,range);
+    scene_.draw(f,*homes_,seconds,0,0,range,place);
     // The reduced street envelope is a standard mesh. Fully fitted rooms
     // and their transparent panes retain the interior pipeline.
     for(size_t i=nearStart;i<f.draws.size();++i)
         if(f.draws[i].material.model==Material::Model::Standard)
-            f.draws[i].material=env::cladding();
+            f.draws[i].material=env::cityAtlas();
     for(auto& l:f.lights) {
         l.positionRange={V(local_*glm::vec4(V(l.positionRange),1)),l.positionRange.w};
         l.directionOuter={glm::mat3(local_)*V(l.directionOuter),l.directionOuter.w};

@@ -300,7 +300,7 @@ void HomeScene::building(Frame &frame, Neighborhood &game, const Address &lot,
 }
 
 void HomeScene::draw(Frame &frame, Neighborhood &game, double seconds,
-                     Id inspect, int floor, double range) {
+                     Id inspect, int floor, double range, std::optional<Id> planetPlace) {
   if (!lamp_)
     lamp_ = std::make_shared<Mesh>(diffuser());
   glass_.clear();
@@ -345,9 +345,9 @@ void HomeScene::draw(Frame &frame, Neighborhood &game, double seconds,
           controls = {current->doors.at(0), current->lights, current->windows};
         auto &plan = game.residence(id).plan;
         auto &b = *lot.building;
-        entry.shell = std::make_shared<Mesh>(
-            plan.levels.empty() ? buildingMesh(b, true)
-                                : streetShell(plan, b, controls));
+        auto exterior = plan.levels.empty() ? buildingMesh(b, true) : streetShell(plan, b, controls);
+        if (planetPlace) finishBuildingMesh(exterior,b,*planetPlace);
+        entry.shell = std::make_shared<Mesh>(std::move(exterior));
         entry.exterior = std::move(controls);
         if (!entry.fitted && d >= 23.)
           game.release(id);
