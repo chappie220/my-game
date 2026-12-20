@@ -1,0 +1,236 @@
+{
+  "coniferBark": {
+    "id": "pine_bark",
+    "authors": [
+      "Dimitrios Savva"
+    ],
+    "max": 8192,
+    "side": 1024,
+    "input": 1024,
+    "files": {
+      "Diffuse": "89ddfbff0388d30caff902ba600cdf75eb1e651ca71ece6594b5a9b27abb47ab",
+      "nor_gl": "666e5f175a010f12577687dd8029125bff99110e6a97958afb295b34266437db",
+      "arm": "1ba20ec25c9f43327d6aa0ea809917854cff553ad7f21fb548e853a5b5ec701a"
+    }
+  },
+  "deciduousBark": {
+    "id": "bark_brown_02",
+    "authors": [
+      "Rob Tuytel"
+    ],
+    "max": 8192,
+    "side": 512,
+    "input": 1024,
+    "files": {
+      "Diffuse": "920fa0bed0c9d78c1d530e99795113afd532d7db746de440f4a85d7c83ed0f1a",
+      "nor_gl": "0d5e691e8ad8bcd093a3587887fda2a6b4a948b5708a4f256f7919584c6eb857",
+      "arm": "6bd86d37b3b9b40cc30a4b661e382ec41fa7463a8b1144ff44708b19fa675af1"
+    }
+  },
+  "decay": {
+    "id": "bark_brown_01",
+    "authors": [
+      "Rob Tuytel"
+    ],
+    "max": 8192,
+    "side": 1024,
+    "input": 1024,
+    "files": {
+      "Diffuse": "4213441aebcb72b9911f5a860e9ce74a61a8f6ce3b9c23d1f204173e7e7f6066",
+      "nor_gl": "9d1537b3429579436a62890bb7c5050a0172a15ce768787eacde81c5ccefc9cc",
+      "arm": "950282c0297c38161b4db28e1156692054ec1dc4a45a018d9ce90995e21510a0"
+    }
+  },
+  "rings": {
+    "id": "dead_tree_trunk_02",
+    "authors": [
+      "Jenelle van Heerden",
+      "Rico Cilliers"
+    ],
+    "max": 8192,
+    "side": 512,
+    "input": 4096,
+    "files": {
+      "Diffuse": "30a6245cd5aaef344eb09f7b5dfcc0477f31ea0864713ebb5c47ff6d2b406b08",
+      "nor_gl": "2692c8035bf11e75fb269db8720ec6bd1465e8540d8ce69173e5fde278b9fc77",
+      "arm": "c65ee67e59109e26d34ce236ed92a2f499534eb243729cbe04423f2ba9a5f3a1"
+    }
+  },
+  "granite": {
+    "id": "rock_boulder_dry",
+    "authors": [
+      "Dimitrios Savva",
+      "Rico Cilliers"
+    ],
+    "max": 16384,
+    "side": 1024,
+    "input": 1024,
+    "files": {
+      "Diffuse": "20f653a42fb24f42aa40641663070d578678da49af18cc1049dbdd4ed8679f3c",
+      "nor_gl": "5915fea28a97357c78a04fb31c2516f1f7ed1b3a9cef4ae25aa93e4655e6c595",
+      "arm": "350d01c63afc01cd9bcb9bc47afdd24292198ff1c5fcef1c49281c1b85dc2872"
+    }
+  },
+  "mossy": {
+    "id": "mossy_rock",
+    "authors": [
+      "Rob Tuytel"
+    ],
+    "max": 8192,
+    "side": 512,
+    "input": 1024,
+    "files": {
+      "Diffuse": "4dbf37f1b0465c9c8914213163923be159716f5b97fb6946437b6c5e143ef540",
+      "nor_gl": "232cdd6a9fdfd01bb8bb1f8f604c53dbca79fa0d3d7995edf85c9945757aa8df",
+      "arm": "1c1b8da603c93e863ccb68a8f4fcc6ff02774b83d9a6e9422c7d4aa77397b6a3"
+    }
+  },
+  "coastal": {
+    "id": "seaside_rock",
+    "authors": [
+      "Dimitrios Savva"
+    ],
+    "max": 8192,
+    "side": 512,
+    "input": 1024,
+    "files": {
+      "Diffuse": "7e1f1ce252c30d36fe442fcc529183b87cad112d26f6f656705172128efd936e",
+      "nor_gl": "a08c85d5c5b57484892ecfc0569512ecfd75d4e499a15bc142779aaf61d8d6a7",
+      "arm": "055a6a059a8805055bb2ed33e133438eb07ab59049016435ef4c5aec21e5a176"
+    }
+  },
+  "meadow": {
+    "id": "grass_ground",
+    "authors": [
+      "Charlotte Baglioni"
+    ],
+    "max": 16384,
+    "side": 1024,
+    "input": 1024,
+    "files": {
+      "Diffuse": "a79cc5ed65af0f80261b39a383b64a8c5272c5144d724deb43dbc29f0e4cd19b",
+      "nor_gl": "7000e2ccd479bb7b66dcdf4faef7b47554324566886314ca620cbf03e274e826",
+      "arm": "b8c13e5972827dda6465fc98bbb8b3a0e67215bf8e864c729072fc9c1cc502ef"
+    }
+  },
+  "forest": {
+    "id": "forest_leaves_02",
+    "authors": [
+      "Rob Tuytel"
+    ],
+    "max": 8192,
+    "side": 1024,
+    "input": 1024,
+    "files": {
+      "Diffuse": "2bac85cdc76927fa7dc311037bbbc4dfa2633ea56eb0a24c9cabe163a68c9aa5",
+      "nor_gl": "cf6a40ab24f44d3e891a92a1c252416ed1192af54ac92a5704bdfbda0805e290",
+      "arm": "af70dcaa5f6c8770504132b5a3c25e9b9b5b431148c8796226492c8fff2bd6eb"
+    }
+  },
+  "shore": {
+    "id": "coast_sand_02",
+    "authors": [
+      "Rob Tuytel"
+    ],
+    "max": 8192,
+    "side": 1024,
+    "input": 1024,
+    "files": {
+      "Diffuse": "6854bc49936d7b2971b579095c21342ad2c8fd1495aa3382b840335202964f53",
+      "nor_gl": "285a9b5c7f39215a1446c51a69d81228a01277ebafc48b9aeebd115066b4f796",
+      "arm": "0c60c9adbb04aa5bd7e12e308e1463d6c0a43159cc6ce3cf7965aa1ffe31a4f8"
+    }
+  },
+  "scree": {
+    "id": "rocky_trail_02",
+    "authors": [
+      "Amal Kumar"
+    ],
+    "max": 16384,
+    "side": 1024,
+    "input": 1024,
+    "files": {
+      "Diffuse": "0e4ecfdde26be06d79356e883e69267fe757f24be0f94af932e53a4b583bded1",
+      "nor_gl": "8c3dfad18e97ad8369c9c6832cae34671bb5d44f86f65f3b068a33b475eca1e1",
+      "arm": "5be203cd3c000598415a064e997a1781a73385575dc07dbc3f1596fbb6866701"
+    }
+  },
+  "pine": {
+    "id": "pine_tree_01",
+    "authors": [
+      "Rob Tuytel",
+      "Rico Cilliers"
+    ],
+    "max": 8192,
+    "side": 1024,
+    "input": 2048,
+    "files": {
+      "twig_diff": "288f8752514dfcfb78e5d6bc927b585605a13b050a1a79de78044f7c0574c0fc",
+      "twig_nor_gl": "d1275b97c77199d22aa523bb408389d1c661517fee1a73961b2f64d0697819c2",
+      "twig_arm": "4906628f36f545db1bb9fb3d83ce247ef1266ae2ad77942f23066030c3abce22",
+      "twig_alpha": "f5ed442eb05363114c79901136feddbf500b7c089ae991e7e4b9ff250ea47195"
+    }
+  },
+  "broadleaf": {
+    "id": "tree_small_02",
+    "authors": [
+      "Rico Cilliers"
+    ],
+    "max": 8192,
+    "side": 1024,
+    "input": 2048,
+    "files": {
+      "leaves_diff": "6c984a46861562f2a20381c54106aa5e07ce0d3fce785907f8d263157e7561af",
+      "leaves_nor_gl": "40c956e345430562cdb4d0470c7d499aa160f1fa3dd7555d88be2dedf0d7ff2e",
+      "leaves_arm": "a126c0d92b60c44c0664e4d3651831970e259b0d5a1fb39ebb67081cbecaca96",
+      "leaves_alpha": "129fe4b106890f4113eb6cd090dabe4064a1c3a8fbe8c805e2f57639a5d69cdf"
+    }
+  },
+  "sprig": {
+    "id": "shrub_01",
+    "authors": [
+      "Rico Cilliers"
+    ],
+    "max": 4096,
+    "side": 512,
+    "input": 1024,
+    "files": {
+      "Diffuse": "fe60e639d694e1807c0a3ae97dd1d5a7e7b3f84e5fc32d0610b868ce48f36331",
+      "nor_gl": "076870a39a4e21a364cf94566e6dd1852a29045fdf1f23393637235b19d1c2e8",
+      "arm": "8faecdc28d8f03ba0ac139be16e617e8bfd0778780ec1d7850812230378b89be",
+      "Alpha": "c6fffa5d39ee57c19ba894b7845e7631252ba85569ecaf7873a9414def60e9b3"
+    }
+  },
+  "frond": {
+    "id": "fern_02",
+    "authors": [
+      "Rob Tuytel",
+      "Rico Cilliers"
+    ],
+    "max": 8192,
+    "side": 512,
+    "input": 1024,
+    "files": {
+      "Diffuse": "a828a6e7b4c01c826911e2eac4b3afc7457dab7b3b392a31c681ed88b7d50029",
+      "nor_gl": "45bce132c6e96a0864bc89ab5da51361ab3f4afa83a6669ae499ab5ca811f621",
+      "arm": "ebfb5d76ce9cbdaec20bcd22dce9b755f0b1b8650ef29ca13555e3e6961025d7",
+      "Alpha": "4d8c4d57373651e500f1a3b2071cd59d2d9cc031bc30ff73bc8a5d2b2c91571a"
+    }
+  },
+  "grass": {
+    "id": "grass_medium_01",
+    "authors": [
+      "Rob Tuytel",
+      "Rico Cilliers"
+    ],
+    "max": 8192,
+    "side": 512,
+    "input": 4096,
+    "files": {
+      "Diffuse": "c15c8876a5e2bbee3b2af2d0ad9a0b1db1fb215870e525b56b41a2c82370ab8b",
+      "nor_gl": "fc89808178d9119d61916c1815caa94a7f0f7690c881be665e11282fd7c86007",
+      "arm": "dbd3159795534ad228a85850951ae5ca45dc70f29c4b47244e2c18d9dfe81ad0",
+      "Alpha": "d36351e8cf04c0690bd2a727001016398df21d5e49e6ed80e6861baed7475cb0"
+    }
+  }
+}

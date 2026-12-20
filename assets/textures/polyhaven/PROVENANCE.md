@@ -1,0 +1,30 @@
+# Planet 自然材质来源
+
+全部源图来自 [Poly Haven](https://polyhaven.com/)，适用 [CC0](https://polyhaven.com/license)。
+离线工具 fetch_polyhaven_assets.py v1 用官方文件 API 获取 JPEG。sources.json 固定频道和原文件 SHA-256。
+输入列为本次实际下载的正方形图边长，最大列为来源资产公布的最大边长，单位均为像素。
+
+|目录|Poly Haven ID|作者|最大|输入|输出|许可|
+|---|---|---|---:|---:|---:|---|
+|coniferBark|[pine_bark](https://polyhaven.com/a/pine_bark)|Dimitrios Savva|8192|1024|1024|CC0|
+|deciduousBark|[bark_brown_02](https://polyhaven.com/a/bark_brown_02)|Rob Tuytel|8192|1024|512|CC0|
+|decay|[bark_brown_01](https://polyhaven.com/a/bark_brown_01)|Rob Tuytel|8192|1024|1024|CC0|
+|rings|[dead_tree_trunk_02](https://polyhaven.com/a/dead_tree_trunk_02)|Jenelle van Heerden, Rico Cilliers|8192|4096|512|CC0|
+|granite|[rock_boulder_dry](https://polyhaven.com/a/rock_boulder_dry)|Dimitrios Savva, Rico Cilliers|16384|1024|1024|CC0|
+|mossy|[mossy_rock](https://polyhaven.com/a/mossy_rock)|Rob Tuytel|8192|1024|512|CC0|
+|coastal|[seaside_rock](https://polyhaven.com/a/seaside_rock)|Dimitrios Savva|8192|1024|512|CC0|
+|meadow|[grass_ground](https://polyhaven.com/a/grass_ground)|Charlotte Baglioni|16384|1024|1024|CC0|
+|forest|[forest_leaves_02](https://polyhaven.com/a/forest_leaves_02)|Rob Tuytel|8192|1024|1024|CC0|
+|shore|[coast_sand_02](https://polyhaven.com/a/coast_sand_02)|Rob Tuytel|8192|1024|1024|CC0|
+|scree|[rocky_trail_02](https://polyhaven.com/a/rocky_trail_02)|Amal Kumar|16384|1024|1024|CC0|
+|pine|[pine_tree_01](https://polyhaven.com/a/pine_tree_01)|Rob Tuytel, Rico Cilliers|8192|2048|1024|CC0|
+|broadleaf|[tree_small_02](https://polyhaven.com/a/tree_small_02)|Rico Cilliers|8192|2048|1024|CC0|
+|sprig|[shrub_01](https://polyhaven.com/a/shrub_01)|Rico Cilliers|4096|1024|512|CC0|
+|frond|[fern_02](https://polyhaven.com/a/fern_02)|Rob Tuytel, Rico Cilliers|8192|1024|512|CC0|
+|grass|[grass_medium_01](https://polyhaven.com/a/grass_medium_01)|Rob Tuytel, Rico Cilliers|8192|4096|512|CC0|
+
+产物采用 RGBA8。albedo 为 sRGB，normal 和 orm 为线性。三图同时翻行以让 GL 法线 +Y 对应增加的 V。
+法线经单位化。ARM 保留 AO 和粗糙度，非金属蓝通道去除有损压缩串色。
+五张植物卡从模型图集裁取枝、叶或草簇，按根部定位重新拼接，旋转时同步变换切线空间法线，根部加深遮蔽，限制湿亮反光。rings 取枯木断口局部，裁出 164×164 后放大。
+
+离线复验运行 python tools/fetch_polyhaven_assets.py --verify。首次重烘移除 --verify，已有原图缓存可指定 --offline。
