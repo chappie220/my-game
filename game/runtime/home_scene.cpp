@@ -76,8 +76,8 @@ void doorway(LightVolume &v, const Plan &p, const State *state, Use use,
   } else
     v.adjacent = {center.x - bulb.x, -1.35 - bulb.y, 1.64, 1.35};
 }
-void submit(Frame &f, const std::shared_ptr<const Mesh> &m, const M &matrix,
-            Material material, Coverage coverage = {}, bool shadow = true) {
+void submitParts(Frame &f, const std::shared_ptr<const Mesh> &m, const M &matrix,
+                 std::span<const Material> materials, Coverage coverage, bool shadow) {
   // Cull sub-quantum slivers before entering the dedicated shader. An
   // empty prefix would otherwise pack as -0.0, the full-coverage marker.
   auto interval = [](float x) { return std::round(x * 2047.f) / 2047.f; };
@@ -86,9 +86,13 @@ void submit(Frame &f, const std::shared_ptr<const Mesh> &m, const M &matrix,
   if (!m || m->indices.empty() || coverage.empty())
     return;
   auto first = f.draws.size();
-  submitInstance(f, {m, {}}, matrix, {&material, 1}, shadow);
+  submitInstance(f, {m, {}}, matrix, materials, shadow);
   for (size_t i = first; i < f.draws.size(); ++i)
     f.draws[i].coverage = coverage;
+}
+void submit(Frame &f, const std::shared_ptr<const Mesh> &m, const M &matrix,
+            const Material &material, Coverage coverage = {}, bool shadow = true) {
+  submitParts(f,m,matrix,{&material,1},coverage,shadow);
 }
 } // namespace
 
@@ -217,8 +221,19 @@ void HomeScene::building(Frame &frame, Neighborhood &game, const Address &lot,
       submit(frame, trim, transform, mat, {0.f, weight * levelWeight});
       for (size_t i = 0; i < p.rooms.size(); ++i)
         if (p.rooms[i].floor == k) {
-          submit(frame, house.rooms[i], transform, mat,
-                 {0.f, weight * levelWeight});
+          auto &mesh = house.rooms[i];
+          Coverage mask{0.f, weight * levelWeight};
+          if (mesh && mesh->subsets.size() == 2) {
+            auto first = frame.draws.size();
+            submitParts(frame,mesh,transform,std::array{mat,clear},mask,true);
+            if (frame.draws.size() == first) continue;
+            auto &screen=frame.draws.back();
+            screen.castsShadow=false;
+            if (screen.visible) glass_.push_back(std::move(screen));
+            frame.draws.pop_back();
+          } else {
+            submit(frame, mesh, transform, mat, mask);
+          }
         }
     }
     for (auto &l : asset->lamps) {

@@ -88,6 +88,43 @@ void doormat(Builder &m, Vec c) {
   m.quad(top - x - y, top + x - y, top + x + y, top - x + y, hemp, c);
 }
 
+// Split the slab's top face at wet-room boundaries. Preserve the single
+// physical floor and the stair opening, including on stepped upper levels.
+void floorFinish(Builder &m, Box slab, const Plan &p, unsigned k, Paint woodFloor) {
+  std::vector<Box> dry{slab};
+  for (const auto &r : p.rooms) {
+    if (r.floor != k || (r.purpose != Purpose::Kitchen && r.purpose != Purpose::Bath))
+      continue;
+    std::vector<Box> remaining;
+    for (auto piece : dry) {
+      auto wet = piece;
+      for (int i : {0,1}) {
+        wet.lo[i] = std::max(piece.lo[i],r.clear.lo[i]);
+        wet.hi[i] = std::min(piece.hi[i],r.clear.hi[i]);
+      }
+      if (wet.lo.x >= wet.hi.x || wet.lo.y >= wet.hi.y) {
+        remaining.push_back(piece);
+        continue;
+      }
+      m.face(wet,2,true,{{.49,.453,.389},Finish::Tile,.54f});
+      for (int i : {0,1}) {
+        if (piece.lo[i] < wet.lo[i]) {
+          auto strip=piece;
+          strip.hi[i]=piece.lo[i]=wet.lo[i];
+          remaining.push_back(strip);
+        }
+        if (piece.hi[i] > wet.hi[i]) {
+          auto strip=piece;
+          strip.lo[i]=piece.hi[i]=wet.hi[i];
+          remaining.push_back(strip);
+        }
+      }
+    }
+    dry=std::move(remaining);
+  }
+  for (auto piece : dry) m.face(piece,2,true,woodFloor);
+}
+
 void floors(Shell &part, const Plan &p, unsigned k) {
   auto &storey = p.levels[k].inside;
   Builder m{part.structure};
@@ -96,7 +133,10 @@ void floors(Shell &part, const Plan &p, unsigned k) {
       bool porch = b.hi.y < .001;
       auto tile = porch ? Paint{limestone, Finish::Stone, .72f}
                         : Paint{V{.399, .217, .105}, Finish::Parquet, .41f};
-      m.face(b, 2, true, tile);
+      if (p.planetary && !porch)
+        floorFinish(m,b,p,k,tile);
+      else
+        m.face(b, 2, true, tile);
       m.face(b, 2, false, plaster);
       // buildingCover already supplies the ground floor foundation faces.
       if (k || porch)
@@ -391,6 +431,16 @@ Shell buildShell(const Plan &p, const Building &b, unsigned k) {
   if (!k)
     shell.sconce = detail::appendEntrance(shell.fittings, p, b);
   lighting(shell, p, k);
+  if (p.planetary) {
+    constexpr V wall[]{{.87,.94,.85},{.97,.90,.84},{.86,.93,1.},{.87,.98,.96}};
+    constexpr V oil[]{{1.07,1.17,1.25},{.67,.56,.56},{1.,1.26,1.56},{.86,.86,.91}};
+    const auto theme=interiorTheme(p.building);
+    for (auto &v : shell.structure.vertices) {
+      if (v.metalRough.x == finish(Finish::Parquet,0).x) v.albedo *= oil[theme];
+      if (v.metalRough.x == finish(Finish::Plaster,0).x && v.albedo == chalk)
+        v.albedo *= wall[theme];
+    }
+  }
   seal(shell.structure);
   seal(shell.fittings);
   seal(shell.panes);

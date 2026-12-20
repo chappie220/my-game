@@ -21,7 +21,7 @@ int interiorSlot(int type) {
 // Metres per repeat. The countertop uses a larger cut of a single slab.
 // The scan's linear mean RGB and roughness let the same wood accept
 // different stains while retaining figure, pores and reflected highlights.
-const float repeatMetres[9] = float[9](3.4, .5, 1., 1., .271, .28, .4, .89, 1.9);
+const float repeatMetres[9] = float[9](3.4, .5, 1., 1., .41, .55, .4, .89, 1.9);
 const vec4 scanMean[9] = vec4[9](
     vec4(.2942,.1632,.0750,.0983), vec4(.2793,.1922,.1240,.7335),
     vec4(.2510,.2121,.1721,.6890), vec4(.2710,.2451,.1976,.9072),
@@ -77,17 +77,17 @@ void interiorFinish(int slot, int type, vec2 p, float pixel, inout vec3 color,
         float relief = dot(a.base,weights)/dot(reference.rgb,weights);
         color *= 1.+(relief-1.)*(slot==6 ? 1. : 2.);
     } else {
-        color *= mix(vec3(1.),a.base/reference.rgb,slot==3 ? .64 : 1.);
+        color *= mix(vec3(1.),a.base/reference.rgb,slot==3 ? .20 : 1.);
     }
     if (slot==0 || slot==3) {
         // Broad, continuous variation in oil and limewash. No distortion
         // of the parquet joints or the cutouts around window reveals.
         float tone = grain(p,.37,pixel)+.46*grain(p,.91,pixel);
-        color *= 1.+tone*vec3(.19,.16,.13);
+        color *= 1.+tone*vec3(.105,.09,.075);
         rough += .042*tone;
     }
     rough = a.orm.g+.8*(rough-reference.w);
     ao = a.orm.r;
     metal = a.orm.b;
-    slope = drawData.factors.y*a.normal.xy/max(a.normal.z,.001);
+    slope = (slot==3 ? .43 : 1.)*drawData.factors.y*a.normal.xy/max(a.normal.z,.001);
 }
