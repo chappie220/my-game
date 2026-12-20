@@ -251,6 +251,7 @@ NatureCounts Foliage::draw(Frame &frame, const World &world, const planet::Defin
     std::map<Key,std::vector<glm::mat4>> batches;
     std::map<std::tuple<unsigned,bool,Stage,bool,bool>,std::vector<glm::mat4>> grass;
     auto reserved = [&](D position,double radius) {
+        if (roadReserve && roadReserve(position,radius)) return true;
         return std::ranges::any_of(reserves,[&](glm::dvec4 area) {
             return glm::distance(glm::normalize(position),D(area))*def.radius <= area.w + radius;
         });

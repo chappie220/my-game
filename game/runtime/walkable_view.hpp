@@ -13,6 +13,7 @@
 
 namespace omg::city { struct ContinentalNetwork; }
 namespace omg::settlement::walkable {
+struct HighwayPortal;
 struct PlanetLight {
     glm::vec3 sunDirection, sunColor;
     float intensity;
@@ -33,6 +34,9 @@ public:
          const planet::Definition&,const city::ContinentalNetwork&);
     void capture(planet::WorldSave&) const;
     void restore(const planet::WorldSave&,env::Outdoor);
+    const city::Snapshot &pavementSurvey() const;
+    std::span<const HighwayPortal> portals() const;
+    bool canExitOnFoot() const;
     void drawFlight(Frame&,glm::dvec3 eye);
     ~View();
     View(const View&)=delete;

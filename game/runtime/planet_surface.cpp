@@ -31,8 +31,8 @@ SurfaceSite replaySite(std::string_view name) {
 }
 
 PlanetSurface::PlanetSurface(const Definition &def, const TileStream &stream, const Hit &ground,
-                             D facing, const RuntimeConfig &config, c::Profile profile, bool third, double pitch, bool arriving)
-    : config_(config), sim_(def, stream, ground, facing), profile_(profile), model_(config.characterAsset),
+                             D facing, const RuntimeConfig &config, c::Profile profile, bool third, double pitch, bool arriving, RoadCover roads, LandingCargo cargo)
+    : config_(config), sim_(def, stream, ground, facing, roads, cargo), profile_(profile), model_(config.characterAsset),
       driver_(model_.legs(profile_), model_.motions()), camera_({.length = 4.15}), third_(third), arriving_(arriving), pitch_(pitch), definition_(def) {
     input_.paceSpeed = animation::GraphConfig{}.walk;
     // Appearance is fixed for the lifetime of this surface session.
@@ -190,8 +190,8 @@ std::optional<double> PlanetSurface::takeoff() const {
     return ascent_;
 }
 
-void PlanetSurface::update(const TileStream &stream, const InputState &keys, const FrameTiming &time) {
-    sim_.sync(stream);
+void PlanetSurface::update(const TileStream &stream, const InputState &keys, const FrameTiming &time, RoadCover roads) {
+    sim_.sync(stream, roads);
     if (terrainEpoch_ != stream.stats().epoch) {
         terrainEpoch_ = stream.stats().epoch;
         std::erase_if(beds_, [&](const auto &entry) {
@@ -202,6 +202,13 @@ void PlanetSurface::update(const TileStream &stream, const InputState &keys, con
     }
     if (!config_.surfaceReplay.empty()) {
         replayInputs(config_.surfaceReplay);
+        return;
+    }
+    if (config_.site=="highway_surface_walk" || config_.site=="city_portal_walk") {
+        input_.forward=1.f;
+        input_.paceSpeed=2.1f;
+        tick();
+        present(1.,1./60.);
         return;
     }
     if (keys.button(Key::r).pressed) {
@@ -279,7 +286,7 @@ std::shared_ptr<const Mesh> PlanetSurface::terrainMesh(const Lease &tile) {
             v.albedo = {.32f, .395f, .29f};
         }
     }
-    std::array<glm::vec3, (cells+1)*(cells+1)> normals{};
+    std::vector<glm::vec3> normals(bed->vertices.size(),glm::vec3(0));
     for (std::size_t i = 0; i < bed->indices.size(); i += 3) {
         auto &a = bed->vertices[bed->indices[i]], &b = bed->vertices[bed->indices[i+1]];
         auto &c = bed->vertices[bed->indices[i+2]];

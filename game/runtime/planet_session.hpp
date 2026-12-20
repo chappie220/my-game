@@ -10,6 +10,7 @@
 #include "engine/streaming/tiles.hpp"
 #include "game/runtime/runtime.hpp"
 #include "game/runtime/planet_surface.hpp"
+#include "game/runtime/highway_stream.hpp"
 #include "game/runtime/walkable_view.hpp"
 #include <fstream>
 namespace omg::planet {
@@ -42,6 +43,13 @@ class Session {
     void updateDistrict(Frame &, Scene &, const Window &, const FrameTiming &, unsigned);
     std::optional<city::CivilizationSession> civilization_;
     Definition def_;
+    TaskSystem &jobs_;
+    std::shared_ptr<const HighwayAtlas> atlas_;
+    std::optional<HighwayStream> roads_;
+    std::optional<HighwayView> highwayCamera_;
+    std::optional<glm::dvec3> departure_;
+    std::uint64_t roadEpoch_{};
+    void surveyRoads(std::span<const Portal>, std::string);
     TileStream stream_;
     std::unique_ptr<PlanetSurface> surface_;
     std::optional<env::EnvironmentView> environment_;

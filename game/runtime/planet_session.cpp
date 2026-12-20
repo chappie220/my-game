@@ -59,7 +59,7 @@ bool playable(const RuntimeConfig &c) {
   return c.route == "fixed" && (c.surfacePlay || !c.frames);
 }
 Site startingSite(const RuntimeConfig &c) {
-  if (c.site=="city_interchange_link" || settlement::walkable::planetStreetSite(c.site) || omg::settlement::walkable::planetHomeSite(c.site))
+  if (settlement::walkable::portalSite(c.site) || settlement::walkable::planetStreetSite(c.site) || omg::settlement::walkable::planetHomeSite(c.site))
     return sites.at("globe");
   if (c.surfacePlay && c.site == "globe") {
     const auto site = replaySite(c.surfaceReplay);
@@ -113,6 +113,19 @@ void logFile(std::ofstream &out, const std::filesystem::path &path,
   out << header << '\n';
 }
 } // namespace
+void Session::surveyRoads(std::span<const Portal> links, std::string variant) {
+  atlas_=district_ ? std::make_shared<HighwayAtlas>(civilization_->roadLease(),links,district_->pavementSurvey())
+                   : std::make_shared<HighwayAtlas>(civilization_->roadLease());
+  roads_.emplace(jobs_,def_,atlas_);
+  roadEpoch_=stream_.stats().epoch+1;
+  auto generator=playable(config_) ? playableTerrain : generateFlight;
+  stream_.replaceGenerator([atlas=atlas_,generator](const Definition &def, Patch patch){
+      auto tile=generator(def,patch);
+      atlas->grade(tile);
+      return tile;
+  }, std::string(playable(config_) ? "paved/" : "survey/")+variant+"/");
+}
+
 Session::Session(const RuntimeConfig &c, ResourceManager &catalog, Scene &scene, TaskSystem &workers)
      : config_(c),
       def_([&] {
@@ -121,10 +134,24 @@ Session::Session(const RuntimeConfig &c, ResourceManager &catalog, Scene &scene,
         def.effort = c.aiEffort;
         return def;
       }()),
+      jobs_(workers),
       stream_(catalog, def_, 16, 48, 960, playable(c) ? playableTerrain : generateFlight,
               playable(c) ? "hydraulic/" : "flight/"),
       debug_(c.tileDebug) {
+  if(civilization_) {
+    surveyRoads({}, "global");
+    highwayCamera_=highwayView(def_,civilization_->highways(),c.site);
+  }
   const auto site = [&]() -> Site {
+    if(highwayCamera_) {
+      if(!c.surfacePlay || !c.headless || !c.frames || !c.worldSave.empty() || !c.worldState.empty())
+          throw std::invalid_argument("highway capture requires headless --planet-play without a save");
+      auto &shot=*highwayCamera_;
+      auto axis=glm::normalize(shot.position);
+      const auto basis=Tangent::at(axis).axes;
+      return {axis,shot.walking ? 1.75 : 55.,
+              std::atan2(glm::dot(shot.forward,basis[0]),glm::dot(shot.forward,basis[1])),.035};
+    }
     if (c.site=="continent_network_orbit" || c.site=="corridor_bridge_tunnel") {
       if (!civilization_ || c.route!="fixed" || c.surfacePlay || c.planetPlay)
         throw std::invalid_argument("highway surveys require fixed planet flight with settlements");
@@ -168,6 +195,7 @@ Session::Session(const RuntimeConfig &c, ResourceManager &catalog, Scene &scene,
   environment_.emplace(workers,def_,c,
       slot_ && state_.revision ? std::optional{slot_->hour} : std::nullopt,
       slot_ ? slot_->weather : std::nullopt);
+  if(civilization_) environment_->roadReserve([this](D p,double radius){return roads_->reserved(p,radius);});
   if (!c.worldState.empty()) {
     if (c.route != "fixed")
       throw std::invalid_argument(
@@ -304,6 +332,7 @@ bool Session::prepareDistrict(const city::Lease& lease) {
     config.seed = def_.seed;
     const auto place=civilization_->districtPlace();
     district_.emplace(config, std::move(*site), *anchor_,lease,place,def_,civilization_->highways());
+    surveyRoads(district_->portals(), std::to_string(layout));
     districtLayout_ = layout;
     if (slot_) {
       if (resuming_ && slot_->district->place!=place) throw std::invalid_argument("saved settlement mismatch");
@@ -396,7 +425,8 @@ void Session::updateDistrict(Frame &frame, Scene &scene, const Window &window,
     frame.residentMeshes.emplace_back(tile, &tile->mesh);
   for (const auto &tile : stream_.active())
     frame.residentMeshes.emplace_back(tile, &tile->mesh);
-  if (!stream_.settled() && config_.headless) {
+  roads_->update(district_->playerPlanetPosition(),2200.);
+  if ((!stream_.settled() || !roads_->settled()) && config_.headless) {
     frame.draws.clear();
     return;
   }
@@ -420,6 +450,7 @@ void Session::updateDistrict(Frame &frame, Scene &scene, const Window &window,
       {glm::vec3(local * state_.up), frame.sky.w}, frame.fog, frame.clear,
       atmosphere, weather, environment_->outdoorAt(state_.up,height), climate_, trend, transport};
   district_->setFlightBlend(float(glm::smoothstep(0., 1., lift_)));
+  const auto priorFeet=district_->playerPlanetPosition();
   district_->updateInPlanet(frame, window, time, float(w)/h, index, light, stream_.active(), def_);
   if (!district_->inCreator()) {
     const D eye = anchor_->toPlanet({frame.eyeWorld.x, frame.eyeWorld.y, frame.eyeWorld.z});
@@ -427,6 +458,7 @@ void Session::updateDistrict(Frame &frame, Scene &scene, const Window &window,
     frame.sky = {glm::vec3(local * unitDirection(eye)), frame.sky.w};
     frame.atmosphere.weatherSurface.w = float(glm::length(eye) - def_.radius - height);
     const auto firstPlant = frame.draws.size();
+    roads_->draw(frame,anchor_->originPlanet(),local);
     natureVisible_ = environment_->plants(frame, def_, stream_.active(), eye, anchor_->planetTileModel(eye),
                          civilization_->surveyReserves());
     // Alpha-tested foliage must contribute depth before the blended tail.
@@ -437,6 +469,29 @@ void Session::updateDistrict(Frame &frame, Scene &scene, const Window &window,
   }
   scene.transform(player_).position = district_->playerPlanetPosition();
   syncPlayer(1.75);
+  // Hand over inside the shared, surveyed intersection. The old walker has
+  // already consumed this frame. Only the next frame runs the surface motor.
+  if(ready_ && lift_==0. && !departing_ && district_->canExitOnFoot() && (!config_.frames || config_.site=="city_portal_walk")) {
+    const auto p=district_->playerPlanetPosition();
+    for(auto &link:district_->portals()) {
+      const auto &mouth=link.ramp.front();
+      const auto dir=mouth.tangent;
+      auto delta=p-mouth.position;
+      double along=glm::dot(delta,dir);
+      auto travel=p-priorFeet;
+      if(glm::dot(travel,dir)<=.55*glm::length(travel)) continue;
+      if(along<-.55 || along>2. || glm::length(delta-along*dir)>mouth.halfWidth-.6) continue;
+      if(roads_->cover().pending || !roads_->deck(p,.45)) continue;
+      if(slot_) district_->capture(*slot_);
+      district_->leaveDistrict();
+      departure_=p;
+      std::clog<<"[Pavement] street exit corridor="<<link.corridor<<std::endl;
+      mode_=Mode::OrbitFlight;
+      ready_=false;
+      pitch_=.05;
+      break;
+    }
+  }
   if (ready_) {
     const auto cell=locate(state_.up,19);
     if (previous_!=cell) {
@@ -471,6 +526,14 @@ void Session::update(Frame &frame, Scene &scene, const Window &window,
       return;
     }
   }
+  if(departure_) {
+    frame.setDepthPost(false);
+    frame.overlay.reset();
+    frame.lights.clear();
+    frame.volumes.clear();
+    frame.equidistantHalfAngle=0.f;
+    frame.exposure=1.f;
+  }
   const bool wasGrounded = state_.altitude <= 2.;
   const auto &input = window.input();
   if (surface_ && surface_->takeoff()) {
@@ -480,7 +543,7 @@ void Session::update(Frame &frame, Scene &scene, const Window &window,
     surface_.reset();
     frame.overlay.reset();
   }
-  if (ready_ && !landing_ && !surface_)
+  if (ready_ && !landing_ && !surface_ && !departure_)
     navigate(window, time, index);
   FlightPose camera{state_.up, east_, state_.altitude, state_.heading, pitch_};
   const auto key = [&](Key k) {
@@ -521,7 +584,27 @@ void Session::update(Frame &frame, Scene &scene, const Window &window,
       if(!prepareDistrict(survey) && restoreFlight) throw std::runtime_error("saved district unavailable");
     }
   }
-  if (civilization_ && (landing_ || (!config_.frames && state_.altitude < 45. && !civilization_->travelling()))) {
+  bool exitLane=departure_.has_value();
+  if(surface_ && district_) {
+    const auto p=surface_->pose().foot;
+    // Resolve the corridor from the new immutable alignment even before the
+    // first mesh is cooked. Never infer ownership from the vegetation cache.
+    for(auto &portal:district_->portals()) {
+      auto &a=portal.ramp.front();
+      auto dx=p-a.position;
+      if(glm::dot(dx,a.tangent)<-2. && glm::length(dx)<16.) continue;
+      for(unsigned i=1;i<portal.ramp.size();++i) {
+        auto &b=portal.ramp[i],&c=portal.ramp[i-1];
+        D v=b.position-c.position;
+        double t=std::clamp(glm::dot(p-c.position,v)/glm::dot(v,v),0.,1.);
+        if(glm::distance(p,c.position+t*v)<std::max(c.halfWidth,b.halfWidth)+2.) {
+          exitLane=true;
+          break;
+        }
+      }
+    }
+  }
+  if (civilization_ && (landing_ || (!exitLane && !config_.frames && state_.altitude < 45. && !civilization_->travelling()))) {
     auto survey = civilization_->activeSurvey();
     if (!landing_ && survey && unsuitable_ != survey->site.layout.id) {
       const auto axis = survey->site.candidates.at(survey->site.chosen.value()).up;
@@ -566,20 +649,44 @@ void Session::update(Frame &frame, Scene &scene, const Window &window,
   stream_.update(target_,
                  jump || (!wasGrounded && altitude <= 2.) ||
                      (config_.route == "churn" && index && index % 30 == 0));
-  const bool settled = published && stream_.settled() && !stream_.active().empty() && view.budget > 6;
+  if(roads_) {
+    auto focus = surface_ ? surface_->pose().foot : up*(def_.radius+surface.height);
+    if(highwayCamera_ && !surface_) focus=highwayCamera_->position;
+    if(departure_) focus=*departure_;
+    roads_->update(focus, altitude<18000. && (surface_ || departure_ || !civilization_->engineering(altitude) || district_)
+                         ? std::clamp(altitude*2.+1800.,1800.,8000.) : 0.);
+  }
+  auto cover=roads_ ? roads_->cover() : RoadCover{};
+  cover.pending |= stream_.stats().epoch<roadEpoch_;
+  const bool roadsReady=!cover.pending && (!roads_ || !config_.headless || roads_->settled());
+  const bool settled = published && roadsReady && stream_.settled() && !stream_.active().empty() && view.budget > 6;
   if (!landing_ && !coastalReplay && settled)
     ready_ = true;
   footing_ = support(stream_.active(), up);
   if (footing_) {
     auto hit = ground(def_, *footing_, up);
+    std::optional<Hit> pavement;
+    if(roads_ && roadsReady && !surface_ && altitude<=2.) {
+        if(departure_ || (highwayCamera_ && highwayCamera_->walking)) {
+            pavement=roads_->deck(departure_ ? *departure_ : highwayCamera_->position,1.);
+            if(!pavement && settled) throw std::runtime_error("missing surveyed highway touchdown");
+        } else {
+            pavement=roads_->deck(up*(def_.radius+surface.height),100.);
+        }
+        if(pavement && (!hit || departure_ || highwayCamera_ ||
+            glm::length(pavement->position)>glm::length(hit->position)))
+            hit=pavement;
+    }
     if (!hit)
       throw std::runtime_error("hole in active collision cover");
-    if (!surface_ && playable(config_) && ready_ && !landing_ && altitude <= 2. &&
+    if (!surface_ && playable(config_) && ready_ && roadsReady && !landing_ && altitude <= 2. &&
         (!desiredHeight_ || *desiredHeight_ <= 2.) && footing_->patch.tile.level >= 18 &&
         !(civilization_ && civilization_->travelling())) {
       desiredHeight_.reset();
       const auto profile = slot_ ? slot_->profile : character::randomize(def_.seed);
-      surface_ = std::make_unique<PlanetSurface>(def_, stream_, *hit, facing, config_, profile, surfaceThird_, -dip, presented_);
+      surface_ = std::make_unique<PlanetSurface>(def_, stream_, *hit, facing, config_, profile, surfaceThird_, -dip, presented_ && !departure_,cover,
+          pavement ? LandingCargo::none : LandingCargo::supplies);
+      departure_.reset();
     }
     if (!surface_) {
       // Hydraulic collision follows the bed, including deep water. Ease
@@ -614,7 +721,7 @@ void Session::update(Frame &frame, Scene &scene, const Window &window,
   }
   if (surface_) {
     const auto before = surface_->walked();
-    surface_->update(stream_, input, time);
+    surface_->update(stream_, input, time, cover);
     const auto &actor = surface_->pose();
     scene.transform(player_).position = actor.foot;
     // Flight and save data mirror the committed foot. Never feed the
@@ -638,6 +745,11 @@ void Session::update(Frame &frame, Scene &scene, const Window &window,
       eye = up * (def_.radius + survey + altitude);
       scene.transform(player_).position = eye - up * altitude;
     }
+  }
+  if(highwayCamera_ && !highwayCamera_->walking) {
+    eye=highwayCamera_->position;
+    forward=highwayCamera_->forward;
+    cameraUp=unitDirection(eye);
   }
   auto &pose = scene.transform(camera_);
   const PlanetFrame system{config_.farOrigin ? D{1.e9, -2.e9, 3.e9} : D{}};
@@ -718,6 +830,15 @@ void Session::draw(Frame &frame, D eye, D forward) {
   if (civilization_ && !civilization_->draw(frame,eye,state_.altitude,debug_,localCity?districtLayout_:std::nullopt)
       && (config_.route=="settlements" || config_.route=="unified-handoff" || !presented_))
     ready_=false;
+  if (roads_ && !debug_ && stream_.stats().epoch>=roadEpoch_ &&
+      (!civilization_->engineering(state_.altitude) || localCity)) {
+    const float alpha=civilization_->pavementCoverage(state_.altitude);
+    if(alpha>0.f) {
+      auto first=frame.draws.size();
+      roads_->draw(frame,eye);
+      for(auto i=first;i<frame.draws.size();++i) frame.draws[i].coverage.upper=alpha;
+    }
+  }
   if (!debug_ && state_.altitude < 200.) {
     std::vector<glm::dvec4> reserves;
     if (civilization_)
@@ -800,6 +921,13 @@ void Session::submitted(const RenderStats &gpu, const Frame &,
     lastState_.clear();
 }
 void Session::finish() {
+  if(roads_) {
+    auto w=roads_->work();
+    std::clog << std::format("[Pavement] built={} retired={} active={} bytes={} mesh_ms={} cook_ms={}\n",
+        w.built,w.retired,w.active,w.bytes,w.meshMs,w.cookMs);
+  }
+  if (config_.site=="city_portal_walk" && config_.frames>=240 && (!surface_ || surface_->walked()<3.))
+      throw std::runtime_error("street walker did not transfer to the highway motor");
   if (mode_ == Mode::GroundedDistrict)
     syncPlayer(1.75);
   if (district_)

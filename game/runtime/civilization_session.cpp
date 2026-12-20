@@ -456,19 +456,21 @@ bool CivilizationSession::update(planet::FlightPose &state,
   }
   return ready && !landing_;
 }
+float CivilizationSession::pavementCoverage(double altitude) const {
+  if(altitude<5000.) return 1.f;
+  return layer_==0 ? std::max(metropolis_.opacity(),
+              float(planet::altitudeCoverage(altitude,5000.,18000.))) : 0.f;
+}
 bool CivilizationSession::draw(Frame &frame, D eye, double altitude,
                                bool debug, std::optional<Id> replaced) {
   if (debug)
     return true;
   bool ready = metropolis_.draw(frame, eye, altitude);
-  if (altitude < 5000. && !replaced && (layer_==0 || layer_==5)) {
+  if (engineering(altitude) && !replaced) {
     D center = glm::normalize(eye)*world().radius;
-    const bool diagram = layer_==5;
-    if (!preview_ || glm::distance(preview_->chart.origin,center)>4000. ||
-        preview_->engineering!=diagram) {
+    if (!preview_ || glm::distance(preview_->chart.origin,center)>4000.) {
       auto chart=planet::Tangent::at(center);
-      preview_=RoadPage{chart, highwayPreview(highways(),world(),chart,
-                            diagram ? RoadLens::Engineering : RoadLens::Flight),diagram};
+      preview_=RoadPage{chart, highwayPreview(highways(),world(),chart)};
     }
     if (preview_->mesh) {
       glm::mat4 model{glm::mat3(preview_->chart.axes)};

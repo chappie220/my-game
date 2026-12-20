@@ -5,6 +5,9 @@
 #include <string_view>
 
 namespace omg::settlement::walkable {
+inline bool portalSite(std::string_view name) {
+    return name=="city_interchange_link" || name=="city_portal_aerial" || name=="city_portal_ground" || name=="city_portal_walk";
+}
 inline bool planetHomeSite(std::string_view name) {
     constexpr std::string_view sites[]{"living_room","bedroom","kitchen_dining",
         "shop_interior","study_or_office","interior_closeup","door_transition",

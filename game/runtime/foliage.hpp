@@ -2,6 +2,7 @@
 #include "engine/environment/diffusion_nature.hpp"
 #include "engine/renderer/render_world.hpp"
 #include <map>
+#include <functional>
 
 namespace omg::env {
 float canopyDensity(double distance);
@@ -14,6 +15,7 @@ class Foliage {
     std::shared_ptr<const World> habitat_;
 
   public:
+    std::function<bool(D,double)> roadReserve;
     static const Geometry &geometry(Element, unsigned variant = 0);
     static void batch(std::vector<Draw> &, const std::shared_ptr<const Mesh> &,
                       std::vector<glm::mat4>, bool seen, bool shadow, Stage = Stage::mature,

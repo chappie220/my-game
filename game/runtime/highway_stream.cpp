@@ -165,7 +165,34 @@ struct HighwayStream::Impl {
   std::shared_ptr<const HighwayAtlas> atlas;
   std::map<unsigned, Entry> cache;
   std::vector<std::shared_ptr<const r::CookedChunk>> physics;
-  std::vector<HighwaySlice> exclusion;
+  // The foliage pass visits tens of thousands of candidates in a frame.
+  // Bin complete active segments in one local chart, independent of tile order.
+  std::optional<Tangent> chart;
+  std::vector<unsigned> indexed;
+  std::map<std::pair<int, int>, std::vector<HighwaySlice>> cells;
+  static int cell(double x) { return int(std::floor(x / 48.)); }
+  void reindex(D center, const std::vector<unsigned> &keys,
+               const std::vector<HighwaySlice> &slices) {
+    if (indexed == keys)
+      return;
+    indexed = keys;
+    cells.clear();
+    chart = Tangent::at(center);
+    for (auto slice : slices) {
+      for (unsigned i = slice.first; i < slice.last; ++i) {
+        auto &a = slice.nodes[i], &b = slice.nodes[i + 1];
+        auto p = chart->local(a.position), q = chart->local(b.position);
+        const double pad = std::max(a.halfWidth, b.halfWidth) + 11.;
+        auto lo = glm::min(p, q) - pad, hi = glm::max(p, q) + pad;
+        auto edge = slice;
+        edge.first = i;
+        edge.last = i + 1;
+        for (int x = cell(lo.x); x <= cell(hi.x); ++x)
+          for (int y = cell(lo.y); y <= cell(hi.y); ++y)
+            cells[{x, y}].push_back(edge);
+      }
+    }
+  }
   std::vector<Material> materials;
   std::uint64_t tick{};
   bool pending{}, loading{};
@@ -195,7 +222,8 @@ void HighwayStream::update(D center, double range) {
   ++s.tick;
   s.pending = s.loading = false;
   s.physics.clear();
-  s.exclusion.clear();
+  std::vector<unsigned> keys;
+  std::vector<HighwaySlice> slices;
   s.work.active = 0;
   std::vector<std::pair<double, RoadPage>> wanted;
   if (range > 0) {
@@ -255,17 +283,10 @@ void HighwayStream::update(D center, double range) {
     ++s.work.active;
     if (local)
       s.physics.push_back(entry.data->chunk);
-    if (d < 1500.) {
-      auto slice = page.slice;
-      for (unsigned i = slice.first; i < slice.last; ++i) {
-        auto edge = slice;
-        edge.first = i;
-        edge.last = i + 1;
-        if (distance(edge, center) < 1100.)
-          s.exclusion.push_back(edge);
-      }
-    }
+    keys.push_back(page.key);
+    slices.push_back(page.slice);
   }
+  s.reindex(center, keys, slices);
   if (s.work.active && s.materials.empty())
     s.materials = highwayMaterials();
   // Discard abandoned jobs and retire least recently used inactive leases.
@@ -289,7 +310,17 @@ void HighwayStream::update(D center, double range) {
 }
 
 bool HighwayStream::reserved(D p, double radius) const {
-  return highwayReserve(p, radius, impl_->exclusion);
+  auto &s = *impl_;
+  if (s.cells.empty())
+    return false;
+  auto point = s.chart->local(p);
+  for (int x = s.cell(point.x - radius); x <= s.cell(point.x + radius); ++x)
+    for (int y = s.cell(point.y - radius); y <= s.cell(point.y + radius); ++y) {
+      auto it = s.cells.find({x, y});
+      if (it != s.cells.end() && highwayReserve(p, radius, it->second))
+        return true;
+    }
+  return false;
 }
 std::optional<Hit> HighwayStream::deck(D p, double reach) const {
   const auto up = glm::normalize(p);

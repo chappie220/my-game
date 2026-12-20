@@ -33,7 +33,6 @@ class PlanetCity {
     glm::dmat3 axes_;
     glm::mat4 local_;
     std::vector<HighwayPortal> portals_;
-    std::shared_ptr<const Mesh> highways_;
     bool visiting_{};
     unsigned floor() const;
 public:

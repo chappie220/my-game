@@ -189,7 +189,8 @@ public:
       planet_->update(s.frame, scene, s.window, timing, frames_);
       // A bounded settlement tour captures its final requested destination.
       // Other scenes keep their first ready frame capture convention.
-      const auto captureFrame = (config_.route == "settlements" || config_.route == "unified-handoff") && config_.frames
+      const auto captureFrame = (config_.route == "settlements" || config_.route == "unified-handoff" ||
+                                 config_.site == "highway_surface_walk") && config_.frames
                                     ? config_.frames - 1
                                     : 0u;
       if (planet_->ready() && frames_ == captureFrame && !config_.capture.empty())

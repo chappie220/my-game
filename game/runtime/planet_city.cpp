@@ -1,5 +1,4 @@
 #include "game/runtime/planet_city.hpp"
-#include "game/runtime/highway_preview.hpp"
 #include "game/runtime/street_furniture.hpp"
 #include "engine/logging/log.hpp"
 #include "game/runtime/surface_maps.hpp"
@@ -108,7 +107,6 @@ void PlanetCity::attachHighways(const planet::Definition& world,const city::Cont
     auto links=connectHighways(world,network,place,*graded_,site_);
     const auto &site=graded_->site;
     const auto chart=planet::Tangent::at(site.candidates[*site.chosen].up*world.radius);
-    highways_=city::highwayPreview(network,world,chart,city::RoadLens::District,links);
     auto &walk=graded_->pavement.sidewalks;
     for(auto &link:links) {
         const auto &n=link.ramp.front();
@@ -174,7 +172,6 @@ void PlanetCity::draw(Frame& f,double seconds) {
         if(!mesh->indices.empty())
             submitInstance(f,{{graded_,mesh},{}},glm::mat4(1),
                            {&env::cityAtlas(),1},false);
-    if(highways_) submitInstance(f,{highways_,{}},glm::mat4(1),materials,false);
     verge_->draw(f,*ground_,place);
     if(!paths_->indices.empty()) submitInstance(f,{paths_,{}},glm::mat4(1),{&env::cityAtlas(),1},false);
     if(farms_) submitInstance(f,{farms_,{}},glm::mat4(1),materials);

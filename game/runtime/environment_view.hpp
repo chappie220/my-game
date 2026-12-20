@@ -23,6 +23,7 @@ class EnvironmentView {
   public:
     EnvironmentView(TaskSystem &, planet::Definition, const RuntimeConfig &, std::optional<double> restoredHour = {},
                     std::optional<WeatherEvolutionState> restoredWeather = {});
+    void roadReserve(std::function<bool(D,double)> test) { foliage_.roadReserve=std::move(test); }
     Outdoor outdoorAt(glm::dvec3 up, double height) const;
     double hour() const { return current_.time()+pending_+inFlight_; }
     void initializeSite(D up);

@@ -19,8 +19,8 @@ SurfaceSite replaySite(std::string_view);
 class PlanetSurface {
   public:
     PlanetSurface(const Definition &, const TileStream &, const Hit &, glm::dvec3 facing,
-                  const RuntimeConfig &, character::Profile, bool third, double pitch, bool arriving);
-    void update(const TileStream &, const InputState &, const FrameTiming &);
+                  const RuntimeConfig &, character::Profile, bool third, double pitch, bool arriving, RoadCover = {}, LandingCargo = LandingCargo::supplies);
+    void update(const TileStream &, const InputState &, const FrameTiming &, RoadCover = {});
     void draw(Frame &, unsigned width, unsigned height);
     void reserveCargo(std::vector<glm::dvec4> &) const;
     float eyeDepth() const { return eyeDepth_; }

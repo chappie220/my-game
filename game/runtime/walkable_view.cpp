@@ -1177,6 +1177,7 @@ struct View::State {
             updateStream(true,apron);
             updateStream(true,apron);
         }
+        else if(light && config.site=="city_portal_walk") walkStep({.move={0,1}},1./60.);
         else if(!overview&&!corner&&!arriving&&!flightBlend) controls(window,t);
         if(light && !arriving && !window.input().focused() && !creator && !flightBlend) {
             if(visiting()) {
@@ -1299,7 +1300,7 @@ struct View::State {
         }
         frame.eyeWorld=eye;
         const float fov=streetShot?streetShot->fov:intersection?.98f:vehicle?.625f:(creator||sunPortrait)?.34f:overview?.93f:street?1.13f:corner?.96f:1.14f;
-        auto projection=glm::perspectiveRH_ZO(std::lerp(fov,glm::radians(52.f),flightBlend),aspect,config.site=="city_interchange_link" ? 1.f : .052f,creator?215.f:farPlane);
+        auto projection=glm::perspectiveRH_ZO(std::lerp(fov,glm::radians(52.f),flightBlend),aspect,(config.site=="city_interchange_link" || config.site=="city_portal_aerial") ? 1.f : .052f,creator?215.f:farPlane);
         projection[1][1]*=-1.f;
         // Off-axis framing leaves the turntable square to the lens beside the editor.
         if(creator&&!config.hideHud) projection[2][0]=-.32f;
@@ -1476,7 +1477,7 @@ View::View(const RuntimeConfig &c,XiangzhouSite site,PlanetAnchor anchor,city::L
     :state_(std::make_unique<State>(c,std::move(site),anchor,std::move(survey),place)){
     auto &district=*state_->cityView;
     district.attachHighways(world,network);
-    if(c.site=="city_interchange_link") {
+    if(portalSite(c.site)) {
         auto links=district.portals();
         if(links.empty()) throw std::runtime_error("no connected portal in selected district");
         auto &ramp=std::ranges::max_element(links,{},[](const auto& link){
@@ -1486,8 +1487,23 @@ View::View(const RuntimeConfig &c,XiangzhouSite site,PlanetAnchor anchor,city::L
         auto dir=glm::transpose(anchor.localToPlanetBasis())*ramp.front().tangent;
         auto center=glm::dvec3(pos.x,pos.y,pos.z);
         auto eye=center+dir*94.+glm::cross(dir,glm::dvec3(0,0,1))*70.+glm::dvec3(0,0,117);
-        state_->streetShot=StreetShot{{eye.x,eye.y,eye.z},pos,1.05f};
+        if(c.site=="city_portal_walk") {
+            auto feet=center-dir*4.+glm::normalize(glm::cross(dir,glm::dvec3(0,0,1)))*1.6;
+            if(!state_->walker.adoptOutside({feet.x,feet.y,feet.z},std::atan2(dir.y,dir.x)))
+                throw std::runtime_error("occupied highway approach");
+            state_->frameFeet=state_->walker.feet();
+        } else if(c.site=="city_portal_ground") {
+            auto right=glm::normalize(glm::cross(dir,glm::dvec3(0,0,1)));
+            eye=center-dir*5.+right*2.+glm::dvec3(0,0,1.7);
+            auto target=center+dir*18.;
+            state_->streetShot=StreetShot{{eye.x,eye.y,eye.z},{target.x,target.y,target.z},1.2f};
+        } else state_->streetShot=StreetShot{{eye.x,eye.y,eye.z},pos,1.05f};
     }
+}
+const city::Snapshot &View::pavementSurvey() const { return state_->cityView->weatherSurvey(); }
+std::span<const HighwayPortal> View::portals() const { return state_->cityView->portals(); }
+bool View::canExitOnFoot() const {
+    return !state_->driving && !state_->visiting() && !state_->walker.owner() && !inCreator();
 }
 View::~View()=default;
 void View::update(Frame &f,const Window &w,const FrameTiming &t,float aspect,unsigned n){state_->tick(f,w,t,aspect,n);}

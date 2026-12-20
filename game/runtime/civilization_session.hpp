@@ -15,6 +15,9 @@ public:
   CivilizationSession(const RuntimeConfig &, ResourceManager &);
   const planet::Definition &world() const { return plan_->config.world; }
   const ContinentalNetwork &highways() const { return *plan_->transport.highways; }
+  auto roadLease() const { return plan_->transport.highways; }
+  bool engineering(double altitude) const { return layer_==5 && altitude>=500. && altitude<5000.; }
+  float pavementCoverage(double altitude) const;
   Lease activeSurvey() const;
   // Survey tangent origin (unit direction) and reserved radius in metres.
   std::vector<glm::dvec4> surveyReserves() const;
@@ -54,7 +57,6 @@ private:
   struct RoadPage {
     planet::Tangent chart;
     std::shared_ptr<const Mesh> mesh;
-    bool engineering;
   };
   std::optional<RoadPage> preview_;
   metro::WorldLayer metropolis_;
