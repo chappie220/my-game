@@ -1899,15 +1899,42 @@ result = "passed"
 evidence = "build/c4-final-summary.csv、c4-final-crt-summary.csv。展示更新 p95 7.8 / 5.4 / 6.1 µs，三类分配计数全零，完整网格另计。"
 
 [[task]]
-id = "OMG-PLANET-CHARACTER-001"
+id = "OMG-CHARACTER-005"
 title = "可玩星球地表物理与角色展示"
 team = "Engine"
 owner = "physics-engineer"
 implementer = "physics-engineer"
 input = "ecd246d，角色四阶段、行星活动瓦片与 DX12 会话"
 output = "可玩地表运行时、物理与展示闭环"
-paths = ["game/runtime", "engine/physics", "engine/terrain", "engine/input/input.hpp", "tests/planet_character.cpp", "CMakeLists.txt", "docs/CHARACTER_CONTROLLER.md"]
+paths = ["CMakeLists.txt", "docs/CHARACTER_CONTROLLER.md", "engine/input/input.hpp", "engine/physics/character_climb.cpp", "engine/physics/character_locomotion.hpp", "engine/physics/character_motor.hpp", "engine/renderer/frame.hpp", "engine/rhi/CMakeLists.txt", "engine/rhi/dx12/device.cpp", "engine/streaming/tiles.cpp", "engine/streaming/tiles.hpp", "engine/terrain/hydrograph.hpp", "engine/terrain/surface.cpp", "game/character/animation.cpp", "game/character/model.cpp", "game/runtime/civilization_session.cpp", "game/runtime/civilization_session.hpp", "game/runtime/main.cpp", "game/runtime/planet_cargo.cpp", "game/runtime/planet_cargo.hpp", "game/runtime/planet_collision.cpp", "game/runtime/planet_collision.hpp", "game/runtime/planet_physics.cpp", "game/runtime/planet_physics.hpp", "game/runtime/planet_session.cpp", "game/runtime/planet_session.hpp", "game/runtime/planet_surface.cpp", "game/runtime/planet_surface.hpp", "game/runtime/planet_water.cpp", "game/runtime/planet_water.hpp", "game/runtime/runtime.hpp", "shaders/lighting/atmosphere.glsl", "shaders/material/mesh.frag", "shaders/postprocess/tone.frag", "tests/planet_character.cpp", "tests/planet_climb.cpp", "tests/planet_cover.cpp", "tests/planet_water.cpp"]
 depends = ["OMG-CHARACTER-004"]
 acceptance = ["活动瓦片","水陆交接","推箱攀爬","角色回归","DX12 截屏目视"]
 branch = "codex/omg-character-001"
-status = "In Progress"
+candidate = "8c3017f8657fd6cf9ad76a0e7a1bf02739794ac033cf6b4382adc9d1665846ab"
+status = "Completed"
+
+[task.gate.build]
+result = "passed"
+evidence = "8c3017f，Windows MSVC 19.52 x64 Ninja Release，14 个回归目标和 DX12 预设构建通过，build/pc-final-config.log、pc-final-build.log、pc-final-qa-build.log。"
+
+[task.gate.test]
+result = "passed"
+by = "test-engineer"
+evidence = "8c3017f，独立正序 206/206，原 186 项逐名核对，新增 13 PlanetCharacter 及 7 PlanetStreaming。同一测试二进制乱序两轮各 206/206，PlanetCharacter 两轮各 13/13。build/pc-final-qa-results.txt 及对应 JUnit。集成方 DX12 19/19，10 张实机 PNG 逐张目视记录见 docs/CHARACTER_CONTROLLER.md。"
+
+[task.gate.review]
+result = "passed"
+by = "independent-code-reviewer"
+evidence = "8c3017f 只读复审通过。已修复街区档案交接、镜头收臂、自由水面起降和快速下降期间以旧远景球弦定位眼位的问题。"
+
+[task.gate.static]
+result = "passed"
+evidence = "git diff --check ecd246d..8c3017f 通过。17 个运行时着色器通过 spirv-val --target-env vulkan1.3。最终增量构建无编译警告。DX12 调试层有清屏优化值性能提示。"
+
+[task.gate.interface]
+result = "passed"
+evidence = "8c3017f，地表会话两次进程读写同一 WorldSave，恢复修订 1 并保存修订 2，轨道到街区再起飞通过。build/pc-resume-*.log、pc-handoff.log、pc-final-dx.xml。原有十条路线烟测记录在 build/pc-routes.txt。"
+
+[task.gate.performance]
+result = "passed"
+evidence = "8c3017f，GTX 1050 Ti，1120×720，walk 站点各 120 帧取最后 100 帧。固定观察和地表第三人称整帧 p95 为 28.99 和 57.90 ms，GPU p95 为 27.01 和 28.79 ms。build/pc-flight.csv、pc-surface.csv。包含视角和网格差异，未达稳定 60 fps。"

@@ -1,6 +1,6 @@
 # OMG 角色控制器
 
-**交付边界**　Stage 1 提供 [omg_physics 的运动学胶囊](../engine/physics/character_controller.hpp)、[无头测试](../tests/character_kernel.cpp) 和 [微基准](../tools/character_bench.cpp)。Stage 2 已提供[动作与水体接口](../engine/physics/character_locomotion.hpp)。Stage 3 已提供[角色耦合入口](../engine/physics/character_coupling.hpp)。Stage 4 已接通[快照](../engine/physics/character_snapshot.hpp)、[镜头](../game/character/camera.hpp)、[双脚 IK](../game/character/animation.hpp) 与 [glTF 蒙皮](../game/character/model.cpp)。四阶段已在无头会话中联合运行，交互游戏仍使用原移动与镜头入口。
+**交付边界**　Stage 1 提供 [omg_physics 的运动学胶囊](../engine/physics/character_controller.hpp)、[无头测试](../tests/character_kernel.cpp) 和 [微基准](../tools/character_bench.cpp)。Stage 2 已提供[动作与水体接口](../engine/physics/character_locomotion.hpp)。Stage 3 已提供[角色耦合入口](../engine/physics/character_coupling.hpp)。Stage 4 已接通[快照](../engine/physics/character_snapshot.hpp)、[镜头](../game/character/camera.hpp)、[双脚 IK](../game/character/animation.hpp) 与 [glTF 蒙皮](../game/character/model.cpp)。四阶段已接入[可玩星球会话](#可玩星球会话)，在 Windows DX12 上验证了运行时与实际渲染。
 
 ## 单一写入者与数据流
 
@@ -74,7 +74,7 @@
 
 [提交态查询](../engine/physics/rigid_internal.hpp) 单独预分配 DynamicTree，以防求解器的预测代理或回滚过程泄露给角色。创建、销毁、换形和提交时维护包围前后质心和旋转的代理。按 AABB 查询稳定 ID 顺序的复合体子形状，借用的 PartView 仅在回调中有效，查询期间不可修改世界或嵌套使用同一查询缓冲。该索引随容量线性增加常驻内存和移动体提交成本。
 
-[角色窄相](../engine/physics/character_obstacles.cpp) 使用相同局部帧与胶囊，处理 Ball、Box、Capsule、ConvexHull 和复合体。角色属于默认组 1，仅与匹配掩码的 core 实体阻挡，跳过 trigger 和单向 debris。先按刚体已提交的前后位姿与乘客运输路径做相对扫掠，再按终态检查角色输入。覆盖恢复、滑移、站起、支撑和翻越路径。动态对象与门能挡住翻越，Stage 2 的攀爬锁定目标仍为静态三角面。
+[角色窄相](../engine/physics/character_obstacles.cpp) 使用相同局部帧与胶囊，处理 Ball、Box、Capsule、ConvexHull 和复合体。角色属于默认组 1，仅与匹配掩码的 core 实体阻挡，跳过 trigger 和单向 debris。先按刚体已提交的前后位姿与乘客运输路径做相对扫掠，再按终态检查角色输入。覆盖恢复、滑移、站起、支撑和翻越路径。动态对象与门能挡住翻越。星球接入后，攀爬目标可锁定静态三角面或稳定的刚体几何。
 
 - 位移受限时按实际接触法线滑行并报告 `blocked`。轻箱也要等刚体真实移动后才能继续前进。直滑被上阶方案替代时撤销直滑的候选请求。
 - 法线 n 从角色指向物体。接触点速度为 `v + ω × (p − center)`。用法向相对闭合速度的正部除以 `1 / m角色 + 1 / m目标` 得到冲量幅值，再按该步剩余推力预算截断。站立时使用一个步长的重力速度增量产生偏心载荷。默认每步总预算为 20 N·s。
@@ -170,7 +170,7 @@
 
 原 1,884 三角形内核路线同步复测，三轮 p95 为 55.9 / 55.9 / 64.9 µs，高于上一次基线 51.4 / 49.6 / 50.3 µs。为消除水下竖墙内缝对滑移的干扰，候选三角形沿完整位移扫掠，同刻优先面接触。两次测量还受本机负载影响，未单独隔离各项成本。两条路线均满足 150 µs 的 p95 预算。
 
-本地证据位于 `build/`，包括 `loco-qa.xml`、`loco-qa-shuffle.log`、`loco-random.log`、`loco-asan.xml`、`loco-summary.csv`、`loco-samples.csv`、`loco-crt-summary.csv` 与 `loco-kernel-summary.csv`。水域数据来自可重现的解析采样器和真实静态三角网格，尚未接入游戏世界的水文生产者。平台和插桩限制同下文。
+本地证据位于 `build/`，包括 `loco-qa.xml`、`loco-qa-shuffle.log`、`loco-random.log`、`loco-asan.xml`、`loco-summary.csv`、`loco-samples.csv`、`loco-crt-summary.csv` 与 `loco-kernel-summary.csv`。水域数据来自可重现的解析采样器和真实静态三角网格，该阶段的隔离测试不依赖星球水文生产者。平台和插桩限制同下文。
 
 ### Stage 3 验收记录
 
@@ -221,6 +221,66 @@
 
 本地证据位于 `build/` 下的 `c4-final-qa.xml`、`c4-final-qa-presentation.xml`、`c4-final-qa-results.txt`、`c4-final-random.log`、`c4-final-shuffle.log`、`c4-final-asan.xml`、`c4-final-summary.csv`、`c4-final-samples.csv` 及对应的 `c4-final-crt-*.csv`。
 
+## 可玩星球会话
+
+[planet::Session](../game/runtime/planet_session.cpp) 在固定路线的交互会话中把地表控制交给 [PlanetSurface](../game/runtime/planet_surface.cpp)。执行 `build/dx12/omg_runtime.exe --planet --planet-play` 可直接落在草坡附近。单用 `--planet` 可从轨道用滚轮降低高度。高度降至 2 m 以内且脚下活动瓦片至少为 L18 时接管。原有 `--planet --play` 仍走街区入口，`GroundedDistrict`、飞行与地表控制互斥。已有脚本路线保持原有导航和地形生成规则。
+
+| 地表输入 | 行为 |
+| --- | --- |
+| WASD、左 Shift | 按当前视角投影到局部切平面移动，按住 Shift 冲刺 |
+| 左 Ctrl、空格 | 蹲伏和净空校验后站起、起跳，游泳时分别下潜和上浮 |
+| F | 朝向障碍主动请求翻越或攀爬，水中也可请求上岸 |
+| 鼠标、方向键、V | 帧内转向、俯仰，切换第一或第三人称 |
+| O、滚轮拉远 | 收回镜臂，O 升至 65 m，滚轮目标超过 2 m 时转飞行 |
+
+### 所有权和流送
+
+1. [PlanetCollision](../game/runtime/planet_collision.cpp) 在活动集代次变化时只读取 `TileStream::active()`，用 `ActiveTerrain::capture` 和 `cookTerrain` 烘焙 L17 及以上的缝合网格。上传候选只服务渲染。按 Patch（含缝合掩码）和 checksum 在当前及上一个活动集查找缓存。新块在同步点烘焙，缓存命中无需重建 BVH。通过 `PlanetCover` 和双命令页整组卸载、挂载并回收旧租约。超出预留目录时完整构造下一张表再替换。粗轨道瓦片的球弦不能支撑角色。
+2. [PlanetPhysics](../game/runtime/planet_physics.cpp) 按 60 Hz 在同一只读覆盖和向心重力场中先提交上一步的偏心冲量，再推进本地 World，然后由 CharacterCoupling 唯一写入脚底和朝向。地表期间不执行旧 `navigate()`，场景实体、飞行参数和存档只接收已提交值。缺块时停止追步、折叠展示位姿，未消费的偏航及按键边沿保留至成功步。起飞或着陆时额外眼高也做球扫，按活动支撑和当地水面较高者交接。快速下降等待近场瓦片期间保留采样眼位。
+3. [水体查询](../game/runtime/planet_water.cpp) 先查覆盖，再用[地表生成器](../engine/terrain/surface.cpp)的同一水文函数计算水面、法线、浸没、密度和流速。海面半径为星球半径，默认 6,371,000 m。湖面由 L16 盆地边缘的最低溢流高程估计，河道按侵蚀强度切入最多 3.5 m，沿谷底坡向流动。采用稳态水位和流速，未求解随时间变化的洪水或潮汐。地表渲染水面和水下碰撞床共用瓦片拓扑。眼位入水后近处改画活动床面，在透明发丝混合前计算水下衰减。
+4. 适合放置的干地最多生成两个密度为 18 kg/m³ 的动态补给箱。碰撞体和[箱体网格](../game/runtime/planet_cargo.cpp)共用尺寸。超过 24 m 暂存状态，回到 18 m 内且覆盖就绪后恢复。新一次着陆重新布置。攀爬探针沿实际倾斜墙面寻顶，目标可为稳定支撑刚体。移动、换形或槽位复用导致目标失效时在最后有效位置中止。
+5. 角色快照通过三页 `CharacterExchange` 发布。摄像机和动画驱动在渲染帧借阅同一页，按 `FrameTiming::alpha` 插值，`YawSample` 只叠加尚未消费的偏航。星球镜臂设为 4.15 m。第三人称使用存档档案或种子生成的档案，按实际腿长求双足 IK，通过 `Pose::motion` 和 `xiangzhou::avatar` 生成蒙皮网格。HUD 显示动作和视角。草木与散布装饰石没有独立碰撞体，地形岩坎和补给箱可交互。相机球扫覆盖静态地形。
+6. `WorldSave` 保留已有格式。街区之外 `grounded=false`，保存球面方向、航向、观察高度、俯仰、视角模式、角色档案及环境。重新进入地表时在当前活动地面或平衡吃水线安放角色。瞬时跳跃、下潜深度、速度和箱体状态不跨会话保存。
+
+### DX12 复现与验收
+
+Windows x64、MSVC 19.52、Ninja Release，NVIDIA GeForce GTX 1050 Ti（4004 MiB，驱动 32.0.15.6094）。以下 PowerShell 命令使用已配置好依赖的 DX12 预设。截图在真实 Planet 会话中等待活动集就绪，重放固定步输入并提交末帧，`--terrain-only` 关闭聚落生成。默认星球种子、无存档。每次运行检查最终动作，收镜、推力和潜水另有结果断言。
+
+```powershell
+cmake --preset dx12
+cmake --build --preset dx12
+ctest --preset dx12 --no-tests=error
+$dir = "build/planet-character-captures"
+New-Item -ItemType Directory -Force -Path $dir | Out-Null
+foreach ($case in 'hill','wade','swim','dive','jump','crouch','mantle','before','push','arm') {
+    ./build/dx12/omg_runtime.exe --planet --planet-play --terrain-only --surface-replay $case `
+        --headless --frames 1 --size 1120x720 --hour 15.2 --weather clear --validation `
+        --capture "$dir/$case.png" *> "$dir/$case.log"
+    if ($LASTEXITCODE) { throw $case }
+}
+```
+
+截图和日志保留在本机 `build/planet-character-captures/`。下表是逐张打开原始 PNG 的观察，距离、状态和镜臂长来自对应日志。
+
+| PNG | 固定步 | 画面与记录 |
+| --- | ---: | --- |
+| hill.png | 58 | 斜坡行走 3.137 m，双腿跨步，靴底靠近斜面，投影可见，未见明显悬空或陷地。左右脚 IK 权重 0.55 / 0.98。 |
+| wade.png | 77 | 右侧为缓岸，水线切过大腿，迈步时腿部水下部分被水面遮挡。 |
+| swim.png | 302 | 游出 9.735 m，头肩露出水面，手臂划水。修复了早期水面出现的破碎条纹。 |
+| dive.png | 470 | 眼位在水下 0.549 m，可见有坡度的海床、蓝绿色水雾和屈膝泳姿，修复后头发轮廓完整。 |
+| jump.png | 111 | 腾空约 1 m，抬膝张臂，脚和地面阴影分开。 |
+| crouch.png | 90 | 骨盆下沉、双膝弯曲，两脚贴近草地，双足权重均为 1。 |
+| mantle.png | 139 | 抬臂屈膝越过橙箱边缘，处于攀爬弧线上，落稳和从箱顶起跳由集成测试另验。 |
+| before.png | 90 | 橙箱 A-07 在前，蓝箱 B-12 靠后，箱角和投影接地。初始沉降位移 0.0262 m。 |
+| push.png | 164 | 蓝箱已在人物左后方，橙箱仍直立并贴地。32 次偏心冲量，橙箱距生成点 2.3992 m，包含初始沉降。未实现手掌抓握 IK。 |
+| arm.png | 32 | 坡后遮挡使镜臂从 4.15 m 收至 3.5406 m。前景草遮住靴子，未见黑屏、穿坡或近裁面破口。 |
+
+**本轮回归**　代码候选 `8c3017f`。独立 Release CTest 206/206，原 186 项按名核对零遗漏，另有 7 项 PlanetStreaming 和 13 项 PlanetCharacter。相同测试二进制两轮乱序各 206/206。PlanetCharacter 单进程乱序种子 22983 和 22984 各 13/13。实测包含活动集原子替换、跨面和极区、撤下覆盖后冻结 600 步再恢复、真实海岸往返、海面起降、海拔 3026.302 m 湖泊和 745.383 m 河道、推箱下坡、攀上箱顶并起跳、存档往返。径向水中攀爬与翻越的隔离测试使用受控的刚体、水面和地面，实景攀箱和海岸游泳各有独立回放。详细结果见 `build/pc-final-qa-results.txt` 和同名前缀的 XML 与日志。
+
+**运行时**　DX12 预设 19/19（含 3 项 GPU 测试），17 个运行时 SPIR-V 模块通过 `spirv-val --target-env vulkan1.3`。10 个原有路线的短程运行均成功退出，`walk / cross / fast / churn / turn / down / up / settlements / unified-handoff / land-coast` 记录见 `build/pc-routes.txt` 及 `pc-route-*.log`。后两条分别确认轨道到街区再起飞、海岸 L19 落地。另以完整地表会话连续两次使用同一新存档，第一次保存修订 1，第二次恢复修订 1 并保存修订 2。两轮截图文件逐一比较 SHA-256，10 张完全相同，见 `build/pc-final-shots.csv`。调试层报告了清屏值与创建资源时的优化值不同的性能警告，未报告验证错误。
+
+**帧时间对照**　使用 `--planet --site walk --headless --terrain-only --frames 120 --size 1120x720 --weather clear --hour 15.2 --planet-stats <csv>`，第二次增加 `--planet-play`。从各次 120 个 run 帧去掉前 20 帧，余下 100 帧取第 95 个有序样本。固定观察的整帧 / GPU p95 为 28.99 / 27.01 ms，第三人称地表静止时为 57.90 / 28.79 ms。原始数据见 `build/pc-flight.csv` 和 `build/pc-surface.csv`。视角、蒙皮网格生成和上传、可见物及 HUD 同时变化，差值不能单独归因于物理内核。输入与模拟解耦，本机全场景未达稳定 60 fps。此次在 DX12 离屏读取真实 GPU 画面，未测窗口连续手操、端到端显示延迟、CachyOS、Vulkan 运行时或新增接入层的 Sanitizer。
+
 ## 五个容易出错的地方
 
 1. **折痕死锁**。交替投影到两堵墙会反复引入入墙分量。保留第一法线，第二面约束到交线。先用支承平面排除共面切向运动，防止内部边抢先命中。
@@ -234,8 +294,8 @@
 以下为项目已有 Linux 预设的构建入口，需先满足仓库依赖。
 
 ```bash
-targets="omg_presentation_tests omg_xiangzhou_character_tests omg_xiangzhou_profile_tests omg_gltf_character_tests omg_coupling_tests omg_locomotion_tests omg_character_tests omg_physics_tests omg_rigid_tests omg_streaming_tests omg_island_tests omg_home_tests omg_planet_tests"
-filter='CharacterPresentation|CharacterCoupling|CharacterLocomotion|CharacterKernel|Physics|Interior|PlanetTerrain|^xiangzhou\.(character|profile)$|^gltf_character$'
+targets="omg_planet_character_tests omg_presentation_tests omg_xiangzhou_character_tests omg_xiangzhou_profile_tests omg_gltf_character_tests omg_coupling_tests omg_locomotion_tests omg_character_tests omg_physics_tests omg_rigid_tests omg_streaming_tests omg_island_tests omg_home_tests omg_planet_tests"
+filter='PlanetCharacter|PlanetStreaming|CharacterPresentation|CharacterCoupling|CharacterLocomotion|CharacterKernel|Physics|Interior|PlanetTerrain|^xiangzhou\.(character|profile)$|^gltf_character$'
 cmake --preset release
 cmake --build --preset release --target $targets omg_character_bench
 ctest --preset release --no-tests=error -R "$filter"
@@ -255,4 +315,4 @@ ctest --preset asan --no-tests=error -R "$filter"
 
 **Stage 1 本机复测与共用构建限制**　候选 `00a1c15` 使用 MSVC Hostx86 编译器生成 x64 程序。独立 QA 在 `build/char-r86` 执行上述 CTest 正则，122/122，通过基线名称比对（原 107 项全部保留，新增 15 项）。角色乱序种子 7913–7917 共 75/75。全组随机顺序、每项重复两次，244/244。MSVC ASan 在 `build/char-a86` 全组 122/122。原始证据为本地 `build/char-qa.xml`、`build/char-qa-character.xml`、`build/char-shuffled.log`、`build/char-asan.xml`。
 
-Windows 室内测试用本地强制包含的 `mkdtemp` 兼容头。最终 Release 全部按优化配置编译。ASan 为 Release 加 `/fsanitize=address /Z7`，同设置重编 GoogleTest，禁用 vector 和 string 容器注解，外围第三方库复用预编译包。`home_tour.cpp` 在 ASan 配置单独使用 `/Od` 以避开编译器内部错误。未实跑 CachyOS / Clang、其他 CPU 架构、TSan、游戏交互或渲染。各阶段基准只衡量单个角色和各自指定的场景。
+Windows 室内测试用本地强制包含的 `mkdtemp` 兼容头。最终 Release 全部按优化配置编译。ASan 为 Release 加 `/fsanitize=address /Z7`，同设置重编 GoogleTest，禁用 vector 和 string 容器注解，外围第三方库复用预编译包。`home_tour.cpp` 在 ASan 配置单独使用 `/Od` 以避开编译器内部错误。上述四阶段内核测试未实跑 CachyOS / Clang、其他 CPU 架构、TSan、游戏交互或渲染。星球运行时另有 DX12 验收记录。各阶段基准只衡量单个角色和各自指定的场景。
