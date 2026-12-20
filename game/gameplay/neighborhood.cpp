@@ -12,6 +12,22 @@ namespace omg::city::home {
 namespace {
 constexpr auto turn = 2. * std::numbers::pi;
 Point horizontal(double yaw) { return {std::cos(yaw), std::sin(yaw)}; }
+
+// Acquire a long stair before its first tread, even when the toe is
+// outside the normal doorway handoff. Do not extend into adjoining yards.
+double entranceDistance(const Address &lot, Point q,
+                        const std::map<Id,Residence> &residents) {
+  const auto distance=lot.distance(q);
+  auto d=distance;
+  if (d>2.35 && d<lot.building->apron+1.1 &&
+      glm::dot(q-lot.building->entrance,lot.y)<0. &&
+      std::abs(glm::dot(q-lot.building->entrance,lot.x))<1.3) {
+    const auto &steps=residents.at(lot.building->id).plan.surfaces;
+    for(const auto &step:steps)
+      if(step.hi.y<=0.) d=std::min(d,2.35+std::max(0.,distance+step.lo.y));
+  }
+  return d;
+}
 } // namespace
 
 Neighborhood::Neighborhood(const Snapshot &snapshot, const Mesh &paths,
@@ -23,6 +39,10 @@ Neighborhood::Neighborhood(const Snapshot &snapshot, const Mesh &paths,
     lots_.emplace(b.id, Address{&b, glm::normalize(u), glm::normalize(v),
                                 glm::length(u), glm::length(v)});
   }
+  // Commit the complete topology with the graded district. Draw meshes
+  // and the furniture collider cache remain proximity streamed.
+  if (planetPlace_)
+    for (const auto &b:s_.buildings) residence(b.id);
 }
 
 Neighborhood::Neighborhood(const Snapshot &snapshot, const Config &cfg,
@@ -132,6 +152,8 @@ Residence &Neighborhood::residence(Id id) {
       if (p.planetary && b.use == Use::Shop)
         p.storefront = cityStyle(*planetPlace_, id, Program::shop).rhythm;
     } else {
+      if (planetPlace_)
+        throw std::logic_error("missing Planet residence");
       // Unfitted shells still obstruct the player.
       p.x = lot.x;
       p.y = lot.y;
@@ -159,7 +181,7 @@ const std::shared_ptr<const Mesh> &Neighborhood::frontage(Id id) {
   return r.yard;
 }
 void Neighborhood::release(Id id) {
-  if (id != nearby_ && !session_.homes.contains(id))
+  if (!planetPlace_ && id != nearby_ && !session_.homes.contains(id))
     residents_.erase(id);
   else if (id != nearby_) {
     auto &r = residents_.at(id);
@@ -180,7 +202,7 @@ Id Neighborhood::nearest(Point q) const {
   double best = 3.4;
   Id found{};
   for (auto &[id, lot] : lots_) {
-    auto d = lot.distance(q);
+    auto d = planetPlace_ ? entranceDistance(lot,q,residents_) : lot.distance(q);
     if (d < best) {
       best = d;
       found = id;
@@ -237,7 +259,7 @@ void Neighborhood::environment(double dt) {
 }
 bool Neighborhood::approach(Vec feet, Vec facing, env::Outdoor outside) {
   const auto id = nearest(Point(feet));
-  if (!id || lots_.at(id).distance(Point(feet)) > 2.85)
+  if (!id || entranceDistance(lots_.at(id),Point(feet),residents_) > 2.85)
     return false;
   auto &house = residence(id);
   if (house.plan.levels.empty())

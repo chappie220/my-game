@@ -958,9 +958,10 @@ struct Wall {
            Id seed, bool shop, const Building &building, unsigned k,
            unsigned index) {
     const auto &style = building.style;
-    double w = door ? doorWidth : span * (shop ? .79 : .52);
+    const bool loading = door && building.walls && building.use == Use::Factory;
+    double w = door ? (loading ? 2.08 : doorWidth) : span * (shop ? .79 : .52);
     double sill = door ? 0. : shop ? .4 : 1.;
-    double head = door ? 2.37 : h - .57;
+    double head = door ? (loading ? 2.84 : 2.37) : h - .57;
     if (style && !door && !shop) {
       w *= 1. + .16 * style->shade - .28 * style->insulation;
       sill += .18 * style->insulation;
@@ -1139,7 +1140,7 @@ void emit(const Building &b,bool detailed,Envelope *capture,Mesh &mesh,bool prox
   if (b.roof == Roof::Flat && b.height - roofHeight < 3. * b.floors)
     roofHeight = 0;
   const double h = b.height - roofHeight, storey = h / b.floors;
-  if (!(width >= 5. - 1.e-6 && depth >= 5. - 1.e-6 && storey >= 3.))
+  if (!(width >= (b.walls ? 3. : 5.) - 1.e-6 && depth >= 5. - 1.e-6 && storey >= 3.))
     throw std::invalid_argument("invalid building dimensions");
   BuildingProfile profile(b.designKey(), b.floors, b.roof, b.use, width, depth,
                           p[3].y > p[0].y, b.style ? b.style->courtyard : 0.);
@@ -1168,7 +1169,8 @@ void emit(const Building &b,bool detailed,Envelope *capture,Mesh &mesh,bool prox
         floor.inside.assign(inside.begin(), inside.end());
         if (court) {
           auto voidWithWalls =
-              inset(p, wing - dx, wing - dx, wing - dy, wing - dy);
+              b.walls ? inset(p, wing, wing, wing, wing)
+                      : inset(p, wing - dx, wing - dx, wing - dy, wing - dy);
           floor.courtyard.assign(voidWithWalls.rbegin(), voidWithWalls.rend());
         }
       }
@@ -1226,8 +1228,11 @@ void emit(const Building &b,bool detailed,Envelope *capture,Mesh &mesh,bool prox
       Deck ground = rim;
       for (auto &q : ground)
         q.z = b.base;
-      terrace(shell, rim, ground, b.facade);
-      shell.quad(ground[0], ground[1], ground[2], ground[3], stone);
+      // The occupied building renders its own open galleries and court floor.
+      if (!cap || !b.walls) {
+        terrace(shell, rim, ground, b.facade);
+        shell.quad(ground[0], ground[1], ground[2], ground[3], stone);
+      }
     } else {
       shell.quad(edge[0], edge[1], edge[2], edge[3], covering);
     }
@@ -1357,6 +1362,7 @@ void appendBuildingProxy(Mesh &mesh,const Building &b,bool roofEquipment){
 Envelope envelope(const Building &b, const Utilities &utilities) {
   Envelope out;
   out.building = b.id;
+  out.planetary = b.walls.has_value();
   out.parcel = b.parcel;
   out.use = b.use;
   out.footprint = b.footprint;

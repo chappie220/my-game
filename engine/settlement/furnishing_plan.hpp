@@ -610,6 +610,12 @@ struct Layout {
         if (!bench)
           return false;
       }
+      // Rows face the service desk. Keep a central aisle and a clear
+      // cross aisle between the last row and the reception counter.
+      for (double v = d - 3.78; v >= 1.65; v -= 1.48)
+        for (double s : {-1., 1.})
+          if (c + s * 1.75 > 1.46 && c + s * 1.75 < w - 1.46)
+            put(Unit::Waiting, c + s * 1.75, v, {1.8, .57, .86}, -X);
       put(Unit::Seat, c, d - .774, {.5, .556, .902}, -X);
       plant();
       break;
@@ -667,7 +673,9 @@ inline std::optional<Arrangement> solve(const Constraints &s, unsigned shop) {
   unsigned first = unsigned(derive(s.seed, 1246) % count);
   unsigned start = unsigned(derive(s.seed, 1247) % 4);
   auto usable = [&](const Arrangement &a) {
-    return s.connected(a, .375) || s.connected(a, bodyRadius + .006);
+    // Keep shoulder clearance around independent furniture, including
+    // compact arrangements. Only the moving door uses capsule clearance.
+    return s.connected(a, .375) || s.connected(a, .33);
   };
   for (unsigned k = 0; k < count; ++k) {
     unsigned variant = purpose == Purpose::Shop ? shop : (first + k) % count;

@@ -95,8 +95,8 @@ void classifyFacades(std::span<Building> buildings, const Graph &graph,
 // partitions are known. No window is allowed to straddle a partition.
 void layOutWindows(Envelope &e, const Building &b) {
   using home::Purpose;
-  const auto plan = home::layout(e, 0.);
-  const bool residential = b.use == Use::House || b.use == Use::Apartment;
+  const auto plan = home::layout(e, 0.).value();
+  const bool workshop = b.use == Use::Factory;
   const bool office = b.use == Use::Office || b.use == Use::Civic;
   for (unsigned k = 0; k < e.floors.size(); ++k) {
     const auto &floor = e.floors[k];
@@ -121,46 +121,43 @@ void layOutWindows(Envelope &e, const Building &b) {
           return glm::dvec3(a + along * dx, floor.base + h) -
                  n * (e.wallThickness * .5);
         };
-        const bool vent = b.use != Use::Factory;
         e.windows.push_back({derive(floor.id, 1297 + side, ++bay),
                              k,
                              side,
                              {point(x, sill), point(x + width, sill),
                               point(x + width, head), point(x, head)},
                              n,
-                             vent});
+                             true});
       };
 
-      // A structural bay can serve a room or a non-enterable shell. Keep
-      // full-height shopfronts on actual street edges only.
-      auto span = [&](double left, double right,
-                      std::optional<Purpose> purpose) {
+      // A bay belongs to one room. Display glass faces public streets only.
+      auto span = [&](double left, double right, Purpose purpose) {
         double available = right - left;
         bool hall = purpose == Purpose::Hall;
         if (hall && (!main || !k))
           return;
         bool service = role == WallRole::Secondary;
         bool bath = purpose == Purpose::Bath;
-        double sill = display                       ? .44
+        double sill = workshop                      ? 1.68
+                      : display                     ? .44
                       : service                     ? 1.27
                       : bath                        ? 1.36
                       : purpose == Purpose::Kitchen ? 1.05
                       : office                      ? .75
                                                     : .74;
-        double head = height - (display ? .59 : service ? .48 : .34);
+        double head = workshop ? std::min(3.80, height - .36)
+                               : height - (display   ? .59
+                                           : service ? .48
+                                                     : .34);
         const auto variation = .018 * double((key >> 6) % 4);
         double share = display               ? .72
                        : hall                ? .43
                        : service             ? .31
                        : bath                ? .45
                        : office              ? (main ? .64 : .57)
-                       : b.use == Use::House ? (main ? .506 : .512) + variation
+                       : b.use == Use::House ? (main ? .526 : .54) + variation
                                              : (main ? .473 : .49) + variation;
-        if (!purpose && residential)
-          share = main ? .41 : .37;
-        int count = service || hall || bath ? 1
-                    : purpose               ? (available > 7.4 ? 2 : 1)
-                                            : std::max(1, int(available / 4.1));
+        int count = service || hall || bath ? 1 : (available > 7.4 ? 2 : 1);
         const double pitch = available / count;
         for (int j = 0; j < count; ++j) {
           const double lo = std::max(pier, left + j * pitch + .11);
@@ -184,20 +181,11 @@ void layOutWindows(Envelope &e, const Building &b) {
           cut(l + (r - l - width) * offset, width, sill, head);
         }
       };
-      if (!plan) {
-        // Factories, courtyard plans and sealed shells have no room graph.
-        if (main && !k) {
-          span(0., length * .5 - 1., {});
-          span(length * .5 + 1., length, {});
-        } else
-          span(0., length, {});
-        continue;
-      }
-      const auto &level = plan->levels[k].inside;
+      const auto &level = plan.levels[k].inside;
       const bool high = side == 1 || side == 2;
       const unsigned normal = 1 - side % 2;
       const double boundary = (high ? level.hi : level.lo)[normal];
-      for (auto &room : plan->rooms) {
+      for (auto &room : plan.rooms) {
         if (room.floor != k)
           continue;
         const auto &box = room.clear;
@@ -213,9 +201,15 @@ void layOutWindows(Envelope &e, const Building &b) {
           if (fullDepth && (key & 1) && !office)
             continue;
         }
-        double x = glm::dot(Point(plan->world(box.lo)) - a, along);
-        double y = glm::dot(Point(plan->world(box.hi)) - a, along);
-        span(std::min(x, y), std::max(x, y), room.purpose);
+        double x = glm::dot(Point(plan.world(box.lo)) - a, along);
+        double y = glm::dot(Point(plan.world(box.hi)) - a, along);
+        if (main && !k && room.id == plan.doors.front().to &&
+            room.purpose != Purpose::Hall) {
+          const auto &entry = plan.doors.front().closed;
+          span(x, entry.lo.x - .14, room.purpose);
+          span(entry.hi.x + .14, y, room.purpose);
+        } else
+          span(std::min(x, y), std::max(x, y), room.purpose);
       }
     }
   }

@@ -30,6 +30,7 @@ struct Envelope {
   std::vector<Opening> windows;
   std::vector<FloorEnvelope> floors;
   std::array<std::optional<Terminal>, 4> services; // Utility order
+  bool planetary{};
 };
 // Complete the surveyed exterior using the actual clear spans of its rooms.
 void layOutWindows(Envelope &,const Building &);

@@ -50,7 +50,7 @@ struct Door {
   Box passage() const {
     auto b = closed;
     if (!from) {
-      auto width = std::min(1.01, closed.size().x);
+      auto width = closed.size().x >= 2. ? 1.50 : std::min(1.01, closed.size().x);
       b.lo.x = closed.center().x - width * .5;
       b.hi.x = b.lo.x + width;
       b.hi.z = b.lo.z + std::min(2.17, closed.size().z);
@@ -160,6 +160,7 @@ struct Plan {
   unsigned storefront{}; // Index into the Planet retail schedule, shared by fascia and fitout.
   bool planetary{};
   Use use{};
+  std::optional<Box> lift; // Enclosed shaft through all levels, landing doors stay closed.
   Vec world(Vec p) const { return origin + Vec(x * p.x + y * p.y, p.z); }
   Vec local(Vec p) const {
     auto d = p - origin;
@@ -167,8 +168,8 @@ struct Plan {
   }
   bool operator==(const Plan &) const = default;
 };
-// Threshold rise is measured above the approach pavement. Sites without a
-// viable stair core or with an unsupported program keep their closed shell.
+// Threshold rise is measured above the approach pavement. A surveyed
+// Planet lot must produce a complete plan or report a generation error.
 std::optional<Plan> layout(const Envelope &, double thresholdRise);
 inline constexpr double approachLift = .078;
 std::optional<Plan> layout(const Building &, const Utilities &, const Survey &);

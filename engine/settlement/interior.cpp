@@ -1,6 +1,8 @@
 #include "engine/settlement/interior.hpp"
 #include <algorithm>
 #include <cmath>
+#include <format>
+#include <stdexcept>
 
 namespace omg::city::home {
 namespace {
@@ -24,11 +26,11 @@ Id hallId(Id floor) { return derive(floor, 971); }
 // The flights meet on a rear landing. Neither a plane under the upper
 // storey nor an invisible ramp spans the void.
 void flights(Plan &p, unsigned k, double mid, double rear, unsigned count,
-             double landingDepth) {
+             double landingDepth, double tread) {
   auto &a = p.levels[k], &b = p.levels[k + 1];
   double z = a.inside.lo.z, top = b.inside.lo.z;
   double rise = (top - z) / (2 * count);
-  double turn = rear - landingDepth, start = turn - (count - 1) * going;
+  double turn = rear - landingDepth, start = turn - (count - 1) * tread;
   double x0 = mid - coreWidth * .5, x1 = mid + coreWidth * .5;
   p.stairs.push_back({hallId(a.id),
                       hallId(b.id),
@@ -39,9 +41,9 @@ void flights(Plan &p, unsigned k, double mid, double rear, unsigned count,
     add(p.surfaces, {l, y0, h - .145}, {r, y1, h});
   };
   for (unsigned i = 0; i + 1 < count; ++i) {
-    double y = start + going * i;
-    slab(mid, x1, y, y + going, z + (i + 1) * rise);
-    slab(x0, mid, y, y + going, top - (i + 1) * rise);
+    double y = start + tread * i;
+    slab(mid, x1, y, y + tread, z + (i + 1) * rise);
+    slab(x0, mid, y, y + tread, top - (i + 1) * rise);
   }
   slab(x0, x1, turn, rear, (top + z) * .5);
   // Center balustrade. Side parapets are needed where the stair core
@@ -59,7 +61,19 @@ void flights(Plan &p, unsigned k, double mid, double rear, unsigned count,
 void slab(Plan &p, unsigned k, Box outside) {
   auto &a = outside.lo, &b = outside.hi;
   auto put = [&](double x0, double y0, double x1, double y1) {
-    add(p.surfaces, {x0, y0, a.z - .20}, {x1, y1, a.z});
+    auto panel = [&](double l, double bottom, double r, double top) {
+      add(p.surfaces, {l, bottom, a.z - .20}, {r, top, a.z});
+    };
+    const auto &voidBox = p.levels[k].court;
+    if (!voidBox || voidBox->hi.y <= y0 || voidBox->lo.y >= y1)
+      return panel(x0, y0, x1, y1);
+    // The stair is entirely in the rear wing. Only the full-width
+    // rectangle ahead of it meets the open sky well.
+    const auto [l, r] = *voidBox;
+    panel(x0, y0, x1, l.y);
+    panel(x0, r.y, x1, y1);
+    panel(x0, l.y, l.x, r.y);
+    panel(r.x, l.y, x1, r.y);
   };
   if (!k)
     return put(a.x, a.y, b.x, b.y);
@@ -121,7 +135,8 @@ void wing(Plan &p, Use use, Room hall, bool right, double limit) {
     return;
   // The second doorway always precedes the first riser, even on deep lots.
   double split = std::min(glm::mix(a.y, b.y, .52), limit - 1.58);
-  bool two = split - a.y >= 3.05 && b.y - split >= 3.;
+  bool two = !(p.planetary && use == Use::Factory && !right) &&
+             split - a.y >= 3.05 && b.y - split >= 3.;
   if (two)
     add(p.barriers, {a.x, split - partition * .5, a.z},
         {b.x, split + partition * .5, b.z});
@@ -130,12 +145,22 @@ void wing(Plan &p, Use use, Room hall, bool right, double limit) {
     double y1 = !i && two ? split - partition * .5 : b.y;
     auto id = derive(level.id, 971, 1 + 2 * int(right) + i);
     auto function = program(use, k, right, i, p.levels.size() == 1);
+    if (p.planetary && use == Use::Factory)
+      function = !right ? Purpose::Workshop
+                 : i    ? Purpose::Office
+                        : Purpose::Warehouse;
+    if (p.planetary && use == Use::Civic)
+      function = i   ? Purpose::Reading
+                 : k ? Purpose::Office
+                     : Purpose::Reception;
     p.rooms.push_back({id, k, function, {{a.x, y0, a.z}, {b.x, y1, b.z}}});
     auto edge = std::min(limit, y1);
     // Park the open leaf along the short return wall, clear of the
     // circulation lane. Back rooms hinge on the opposite end of the cut.
-    double mid = i ? y0 + .18 + doorWidth * .5 : edge - .18 - doorWidth * .5;
-    double bottom = mid - doorWidth * .5, top = mid + doorWidth * .5;
+    const double opening =
+        p.planetary && use == Use::Factory ? 1.14 : doorWidth;
+    double mid = i ? y0 + .18 + opening * .5 : edge - .18 - opening * .5;
+    double bottom = mid - opening * .5, top = mid + opening * .5;
     double l = x - partition * .5, r = x + partition * .5;
     // Partition extends across the end of the cross wall.
     add(p.barriers, {l, y0 - (i ? partition : 0.), a.z}, {r, bottom, b.z});
@@ -151,6 +176,84 @@ void wing(Plan &p, Use use, Room hall, bool right, double limit) {
          {x + side * (.5 * partition + .007), i ? bottom + .006 : top - .006},
          side * (i ? -1. : 1.) * std::numbers::pi / 2.});
   }
+}
+
+// Four non-overlapping air volumes for an open gallery. The stair and its
+// upper landing belong to the rear span, never to the sky well.
+void gallery(Plan &p, unsigned k) {
+  auto &f = p.levels[k];
+  const auto [a, b] = f.inside;
+  const auto [l, h] = *f.court;
+  constexpr double rail = .10, lane = 1.18;
+  const double x0 = l.x - rail, x1 = h.x + rail;
+  auto guard = [&](double x, double y, double u, double v) {
+    add(p.barriers, {x, y, a.z}, {u, v, a.z + 1.10});
+  };
+  guard(x0, l.y, l.x, h.y);
+  guard(h.x, l.y, x1, h.y);
+  guard(x0, l.y - rail, x1, l.y);
+  guard(x0, h.y, x1, h.y + rail);
+  auto hall = [&](unsigned index, double left, double y, double right,
+                  double end) {
+    Room r{derive(f.id, 971, index),
+           k,
+           Purpose::Hall,
+           {{left, y, a.z}, {right, end, b.z}}};
+    p.rooms.push_back(r);
+    return r;
+  };
+  hall(0, x0, h.y + rail, x1, b.y);
+  auto entry = hall(5, x0, a.y, x1, l.y - rail);
+  if (!k)
+    p.doors.front().to = entry.id;
+  f.firstPartition = p.barriers.size();
+  for (bool right : {false, true}) {
+    auto corridor = right ? hall(7, x1, a.y, x1 + lane, b.y)
+                          : hall(6, x0 - lane, a.y, x0, b.y);
+    wing(p, p.use, corridor, right, b.y);
+  }
+  f.endPartition = p.barriers.size();
+}
+
+// A compact closed lift shaft needs uninterrupted depth in front of
+// the stair, and a bypass clear of the jambs on every storey.
+void reserveLift(Plan &p, Point common) {
+  if (!p.planetary || p.levels.size() < 5 ||
+      (p.use != Use::Apartment && p.use != Use::Office))
+    return;
+  const auto &well = p.stairs.front().well;
+  const auto y = std::max(common.y + .97, p.thickness + 2.1);
+  Box shaft{{well.lo.x, y, 0.},
+            {well.lo.x + 1.36, y + 1.57, p.levels.back().inside.hi.z}};
+  if (shaft.hi.y + 1.12 > well.lo.y)
+    return;
+  for (auto &door : p.doors) {
+    if (door.from && door.closed.lo.y < shaft.hi.y + .6 &&
+        door.closed.hi.y > shaft.lo.y - .6)
+      return;
+  }
+  for (auto &level : p.levels) {
+    auto hall = std::ranges::find(p.rooms, hallId(level.id), &Room::id);
+    if (hall->purpose != Purpose::Hall ||
+        std::abs(hall->clear.lo.x - shaft.lo.x) > tolerance)
+      return;
+  }
+  p.lift = shaft;
+  p.barriers.push_back(shaft);
+  // Remove the shaft from the front panel on upper storeys only.
+  std::vector<Box> split;
+  for (auto panel : p.surfaces) {
+    auto [a, b] = panel;
+    if (b.z <= 0. || a.y >= shaft.hi.y || b.y <= shaft.lo.y) {
+      split.push_back(panel);
+      continue;
+    }
+    add(split, a, {b.x, shaft.lo.y, b.z});
+    add(split, {a.x, shaft.hi.y, a.z}, b);
+    add(split, {a.x, shaft.lo.y, a.z}, {shaft.lo.x, shaft.hi.y, b.z});
+    add(split, {shaft.hi.x, shaft.lo.y, a.z}, {b.x, shaft.hi.y, b.z});
+  }
+  p.surfaces = std::move(split);
 }
 
 void glazing(Plan &p, const Envelope &e) {
@@ -180,13 +283,21 @@ void glazing(Plan &p, const Envelope &e) {
 }
 
 std::optional<Plan> assemble(const Envelope &e, Porch porch) {
+  auto reject = [&](const char *reason) -> std::optional<Plan> {
+    if (e.planetary)
+      throw std::invalid_argument(
+          std::format("invalid Planet {} for {}", reason, e.building));
+    return {};
+  };
   if (!e.building || e.footprint.size() != 4 || e.floors.empty() ||
       !e.entrance.id || e.entrance.wall != 0 || e.entrance.floor ||
       !(e.wallThickness >= .12 && e.wallThickness <= .50) ||
-      e.use == Use::Factory)
-    return {};
+      (!e.planetary && e.use == Use::Factory))
+    return reject("envelope");
   Plan p;
   p.building = e.building;
+  p.planetary = e.planetary;
+  p.use = e.use;
   p.origin = Vec(e.footprint[0], e.floors.front().base);
   p.x = glm::normalize(e.footprint[1] - e.footprint[0]);
   p.y = {-p.x.y, p.x.x};
@@ -196,29 +307,40 @@ std::optional<Plan> assemble(const Envelope &e, Porch porch) {
   auto t = p.thickness;
   Point low{}, high{1.e6, 1.e6};
   double height = e.floors.front().ceiling - e.floors.front().base + .20;
-  if (!(height >= 2.95 && height <= 5.5))
-    return {};
+  if (!(height >= 2.95 &&
+        height <= (e.use == Use::Factory ? 7.5 : 5.5) + tolerance))
+    return reject("storey");
   for (auto &f : e.floors) {
-    if (!f.id || f.inside.size() != 4 || !f.courtyard.empty())
-      return {};
+    if (!f.id || f.inside.size() != 4 ||
+        (!f.courtyard.empty() && (!e.planetary || f.courtyard.size() != 4)))
+      return reject("floor loop");
     auto a = p.local(Vec(f.inside[0], f.base)),
          b = p.local(Vec(f.inside[2], f.ceiling));
-    if (!(b.x - a.x >= 4.1 && b.y - a.y >= 4.1 &&
+    if (!(b.x - a.x >= (e.planetary ? 2.4 : 4.1) &&
+          b.y - a.y >= (e.planetary ? 3. : 4.1) &&
           std::abs(a.z - height * p.levels.size()) < tolerance &&
           std::abs(b.z - a.z + .20 - height) < tolerance &&
           glm::distance(Point(p.local(Vec(f.inside[1], f.base))),
                         Point(b.x, a.y)) < tolerance &&
           glm::distance(Point(p.local(Vec(f.inside[3], f.base))),
                         Point(a.x, b.y)) < tolerance))
-      return {};
+      return reject("floor bounds");
     low = glm::max(low, Point(a));
     high = glm::min(high, Point(b));
-    p.levels.push_back({f.id, {a, b}});
+    auto &level = p.levels.emplace_back(Level{f.id, {a, b}});
+    if (!f.courtyard.empty()) {
+      auto lo = p.local(Vec(f.courtyard[3], f.base));
+      auto hi = p.local(Vec(f.courtyard[1], f.ceiling));
+      if (!(lo.x > a.x + 2.7 && lo.y > a.y + 2.7 && hi.x < b.x - 2.7 &&
+            hi.y < b.y - 2.7 && lo.x < hi.x && lo.y < hi.y))
+        throw std::invalid_argument("invalid clear courtyard ring");
+      level.court = Box{lo, hi};
+    }
   }
   auto l = p.local(e.entrance.corners[0]), r = p.local(e.entrance.corners[2]);
   if (!(r.x - l.x >= 1. && r.z > 2. && std::abs(l.z) < tolerance &&
         high.x - low.x >= coreWidth))
-    return {};
+    return reject("door dimensions");
   double doorX = (l.x + r.x) * .5;
   double mid =
       std::clamp(doorX, low.x + coreWidth * .5, high.x - coreWidth * .5);
@@ -230,8 +352,9 @@ std::optional<Plan> assemble(const Envelope &e, Porch porch) {
     if (offset - low.x >= coreWidth * .5 + partition + 1.30)
       mid = offset;
   }
-  if (l.x < mid - coreWidth * .5 + .04 || r.x > mid + coreWidth * .5 - .04)
-    return {};
+  if (!p.planetary &&
+      (l.x < mid - coreWidth * .5 + .04 || r.x > mid + coreWidth * .5 - .04))
+    return reject("offset");
   // Hang the main leaf on the inner reveal so it opens into the hall.
   auto entry = Box{{l.x, t - .058, 0.}, {r.x, t, r.z}};
   Door front{e.entrance.id, 0, hallId(p.levels.front().id), entry};
@@ -239,35 +362,65 @@ std::optional<Plan> assemble(const Envelope &e, Porch porch) {
   front.sweep = -std::numbers::pi / 2.;
   p.doors.push_back(front);
   // A flush porch and as many risers as the measured grade requires.
+  double start = 0.;
   for (int i = 0; i < porch.count; ++i) {
-    double start = i ? -porch.depth - porchTread * (i - 1) : 0.;
-    add(p.surfaces,
-        {l.x - .34, -porch.depth - porchTread * i, -porch.foundation},
+    double end = start - (i ? porchTread : porch.depth);
+    if (porch.count > 7 && i == porch.count / 2)
+      end -= .60;
+    add(p.surfaces, {l.x - .34, end, -porch.foundation},
         {r.x + .34, start, -i * porch.rise});
+    start = end;
   }
   auto steps = unsigned(std::ceil((height - tolerance) / (2 * maxRise)));
-  double landingDepth = 1.12;
+  // Leave a transverse passage between the back balustrade of the court
+  // and the first tread. Compact stairs retain a full capsule-width turn.
+  auto court = p.levels.front().court;
+  const double approach = court ? court->hi.y + .10 : low.y;
+  double landingDepth = 1.12, tread = going;
   if (high.y - low.y < landingDepth + (steps - 1) * going + 1.32) {
     // Compact walk-ups can still fit a full-width stair at 190 mm rise.
     steps = unsigned(std::ceil((height - tolerance) / .38));
     landingDepth = .97;
   }
-  double limit = high.y - landingDepth - (steps - 1) * going;
-  if (p.levels.size() > 1 && limit - low.y < 1.28 - tolerance)
-    return {};
+  double limit = high.y - landingDepth - (steps - 1) * tread;
+  const double passage = court ? .85 : 1.22;
+  if (p.planetary && p.levels.size() > 1 && limit - approach < 1.28) {
+    steps = unsigned(std::ceil((height - tolerance) / .41));
+    tread = .262;
+    landingDepth = .82;
+    limit = high.y - landingDepth - (steps - 1) * tread;
+  }
+  if (p.levels.size() > 1 &&
+      limit - approach < (p.planetary ? passage : 1.28) - tolerance)
+    return reject("stair depth");
+  // With a short vestibule, park the leaf on the closed (return)
+  // side of the first flight. The right-hand climb remains walkable.
+  if (p.planetary && p.levels.size() > 1 && limit - t < 1.81) {
+    auto &entryLeaf = p.doors.front();
+    entryLeaf.hinge.x = entryLeaf.panel().lo.x;
+    entryLeaf.sweep = std::numbers::pi / 2.;
+  }
   for (unsigned k = 1; k < p.levels.size(); ++k)
-    flights(p, k - 1, mid, high.y, steps, landingDepth);
+    flights(p, k - 1, mid, high.y, steps, landingDepth, tread);
   for (unsigned k = 0; k < p.levels.size(); ++k) {
     auto &f = p.levels[k];
     auto [a, b] = f.inside;
     if (!k && (std::abs(a.x - t) > tolerance || std::abs(a.y - t) > tolerance))
-      return {};
+      return reject("origin");
     Box outer{{a.x - t, a.y - t, a.z}, {b.x + t, b.y + t, b.z}};
     if (!k)
       outer.lo = {0., 0., 0.};
     slab(p, k, outer);
     skin(p, k, outer);
     double left = mid - coreWidth * .5, right = mid + coreWidth * .5;
+    if (f.court) {
+      gallery(p, k);
+      continue;
+    }
+    if (!k && p.planetary) {
+      left = std::min(left, l.x - .05);
+      right = std::max(right, r.x + .05);
+    }
     if (left - a.x < 1.29)
       left = a.x;
     if (b.x - right < 1.29)
@@ -279,9 +432,17 @@ std::optional<Plan> assemble(const Envelope &e, Porch porch) {
     for (bool side : {false, true})
       wing(p, e.use, hall, side, p.stairs.empty() ? b.y : limit);
     f.endPartition = p.barriers.size();
-    if (p.rooms.back().purpose == Purpose::Hall)
-      return {};
+    if (p.rooms.back().purpose == Purpose::Hall) {
+      if (!p.planetary)
+        return reject("empty wings");
+      // A studio on a narrow lot opens directly on the landing.
+      auto &studio = p.rooms.back();
+      studio.purpose = program(e.use, k, false, false, p.levels.size() == 1);
+      if (!p.stairs.empty())
+        studio.clear.hi.y = limit;
+    }
   }
+  reserveLift(p, low);
   glazing(p, e);
   return p;
 }
@@ -289,8 +450,11 @@ std::optional<Plan> assemble(const Envelope &e, Porch porch) {
 } // namespace
 
 std::optional<Plan> layout(const Envelope &e, double thresholdRise) {
-  if (!(thresholdRise >= -.12 && thresholdRise <= 1.15))
+  if (!(thresholdRise >= -.12 && thresholdRise <= (e.planetary ? 4.5 : 1.15))) {
+    if (e.planetary)
+      throw std::invalid_argument("invalid Planet approach rise");
     return {};
+  }
   int count = std::max(1, int(std::ceil(thresholdRise / maxRise)));
   return assemble(e, {count, std::max(0., thresholdRise) / count, porchLanding,
                       std::max(.20, thresholdRise + .10)});
@@ -298,15 +462,21 @@ std::optional<Plan> layout(const Envelope &e, double thresholdRise) {
 
 std::optional<Plan> layout(const Building &b, const Utilities &utilities,
                            const Survey &terrain) {
-  if (b.footprint.size() != 4 || !terrain)
+  if (b.footprint.size() != 4 || !terrain) {
+    if (b.walls)
+      throw std::invalid_argument("missing surveyed footprint or grade");
     return {};
+  }
   auto out = glm::normalize(b.footprint[0] - b.footprint[3]);
   Point across{-out.y, out.x};
   // The diagonal path can miss either side of the stair. Test the exposed
   // soil both at the toe and where a walker's shins first meet the riser.
   // Re-sample after every extension, as the site can slope away from us.
-  for (int count = 1; count <= 7; ++count) {
-    double run = porchTread * (count - 1);
+  const int maxSteps =
+      b.walls ? 1 + int(std::floor((b.apron - .68 + tolerance) / porchTread))
+              : 7;
+  for (int count = 1; count <= maxSteps; ++count) {
+    double run = porchTread * (count - 1) + (count > 7 ? .60 : 0.);
     double depth = std::min(porchLanding, b.apron - run);
     if (depth < .68 - tolerance)
       break;
@@ -315,8 +485,11 @@ std::optional<Plan> layout(const Building &b, const Utilities &utilities,
     for (double x : {-.76, -.38, 0., .38, .76})
       for (double dy : {0., .16, .30}) {
         double z = terrain(toe + across * x + out * dy).height;
-        if (!std::isfinite(z))
+        if (!std::isfinite(z)) {
+          if (b.walls)
+            throw std::invalid_argument("invalid surveyed entrance elevation");
           return {};
+        }
         drop = std::max(drop, b.base - z);
       }
     // Leave at most 20 cm at the exposed edge. Prefer even risers from
@@ -324,14 +497,24 @@ std::optional<Plan> layout(const Building &b, const Utilities &utilities,
     if (drop > .20 + (count - 1) * maxRise)
       continue;
     double paved = b.base - terrain(toe + out * .26).height - approachLift;
-    if (!(paved >= -.12 && paved <= 1.15))
+    if (b.walls && !std::isfinite(paved))
+      throw std::invalid_argument("nonfinite approach elevation");
+    if (!(paved >= -.12 && (b.walls || paved <= 1.15))) {
+      if (b.walls)
+        continue;
       return {};
+    }
+    if (b.walls && paved > .20 + (count - 1) * maxRise)
+      continue;
     double minimum = count > 1 ? (drop - .19) / (count - 1) : 0.;
     double rise = std::clamp(std::max(paved / count, minimum), 0., maxRise);
     return assemble(
         envelope(b, utilities),
         {count, rise, depth, std::max({.20, b.foundation, drop + .06})});
   }
+  if (b.walls)
+    throw std::logic_error(
+        std::format("unbuildable surveyed approach {}", b.id));
   return {};
 }
 

@@ -382,14 +382,17 @@ inline void make(const Maker &m, const Item &u, Id seed, Purpose purpose,
 
 inline Fitout fit(const Plan &plan, const Room &room) {
   // All four galleries form a continuous clear path round the void.
-  if (room.purpose == Purpose::Hall && plan.levels[room.floor].court)
+  if (room.purpose == Purpose::Hall && (plan.levels[room.floor].court || plan.lift))
     return {};
   Constraints constraints(plan, room);
   auto arrangement = solve(constraints, plan.storefront);
   Fitout out;
   out.theme = interiorTheme(plan.building);
-  if (!arrangement)
+  if (!arrangement) {
+    if (room.purpose!=Purpose::Hall)
+      throw std::logic_error("no accessible installation for a functional room");
     return out;
+  }
   out.layout = arrangement->variant;
   out.wall = arrangement->wall;
   out.core = arrangement->goal;

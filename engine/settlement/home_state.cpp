@@ -43,7 +43,8 @@ bool initiallyOpen(const Plan &p, const Door &door) {
   if (!door.from)
     return false;
   auto purpose = p.rooms[zone(p, door.to)].purpose;
-  return purpose == Purpose::Living || purpose == Purpose::Shop ||
+  return purpose == Purpose::Workshop || purpose == Purpose::Reception ||
+         purpose == Purpose::Living || purpose == Purpose::Shop ||
          purpose == Purpose::Kitchen;
 }
 
@@ -136,14 +137,32 @@ void ventilate(const Plan &p, State &s, env::Outdoor outside, double seconds,
     else
       air[to].window += flow;
   }
+  auto landing = [&](const Room &r) {
+    return r.purpose == Purpose::Hall ||
+           (p.planetary && r.id == derive(p.levels[r.floor].id, 971));
+  };
   for (auto &stair : p.stairs) {
     auto a = zone(p, stair.lower), b = zone(p, stair.upper);
     auto area = stair.well.size().x * (stair.landing - stair.well.lo.y);
-    require(area > 0 && std::isfinite(area) &&
-            p.rooms[a].purpose == Purpose::Hall &&
-            p.rooms[b].purpose == Purpose::Hall &&
-            p.rooms[a].floor + 1 == p.rooms[b].floor);
+    require(area > 0 && std::isfinite(area) && landing(p.rooms[a]) &&
+            landing(p.rooms[b]) && p.rooms[a].floor + 1 == p.rooms[b].floor);
     links.push_back({a, b, .018 * area});
+  }
+  for (const auto &level : p.levels) {
+    if (!level.court)
+      continue;
+    // Open galleries exchange air directly with the courtyard as well as
+    // with each other. The aperture above the guard has no operable sash.
+    for (auto span : {0u, 5u, 6u, 7u}) {
+      const double width =
+          span < 6 ? level.court->size().x : level.court->size().y;
+      air[zone(p, derive(level.id, 971, span))].window +=
+          .1 * width * (level.court->size().z - 1.10);
+    }
+    for (auto end : {0u, 5u})
+      for (auto side : {6u, 7u})
+        links.push_back({zone(p, derive(level.id, 971, end)),
+                         zone(p, derive(level.id, 971, side)), .18});
   }
   env::indoorStep(air, links, outside, seconds);
   if (seconds > 0)
