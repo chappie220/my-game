@@ -1,4 +1,5 @@
 #include "engine/settlement/city_style.hpp"
+#include "tests/planet_stair_audit.hpp"
 #include "engine/settlement/global.hpp"
 #include "game/runtime/city_maps.hpp"
 #include "game/runtime/nature_maps.hpp"
@@ -307,7 +308,7 @@ void audit(const walkable::XiangzhouSite &site, const city::Lease &lease,
   size_t rooms{}, pieces{}, details{}, compact{}, clearHalls{}, doors{},
       windows{};
   std::array<Coverage, 6> coverage{};
-  size_t courts{};
+  size_t courts{}, shafts{}, flights{};
   for (auto &b : survey.buildings) {
     const auto id = b.id;
     SCOPED_TRACE(id);
@@ -326,6 +327,13 @@ void audit(const walkable::XiangzhouSite &site, const city::Lease &lease,
     for (auto &r : p.rooms) {
       auto &f = original.emplace(r.id, furnish(p, r)).first->second;
       furniture.insert(furniture.end(), f.obstacles.begin(), f.obstacles.end());
+    }
+    flights+=p.stairs.size();
+    ASSERT_NO_FATAL_FAILURE(omg::city::home::audit::climb(p, furniture));
+    if (p.lift) {
+      ++shafts;
+      for(auto &box:furniture) ASSERT_FALSE(intersects(*p.lift,box));
+      for(auto &box:p.surfaces) ASSERT_FALSE(intersects(*p.lift,box));
     }
     for (auto &r : replay.rooms) {
       SCOPED_TRACE(testing::Message()
@@ -402,7 +410,7 @@ void audit(const walkable::XiangzhouSite &site, const city::Lease &lease,
   EXPECT_LT(glass / wall, .30);
   std::cout << " place=" << place << " entered=" << entered
             << " coreLots=" << core.size() << " replaced=" << replaced
-            << " courts=" << courts << " WWR=" << 100. * glass / wall;
+            << " flights=" << flights << " shafts=" << shafts << " courts=" << courts << " WWR=" << 100. * glass / wall;
   if (!primary) {
     std::cout << std::endl;
     return;

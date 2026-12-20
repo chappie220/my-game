@@ -270,7 +270,7 @@ TEST(PlanetGlazing, Survey) {
             << " sparse=" << sparse << " alleys=" << neighbors
             << " corners=" << corners
             << " displayViolations=" << displayViolations << std::endl;
-  EXPECT_GE(entered, 160u);
+  EXPECT_EQ(entered, survey.buildings.size());
   EXPECT_GT(neighbors, 0u);
   EXPECT_GT(sparse, 0u);
   EXPECT_GT(blank, neighbors);
