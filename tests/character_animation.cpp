@@ -116,6 +116,23 @@ TEST(CharacterPresentation, SolvedSolesLockOnTerrainAndTurningDeck) {
     }
 }
 
+TEST(CharacterAnimationClip, AnimatedKneeCannotCollapseIntoItsParent) {
+    namespace a=omg::animation;
+    const auto directory=std::filesystem::path(OMG_TEST_CHARACTER_GLB).parent_path()/"animations";
+    auto library=a::loadLibrary(directory/"locomotion.glb");
+    // An otherwise well-formed TRS channel folds the animated knee onto its hip.
+    library.clips.front().channels.push_back({6,a::Path::translation,a::Interpolation::linear,
+        {0.f,1.f},{glm::vec4(0),glm::vec4(0)}});
+    c::Model model(OMG_TEST_CHARACTER_GLB);
+    c::CharacterAnimationDriver driver(model.legs({}),a::MotionBank(directory,library));
+    Track track(Course::flat);
+    p::CharacterSnapshot snap;
+    snap.previous.foot=snap.current.foot=base;
+    snap.state=p::LocomotionState::Grounded;
+    snap.support=p::Support::grounded;
+    EXPECT_THROW({auto f=driver.update(snap,track.table.view(),1,dt); EXPECT_FALSE(f.jumped);},std::domain_error);
+}
+
 TEST(CharacterAnimationClip, ReverseAndLateralTravelKeepHipsOverSupportingLeg) {
     Track track(Course::flat);
     const auto scene=track.table.view();

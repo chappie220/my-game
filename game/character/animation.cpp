@@ -172,6 +172,10 @@ AnimationFrame CharacterAnimationDriver::update(const physics::CharacterSnapshot
         leg.ankle=leg.knee+lower;
         thigh_[i]=glm::length(upper);
         shin_[i]=glm::length(lower);
+        // Finite translation keys can still interpolate through the parent
+        // centre. There is no bend axis for a collapsed animated segment.
+        if(!(thigh_[i]>1.e-5f && shin_[i]>1.e-5f && std::isfinite(thigh_[i]+shin_[i])))
+            throw std::domain_error("collapsed animated leg");
         auto& q=motion.legs[i];
         q={root.rotation*thigh.rotation,shin.rotation,foot.rotation};
         V legVector=q.hip*(upper+q.knee*lower);
