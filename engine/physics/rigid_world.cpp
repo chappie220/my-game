@@ -477,10 +477,14 @@ void World::Impl::predict(const Gravity &gravity, bool index) {
             auto &p = properties[i];
             const auto &m = p.material;
             if (p.motion == Motion::dynamic) {
-                const V g = gravity.varying() ? local * gravity.at(s.current.center + frame.offset(dx[i]),
-                                                                   M(frame.axes) * velocity[i])
-                                              : uniform;
-                velocity[i] = (velocity[i] + h * g) / (1 + h * m.linearDamping);
+                if (!(index && selected[i])) {
+                    const V g = gravity.varying()
+                                    ? local * gravity.at(s.current.center + frame.offset(dx[i]),
+                                                         M(frame.axes) * velocity[i])
+                                    : uniform;
+                    velocity[i] += h * g;
+                }
+                velocity[i] /= 1 + h * m.linearDamping;
                 spin[i] /= 1 + h * m.angularDamping;
             }
             const M r = local * glm::mat3_cast(rotations[i]);
@@ -851,6 +855,8 @@ Result World::step(const Gravity &gravity, const StaticView &view) {
     return advance(gravity, nullptr, &view);
 }
 
+void World::freeze() { impl_->freeze(); }
+
 void World::Impl::freeze() {
     for (auto &s : states) {
         const bool translated = s.previous.center != s.current.center;
@@ -905,15 +911,19 @@ Result World::advance(const Gravity &gravity, const CoverageQuery *custom, const
         x.restart = false;
         x.collectActive();
         x.resetTrial();
+        // Before the first prediction this scratch mask identifies bodies
+        // whose external solve already integrated gravity. CCD takes it over
+        // immediately afterwards, retaining its selections across substeps.
+        std::ranges::fill(x.selected, 0);
         const M local(glm::transpose(x.frame.axes));
         for (const auto &m : motions) {
             const auto i = m.body.slot;
+            x.selected[i] = 1;
             x.velocity[i] = local * m.velocity;
             x.spin[i] = local * m.spin;
         }
         Solver solver{x.velocity, x.spin, p.rows, x.soft};
         Result result{Status::advanced, {}, 0, 0, 0};
-        std::ranges::fill(x.selected, 0);
         auto old = contacts();
         const auto dynamicCount = std::size_t(std::ranges::find(old, true, &Contact::streamed) - old.begin());
         if (x.scene != scene || x.staticEpoch != epoch)
@@ -946,6 +956,8 @@ Result World::advance(const Gravity &gravity, const CoverageQuery *custom, const
             const auto before = x.tree.reinsertions();
             x.predict(gravity, step == 0);
             if (step == 0) {
+                for (const auto &m : motions)
+                    x.selected[m.body.slot] = 0;
                 result.reinsertions = x.tree.reinsertions() - before;
                 try {
                     result.required.pairs = x.pairs(x.restart);

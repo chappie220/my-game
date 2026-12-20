@@ -30,7 +30,7 @@ struct Axis {
 };
 struct Patch {
     Axis normal, forward, left;
-    double springImpulse{}, softness{}, omegaFree{}, brake{}, speed{}, grip{};
+    double springImpulse{}, stopSpeed{}, softness{}, omegaFree{}, brake{}, speed{}, grip{};
     double wheelSpeed(const WheelSpec &w, double traction) const {
         const double momentum = omegaFree * w.inertia - traction * w.radius;
         return (momentum - std::clamp(momentum, -brake, brake)) / w.inertia;
@@ -105,7 +105,7 @@ bool staticSupport(const Motion &m, std::span<Patch> patches, const VehicleSpec 
     std::array<double, maxWheels> freeWheel{};
     for (unsigned i = 0; i < s.count; ++i) {
         auto &p = patches[i];
-        if (!p.normal.mobility || p.speed > .6)
+        if (!p.normal.mobility || p.speed > .6 || p.stopSpeed > 0)
             return false;
         add(p.normal);
         add(p.left);
@@ -142,7 +142,7 @@ bool staticSupport(const Motion &m, std::span<Patch> patches, const VehicleSpec 
         patches[i].left.impulse = lambda[i].y;
     }
     // With full rank and a feasible reaction the contact frame owns all
-    // six constrained DOFs. World still integrates gravity and any impacts.
+    // six constrained DOFs. World still resolves any impacts.
     return true;
 }
 void contact(Motion &motion, Patch &p, const WheelSpec &w, double dt) {
@@ -151,7 +151,11 @@ void contact(Motion &motion, Patch &p, const WheelSpec &w, double dt) {
     const double rigid = p.normal.impulse - p.normal.speed(motion) / p.normal.mobility;
     const double excess = rigid - p.springImpulse;
     const double dynamic = excess - std::clamp(excess, -dt * 32, dt * 32);
-    const double normal = std::max(0., rigid - dynamic * p.softness / (p.normal.mobility + p.softness));
+    // Unilateral bump stop. Predict full compression and recover any
+    // initial overtravel by normal impulse, never by moving the chassis.
+    const double stop = rigid + p.stopSpeed / p.normal.mobility;
+    const double normal =
+        std::max({0., stop, rigid - dynamic * p.softness / (p.normal.mobility + p.softness)});
     p.normal.apply(motion, normal);
     const double limit = p.grip * normal;
     // Brush compliance converts contact speed to slip. Static friction is
@@ -199,8 +203,7 @@ std::optional<rigid::World::TrialMotion> solve(Vehicle &v, const rigid::State &b
     Motion m{D(body.velocity) +
                  (D(v.pending.force) + (D(extra.force) + drag) * double(dt)) / double(s.mass),
              D(body.spin) + inv * (D(v.pending.torque) + D(extra.torque) * double(dt)), 1. / s.mass, inv};
-    const D gStep = D(gravity * dt);
-    m.velocity += gStep;
+    m.velocity += D(gravity * dt);
     const auto sweep = Sweep{pose.center, pose.center + double(dt) * m.velocity, v.reach};
     if (view.coverage(sweep) == Coverage::pending)
         return {};
@@ -247,10 +250,12 @@ std::optional<rigid::World::TrialMotion> solve(Vehicle &v, const rigid::State &b
             p.grip = mu * material;
             wheel.friction = float(p.grip);
             wheel.contact = WheelContactState::rolling;
-            wheel.compression = float(w.travel + w.radius - hit->distance);
+            const double stroke = hit->distance - w.radius;
+            const double length = std::max(0., stroke);
+            p.stopSpeed = glm::dot(axis, n) * stroke * (stroke < 0 ? .15 : 1.) / dt;
+            wheel.compression = float(w.travel - length);
             p.speed = std::abs(p.forward.speed(m));
-            const double support =
-                s.mass * 9.81 / s.count + w.spring * (w.staticLength + double(w.radius) - hit->distance);
+            const double support = s.mass * 9.81 / s.count + w.spring * (w.staticLength - length);
             const double damper = p.normal.speed(m) < 0 ? w.compression : w.rebound;
             p.springImpulse = dt * support;
             p.softness = 1. / (dt * (damper + w.spring * dt));
@@ -286,7 +291,7 @@ std::optional<rigid::World::TrialMotion> solve(Vehicle &v, const rigid::State &b
             out.wheels[i].load = float(patches[i].normal.impulse / dt);
             out.wheels[i].omega = 0; // static brake or free rolling on a stationary contact
         }
-        return rigid::World::TrialMotion{v.body, -V(gStep), {}};
+        return rigid::World::TrialMotion{v.body, {}, {}}; // exact sticking solution
     }
     // Alternating order avoids directional bias in the coupled contact solve.
     for (unsigned pass = 0; pass < 64; ++pass)
@@ -310,7 +315,6 @@ std::optional<rigid::World::TrialMotion> solve(Vehicle &v, const rigid::State &b
         if (std::hypot(p.forward.impulse, p.left.impulse) >= .999 * p.normal.impulse * p.grip)
             wheel.contact = WheelContactState::limited;
     }
-    // World owns gravity integration. Remove only its predicted impulse.
-    return rigid::World::TrialMotion{v.body, V(m.velocity - gStep), V(m.spin)};
+    return rigid::World::TrialMotion{v.body, V(m.velocity), V(m.spin)};
 }
 } // namespace omg::physics::vehicle::detail

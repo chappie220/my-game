@@ -141,7 +141,8 @@ class World {
     BodyHandle create(Body, glm::vec3 centerOffset);
     Schedule schedule() const;
     glm::mat3 inverseInertia(BodyHandle) const; // body-local
-    // Initial velocities after an external impulse solve. Applied to trial storage only.
+    // For an external contact solve including gravity on the first substep.
+    // Trial velocities are still subject to damping, collision response and CCD.
     struct TrialMotion {
         BodyHandle body;
         glm::vec3 velocity, spin;
@@ -165,6 +166,7 @@ class World {
     BodyId island(BodyHandle) const;
     void reframe(LocalFrame);
     void reserve(Budget);
+    void freeze(); // collapse interpolation after a failed external coverage check
     std::size_t capacity() const;
     [[nodiscard]] Result step(const Gravity &, const CoverageQuery &);
     [[nodiscard]] Result step(const Gravity &, const StaticView &);

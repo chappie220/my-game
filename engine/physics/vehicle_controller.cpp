@@ -116,6 +116,8 @@ CommandStatus VehicleSystem::setInput(VehicleHandle h, VehicleInput input) {
 void VehicleSystem::consume(VehicleCommandBuffer &buffer) {
     auto &x = *impl_;
     for (auto &c : buffer.commands()) {
+        if (c.status != CommandStatus::queued)
+            continue;
         if (auto *s = std::get_if<Spawn>(&c.action)) {
             if (x.world.snapshot().bodies.size() == x.world.capacity())
                 c.status = CommandStatus::capacity;
@@ -179,6 +181,8 @@ StepStatus VehicleSystem::step(const rigid::Gravity &gravity, const rigid::Stati
     });
     if (status == StepStatus::advanced)
         status = x.world.step(gravity, view, x.motions).status;
+    else
+        x.world.freeze();
     if (status != StepStatus::advanced) {
         x.collapse();
         return status;

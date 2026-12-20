@@ -141,12 +141,18 @@ TEST(VehicleKernel, MissingCellsFreezeEntireWorldAndQueuedImpulse) {
         v::VehicleCommandBuffer q(1);
         q.push(a->car, v::ApplyImpulse{{800, 0, 0}, a->state().pose.center});
         a->cars.consume(q);
+        if (a == &t)
+            a->cars.consume(q);
     }
     auto saved = t.state();
     ASSERT_LT(saved.pose.center.x, 32);
     t.change(r::Unmount{{1, 1}, {1, 201}});
     for (int i = 0; i < 600; ++i) {
         ASSERT_EQ(t.cars.step(t.gravity, t.table.view()), waitingForCoverage);
+        for (auto &state : t.world.snapshot().bodies) {
+            EXPECT_EQ(state.previous.center, state.current.center);
+            EXPECT_EQ(state.previous.rotation, state.current.rotation);
+        }
         for (double alpha : {0., .25, .5, 1.})
             same(saved, v::interpolate(t.cars.previous(t.car), t.state(), alpha));
     }
@@ -175,6 +181,7 @@ TEST(VehicleKernel, ParkingEquilibriumAndIceBreakaway) {
         Rig t(0, v::electricSedan(), degrees);
         const v::VehicleInput park{.handbrake = true};
         t.drive(240, park);
+        t.world.reframe({{}, glm::mat3_cast(glm::angleAxis(1.1, D(0, 1, 0)))});
         auto base = t.state();
         double drift = 0, peak = 0, spin = 0;
         for (unsigned k = 0; k < 600; ++k) {
@@ -192,6 +199,24 @@ TEST(VehicleKernel, ParkingEquilibriumAndIceBreakaway) {
             EXPECT_LT(t.state().pose.center.x, -.2);
         }
     }
+}
+TEST(VehicleKernel, CompressionStopRecoversByImpulseAndSpawnIsConsumedOnce) {
+    Rig t;
+    v::VehicleCommandBuffer q(1);
+    auto &cmd = q.push({}, v::Spawn{8, v::electricSedan(), {{0, 5, .31}}, {0, 0, -3}});
+    t.cars.consume(q);
+    t.cars.consume(q);
+    ASSERT_EQ(cmd.status, v::CommandStatus::applied);
+    ASSERT_EQ(t.world.snapshot().bodies.size(), 2u);
+    const auto h = cmd.target;
+    t.drive(1);
+    const auto &s = t.cars.current(h);
+    EXPECT_GT(s.velocity.z, 0);
+    EXPECT_NEAR(s.pose.center.z, .31 + s.velocity.z / 60, 1.e-6);
+    for (unsigned j = 0; j < 4; ++j)
+        EXPECT_EQ(s.wheels[j].compression, v::electricSedan().wheels[j].travel);
+    t.drive(240);
+    EXPECT_NEAR(t.cars.current(h).pose.center.z, .54, .002);
 }
 TEST(VehicleKernel, PitchAndAntiRoll) {
     Rig t;
