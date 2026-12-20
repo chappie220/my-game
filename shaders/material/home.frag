@@ -18,6 +18,10 @@ layout(location = 3) in vec4 t;
 layout(location = 4) in vec2 uv;
 layout(location = 5) in vec4 lightSpace;
 layout(location = 6) in vec2 surfaceData;
+// Keep the full mesh signature. DXC places SV_Position after these registers
+// in the coverage pass, including on fragments that do not shade terrain.
+layout(location = 7) in vec4 substrate;
+layout(location = 8) in vec4 ecology;
 layout(location = 0) out vec4 outColor;
 layout(location = 1) out vec4 outSpecular;
 
