@@ -67,6 +67,7 @@ struct Draw {
     // Callers submit separate draws for transparent items that require sorting.
     std::shared_ptr<const std::vector<glm::mat4>> instances{};
     bool strandFringe{}; // Partial coverage only, after depth-writing cards.
+    std::uint32_t jointOffset{}, jointCount{};
 };
 
 // Planetary directions and velocities are in the same frame as the sun.
@@ -97,6 +98,7 @@ struct Frame {
     bool shadows = true;
     float shadowStrength{1.f};
     std::vector<Draw> draws;
+    std::vector<glm::mat4> joints; // Frame-local, indexed in matrices, shared by both passes.
     std::shared_ptr<const Overlay> overlay;
     // Mesh leases pin both active and prefetched buffers through submission.
     std::vector<std::shared_ptr<const Mesh>> residentMeshes;

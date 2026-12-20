@@ -17,6 +17,7 @@ struct RenderStats {
     // host staging buffers, and opaque allocations inside the driver.
     std::uint64_t deviceLocalBytes{};
     unsigned uploads{};
+    std::uint64_t skinUploadBytes{}, paletteBytes{};
     double transferMs{-1};
     unsigned draws{}, visible{}, culled{};
 };

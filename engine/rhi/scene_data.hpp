@@ -37,6 +37,14 @@ inline float textureFactors(const Material &m) {
     return -float((flags << 21) | (unsigned(std::round(weight * 255)) << 13) | cutoff);
 }
 
+// Validate the immutable mesh to palette association before recording either pass.
+inline void validateSkin(const Draw &draw, std::size_t matrices) {
+    if (draw.jointCount != draw.mesh->jointCount ||
+        (draw.jointCount == 0 && draw.jointOffset != 0) ||
+        std::uint64_t(draw.jointOffset) + draw.jointCount > matrices)
+        throw std::invalid_argument("draw outside skin palette");
+}
+
 inline ObjectData objectData(const Draw &draw) {
     const auto &m = draw.material;
     auto packed = draw.debugLevel;
@@ -47,10 +55,12 @@ inline ObjectData objectData(const Draw &draw) {
         packed = -float((uint32_t(draw.coverage.region) << 22) |
                         (cutoff(draw.coverage.lower) << 11) | cutoff(draw.coverage.upper));
     }
+    // Skinned vertices use the two leading terrain-climate lanes.
+    const auto parameters = draw.jointCount ? glm::uvec4(draw.jointOffset, draw.jointCount, 0, 0) : draw.climate;
     return {draw.model,
             {m.baseColor, m.metallic},
             {m.emissive, m.roughness},
-            {m.ao, m.normalScale, textureFactors(m), packed}, draw.climate};
+            {m.ao, m.normalScale, textureFactors(m), packed}, parameters};
 }
 
 inline Uniforms sceneUniforms(const Frame &frame) {

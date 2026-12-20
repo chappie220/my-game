@@ -1938,3 +1938,17 @@ evidence = "8c3017f，地表会话两次进程读写同一 WorldSave，恢复修
 [task.gate.performance]
 result = "passed"
 evidence = "8c3017f，GTX 1050 Ti，1120×720，walk 站点各 120 帧取最后 100 帧。固定观察和地表第三人称整帧 p95 为 28.99 和 57.90 ms，GPU p95 为 27.01 和 28.79 ms。build/pc-flight.csv、pc-surface.csv。包含视角和网格差异，未达稳定 60 fps。"
+
+[[task]]
+id = "OMG-CHARACTER-006"
+title = "Planet 双后端顶点蒙皮"
+team = "Engine"
+owner = "rendering-engineer"
+implementer = "rendering-engineer"
+input = "c1e8ca1，Planet 地表角色与既有 CPU 蒙皮"
+output = "常驻角色网格、共享蒙皮 ABI 和骨骼调色板"
+paths = ["engine/renderer", "engine/resources/gltf_character.cpp", "engine/rhi", "game/character", "game/runtime/planet_surface.cpp", "game/runtime/planet_surface.hpp", "game/runtime/planet_session.cpp", "shaders", "tools/shader_build.py", "tests/character_skinning.cpp", "CMakeLists.txt", "docs/CHARACTER_CONTROLLER.md"]
+depends = ["OMG-CHARACTER-005"]
+acceptance = ["顶点一致性", "常驻上传统计", "双后端验证", "DX12 实机回放和性能"]
+branch = "codex/omg-character-001"
+status = "In Progress"
