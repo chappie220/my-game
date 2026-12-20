@@ -54,7 +54,8 @@ void drop(const Maker &m, double span, double length, double side, Paint cloth,
 
 void dress(const Maker &base, const Window &w, const Room &room) {
   auto purpose = room.purpose;
-  if (purpose == Purpose::Hall || purpose == Purpose::Shop)
+  if (purpose == Purpose::Hall || purpose == Purpose::Shop ||
+      purpose == Purpose::Workshop || purpose == Purpose::Warehouse)
     return;
   auto &b = w.opening;
   auto u = w.wall % 2, v = 1 - u;
@@ -315,12 +316,76 @@ void wainscot(const Maker &m, double width) {
   }
 }
 
+// Recessed wall fittings project less than the baseboard and stay above
+// both the wainscot and any low shoe bench.
+void mailBank(const Maker &m) {
+  m.box({}, {.83, .012, .69}, iron);
+  for (int row = 0; row < 4; ++row)
+    for (int col = 0; col < 3; ++col) {
+      auto unit = m.at({(col - 1) * .269, -.006, (1.5 - row) * .165});
+      unit.box({0, -.002, 0}, {.261, .004, .155},
+               {{.26, .34, .30}, Finish::Lacquer, .39f});
+      unit.panel({0, -.0045, .034}, X * .201, Z * .017, ink);
+      unit.panel({-.058, -.0046, -.032}, X * .072, Z * .032, pulp);
+      unit.rod({.085, -.004, -.032}, {.085, -.010, -.032}, .009, brass);
+    }
+}
+
+void noticeBoard(const Maker &m) {
+  m.box({}, {.90, .019, .625}, walnut);
+  m.panel({0, -.010, 0}, X * .848, Z * .575,
+          {{.35, .235, .141}, Finish::Coir, .83f});
+  for (int i = 0; i < 3; ++i) {
+    auto page = m.at({.246 * (i - 1), -.011, i == 1 ? .031 : -.027});
+    page.panel({}, X * .212, Z * .304, pulp);
+    page.panel({0, -.0005, .102}, X * .170, Z * .033,
+               {pigments[unsigned(i)], Finish::Paper, .76f});
+    for (int j = 0; j < 8; ++j) {
+      const auto w = j % 4 == 3 ? .115 : .171;
+      page.panel({.5 * w - .086, -.0006, .058 - j * .024}, X * w, Z * .006,
+                 ink);
+    }
+    page.rod({0, 0, .131}, {0, -.006, .131}, .007, brass);
+  }
+}
+
+void courtyardGarden(const Maker &base, Box well, Id seed) {
+  Vec center{Point(well.center()), -.02};
+  const double radius = .5 * std::min(well.size().x, well.size().y);
+  // The garden sits below the gallery and entirely inside the guard.
+  auto planter = base.at(center);
+  planter.turn({},
+               {{.54 * radius, 0},
+                {.54 * radius, .23},
+                {.57 * radius, .23},
+                {.57 * radius, .29},
+                {.51 * radius, .29},
+                {.51 * radius, .26}},
+               porcelain, 24);
+  planter.turn(Z * .26, {{.51 * radius, 0}, {.51 * radius, .015}},
+               {{.056, .037, .024}, Finish::Stone, .98f}, 24);
+  plant(planter.at(Z * .275), .79 * radius, seed);
+  for (int i = 0; i < 6; ++i) {
+    auto direction = tau * i / 6.;
+    Vec radial{std::cos(direction), std::sin(direction), 0.};
+    plant(planter.at(radial * (radius * .39) + Z * .275),
+          (.29 + i % 2 * .06) * radius, derive(seed, 1524, i));
+  }
+}
+
 // Join adjacent partition faces before cutting the trim at real door
 // reveals. Nothing extends farther into the hall than the skirting.
 void corridor(const Maker &base, const Plan &p, const Room &hall) {
   auto &level = p.levels[hall.floor];
   auto [a, b] = hall.clear;
-  auto limit = p.stairs.empty() ? b.y : p.stairs.front().well.lo.y;
+  double limit = b.y;
+  if (!p.stairs.empty()) {
+    auto &stair = p.stairs[hall.floor ? hall.floor - 1 : 0];
+    if (hall.id == (hall.floor ? stair.upper : stair.lower))
+      limit = stair.well.lo.y;
+  }
+  bool lobby = p.planetary && !hall.floor && p.levels.size() >= 5;
+  bool mail{}, notice{};
   if (!p.planetary && limit - a.y > 2.90)
     runner(base.at({(a.x + b.x) * .5, (a.y + limit) * .5, a.z}),
            limit - a.y - 1.1, p.building);
@@ -345,7 +410,13 @@ void corridor(const Maker &base, const Plan &p, const Room &hall) {
       auto m =
           base.at({left ? a.x : b.x, .5 * (start + end), a.z}, left ? Y : -Y);
       wainscot(m, width);
-      if (!signedFloor && width > .58) {
+      if (lobby && width > .90 && !mail && p.use==Use::Apartment) {
+        mailBank(m.at({0,-.006,1.385}));
+        mail = true;
+      } else if (lobby && width > .96 && !notice) {
+        noticeBoard(m.at({0,-.0095,1.44}));
+        notice = true;
+      } else if (!signedFloor && width > .58) {
         plaque(m.at(Z * 1.53), hall.floor + 1, 2, .095);
         signedFloor = true;
       } else if (!framed && width > 1.12) {
@@ -410,6 +481,8 @@ Mesh architecturalDetails(const Plan &plan, const Building &building,
   validate(plan, building, floor);
   Fitout result;
   Maker m{result};
+  if (!floor && plan.levels.front().court)
+    courtyardGarden(m, *plan.levels.front().court, plan.building);
   for (auto &room : plan.rooms) {
     if (room.floor != floor)
       continue;

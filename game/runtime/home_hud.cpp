@@ -249,6 +249,14 @@ class Layout {
       return tr(U"商铺", U"SHOP");
     case Purpose::Office:
       return tr(U"办公室", U"OFFICE");
+    case Purpose::Workshop:
+      return tr(U"车间", U"WORKSHOP");
+    case Purpose::Warehouse:
+      return tr(U"仓库", U"WAREHOUSE");
+    case Purpose::Reception:
+      return tr(U"接待厅", U"RECEPTION");
+    case Purpose::Reading:
+      return tr(U"阅览室", U"READING ROOM");
     }
     return tr(U"室内", U"INDOORS");
   }

@@ -12,14 +12,18 @@ constexpr Paint black{iron, Finish::Steel, .35f},
     glass{V{.31, .54, .62}, Finish::Glass, .075f};
 constexpr Vec up{0, 0, 1};
 
-void stairRails(Builder &m, const Stair &s, bool first, bool last) {
+constexpr Paint safety{{.93, .46, .055}, Finish::Lacquer, .48f},
+    tread{{.24, .27, .29}, Finish::Brushed, .64f};
+
+void stairRails(Builder &m, const Stair &s, bool first, bool last, bool mill) {
+  const auto rail = mill ? safety : wood;
   auto [a, b] = s.well;
   auto x = s.well.center().x;
   double turn = s.landing;
   double rise = (b.z - a.z) / (2 * s.count);
   double pitch = (turn - a.y) / (s.count - 1);
   auto handrail = [&](Vec l, Vec r, double h) {
-    m.rod(l + Z * h, r + Z * h, .038, wood);
+    m.rod(l + Z * h, r + Z * h, .038, rail);
     m.rod(l + Z * (h - .072), r + Z * (h - .072), .012, brass, 8);
     int bars = int(std::ceil(glm::distance(Point(l), Point(r)) / .14));
     for (int i = 0; i <= bars; ++i) {
@@ -39,7 +43,7 @@ void stairRails(Builder &m, const Stair &s, bool first, bool last) {
       Vec bottom{u, a.y + .035, start},
           top{u, turn - .05, mid + rise * (right ? 0. : 1.)};
       if (outside) {
-        m.rod(bottom + .91 * Z, top + .91 * Z, .036, wood);
+        m.rod(bottom + .91 * Z, top + .91 * Z, .036, rail);
         for (int i = 0; i < int(s.count) - 1; i += 2) {
           auto q =
               glm::mix(bottom, top, (i + .35) / double(s.count - 1)) + .91 * Z;
@@ -57,10 +61,10 @@ void stairRails(Builder &m, const Stair &s, bool first, bool last) {
       // The visible nosing is registered to the top of the contact tread.
       m.box({{u, a.y + pitch * i - .014, q - .039},
              {u + (b.x - a.x) * .5, a.y + pitch * i + pitch, q}},
-            ash);
+            mill ? tread : ash);
       m.box({{u, a.y + pitch * i - .015, q - .036},
              {u + (b.x - a.x) * .5, a.y + pitch * i + .007, q - .028}},
-            brass);
+            mill ? safety : brass);
     }
   }
   if (first)
@@ -68,7 +72,7 @@ void stairRails(Builder &m, const Stair &s, bool first, bool last) {
   if (last)
     handrail({x + .045, a.y + .03, b.z}, {b.x - .06, a.y + .03, b.z}, 1.02);
   m.rod({a.x + .05, b.y - .065, mid + .91}, {b.x - .05, b.y - .065, mid + .91},
-        .036, wood);
+        .036, rail);
 }
 
 void doormat(Builder &m, Vec c) {
@@ -122,19 +126,68 @@ void floorFinish(Builder &m, Box slab, const Plan &p, unsigned k, Paint woodFloo
     }
     dry=std::move(remaining);
   }
-  for (auto piece : dry) m.face(piece,2,true,woodFloor);
+  for (auto piece : dry)
+    m.face(piece, 2, true, woodFloor);
+}
+
+// The opening and the 100 mm wide guard on the corridor side have the
+// same footprint on every storey. No infill quads behind the balusters.
+void gallery(Builder &m, const Box &well, bool ground) {
+  auto [lo, hi] = well;
+  if (ground)
+    m.box({{lo.x, lo.y, -.22}, {hi.x, hi.y, -.02}},
+          {{.40, .416, .366}, Finish::Tile, .77f});
+  for (unsigned side = 0; side < 4; ++side) {
+    const auto along = side % 2, normal = 1 - along;
+    const bool high = side == 1 || side == 2;
+    auto start = lo;
+    start[normal] = high ? hi[normal] + .05 : lo[normal] - .05;
+    start[along] -= .05;
+    auto run = along ? Y : X, cross = along ? X : Y;
+    double length = well.size()[along] + .10;
+    auto beam = [&](double bottom, double height, double depth, Paint stock) {
+      m.trim(start + (.5 * length) * run + Z * (bottom + .5 * height),
+             run * (length - .10) + cross * depth + Z * height, stock);
+    };
+    beam(0, .15, .10, {limestone, Finish::Stone, .76f});
+    beam(.15, .036, .055, black);
+    beam(.975, .043, .058, black);
+    beam(1.018, .082, .096, wood);
+    const int bays = int(std::ceil(length / 1.42));
+    for (int j = 0; j < bays; ++j) {
+      double pitch = length / bays;
+      auto node = start + run * (j * pitch);
+      if (j == 0) {
+        // One structural post at each corner, bearing on the slab.
+        auto corner = node + (side >= 2 ? length : 0.) * run;
+        m.trim(corner + Z * (.5 * well.size().z), {.10, .10, well.size().z},
+               wood);
+      } else
+        m.trim(node + Z * .5805, {.055, .055, .789}, black);
+      const int gaps = int(std::ceil(pitch / .118));
+      for (int i = 1; i < gaps; ++i)
+        m.trim(node + run * (pitch * i / gaps) + Z * .5805, {.019, .019, .789},
+               black);
+    }
+  }
 }
 
 void floors(Shell &part, const Plan &p, unsigned k) {
   auto &storey = p.levels[k].inside;
+  const bool mill = p.planetary && p.use == Use::Factory;
+  const bool civic = p.planetary && p.use == Use::Civic;
   Builder m{part.structure};
   for (auto b : p.surfaces) {
     if (std::abs(b.hi.z - storey.lo.z) < .00001 || (!k && b.hi.y <= 0.)) {
       bool porch = b.hi.y < .001;
       auto tile = porch ? Paint{limestone, Finish::Stone, .72f}
                         : Paint{V{.399, .217, .105}, Finish::Parquet, .41f};
+      if (!porch && mill)
+        tile = {{.36, .383, .38}, Finish::Stone, .76f};
+      if (!porch && civic)
+        tile = {{.61, .59, .50}, Finish::Tile, .51f};
       if (p.planetary && !porch)
-        floorFinish(m,b,p,k,tile);
+        floorFinish(m, b, p, k, tile);
       else
         m.face(b, 2, true, tile);
       m.face(b, 2, false, plaster);
@@ -153,18 +206,28 @@ void floors(Shell &part, const Plan &p, unsigned k) {
                b.hi.z < storey.hi.z + .20) {
       if (b.size().y < .5)
         b.hi.z -= .04;
-      m.box(b, b.size().y < .5 ? wood : ash);
+      m.box(b, mill ? black : (b.size().y < .5 ? wood : ash));
     }
   }
   if (k < p.stairs.size()) {
     Builder rail{part.fittings};
-    stairRails(rail, p.stairs[k], !k, k + 1 == p.stairs.size());
+    stairRails(rail, p.stairs[k], !k, k + 1 == p.stairs.size(), mill);
   }
   auto [a, b] = storey;
   Builder top{part.ceiling};
-  if (k + 1 == p.levels.size())
-    top.box({{a.x, a.y, b.z}, {b.x, b.y, b.z + .15}}, plaster);
-  else {
+  auto &court = p.levels[k].court;
+  if (court)
+    gallery(m, *court, !k);
+  if (k + 1 == p.levels.size()) {
+    if (court) {
+      auto [l, r] = *court;
+      top.box({{a.x, a.y, b.z}, {b.x, l.y, b.z + .15}}, plaster);
+      top.box({{a.x, r.y, b.z}, {b.x, b.y, b.z + .15}}, plaster);
+      top.box({{a.x, l.y, b.z}, {l.x, r.y, b.z + .15}}, plaster);
+      top.box({{r.x, l.y, b.z}, {b.x, r.y, b.z + .15}}, plaster);
+    } else
+      top.box({{a.x, a.y, b.z}, {b.x, b.y, b.z + .15}}, plaster);
+  } else {
     // A receding upper storey leaves exposed strips of roof deck.
     auto [l, r] = p.levels[k + 1].inside;
     l -= p.thickness;
@@ -397,26 +460,50 @@ void lighting(Shell &part, const Plan &plan, unsigned k) {
     if (r.floor != k)
       continue;
     auto [a, b] = r.clear;
-    bool hall = r.purpose == Purpose::Hall;
-    if (hall && !plan.stairs.empty())
-      b.y = plan.stairs.front().well.lo.y;
-    int count = hall && b.y - a.y > 5. ? 2 : 1;
-    for (int i = 0; i < count; ++i) {
-      auto center =
-          Vec((a.x + b.x) * .5, glm::mix(a.y, b.y, (i + .5) / count), b.z);
-      auto pendant = (!hall && b.z - a.z >= 2.8);
-      auto bulb = center - Z * (pendant ? .495 : .188);
-      m.rod(center - .05 * Z, center, .10, black, 16);
-      m.rod(bulb + Z * .06, center, .011, black);
-      auto shade = bulb + Z * .085;
-      m.tube(shade, shade + .075 * Z, .206, .162, {walnut, Finish::Oak, .51f},
-             24);
-      m.rod(shade, shade + .014 * Z, .21, brass, 24);
-      m.tube(shade + .075 * Z, shade + .083 * Z, .162, .003, black, 24);
-      double span = std::hypot(b.y - a.y, b.x - a.x);
-      part.lamps.push_back(
-          {r.id, bulb, std::clamp(span * .64, 3.8, 6.0), hall ? 5.8 : 8.4});
+    const bool hall = r.purpose == Purpose::Hall;
+    if (hall && !plan.stairs.empty()) {
+      const auto &stair = plan.stairs[k ? k - 1 : 0];
+      if (r.id == (k ? stair.upper : stair.lower))
+        b.y = stair.well.lo.y;
     }
+    const bool mill = plan.planetary && plan.use == Use::Factory;
+    const bool publicSpace =
+        r.purpose == Purpose::Reception || r.purpose == Purpose::Reading;
+    const bool grid = mill || publicSpace;
+    const int rows = grid ? int(std::ceil((b.y - a.y) / 6.))
+                          : (hall && b.y - a.y > 5. ? 2 : 1);
+    const int cols = grid ? int(std::ceil((b.x - a.x) / 6.)) : 1;
+    const double span = std::hypot((b.y - a.y) / rows, (b.x - a.x) / cols);
+    for (int j = 0; j < cols; ++j)
+      for (int i = 0; i < rows; ++i) {
+        Vec center{glm::mix(a.x, b.x, (j + .5) / cols),
+                   glm::mix(a.y, b.y, (i + .5) / rows), b.z};
+        const auto pendant = !hall && b.z - a.z >= 2.8;
+        // Suspend high-bay lights below the structural trusses so the pools
+        // of light still overlap on the factory floor.
+        const auto drop = mill      ? std::max(.32, b.z - a.z - 3.5)
+                          : pendant ? .495
+                                    : .188;
+        auto bulb = center - Z * drop;
+        m.rod(center - .05 * Z, center, .10, black, 16);
+        m.rod(bulb + Z * .06, center, .011, black);
+        auto shade = bulb + Z * .085;
+        if (mill) {
+          m.tube(shade, shade + .13 * Z, .30, .125, tread, 20);
+          m.rod(shade, shade + .014 * Z, .304, safety, 20);
+          m.tube(shade + .13 * Z, shade + .16 * Z, .125, .01, black, 20);
+        } else {
+          m.tube(shade, shade + .075 * Z, .206, .162,
+                 publicSpace ? black : Paint{walnut, Finish::Oak, .51f}, 24);
+          m.rod(shade, shade + .014 * Z, .21, brass, 24);
+          m.tube(shade + .075 * Z, shade + .083 * Z, .162, .003, black, 24);
+        }
+        part.lamps.push_back({r.id, bulb,
+                              mill ? 6. : std::clamp(span * .64, 3.8, 6.),
+                              mill   ? 12.
+                              : hall ? 5.8
+                                     : 8.4});
+      }
   }
 }
 } // namespace

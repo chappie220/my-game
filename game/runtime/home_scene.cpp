@@ -211,8 +211,10 @@ void HomeScene::building(Frame &frame, Neighborhood &game, const Address &lot,
       submit(frame, share(asset->ceiling), transform, mat, coverage);
     const auto &bounds = p.levels[k].inside;
     double dz = std::abs(e.z - std::clamp(e.z, bounds.lo.z, bounds.hi.z));
+    // The galleries have a direct line of sight to all storeys through
+    // the void. Keep their doors, furnishings and garden visible together.
     float levelWeight =
-        cut >= 0 ? detail
+        cut >= 0 || p.levels[k].court ? detail
                  : detail * (1.f - glm::smoothstep(5.f, 8.f, float(dz)));
     if (levelWeight > 0.) {
       auto &trim = cache.details[k];
@@ -286,7 +288,7 @@ void HomeScene::building(Frame &frame, Neighborhood &game, const Address &lot,
     if (cut >= 0 && std::abs(d.closed.lo.z - p.levels[cut].inside.lo.z) > .001)
       continue;
     double dz = std::abs(e.z - std::clamp(e.z, d.closed.lo.z, d.closed.hi.z));
-    float factor = d.from && cut < 0
+    float factor = d.from && cut < 0 && !p.levels.front().court
                        ? detail * (1.f - glm::smoothstep(5.f, 8.f, float(dz)))
                        : 1.f;
     if (factor <= 0.f)
