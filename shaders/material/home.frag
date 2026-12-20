@@ -43,6 +43,8 @@ float resolve(float freq,float width) { return 1.-smoothstep(.27,.88,width*freq)
 float grain(vec2 p, float freq, float width) {
     return resolve(freq,width) * noise2(p*freq);
 }
+#include "material/interior.glsl"
+
 void finish(int type, vec2 p, float width, vec2 footprint, inout vec3 color, inout float rough, out vec2 slope) {
     slope = vec2(0.);
     if (type == 25) {
@@ -386,6 +388,8 @@ void main() {
     vec2 dx=dFdx(metric), dy=dFdy(metric);
     float width=max(length(dx),length(dy));
     vec2 footprint=max(abs(dx),abs(dy));
+    float metal = type==17?.92:type==4?.89:type==5?.78:.0;
+    float ao = 1.;
     float rough=surfaceData.y;
     vec2 slope;
     bool moulding = type==19 || type==20;
@@ -402,8 +406,15 @@ void main() {
         c *= 1.+.27*chips+.46*sand+.105*grain(metric,3.4,width);
         slope = vec2(chips,sand)*.16;
     } else {
-        int finishType = type==25 ? 14 : (plank || type==19) ? 15 : type==20 ? 18 : type;
-        finish(finishType,metric,width,footprint,c,rough,slope);
+        // Only the Planet interior draw supplies the complete atlas tuple.
+        int slot = drawData.factors.z < 0. ? interiorSlot(type) : analytic;
+        if (slot != analytic) {
+            float pixel = max(.33*width,sqrt(abs(dx.x*dy.y-dx.y*dy.x)));
+            interiorFinish(slot,type,metric,pixel,c,rough,metal,ao,slope);
+        } else {
+            int finishType = type==25 ? 14 : (plank || type==19) ? 15 : type==20 ? 18 : type;
+            finish(finishType,metric,width,footprint,c,rough,slope);
+        }
         if (plank) {
             // The mesh carries the actual 1.75 mm V-cut. Integrate both
             // slopes over the pixel footprint. Clipping the span at the
@@ -425,7 +436,6 @@ void main() {
         }
     }
     vec3 N=unitVector(G+T*slope.x+B*slope.y);
-    float metal = type==17?.92:type==4?.89:type==5?.78:.0;
     c=clamp(c,0.,1.);
     Surface s=Surface(c,mix(vec3(.04),c,metal),metal,clamp(rough,.062,1.));
     vec3 sun=scene.sunColor.rgb*scene.lightDirection.w;
@@ -478,7 +488,7 @@ void main() {
         if (moulding)
             indirect=mix(s.albedo*f*.17,indirect,smoothstep(.06,.49,dot(N,V)));
         indirect=walkIndirect(indirect,s.albedo,f,L.z);
-        hdr=light+indirect*drawData.factors.x*occlusion+drawData.emissiveRough.rgb;
+        hdr=light+indirect*drawData.factors.x*occlusion*ao+drawData.emissiveRough.rgb;
         if(type==17) {
             // Curved metal picks up the bright band along the horizon.
             vec3 R=reflect(-V,N);
