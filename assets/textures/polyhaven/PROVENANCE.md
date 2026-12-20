@@ -1,7 +1,7 @@
-# Planet 自然材质来源
+# Planet 自然与城市材质来源
 
 全部源图来自 [Poly Haven](https://polyhaven.com/)，适用 [CC0](https://polyhaven.com/license)。
-离线工具 fetch_polyhaven_assets.py v2 用[官方文件 API](https://polyhaven.com/our-api) 获取 JPEG 和位移 PNG。sources.json 固定输入通道和原文件 SHA-256。
+离线工具 fetch_polyhaven_assets.py v3 用[官方文件 API](https://polyhaven.com/our-api) 获取 JPEG 和位移 PNG。sources.json 固定输入通道和原文件 SHA-256。
 输入列为本次实际下载的正方形图边长，最大列为来源资产公布的最大边长，单位均为像素。
 
 |目录|Poly Haven ID|作者|最大|输入|输出|许可|
@@ -26,9 +26,22 @@
 |cliff|[cliff_side](https://polyhaven.com/a/cliff_side)|James Ray Cock, Jenelle van Heerden, Dario Barresi|16384|1024|1024|CC0|
 |snow|[snow_02](https://polyhaven.com/a/snow_02)|Rob Tuytel|8192|1024|1024|CC0|
 |wetSand|[damp_beach_sand](https://polyhaven.com/a/damp_beach_sand)|Dimitrios Savva|8192|1024|1024|CC0|
+|asphalt|[asphalt_02](https://polyhaven.com/a/asphalt_02)|Rob Tuytel|8192|1024|1024|CC0|
+|paver|[concrete_pavement_02](https://polyhaven.com/a/concrete_pavement_02)|Charlotte Baglioni|8192|1024|1024|CC0|
+|curb|[rough_concrete](https://polyhaven.com/a/rough_concrete)|Dimitrios Savva|8192|1024|1024|CC0|
+|redBrick|[red_bricks_04](https://polyhaven.com/a/red_bricks_04)|Rob Tuytel|8192|1024|1024|CC0|
+|greyBrick|[concrete_block_wall_03](https://polyhaven.com/a/concrete_block_wall_03)|Charlotte Baglioni|16384|1024|1024|CC0|
+|cement|[concrete_slab_wall_02](https://polyhaven.com/a/concrete_slab_wall_02)|Amal Kumar|8192|1024|1024|CC0|
+|limestone|[granite_tile_03](https://polyhaven.com/a/granite_tile_03)|Charlotte Baglioni|8192|1024|1024|CC0|
+|stucco|[white_stucco](https://polyhaven.com/a/white_stucco)|Amal Kumar|8192|1024|1024|CC0|
+|timber|[wood_plank_wall](https://polyhaven.com/a/wood_plank_wall)|Dimitrios Savva|8192|1024|1024|CC0|
+|steel|[metal_plate_02](https://polyhaven.com/a/metal_plate_02)|Rob Tuytel|8192|1024|1024|CC0|
+|roofGravel|[gravel_floor](https://polyhaven.com/a/gravel_floor)|Jenelle van Heerden, Matterfield|8192|1024|1024|CC0|
+|roofTile|[clay_roof_tiles](https://polyhaven.com/a/clay_roof_tiles)|Amal Kumar|8192|1024|1024|CC0|
 
 产物采用 RGBA8。albedo 为 sRGB，normal 和 orm 为线性。三图同时翻行以让 GL 法线 +Y 对应增加的 V。
-法线经单位化。ARM 保留 AO 和粗糙度，非金属蓝通道去除有损压缩串色。
+法线经单位化。ARM 保留 AO 和粗糙度。steel 原样保留金属度，其他非金属蓝通道去除有损压缩串色。
+城市十二组按 1024² 输出。greyBrick 在线性空间按 RGB 乘数 (0.94, 1.51, 2.68) 校正暖色砌块为冷灰。limestone 槽采用花岗岩板材 granite_tile_03，供裙楼和树池共用。
 地表八组 cliff、forest、loam、meadow、scree、shore、snow、wetSand 的 orm.a 存储同向的相对高度。将 Displacement 的第 1 至 99 百分位线性映射到 0–255，高处更亮，仅用于材质混合。其余 orm.a 恒为 255。
 五张植物卡从模型图集裁取枝、叶或草簇，按根部定位重新拼接，旋转时同步变换切线空间法线，根部加深遮蔽，限制湿亮反光。rings 取枯木断口局部，裁出 164×164 后放大。
 
