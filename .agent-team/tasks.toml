@@ -2266,3 +2266,44 @@ evidence = "c85e32d 门窗气候与存档 70/70，旧外壳 6/6 两轮，DX12 19
 [task.gate.performance]
 result = "passed"
 evidence = "c85e32d 对比 3ca5806 的七对机位逐张核验。GTX 1050 Ti 七处 GPU p95 下降，厨房整帧 p95 增加 0.33 ms。build/planet-glazing-captures/timings.csv。"
+
+[[task]]
+id = "OMG-PLANET-006"
+title = "Planet 全建筑入户与室内拓扑"
+team = "World"
+owner = "studio-cto"
+implementer = "studio-cto"
+input = "7245b44 测绘建筑与真实门窗"
+output = "全用途平面、实体动线、陈设与离屏读回"
+paths = ["engine/settlement", "game/runtime", "game/gameplay", "game/settlement", "tests", "docs", "CMakeLists.txt"]
+depends = ["OMG-PLANET-005"]
+acceptance = ["多城全地址", "动线与存档", "DX12 实走与回归"]
+branch = "codex/omg-planet-gen-001"
+status = "Completed"
+candidate = "b41c8463b2749c73047818887734372f7e471a0559d0a9337d2276bb9bd60b39"
+
+[task.gate.build]
+result = "passed"
+evidence = "b41c846 Windows x64 MSVC Release，见 build/anim-all-{header,gate,recheck,ship}.log。"
+
+[task.gate.test]
+by = "test-engineer"
+result = "passed"
+evidence = "b41c846 独立增量复测乱序 92738，2/2 验证 604 栋，build/all-independent-b41c846.log。原 252 项逐名核对，加三项，常规、乱序各 255/255。build/all-ship-{release,random}.log。"
+
+[task.gate.static]
+result = "passed"
+evidence = "b41c846 git diff --check 通过。着色器未修改，40 个 SPIR-V 校验，21 个 DXIL 重编及反汇编，build/all-{spirv,dxil}.log。"
+
+[task.gate.review]
+by = "independent-code-reviewer"
+result = "passed"
+evidence = "b41c846 审查放行。复核楼梯空气区、导热参数、花池净空与上层楼板边界。"
+
+[task.gate.interface]
+result = "passed"
+evidence = "b41c846 门窗气候与存档 70/70，DX12 19/19，星球会话 2/2，build/all-ship-{home,dx,unified}.log。另测 5 条入户存档路线。"
+
+[task.gate.performance]
+result = "passed"
+evidence = "b41c846 GTX 1050 Ti 星球实走 9 张 PNG 逐张核验，12 个机位各 120 帧取后 100 帧，build/planet-all-interiors-captures/timings.csv。复用原图集。"
