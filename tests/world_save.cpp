@@ -1,5 +1,6 @@
 #include "engine/persistence/world_save.hpp"
 
+#include "save_link.hpp"
 #include <cstdlib>
 #include <fstream>
 #include <limits>
@@ -87,7 +88,11 @@ void equal(const WorldSave &a, const WorldSave &b) {
 
 int main() {
     auto pattern = (fs::temp_directory_path() / "omg-world-XXXXXX").string();
+#ifdef _WIN32
+    check(!_mktemp_s(pattern.data(),pattern.size()+1) && fs::create_directory(pattern),"temp directory failed");
+#else
     check(mkdtemp(pattern.data()), "mkdtemp failed");
+#endif
     struct Cleanup {
         fs::path path;
         ~Cleanup() {
@@ -263,6 +268,6 @@ int main() {
     replace(prev, "bad");
     rejects([&] { loadWorld(path, def); });
     const auto link = directory.path / "link";
-    fs::create_symlink(path, link);
+    makeLink(path, link);
     rejects([&] { saveWorld(link, def, s); });
 }
