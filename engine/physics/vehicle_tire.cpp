@@ -150,7 +150,7 @@ bool staticSupport(const Motion &m, std::span<Patch> patches, const VehicleSpec 
     // six constrained DOFs. World still resolves any impacts.
     return true;
 }
-void contact(Motion &motion, Patch &p, const WheelSpec &w, double dt) {
+double contact(Motion &motion, Patch &p, const WheelSpec &w, double dt) {
     // Backward Euler spring. The damper seal can carry a small static force
     // at zero stroke speed (a set-valued force, not a velocity threshold).
     const double rigid = p.normal.impulse - p.normal.speed(motion) / p.normal.mobility;
@@ -161,6 +161,7 @@ void contact(Motion &motion, Patch &p, const WheelSpec &w, double dt) {
     const double stop = rigid + p.stopSpeed / p.normal.mobility;
     const double normal =
         std::max({0., stop, rigid - dynamic * p.softness / (p.normal.mobility + p.softness)});
+    const double dn = normal - p.normal.impulse;
     p.normal.apply(motion, normal);
     const double limit = p.grip * normal;
     // Brush compliance converts contact speed to slip. Static friction is
@@ -182,8 +183,10 @@ void contact(Motion &motion, Patch &p, const WheelSpec &w, double dt) {
         x *= limit / length;
         y *= limit / length;
     }
+    const double dx = x - p.forward.impulse, dy = y - p.left.impulse;
     p.forward.apply(motion, x);
     p.left.apply(motion, y);
+    return dn * dn + dx * dx + dy * dy;
 }
 } // namespace
 void Vehicle::updateReach() {
@@ -336,13 +339,20 @@ std::optional<rigid::World::TrialMotion> solve(Vehicle &v, const rigid::State &b
         }
         return rigid::World::TrialMotion{v.body, {}, {}}; // exact sticking solution
     }
-    // Alternating order avoids directional bias in the coupled contact solve.
-    for (unsigned pass = 0; pass < 64; ++pass)
-        for (unsigned j = 0; j < s.count; ++j) {
-            const auto i = pass % 2 ? s.count - 1 - j : j;
+    // Check residual only after a forward/backward pair. Bound the total
+    // impulse update relative to one wheel's reference load per tick, well
+    // below float precision. Keep the full budget for coupled impacts.
+    const double tolerance = 1.e-9 * s.mass * 9.81 * dt / s.count;
+    for (unsigned pair = 0; pair < 32; ++pair) {
+        double change2 = 0.;
+        for (unsigned j = 0; j < 2 * s.count; ++j) {
+            const auto i = j < s.count ? j : 2 * s.count - 1 - j;
             if (out.wheels[i].contact != WheelContactState::airborne)
-                contact(m, patches[i], s.wheels[i], dt);
+                change2 += contact(m, patches[i], s.wheels[i], dt);
         }
+        if (change2 <= tolerance * tolerance)
+            break;
+    }
     for (unsigned i = 0; i < s.count; ++i) {
         auto &p = patches[i];
         auto &wheel = out.wheels[i];
