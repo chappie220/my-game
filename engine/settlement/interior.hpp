@@ -26,7 +26,11 @@ enum class Purpose {
   Study,
   Bath,
   Shop,
-  Office
+  Office,
+  Workshop,
+  Warehouse,
+  Reception,
+  Reading
 };
 struct Room {
   Id id{};
@@ -136,6 +140,7 @@ struct Level {
   Id id{};
   Box inside; // clear of exterior walls, slab and ceiling
   std::size_t firstPartition{}, endPartition{}; // half-open indices in barriers
+  std::optional<Box> court; // Open-air void in local coordinates, excluding its guard.
   bool operator==(const Level &) const = default;
 };
 struct Plan {
@@ -154,6 +159,7 @@ struct Plan {
   std::vector<Box> barriers, surfaces;
   unsigned storefront{}; // Index into the Planet retail schedule, shared by fascia and fitout.
   bool planetary{};
+  Use use{};
   Vec world(Vec p) const { return origin + Vec(x * p.x + y * p.y, p.z); }
   Vec local(Vec p) const {
     auto d = p - origin;
