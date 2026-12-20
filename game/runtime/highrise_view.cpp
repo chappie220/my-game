@@ -1,4 +1,5 @@
 #include "game/runtime/highrise_view.hpp"
+#include "game/highrise/planet_office.hpp"
 #include "game/runtime/surface_maps.hpp"
 #include "engine/logging/log.hpp"
 #include "engine/platform/filesystem.hpp"
@@ -24,9 +25,13 @@ glm::vec3 rotateShop(glm::vec3 p,int q) {
     for(int i=0;i<q;++i) p={-p.y,p.x,p.z};
     return p;
 }
-Scene makeScene(const RuntimeConfig &config) {
+Scene makeScene(const RuntimeConfig &config,
+                const std::optional<settlement::walkable::AssembledFacade> &front) {
     if(config.shop) return shop::generate(config.shopType=="store"?shop::Type::Store:shop::Type::Cafe,
         config.seed,assetPath("assets"),config.commercialWeights,int(config.shopFrontage)).scene;
+    if(front && !config.mixedUse && config.highriseMode=="office")
+        return planetOffice(int(config.highriseFloors),config.seed,assetPath("assets"),
+                            config.commercialWeights,front->design);
     return generate(config.highriseMode=="office"?Mode::Office:Mode::Apartment,
                     int(config.highriseFloors),config.seed,assetPath("assets"),config.commercialWeights,config.mixedUse);
 }
@@ -174,7 +179,7 @@ std::shared_ptr<Overlay> crosshair(int w,int h,int floor,std::u32string_view pro
 }
 View::View(const RuntimeConfig &config, bool assembled,
            const std::optional<settlement::walkable::AssembledFacade> &front)
-    : scene_(makeScene(config)),
+    : scene_(makeScene(config,front)),
       motion_(scene_,!config.mixedGuest), residentAccess_(!config.mixedGuest), cube_(shellMesh(finish(scene_.mode,"entry_chrome"))),
       visibleRooms_(scene_.rooms.size()) {
     // Keep transparent fitted shop panes and real interiors, but use the

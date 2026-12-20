@@ -1,5 +1,7 @@
 #pragma once
 #include "scene.hpp"
+#include "engine/settlement/city_style.hpp"
+#include <optional>
 #include "engine/hillside/building.hpp"
 #include "engine/hillside/model/resident_models.hpp"
 
@@ -46,11 +48,12 @@ struct Builder {
     void partition(bool axisX, double plane, double lo, double hi, double thickness,
                    int portal, bool glass=false, bool outside=false);
     void street();
-    void shell();
+    void shell(const std::optional<city::CityStyle> &front);
     void mixedGround(const std::filesystem::path &assets, const std::filesystem::path &weights);
     void mixedUpperShell();
     void core();
-    void storey(const std::filesystem::path &assets, const std::filesystem::path &weights);
+    void storey(const std::filesystem::path &assets, const std::filesystem::path &weights,
+                const std::optional<city::CityStyle> &front);
     void apartment(Unit &);
     void office(Unit &);
     void lobby();

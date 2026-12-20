@@ -1,5 +1,6 @@
 #include "engine/settlement/balcony.hpp"
 #include "game/settlement/walkable_facade.hpp"
+#include "game/settlement/planet_bays.hpp"
 #include <algorithm>
 #include <cassert>
 #include <cmath>
@@ -35,7 +36,7 @@ struct Wall {
     // The outer wall stops at the jambs. Glazing is set behind the metal
     // rebate. The return surfaces and projecting sill cast real shadows.
     void lights(double lo,double hi,double z,double top,int panes,bool transom=false) const {
-        constexpr double jamb=.058;
+        constexpr double jamb=rebate;
         panel(F::Trim,lo,lo+jamb,z,top,.072,.124);
         panel(F::Trim,hi-jamb,hi,z,top,.072,.124);
         lo+=jamb;
@@ -54,8 +55,8 @@ struct Wall {
     void bay(F wall,double lo,double hi,double z,double top,double sill) const {
         panel(wall,lo,hi,z,sill-.075);
         panel(F::Stone,lo,hi,sill-.075,sill,-.076,.276);
-        panel(wall,lo,hi,top-.30,top);
-        lights(lo,hi,sill,top-.30,2);
+        panel(wall,lo,hi,top-lintel,top);
+        lights(lo,hi,sill,top-lintel,2);
     }
 
     void row(F wall,double lo,double hi,double z,double top,int bays,double sill) const {
@@ -164,39 +165,16 @@ void apartmentFront(Wall wall,double z,double top,double setback) {
     wall.panel(F::Masonry,last,15.6,z,top);
 }
 
-// The replacement core has a single public frontage per parcel. Party
-// walls stay blind; a projecting service wing gets only high clerestories.
-enum class Elevation { Frontage, Rear, Service, Gable };
-
 void punched(Wall wall,F finish,Elevation face,const city::CityStyle &s,
              double lo,double hi,double z,double top,bool office=false) {
-    if(face==Elevation::Gable) {
-        wall.panel(finish,lo,hi,z,top);
-        return;
-    }
-    const bool service=face==Elevation::Service;
-    const bool front=face==Elevation::Frontage;
-    const double length=hi-lo;
-    const double module=office ? s.bay+1.18 : s.bay+.54;
-    const int count=service ? 2 : std::max(1,int(std::round(length/module)));
-    const double pitch=length/count;
-    const double ratio=office ? (front?.61:.48) : (front?.416+.008*s.rhythm:.432);
-    const double width=service ? 1.75 : std::min(office?2.54:2.08,pitch*ratio);
-    const double sill=service ? 1.22 : (office?.73:.74)+(front?0.:.11)+.03*s.rhythm;
     double last=lo;
-    for(int j=0;j<count;++j) {
-        const double x=lo+(j+.5)*pitch;
-        wall.panel(finish,last,x-width*.5,z,top);
-        wall.bay(finish,x-width*.5,x+width*.5,z,top,z+sill);
-        if(office && front && (j+s.rhythm)%2==0)
-            wall.panel(F::Trim,x-width*.5-.14,x-width*.5-.05,z+.18,top-.16,-.29,.29);
-        last=x+width*.5;
-    }
+    openingRun(face,s,lo,hi,office,[&](double left,double right,double sill,bool fin) {
+        wall.panel(finish,last,left,z,top);
+        wall.bay(finish,left,right,z,top,z+sill);
+        if(fin) wall.panel(F::Trim,left-.14,left-.05,z+.18,top-.16,-.29,.29);
+        last=right;
+    });
     wall.panel(finish,last,hi,z,top);
-}
-
-Elevation returnWall(const city::CityStyle &s,double x) {
-    return (x>0)==((s.key&1)!=0) ? Elevation::Gable : Elevation::Service;
 }
 
 void podium(Parts& parts,bool mixed,double floor0,const std::optional<city::CityStyle> &style={}) {

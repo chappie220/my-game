@@ -1,4 +1,69 @@
 #include "builder.hpp"
+#include "planet_office.hpp"
+#include "game/settlement/planet_bays.hpp"
+
+namespace omg::highrise {
+void officeFacade(Scene &s,int level,const city::CityStyle &style) {
+    namespace w=settlement::walkable;
+    const double z=altitude(s,level), h=height(s,level);
+    const double edge=level?10.9:11.;
+    const double top=h-.20; // The floor plate owns the last 20 cm.
+    const double head=h-w::lintel;
+    auto elevation=[&](bool axisX,double plane,double lo,double hi,w::Elevation role) {
+        const double sign=plane<0?-1.:1.;
+        auto bar=[&](const char *tag,double a,double b,double low,double high,
+                     double inset=0.,double thickness=.20) {
+            const auto r=home::geo::bar(axisX,plane-sign*(inset+thickness*.5),a,b,thickness);
+            const auto p=r.center();
+            s.shell.push_back({{p.x,p.y,z+(low+high)*.5},{r.width()*.5,r.depth()*.5,(high-low)*.5},
+                               0,tag,true,false});
+            s.shellLevel.push_back(level);
+            s.facade.push_back(true);
+        };
+        auto segment=[&](double l,double r,WallKind kind) {
+            s.walls.push_back({axisX,plane-sign*.10,l,r,.20,level,kind,true});
+        };
+        double last=lo;
+        auto pier=[&](double end) {
+            bar("extwall",last,end,0,top);
+            segment(last,end,WallKind::SolidExterior);
+        };
+        w::openingRun(role,style,lo,hi,true,[&](double l,double r,double sill,bool fin) {
+            pier(l);
+            segment(l,r,WallKind::GlassCurtain);
+            bar("extwall",l,r,0,sill-.075);
+            bar("stone",l,r,sill-.075,sill,-.076,.276);
+            bar("extwall",l,r,head,top);
+            if(fin) bar("trim",l-.14,l-.05,.18,top,-.29,.29);
+            last=r;
+            constexpr double jamb=w::rebate;
+            bar("trim",l,l+jamb,sill,head,.072,.124);
+            bar("trim",r-jamb,r,sill,head,.072,.124);
+            l+=jamb;
+            r-=jamb;
+            bar("trim",l,r,sill,sill+jamb,.072,.124);
+            bar("trim",l,r,head-jamb,head,.072,.124);
+            bar("trim",(l+r)*.5-.024,(l+r)*.5+.024,sill+jamb,head-jamb,.047,.103);
+            bar("curtain",l,r,sill+jamb,head-jamb,.15,.024);
+        });
+        pier(hi);
+        // Retain the double-leaf street portal and its full swept clearance.
+        if(!level && role==w::Elevation::Frontage && hi<0) {
+            const auto &entry=s.portals.front();
+            bar("extwall",-entry.width*.5,entry.width*.5,entry.height,top);
+        }
+    };
+    if(level) elevation(true,-edge,-15.6,15.6,w::Elevation::Frontage);
+    else {
+        const double jamb=s.portals.front().width*.5;
+        elevation(true,-edge,-15.6,-jamb,w::Elevation::Frontage);
+        elevation(true,-edge,jamb,15.6,w::Elevation::Frontage);
+    }
+    elevation(true,edge,-15.6,15.6,w::Elevation::Rear);
+    for(double x:{-15.6,15.6})
+        elevation(false,x,-edge+.20,edge-.20,w::returnWall(style,x));
+}
+} // namespace omg::highrise
 
 namespace omg::highrise::build {
 namespace {
@@ -118,13 +183,16 @@ void Builder::street() {
         add("luminous",{x-.50,-12.57,x+.50,-12.45},2.825,2.86,true,false,false);
 }
 
-void Builder::shell() {
+void Builder::shell(const std::optional<city::CityStyle> &front) {
+    if(front) officeFacade(s,level,*front);
     const double y=level ? 10.8 : 11.;
     const double edge=y+.1;
     for(double sign:{-1.,1.}) {
-        const int door=sign<0 && !level?0:-1;
-        partition(true,sign*y,-15.6,15.6,.20,door,true,true);
-        partition(false,sign*15.5,-y+.1,y-.1,.20,-1,true,true);
+        if(!front) {
+            const int door=sign<0 && !level?0:-1;
+            partition(true,sign*y,-15.6,15.6,.20,door,true,true);
+            partition(false,sign*15.5,-y+.1,y-.1,.20,-1,true,true);
+        }
         // Continuous raised slab nose / recessed shadow reveal, and a second
         // screen of vertical sun fins on the principal curtain walls.
         const double v=sign*(edge+.085);
@@ -132,7 +200,7 @@ void Builder::shell() {
         if(!level)
             add("soffit",geo::bar(true,sign*11.,-15.6,15.6,.20),top,top+.20,true);
         add("extwall",geo::bar(false,sign*15.69,-edge,edge,.18),top,top+.20,true);
-        if(level) {
+        if(level && !front) {
             for(double x:{-15.43,-12.65,-9.9,-7.15,-4.4,4.4,7.15,9.9,12.65,15.43})
                 add(s.mode==Mode::Apartment?"timber":"trim",geo::bar(true,sign*(edge+.123),x-.071,x+.071,.246),z,top,true);
             // A warm vertical spine breaks the modular glass curtain at the core.
@@ -239,13 +307,14 @@ void Builder::core() {
     }
 }
 
-void Builder::storey(const std::filesystem::path &assets, const std::filesystem::path &weights) {
+void Builder::storey(const std::filesystem::path &assets, const std::filesystem::path &weights,
+                     const std::optional<city::CityStyle> &front) {
     z=altitude(s,level);
     top=z+height(s,level)-.20;
     hall=level?room(Corridor,0,0,30.8,2.8):
         s.mixedUse?room(Lobby,0,-4.74,10.0,12.28):room(Lobby,0,-4.75,30.8,12.3);
     if(!level) street();
-    if(!s.mixedUse) shell();
+    if(!s.mixedUse) shell(front);
     core();
     if(s.mixedUse && !level) { mixedGround(assets,weights); return; }
     for(double x:{-13.5,-9.9,-6.,-2.5,0.,2.5,6.,9.9,13.5})
@@ -276,7 +345,9 @@ void Builder::storey(const std::filesystem::path &assets, const std::filesystem:
 } // namespace omg::highrise::build
 
 namespace omg::highrise {
-Scene generate(Mode mode,int floors,std::uint64_t seed,const std::filesystem::path &assets,const std::filesystem::path &commercialWeights,bool mixedUse) {
+static Scene buildScene(Mode mode,int floors,std::uint64_t seed,const std::filesystem::path &assets,
+                        const std::filesystem::path &commercialWeights,bool mixedUse,
+                        const std::optional<city::CityStyle> &front) {
     if(mixedUse && ((floors<3 || floors>5) || mode!=Mode::Apartment))
         throw std::invalid_argument("mixed use requires three to five floors with apartments above");
     if(!mixedUse && (floors<4 || floors>6)) throw std::invalid_argument("highrise needs 4 to 6 floors");
@@ -284,7 +355,16 @@ Scene generate(Mode mode,int floors,std::uint64_t seed,const std::filesystem::pa
     b.s.seed=seed;
     b.s.floors=floors;
     b.s.mixedUse=mixedUse;
-    for(;b.level<floors;++b.level) b.storey(assets,commercialWeights);
+    for(;b.level<floors;++b.level) b.storey(assets,commercialWeights,front);
     return std::move(b.s);
+}
+
+Scene generate(Mode mode,int floors,std::uint64_t seed,const std::filesystem::path &assets,const std::filesystem::path &commercialWeights,bool mixedUse) {
+    return buildScene(mode,floors,seed,assets,commercialWeights,mixedUse,std::nullopt);
+}
+
+Scene planetOffice(int floors,std::uint64_t seed,const std::filesystem::path &assets,
+                   const std::filesystem::path &weights,const city::CityStyle &front) {
+    return buildScene(Mode::Office,floors,seed,assets,weights,false,front);
 }
 } // namespace omg::highrise

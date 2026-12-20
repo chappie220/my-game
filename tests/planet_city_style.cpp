@@ -1,6 +1,7 @@
 #include "engine/settlement/global.hpp"
 #include "engine/settlement/stream.hpp"
 #include "game/settlement/walkable_facade.hpp"
+#include "game/highrise/planet_office.hpp"
 #include <algorithm>
 #include <gtest/gtest.h>
 #include <iostream>
@@ -124,6 +125,41 @@ TEST(PlanetGlazing, CoreRetailPiersAndBlindReturns) {
     }
     std::cout << "core addresses=" << buildings << " solid returns=" << blind
               << " house WWR=" << houseGlass/houseArea << " mixed WWR=" << mixedGlass/mixedArea << '\n';
+}
+
+TEST(PlanetGlazing, OccupiedOfficeSharesEveryDistantWindow) {
+    for(unsigned seed=0;seed<64;++seed) {
+        const auto place=city::derive(seed,251);
+        auto district=w::plan(seed);
+        const auto office=std::ranges::find(district.parcels,w::Kind::HighRise,&w::Parcel::kind);
+        ASSERT_NE(office,district.parcels.end());
+        auto skin=w::exterior(*office,place);
+        std::erase_if(skin,[](const auto &p) {
+            return p.finish!=w::Finish::Window || p.half.z<.04; // omit roof lights
+        });
+        ASSERT_GT(skin.size(),0u);
+        highrise::Scene live;
+        live.mode=highrise::Mode::Office;
+        live.floors=office->floors;
+        live.portals.push_back({{0,-11,0},{0,1,0},2.4,2.55,highrise::Kind::Entrance,0,-1,-1,0});
+        const auto style=w::facadeStyle(*office,place);
+        for(int level=0;level<live.floors;++level)
+            highrise::officeFacade(live,level,style);
+        auto same=[](const auto &a,const auto &b) {
+            return std::abs(a.x-b.x)<1e-6 && std::abs(a.y-b.y)<1e-6 && std::abs(a.z-b.z)<1e-6;
+        };
+        for(const auto &box:live.shell) {
+            ASSERT_TRUE(box.solid);
+            ASSERT_TRUE(box.half.x>0 && box.half.y>0 && box.half.z>0);
+            if(box.center.y<-10.7 && box.center.z-box.half.z<2.55-1e-6)
+                ASSERT_GE(std::abs(box.center.x)-box.half.x,1.20-1e-6);
+            if(box.material!="curtain") continue;
+            ASSERT_EQ(std::erase_if(skin,[&](const auto &p) {
+                return same(p.center,box.center) && same(p.half,box.half);
+            }),1u);
+        }
+        EXPECT_TRUE(skin.empty());
+    }
 }
 
 TEST(PlanetCityGen, SurveyPreservesGlazingAndDiversifiesRoofAndMaterial) {

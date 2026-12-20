@@ -29,7 +29,7 @@ struct Unit {
     Point center, half;   // centre on floor
     std::vector<std::uint32_t> rooms;
 };
-enum class WallKind { SolidInterior, InteriorGlazing, GlassCurtain };
+enum class WallKind { SolidInterior, InteriorGlazing, GlassCurtain, SolidExterior };
 struct WallSegment {
     bool axisX; // true: tangent X, fixed Y
     double plane, lo, hi, thickness;
