@@ -6,6 +6,7 @@
 #include <csetjmp>
 #include <cstring>
 #include <fstream>
+#include <glm/matrix.hpp>
 #include <json-c/json.h>
 #include <map>
 #include <numeric>
@@ -758,17 +759,14 @@ void frames(Mesh& mesh, const GltfPrimitive& p, bool rebuildNormals, bool rebuil
         vertex.tangent = {t, sign};
     }
 }
-} // namespace
 
-Mesh evaluateGltf(const GltfPrimitive& p, std::span<const float> morphWeights,
-                  std::span<const glm::mat4> jointMatrices) {
+// A skin always uses the welded frame of the morphed bind geometry. UV
+// splits retain their own tangent while sharing the same geometric normal.
+Mesh morph(const GltfPrimitive& p, std::span<const float> morphWeights, bool skin) {
     if (morphWeights.size() != p.targets.size()) throw std::invalid_argument("incorrect morph weight count");
-    if (!jointMatrices.empty() && jointMatrices.size() < p.jointCount)
-        throw std::invalid_argument("missing skin matrix");
     Mesh mesh;
     mesh.vertices = p.vertices;
     mesh.indices = p.indices;
-    bool skin = p.jointCount && !jointMatrices.empty();
     bool rebuildNormals = !p.hasNormals || skin;
     bool rebuildTangents = !p.hasTangents || skin;
     for (unsigned i = 0; i < morphWeights.size(); ++i) {
@@ -781,18 +779,42 @@ Mesh evaluateGltf(const GltfPrimitive& p, std::span<const float> morphWeights,
         rebuildNormals |= target.normals.values.empty();
         if (!rebuildNormals) apply(mesh.vertices, &Vertex::normal, target.normals, weight);
     }
+    frames(mesh, p, rebuildNormals, rebuildTangents);
+    return mesh;
+}
+} // namespace
+
+Mesh bindGltf(const GltfPrimitive& p, std::span<const float> morphWeights, unsigned jointCount) {
+    auto mesh = morph(p, morphWeights, p.jointCount != 0);
+    if (p.jointCount) {
+        mesh.jointCount = jointCount;
+        mesh.skin.reserve(mesh.vertices.size());
+        for (std::size_t i = 0; i < mesh.vertices.size(); ++i)
+            mesh.skin.push_back({glm::u16vec4(p.joints[i]), p.weights[i]});
+    }
+    mesh.finalize();
+    return mesh;
+}
+
+Mesh evaluateGltf(const GltfPrimitive& p, std::span<const float> morphWeights,
+                  std::span<const glm::mat4> jointMatrices) {
+    if (!jointMatrices.empty() && jointMatrices.size() < p.jointCount)
+        throw std::invalid_argument("missing skin matrix");
+    const bool skin = p.jointCount && !jointMatrices.empty();
+    auto mesh = morph(p, morphWeights, skin);
     if (skin) {
-        for (unsigned i = 0; i < mesh.vertices.size(); ++i) {
-            auto& position = mesh.vertices[i].position;
-            glm::vec4 point(position, 1.f), deformed(0.f);
-            for (unsigned k = 0; k < 4; ++k) {
-                float w = p.weights[i][k];
-                if (w > 0) deformed += w * (jointMatrices[p.joints[i][k]] * point);
-            }
-            position = glm::vec3(deformed);
+        for (std::size_t i = 0; i < mesh.vertices.size(); ++i) {
+            auto& v = mesh.vertices[i];
+            const auto j = p.joints[i];
+            const auto w = p.weights[i];
+            const auto blend = w.x * jointMatrices[j.x] + w.y * jointMatrices[j.y] +
+                               w.z * jointMatrices[j.z] + w.w * jointMatrices[j.w];
+            const glm::mat3 basis(blend);
+            v.position = glm::vec3(blend * glm::vec4(v.position, 1.f));
+            v.normal = unit(glm::transpose(glm::inverse(basis)) * v.normal);
+            v.tangent = {unit(basis * glm::vec3(v.tangent)), v.tangent.w * glm::sign(glm::determinant(basis))};
         }
     }
-    frames(mesh, p, rebuildNormals, rebuildTangents);
     mesh.finalize();
     return mesh;
 }

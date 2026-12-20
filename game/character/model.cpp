@@ -44,8 +44,8 @@ vec3 jointAxis(vec3 a,vec3 b) {
     return axis/length;
 }
 
-void poseHand(std::vector<mat4>& m,const std::vector<vec3>& bind,unsigned elbow,
-              unsigned wrist,float sign,float swing,float idle,Pose pose) {
+void poseHand(std::span<mat4> m,std::span<const vec3> bind,unsigned elbow,
+              unsigned wrist,float sign,float swing,float idle,const Pose& pose) {
     const auto origin=bind[wrist];
     const auto index=bind[wrist+4], little=bind[wrist+13];
     // Derive axes in morphed bind space. Both palms face inward, so only
@@ -72,25 +72,22 @@ void poseHand(std::vector<mat4>& m,const std::vector<vec3>& bind,unsigned elbow,
     }
 }
 
-std::vector<vec3> origins(const GltfCharacter& model,const Profile& profile) {
-    auto bind=model.jointOrigins;
+void origins(const GltfCharacter& model,const Profile& profile,std::span<vec3> bind) {
+    std::ranges::copy(model.jointOrigins,bind.begin());
     for(const auto& [name,deltas]:model.jointMorphs) {
         const float w=weight(profile,name);
         for(unsigned i=0;i<bind.size();++i) bind[i]+=w*deltas[i];
     }
-    return bind;
 }
 
 mat4 pivot(vec3 origin,glm::quat q) {
     return glm::translate(glm::translate(mat4(1),origin)*glm::mat4_cast(q),-origin);
 }
 
-std::vector<mat4> articulate(const GltfCharacter& model,const Profile& profile,const Pose& pose) {
-    if(model.jointOrigins.empty()) return {};
-    const auto bind=origins(model,profile);
+void articulate(std::span<const vec3> bind,const Profile& profile,const Pose& pose,std::span<mat4> m) {
+    if(bind.empty()) return;
     const vec3 x{1,0,0},y{0,1,0},z{0,0,1};
     const float stride=std::sin(pose.gait_phase)*pose.gait_weight;
-    std::vector<mat4> m(bind.size(),mat4(1));
     // The torso is one rigid channel from pelvis to clavicles. Lean from
     // the hips with both feet planted and counter-tilt at the neck.
     const float idle=pose.seated || bind.size()!=fullRig ? 0.f : 1.f-pose.gait_weight;
@@ -143,7 +140,6 @@ std::vector<mat4> articulate(const GltfCharacter& model,const Profile& profile,c
         m[i+3]=m[i+2]*around(bind[i+3],pose.seated?1.17f:.58f*lift,x);
         m[i+4]=m[i+3]*around(bind[i+4],pose.seated?.25f:.29f*swing-.2f*lift,x);
     }
-    return m;
 }
 
 vec3 palette(const Profile& p,Field f) {
@@ -190,6 +186,8 @@ Model::Model(const std::filesystem::path& overridePath) {
     if(!asset.jointOrigins.empty() && asset.jointOrigins.size()!=bodyJoints &&
        asset.jointOrigins.size()!=fullRig)
         throw std::runtime_error("expected OMG 13- or 45-joint character rig");
+    rigOrigins.resize(asset.jointOrigins.size());
+    matrices.resize(rigOrigins.size());
     for(const auto& part:asset.primitives)
         if(part.jointCount && asset.jointOrigins.empty())
             throw std::runtime_error("missing character skin bind origins");
@@ -198,13 +196,28 @@ Model::Model(const std::filesystem::path& overridePath) {
 BindLegs Model::legs(const Profile& profile) const {
     assert(valid(profile));
     if(asset.jointOrigins.empty()) throw std::logic_error("leg animation requires a skinned model");
-    const auto b=origins(asset,profile);
+    std::vector<vec3> b(asset.jointOrigins.size());
+    origins(asset,profile,b);
     return {{{b[5],b[6],b[7]},{b[10],b[11],b[12]}}};
 }
 
-std::vector<Part> Model::evaluate(const Profile& profile,Pose pose) const {
+std::span<const mat4> Model::joints(const Profile& profile,const Pose& pose) {
     assert(valid(profile));
-    const auto matrices=articulate(asset,profile,pose);
+    if(rigProfile!=profile) {
+        origins(asset,profile,rigOrigins);
+        rigProfile=profile;
+    }
+    articulate(rigOrigins,profile,pose,matrices);
+    // Conjugate by the glTF-to-character basis R = R^-1, including translation.
+    constexpr mat4 R{{-1,0,0,0},{0,0,1,0},{0,1,0,0},{0,0,0,1}};
+    for(auto& m:matrices) m=R*m*R;
+    return matrices;
+}
+
+namespace {
+enum class Geometry { Bind, Animated, Preview };
+std::vector<Part> partsFor(const GltfCharacter& asset,const Profile& profile,
+                           std::span<const mat4> matrices,Geometry mode) {
     const auto style="hair"+std::to_string(profile.values[unsigned(hair)]);
     const auto beard="beard"+std::to_string(profile.values[unsigned(facial_hair)]);
     std::vector<Part> parts;
@@ -214,14 +227,16 @@ std::vector<Part> Model::evaluate(const Profile& profile,Pose pose) const {
            (p.group.starts_with("beard") && p.group.size()==6 && p.group!=beard)) continue;
         std::vector<float> mix(p.targets.size());
         for(unsigned i=0;i<p.targetNames.size();++i) mix[i]=weight(profile,p.targetNames[i]);
-        auto& part=parts.emplace_back(evaluateGltf(p,mix,matrices),p.material,p.group,p.surfaceTag);
+        auto geometry=mode==Geometry::Bind
+            ? bindGltf(p,mix,unsigned(asset.jointOrigins.size())) : evaluateGltf(p,mix,matrices);
+        auto& part=parts.emplace_back(std::move(geometry),p.material,p.group,p.surfaceTag);
         floor=std::min(floor,part.mesh.bounds.minimum.y);
         customize(part,profile);
     }
     if(parts.empty()) throw std::runtime_error("character has no geometry for selected style");
     // Animated feet are already relative to the simulation sole plane.
     // Recentering on the lowest vertex would erase steps and pelvis travel.
-    if(pose.motion) floor=0;
+    if(mode!=Geometry::Preview) floor=0;
     // Right-handed glTF (+Y up, +Z facing viewer) to the Z-up walkable world.
     auto rotate=[](vec3 v){return vec3(-v.x,v.z,v.y);};
     for(auto& part:parts) {
@@ -234,6 +249,22 @@ std::vector<Part> Model::evaluate(const Profile& profile,Pose pose) const {
         b={{-b.maximum.x,b.minimum.z,b.minimum.y-floor},{-b.minimum.x,b.maximum.z,b.maximum.y-floor}};
     }
     return parts;
+}
+
+} // namespace
+
+std::vector<Part> Model::bind(const Profile& profile) const {
+    assert(valid(profile));
+    return partsFor(asset,profile,{},Geometry::Bind);
+}
+
+std::vector<Part> Model::evaluate(const Profile& profile,Pose pose) const {
+    assert(valid(profile));
+    std::vector<vec3> b(asset.jointOrigins.size());
+    std::vector<mat4> transforms(b.size());
+    origins(asset,profile,b);
+    articulate(b,profile,pose,transforms);
+    return partsFor(asset,profile,transforms,pose.motion ? Geometry::Animated : Geometry::Preview);
 }
 
 std::vector<Part> mesh(const Profile& p,Pose pose) {

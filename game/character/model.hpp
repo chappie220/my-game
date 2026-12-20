@@ -8,13 +8,20 @@ struct BindLeg {
     glm::vec3 hip, knee, ankle;
 };
 using BindLegs = std::array<BindLeg,2>;
-// An immutable model belongs to one play session. Pose changes reuse its maps.
+// The session owns the immutable asset and a reusable palette workspace.
 class Model {
 public:
     explicit Model(const std::filesystem::path& overridePath = {});
+    // Z-up, relative to the simulation sole plane. Bake once per appearance.
+    std::vector<Part> bind(const Profile&) const;
+    // The returned span is valid until the next palette update.
+    std::span<const glm::mat4> joints(const Profile&, const Pose&);
     BindLegs legs(const Profile&) const;
     std::vector<Part> evaluate(const Profile& profile, Pose pose = {}) const;
 private:
     GltfCharacter asset;
+    std::optional<Profile> rigProfile;
+    std::vector<glm::vec3> rigOrigins;
+    std::vector<glm::mat4> matrices;
 };
 } // namespace omg::character

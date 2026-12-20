@@ -41,6 +41,10 @@ struct GltfCharacter {
 // Throws on malformed data, unsupported encodings or missing files.
 GltfCharacter loadGltfCharacter(const std::filesystem::path& path);
 
+// Bake the morphed bind frame and a separate, immutable weight stream.
+// The palette covers the whole skeleton, including joints used by other parts.
+Mesh bindGltf(const GltfPrimitive&, std::span<const float> morphWeights, unsigned jointCount);
+
 // One weight per target. Supply composed joint * inverseBind matrices in
 // JOINTS_0 order, or an empty span for the bind pose. Returns a finalized mesh.
 Mesh evaluateGltf(const GltfPrimitive&, std::span<const float> morphWeights,
