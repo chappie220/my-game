@@ -1137,8 +1137,17 @@ void main() {
     if (tag==6 && walking) alpha = strandTag;
 #elif defined(OMG_TRANSITION)
     if (!covered(world)) terminateInvocation;
-    if (walking)
-        alpha = shellTag + float((uint(-drawData.factors.w)>>11u)&2047u)/2047.;
+    if (walking) {
+        uint limits = uint(-drawData.factors.w);
+        uint region = limits >> 22u;
+        if (climate && region != 0u) {
+            // Only the survey annulus is dithered. An unscaled exterior
+            // threshold of 1 would dilate every distant tree over its ground.
+            float nearWeight = surveyWeight(world);
+            if (nearWeight > 0. && nearWeight < 1.)
+                alpha = region == 1u ? detailTag + 1. - nearWeight : shellTag + nearWeight;
+        } else alpha = shellTag + float((limits >> 11u) & 2047u)/2047.;
+    }
 #endif
     if (tag==4)
         alpha = encodeSkin(orm.a);
