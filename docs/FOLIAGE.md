@@ -6,7 +6,7 @@
 
 ## 离线资产
 
-[材质清单](../assets/textures/polyhaven/PROVENANCE.md)列出 20 个 Poly Haven CC0 来源、作者和像素尺寸。[输入锁](../assets/textures/polyhaven/sources.json)记录原图 SHA-256，[输出清单](../assets/textures/polyhaven/SHA256SUMS)覆盖 60 张 PNG、来源说明和输入锁。模型为 [Rock 07](../assets/nature/rock_07.md)，原扫描网格 14,844 面，沿外壳重采样成 528 / 144 面，使用干燥巨石材质。原模型内凹遮蔽处只保留外层。其余原型由 OMG 构造，针叶、阔叶、灌木、蕨和草卡取自五套真实植物模型图集。
+[材质清单](../assets/textures/polyhaven/PROVENANCE.md)列出 32 组 Poly Haven CC0 资产（含 12 组[城市材质](PLANET_CITY.md)）、作者和像素尺寸。[输入锁](../assets/textures/polyhaven/sources.json)记录原图 SHA-256，[输出清单](../assets/textures/polyhaven/SHA256SUMS)覆盖 96 张 PNG、来源说明和输入锁。模型为 [Rock 07](../assets/nature/rock_07.md)，原扫描网格 14,844 面，沿外壳重采样成 528 / 144 面，使用干燥巨石材质。原模型内凹遮蔽处只保留外层。其余原型由 OMG 构造，针叶、阔叶、灌木、蕨和草卡取自五套真实植物模型图集。
 
 首次准备需要 Python 3.13、Pillow 11.3.0、NumPy 2.3.2。运行游戏及离线校验不要求安装这两个 Python 包。仅烘焙工具从[官方 API](https://polyhaven.com/our-api)请求下载清单。默认缓存分别在 build/polyhaven 和 build/rock_07。完整重烘会更新仓库内的产物。
 

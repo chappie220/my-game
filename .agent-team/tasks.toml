@@ -2143,3 +2143,44 @@ evidence = "5654077 共用渲染材质槽、原顶点步幅、气候格和城市
 [task.gate.performance]
 result = "passed"
 evidence = "5654077 GTX 1050 Ti 七个机位两轮各 120 帧，build/planet-gen-p2-captures/timings.csv，GPU p95 增 0.78–4.80 ms，地表含 mip 载荷增约 64 MiB，跳跃、森林、潜水整帧长尾详见 docs/FOLIAGE.md。"
+
+[[task]]
+id = "OMG-PLANET-003"
+title = "Planet 城市铺装、建筑语法和街道设施"
+team = "World"
+owner = "studio-cto"
+implementer = "studio-cto"
+input = "18c1c5e，Planet 落地街区及测绘建筑"
+output = "城市扫描材质、建筑变体、设施约束与实机记录"
+paths = ["game/runtime", "engine/settlement", "engine/terrain/surface.cpp", "game/settlement", "shaders/material", "shaders/common/coverage.glsl", "tools/shader_build.py", "tools/fetch_polyhaven_assets.py", "assets/textures/polyhaven", "tests", "docs", "CMakeLists.txt"]
+depends = ["OMG-PLANET-002"]
+acceptance = ["五组 Planet 城市截图", "城市确定性与通行门槛", "双后端和回归"]
+branch = "codex/omg-planet-gen-001"
+status = "Completed"
+candidate = "ce7315c62bd8bc1a85d466b80dbbeb9591887808544352a097bbe3dbd7de391e"
+
+[task.gate.build]
+result = "passed"
+evidence = "ce7315c MSVC Release DX12 运行时与专项测试，build/anim-p3-fix.log，最终着色器见 build/anim-p3-ring-dx.log、build/anim-p3-ring-vk.log。"
+
+[task.gate.test]
+by = "test-engineer"
+result = "passed"
+evidence = "ce7315c 独立复测 PlanetCityGen 6/6，build/p3-independent-ce7315c.log。乱序 Release 245/245，239 项按名保留，见 build/p3-release.log。五对城市截图逐张回读。"
+
+[task.gate.static]
+result = "passed"
+evidence = "ce7315c git diff --check，32 组扫描素材哈希，40 SPIR-V 校验，21 DXIL 反汇编，build/p3-independent-ce7315c-shaders.log。"
+
+[task.gate.review]
+by = "independent-code-reviewer"
+result = "passed"
+evidence = "ce7315c 独立复审通过。13d75c0 的天气相机、飞行粗糙度、旧抹灰 UV 与门廊金属度问题在 2f764d9 解决，复查测绘圈有效覆盖率。"
+
+[task.gate.interface]
+result = "passed"
+evidence = "ce7315c DX12 19/19，门窗等回放 23/23，另测星球会话起降、行车、进屋和重载。详见 build/p3-dx-final.log、build/p3-home.log、build/p3-unified.log。"
+
+[task.gate.performance]
+result = "passed"
+evidence = "ce7315c GTX 1050 Ti 五个固定落地机位各取 120 帧后 100 帧，build/planet-gen-p3-captures/timings.csv。俯视整帧 p95 增 1.74 ms，等量替换的含 mip 纹理载荷增约 144 MiB，首帧成本见 docs/PLANET_CITY.md。"
