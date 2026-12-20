@@ -3,6 +3,7 @@
 #include "engine/renderer/mesh.hpp"
 #include "engine/renderer/render_graph.hpp"
 #include "engine/rhi/vulkan/scene_resources.hpp"
+#include <map>
 #include <optional>
 #include <stdexcept>
 
@@ -10,7 +11,7 @@ namespace omg::scene_detail {
 enum class Variant { Standard, Cutout, CutoutReverse, CutoutShadow, StrandFringe, Interior, InteriorTransition, Glass, Overlay, DepthPost };
 inline VkPipeline makePipeline(VkDevice device, VkPipelineLayout layout, VkFormat color, PassId pass,
                                bool reverse = false, bool transition = false,
-                               Variant variant = Variant::Standard) {
+                               Variant variant = Variant::Standard, bool skinned = false) {
     const bool overlay = variant == Variant::Overlay;
     const bool glass = variant == Variant::Glass;
     const bool fringe = variant == Variant::StrandFringe;
@@ -20,7 +21,9 @@ inline VkPipeline makePipeline(VkDevice device, VkPipelineLayout layout, VkForma
     static_assert(sizeof(glm::mat4) == 64);
     const bool shadow = pass == PassId::Shadow;
     const bool cutoutShadow = variant == Variant::CutoutShadow;
-    Shader vertex(device, cutoutShadow ? "shadow_cutout.vert.spv"
+    Shader vertex(device, skinned ? (cutoutShadow ? "shadow_cutout_skin.vert.spv"
+                                     : shadow ? "shadow_skin.vert.spv" : "mesh_skin.vert.spv")
+                          : cutoutShadow ? "shadow_cutout.vert.spv"
                           : overlay    ? "overlay.vert.spv"
                           : tone       ? "tone.vert.spv"
                           : triangle ? "triangle.vert.spv"
@@ -60,7 +63,8 @@ inline VkPipeline makePipeline(VkDevice device, VkPipelineLayout layout, VkForma
     }
     const std::array bindings{
         VkVertexInputBindingDescription{0, sizeof(Vertex), VK_VERTEX_INPUT_RATE_VERTEX},
-        VkVertexInputBindingDescription{1, sizeof(glm::mat4), VK_VERTEX_INPUT_RATE_INSTANCE}};
+        VkVertexInputBindingDescription{1, sizeof(glm::mat4), VK_VERTEX_INPUT_RATE_INSTANCE},
+        VkVertexInputBindingDescription{2, sizeof(SkinVertex), VK_VERTEX_INPUT_RATE_VERTEX}};
     constexpr auto instanceAttr = [](std::uint32_t column) {
         return VkVertexInputAttributeDescription{6 + column, 1, VK_FORMAT_R32G32B32A32_SFLOAT,
                                                  column * 16};
@@ -72,16 +76,21 @@ inline VkPipeline makePipeline(VkDevice device, VkPipelineLayout layout, VkForma
         VkVertexInputAttributeDescription{3, 0, VK_FORMAT_R32G32_SFLOAT, offsetof(Vertex, metalRough)},
         VkVertexInputAttributeDescription{4, 0, VK_FORMAT_R32G32_SFLOAT, offsetof(Vertex, uv)},
         VkVertexInputAttributeDescription{5, 0, VK_FORMAT_R32G32B32A32_SFLOAT, offsetof(Vertex, tangent)},
-        instanceAttr(0), instanceAttr(1), instanceAttr(2), instanceAttr(3)};
-    const std::array shadowAttrs{attrs.front(), instanceAttr(0), instanceAttr(1),
+        instanceAttr(0), instanceAttr(1), instanceAttr(2), instanceAttr(3),
+        VkVertexInputAttributeDescription{10, 2, VK_FORMAT_R16G16B16A16_UINT, offsetof(SkinVertex, joints)},
+        VkVertexInputAttributeDescription{11, 2, VK_FORMAT_R32G32B32A32_SFLOAT, offsetof(SkinVertex, weights)}};
+    // Skip the first two attributes for ordinary shadow casters and the last one for opaque depth.
+    const std::array shadowAttrs{attrs[10], attrs[11], attrs.front(), instanceAttr(0), instanceAttr(1),
                                 instanceAttr(2), instanceAttr(3), attrs[3], attrs[4]};
     VkPipelineVertexInputStateCreateInfo input{};
     input.sType = VK_STRUCTURE_TYPE_PIPELINE_VERTEX_INPUT_STATE_CREATE_INFO;
     if (!triangle) {
-        input.vertexBindingDescriptionCount = static_cast<std::uint32_t>(bindings.size());
+        input.vertexBindingDescriptionCount = skinned ? 3u : 2u;
         input.pVertexBindingDescriptions = bindings.data();
-        input.vertexAttributeDescriptionCount = static_cast<std::uint32_t>(shadow ? shadowAttrs.size() - !cutoutShadow : attrs.size());
-        input.pVertexAttributeDescriptions = shadow ? shadowAttrs.data() : attrs.data();
+        const unsigned skip = skinned ? 0u : 2u;
+        input.vertexAttributeDescriptionCount =
+            static_cast<std::uint32_t>(shadow ? shadowAttrs.size() - !cutoutShadow : attrs.size()) - skip;
+        input.pVertexAttributeDescriptions = shadow ? shadowAttrs.data() + skip : attrs.data();
     }
     VkPipelineInputAssemblyStateCreateInfo assembly{};
     assembly.sType = VK_STRUCTURE_TYPE_PIPELINE_INPUT_ASSEMBLY_STATE_CREATE_INFO;
@@ -160,6 +169,13 @@ inline VkPipeline makePipeline(VkDevice device, VkPipelineLayout layout, VkForma
 #include <iostream>
 namespace omg::scene_detail {
 struct Pipelines {
+    struct SkinKey {
+        PassId pass;
+        bool reverse, transition;
+        Variant variant;
+        auto operator<=>(const SkinKey &) const = default;
+    };
+    std::map<SkinKey, VkPipeline> skin;
     VkDevice device;
     VkPipeline triangle{}, opaque{}, reversed{}, shadow{}, tone{};
     VkPipeline transition{}, transitionReverse{}, transitionShadow{};
@@ -168,9 +184,18 @@ struct Pipelines {
     explicit Pipelines(VkDevice dev) : device(dev) {}
     Pipelines(const Pipelines &) = delete;
     ~Pipelines() {
+        for (const auto &[_, pipeline] : skin)
+            vkDestroyPipeline(device, pipeline, nullptr);
         for (auto p : {triangle, opaque, reversed, shadow, tone, transition, transitionReverse, transitionShadow,
                        cutout, cutoutReverse, cutoutShadow, strandFringe, interior, interiorTransition, glazing, overlay, walkTone})
             vkDestroyPipeline(device, p, nullptr);
+    }
+    VkPipeline skinPipeline(VkPipelineLayout layout, VkFormat format, SkinKey key) {
+        auto [it, fresh] = skin.try_emplace(key);
+        if (fresh)
+            it->second = makePipeline(device, layout, key.pass == PassId::Opaque ? hdrFormat : format,
+                                      key.pass, key.reverse, key.transition, key.variant, true);
+        return it->second;
     }
     VkPipeline &optionalPipeline(Variant variant) {
         switch (variant) {
@@ -215,6 +240,9 @@ struct Pipelines {
         if (glazing) next.ensure(layout, format, Variant::Glass);
         if (overlay) next.ensure(layout, format, Variant::Overlay);
         if (walkTone) next.ensure(layout, format, Variant::DepthPost);
+        for (const auto &[key, _] : skin)
+            next.skinPipeline(layout, format, key);
+        std::swap(skin, next.skin);
         std::swap(strandFringe, next.strandFringe);
         std::swap(cutout, next.cutout);
         std::swap(cutoutReverse, next.cutoutReverse);

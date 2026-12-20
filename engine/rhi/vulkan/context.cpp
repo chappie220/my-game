@@ -58,6 +58,10 @@ std::optional<Candidate> inspect(VkPhysicalDevice adapter, VkSurfaceKHR surface)
     vkGetPhysicalDeviceFeatures2(adapter, &features2);
     if (!features.dynamicRendering) return reject("dynamic rendering unavailable");
     if (!features.synchronization2) return reject("Synchronization2 unavailable");
+    VkFormatProperties joints{};
+    vkGetPhysicalDeviceFormatProperties(adapter, VK_FORMAT_R16G16B16A16_UINT, &joints);
+    if (!(joints.bufferFeatures & VK_FORMAT_FEATURE_VERTEX_BUFFER_BIT))
+        return reject("unsigned 16-bit joint vertex input unavailable");
     VkFormatProperties hdr{};
     vkGetPhysicalDeviceFormatProperties(adapter, scene_detail::hdrFormat, &hdr);
     constexpr VkFormatFeatureFlags hdrFlags =

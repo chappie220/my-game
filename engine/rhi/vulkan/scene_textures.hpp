@@ -54,7 +54,7 @@ class SceneTextures {
     using Key = std::array<const TextureImage *, 3>;
     struct Entry {
         VkDescriptorSet set{};
-        bool used{};
+        bool used{}, needsPalette{}, paletteBound{};
     };
     std::unordered_map<const TextureImage *, Resident> textures;
     std::map<Key, Entry> materials;
@@ -109,11 +109,13 @@ class SceneTextures {
             texture.staging.reset();
             texture.used = false;
         }
-        for (auto &[_, entry] : materials) entry.used = false;
+        for (auto &[_, entry] : materials)
+            entry.used = entry.needsPalette = false;
         usedSets = 0;
     }
-    void use(VkPhysicalDevice adapter, VkDevice device, VkCommandBuffer cmd, const Material &m) {
+    void use(VkPhysicalDevice adapter, VkDevice device, VkCommandBuffer cmd, const Material &m, bool skin) {
         auto &entry = materials[key(m)];
+        entry.needsPalette |= skin;
         if (entry.used) return;
         if (++usedSets > Bindings::maxMaterials)
             throw std::length_error("too many distinct material texture sets in one frame");
@@ -121,6 +123,16 @@ class SceneTextures {
         if (m.albedoMap) pin(adapter, device, cmd, m.albedoMap);
         if (m.normalMap) pin(adapter, device, cmd, m.normalMap);
         if (m.ormMap) pin(adapter, device, cmd, m.ormMap);
+    }
+    // Active unskinned materials can later be reused by a character.
+    void palette(Bindings &bindings, const Buffer &buffer, VkDeviceSize bytes, bool replaced) {
+        for (auto &[_, entry] : materials) {
+            if (replaced) entry.paletteBound = false;
+            if (entry.needsPalette && !entry.paletteBound) {
+                bindings.storage(entry.set, 9, buffer, bytes);
+                entry.paletteBound = true;
+            }
+        }
     }
     void invalidate(Bindings &bindings) {
         for (auto &[_, entry] : materials) bindings.freeSets.push_back(entry.set);

@@ -34,7 +34,8 @@ class MeshUpload {
         static_assert(sizeof(Vertex) % 4 == 0);
         auto vertices = std::as_bytes(std::span(mesh.vertices));
         auto indices = std::as_bytes(std::span(mesh.indices));
-        while (!vertices.empty() || !indices.empty()) {
+        auto skin = std::as_bytes(std::span(mesh.skin));
+        while (!vertices.empty() || !indices.empty() || !skin.empty()) {
             const auto index = cursor / chunkSize;
             const auto offset = cursor % chunkSize;
             if (index == chunks.size()) {
@@ -45,16 +46,19 @@ class MeshUpload {
             }
             const auto &chunk = *chunks[index];
             auto *out = static_cast<std::byte *>(chunk.mapped) + offset;
-            const auto size = std::min<VkDeviceSize>(vertices.size() + indices.size(), chunkSize - offset);
-            const auto vertexBytes = std::min<VkDeviceSize>(size, vertices.size());
-            if (vertexBytes) {
-                std::memcpy(out, vertices.data(), vertexBytes);
-                vertices = vertices.subspan(vertexBytes);
-            }
-            if (size > vertexBytes) {
-                std::memcpy(out + vertexBytes, indices.data(), size - vertexBytes);
-                indices = indices.subspan(size - vertexBytes);
-            }
+            // A single resident slice stores vertices, indices, then the optional skin.
+            VkDeviceSize size = 0;
+            auto append = [&](auto &stream) {
+                const auto n = std::min<VkDeviceSize>(stream.size(), chunkSize - offset - size);
+                if (n) {
+                    std::memcpy(out + size, stream.data(), n);
+                    stream = stream.subspan(n);
+                    size += n;
+                }
+            };
+            append(vertices);
+            append(indices);
+            append(skin);
             const VkBufferCopy copy{offset, destination, size};
             vkCmdCopyBuffer(cmd, chunk.handle, geometry, 1, &copy);
             cursor += size;

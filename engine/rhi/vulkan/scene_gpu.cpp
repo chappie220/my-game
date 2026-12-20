@@ -81,6 +81,8 @@ struct SceneGpu::Impl {
     Image albedo, normal, orm;
     SceneTextures textures;
     Buffer uniforms;
+    std::unique_ptr<Buffer> palette;
+    VkDeviceSize paletteCapacity{};
     OverlayGpu overlay;
     std::unique_ptr<Buffer> staging;
     MeshUpload transfers;
@@ -159,6 +161,28 @@ struct SceneGpu::Impl {
                         images.get(Depth), images.get(SkinSpecular));
     }
 
+    // The fence covers shader reads of this coherent buffer and descriptor sets.
+    // The default set serves untextured meshes and the opaque shadow pass.
+    void preparePalette(const Frame &frame, RenderStats &stats) {
+        const VkDeviceSize bytes = frame.joints.size() * sizeof(glm::mat4);
+        const bool replaced = bytes > paletteCapacity;
+        if (replaced) {
+            VkPhysicalDeviceProperties properties;
+            vkGetPhysicalDeviceProperties(adapter, &properties);
+            if (bytes > properties.limits.maxStorageBufferRange)
+                throw std::length_error("skin palette exceeds Vulkan storage buffer range");
+            const auto capacity = std::min<VkDeviceSize>(std::bit_ceil(bytes), properties.limits.maxStorageBufferRange);
+            auto next = std::make_unique<Buffer>();
+            next->create(adapter, device, capacity, VK_BUFFER_USAGE_STORAGE_BUFFER_BIT);
+            bindings.storage(bindings.descriptor, 9, *next, capacity);
+            palette = std::move(next);
+            paletteCapacity = capacity;
+        }
+        std::memcpy(palette->mapped, frame.joints.data(), bytes);
+        textures.palette(bindings, *palette, paletteCapacity, replaced);
+        stats.paletteBytes = bytes;
+    }
+
     void renderPass(VkCommandBuffer cmd, PassId pass, VkImageView target, const Frame &frame,
                     RenderStats &stats) {
         const bool shadowPass = pass == PassId::Shadow;
@@ -225,7 +249,16 @@ struct SceneGpu::Impl {
                 auto pipeline = draw.coverage.full() ? selected : transition;
                 const auto &m = draw.material;
                 const bool cutout = m.alphaCutoff > 0.f;
-                if (cutout)
+                if (draw.jointCount) {
+                    auto variant = Variant::Standard;
+                    if (cutout)
+                        variant = shadowPass ? Variant::CutoutShadow
+                            : draw.strandFringe ? Variant::StrandFringe : Variant::Cutout;
+                    else if (!shadowPass && m.model != Material::Model::Standard)
+                        variant = interiorVariant(draw);
+                    pipeline = pipelines.skinPipeline(bindings.layout, format,
+                        {pass, !shadowPass && frame.reverseNear > 0, !draw.coverage.full(), variant});
+                } else if (cutout)
                     pipeline = draw.strandFringe ? pipelines.strandFringe
                                : shadowPass ? pipelines.cutoutShadow
                                : frame.reverseNear > 0 ? pipelines.cutoutReverse : pipelines.cutout;
@@ -247,6 +280,10 @@ struct SceneGpu::Impl {
                 vkCmdPushConstants(cmd, bindings.layout, objectStages, 0, sizeof(data), &data);
                 auto geometry = mesh.handle();
                 vkCmdBindVertexBuffers(cmd, 0, 1, &geometry, &mesh.offset);
+                if (draw.jointCount) {
+                    const auto offset = mesh.skinOffset();
+                    vkCmdBindVertexBuffers(cmd, 2, 1, &geometry, &offset);
+                }
                 vkCmdBindIndexBuffer(cmd, geometry, mesh.offset + mesh.indexOffset, VK_INDEX_TYPE_UINT32);
                 const auto instances = draw.instances ? static_cast<std::uint32_t>(draw.instances->size()) : 1u;
                 const auto firstInstance = draw.instances ? instanceOffsets[&draw - frame.draws.data()] : 0u;
@@ -302,6 +339,7 @@ struct SceneGpu::Impl {
         for (unsigned i = 0; i < 8 && freePages.size() > 32; ++i)
             freePages.pop_back();
         stats.uploads = 0;
+        stats.skinUploadBytes = stats.paletteBytes = 0;
         stats.meshBytes = 0;
         stats.draws = 0;
         stats.visible = frame.triangle() ? 0 : frame.visible;
@@ -345,7 +383,7 @@ struct SceneGpu::Impl {
                 auto &buffer = meshes[source.get()];
                 if (!buffer) {
                     auto start = Clock::now();
-                    const bool pooled = frame.reverseNear > 0 && source &&
+                    const bool pooled = frame.reverseNear > 0 && source && source->skin.empty() &&
                                         source->vertices.size() * sizeof(Vertex) +
                                                 source->indices.size() * sizeof(uint32_t) <=
                                             MeshBuffers::page;
@@ -359,6 +397,8 @@ struct SceneGpu::Impl {
                     auto *upload = pooled ? uploadPages[pagesUsed++].get() : nullptr;
                     buffer->write(adapter, device, cmd, source, upload, transfers,
                                   frame.depthPost() ? &walking : nullptr);
+                    if (!source->skin.empty())
+                        stats.skinUploadBytes += source->vertices.size() * (sizeof(Vertex) + sizeof(SkinVertex));
                     ++stats.uploads;
                     stats.uploadMs +=
                         std::chrono::duration<double, std::milli>(Clock::now() - start).count();
@@ -379,8 +419,8 @@ struct SceneGpu::Impl {
                     throw std::invalid_argument("invalid coverage sphere");
                 draw.material.validate();
                 if (draw.material.textured())
-                    textures.use(adapter, device, cmd, draw.material);
-                if (draw.material.alphaCutoff > 0.f) {
+                    textures.use(adapter, device, cmd, draw.material, draw.jointCount != 0);
+                if (!draw.jointCount && draw.material.alphaCutoff > 0.f) {
                     if (draw.strandFringe) {
                         pipelines.ensure(bindings.layout, format, Variant::StrandFringe);
                     } else if (draw.visible)
@@ -393,10 +433,11 @@ struct SceneGpu::Impl {
                     const bool blended = draw.material.blended();
                     if (frame.reverseNear > 0 || (blended && draw.castsShadow))
                         throw std::invalid_argument("unsupported interior draw");
-                    if (draw.visible)
+                    if (draw.visible && !draw.jointCount)
                         pipelines.ensure(bindings.layout, format, interiorVariant(draw));
                 }
                 const auto *mesh = &pin(draw.mesh);
+                validateSkin(draw, frame.joints.size());
                 if (!draw.count || draw.count % 3 || draw.first > mesh->count ||
                     draw.count > mesh->count - draw.first)
                     throw std::invalid_argument("draw outside mesh");
@@ -419,6 +460,8 @@ struct SceneGpu::Impl {
         }
         textures.finish(bindings, defaults(), repeatSampler, clampSampler,
                         [this](auto set, const auto &maps) { update(set, maps); });
+        if (!frame.triangle() && !frame.joints.empty())
+            preparePalette(frame, stats);
         for (auto it = meshes.begin(); it != meshes.end();) {
             auto &mesh = it->second;
             if (mesh->used) {
@@ -436,7 +479,8 @@ struct SceneGpu::Impl {
         stats.meshBytes += walking.collect();
         stats.allocatedBytes = overlay.bytes() + images.bytes() + albedo.allocated + normal.allocated + orm.allocated + uniforms.allocated +
                                (staging ? staging->allocated : 0) +
-                               (instanceBuffer ? instanceBuffer->allocated : 0);
+                               (instanceBuffer ? instanceBuffer->allocated : 0) +
+                               (palette ? palette->allocated : 0);
         for (auto &[key, mesh] : meshes)
             stats.meshBytes += mesh->geometry.allocated;
         for (const auto &mesh : freePages)

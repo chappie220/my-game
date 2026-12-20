@@ -24,25 +24,26 @@ struct Bindings {
         vkDestroyDescriptorSetLayout(device, descriptorLayout, nullptr);
     }
     void create() {
-        std::array<VkDescriptorSetLayoutBinding, 9> bindings{};
+        std::array<VkDescriptorSetLayoutBinding, 10> bindings{};
         bindings[0] = {0, VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER, 1, objectStages, nullptr};
         for (unsigned i = 1; i < 5; ++i)
             bindings[i] = {i, VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, 1, VK_SHADER_STAGE_FRAGMENT_BIT,
                            nullptr};
         bindings[5] = {5, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, 1, VK_SHADER_STAGE_FRAGMENT_BIT, nullptr};
-        for (unsigned i = 6; i < bindings.size(); ++i)
+        for (unsigned i = 6; i <= 8; ++i)
             bindings[i] = {i, VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, 1, VK_SHADER_STAGE_FRAGMENT_BIT,
                            nullptr};
+        bindings[9] = {9, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, 1, VK_SHADER_STAGE_VERTEX_BIT, nullptr};
         VkDescriptorSetLayoutCreateInfo set{};
         set.sType = VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO;
-        set.bindingCount = bindings.size();
+        set.bindingCount = static_cast<std::uint32_t>(bindings.size());
         set.pBindings = bindings.data();
         check(vkCreateDescriptorSetLayout(device, &set, nullptr, &descriptorLayout),
               "create descriptor set layout");
         constexpr unsigned count = 1 + maxMaterials;
         const VkDescriptorPoolSize sizes[] = {{VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER, count},
                                               {VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, 7 * count},
-                                              {VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, count}};
+                                              {VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, count * 2}};
         VkDescriptorPoolCreateInfo pi{};
         pi.sType = VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO;
         pi.maxSets = count;
@@ -75,14 +76,17 @@ struct Bindings {
         return result;
     }
     void overlay(const Buffer &pixels, VkDeviceSize bytes) {
-        VkDescriptorBufferInfo storage{pixels.handle, 0, bytes};
+        storage(descriptor, 5, pixels, bytes);
+    }
+    void storage(VkDescriptorSet dst, unsigned binding, const Buffer &data, VkDeviceSize bytes) {
+        VkDescriptorBufferInfo info{data.handle, 0, bytes};
         VkWriteDescriptorSet write{};
         write.sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET;
-        write.dstSet = descriptor;
-        write.dstBinding = 5;
+        write.dstSet = dst;
+        write.dstBinding = binding;
         write.descriptorType = VK_DESCRIPTOR_TYPE_STORAGE_BUFFER;
         write.descriptorCount = 1;
-        write.pBufferInfo = &storage;
+        write.pBufferInfo = &info;
         vkUpdateDescriptorSets(device, 1, &write, 0, nullptr);
     }
     void update(VkDescriptorSet dst, const Buffer &uniforms, VkSampler nearest, VkSampler linear,
@@ -111,7 +115,7 @@ struct Bindings {
             else
                 w.pBufferInfo = &buffer;
         }
-        vkUpdateDescriptorSets(device, writes.size(), writes.data(), 0, nullptr);
+        vkUpdateDescriptorSets(device, static_cast<std::uint32_t>(writes.size()), writes.data(), 0, nullptr);
     }
 };
 } // namespace omg::scene_detail

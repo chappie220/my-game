@@ -65,6 +65,8 @@ struct MeshBuffers {
 
     VkBuffer handle() const { return shared ? shared->storage.handle : geometry.handle; }
 
+    VkDeviceSize skinOffset() const { return offset + indexOffset + count * sizeof(std::uint32_t); }
+
     void releaseSlice() {
         if (shared) {
             shared->ranges.release(static_cast<std::uint32_t>(offset));
@@ -84,7 +86,7 @@ struct MeshBuffers {
             throw std::invalid_argument("invalid indexed mesh");
         count = static_cast<std::uint32_t>(source->indices.size());
         indexOffset = source->vertices.size() * sizeof(Vertex);
-        const auto bytes = indexOffset + count * sizeof(std::uint32_t);
+        const auto bytes = indexOffset + count * sizeof(std::uint32_t) + source->skin.size() * sizeof(SkinVertex);
         if (upload && bytes > page)
             throw std::length_error("stream page exceeded");
         pooled = upload != nullptr;
@@ -97,11 +99,12 @@ struct MeshBuffers {
             transfers.write(adapter, device, cmd, handle(), *source, offset);
             return;
         }
+        // Only ordinary terrain meshes enter the fixed-page pool.
         if (!upload->handle)
             upload->create(adapter, device, size, VK_BUFFER_USAGE_TRANSFER_SRC_BIT);
         std::memcpy(upload->mapped, source->vertices.data(), indexOffset);
         std::memcpy(static_cast<std::byte *>(upload->mapped) + indexOffset, source->indices.data(),
-                    bytes - indexOffset);
+                    count * sizeof(std::uint32_t));
         const VkBufferCopy copy{0, 0, bytes};
         vkCmdCopyBuffer(cmd, upload->handle, geometry.handle, 1, &copy);
     }
