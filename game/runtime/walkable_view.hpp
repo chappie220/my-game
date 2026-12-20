@@ -11,6 +11,7 @@
 #include <memory>
 #include <span>
 
+namespace omg::city { struct ContinentalNetwork; }
 namespace omg::settlement::walkable {
 struct PlanetLight {
     glm::vec3 sunDirection, sunColor;
@@ -28,7 +29,8 @@ struct PlanetLight {
 class View {
 public:
     explicit View(const RuntimeConfig&);
-    View(const RuntimeConfig&,XiangzhouSite,PlanetAnchor,city::Lease,city::Id place);
+    View(const RuntimeConfig&,XiangzhouSite,PlanetAnchor,city::Lease,city::Id place,
+         const planet::Definition&,const city::ContinentalNetwork&);
     void capture(planet::WorldSave&) const;
     void restore(const planet::WorldSave&,env::Outdoor);
     void drawFlight(Frame&,glm::dvec3 eye);

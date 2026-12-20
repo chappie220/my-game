@@ -1,4 +1,5 @@
 #include "game/runtime/planet_city.hpp"
+#include "game/runtime/highway_preview.hpp"
 #include "game/runtime/street_furniture.hpp"
 #include "engine/logging/log.hpp"
 #include "game/runtime/surface_maps.hpp"
@@ -103,6 +104,25 @@ PlanetCity::PlanetCity(const XiangzhouSite& site,city::Lease source,city::Id pla
         s.graph.edges.size(),plants_.trees.size(),s.fields.size()));
 }
 
+void PlanetCity::attachHighways(const planet::Definition& world,const city::ContinentalNetwork& network) {
+    auto links=connectHighways(world,network,place,*graded_,site_);
+    const auto &site=graded_->site;
+    const auto chart=planet::Tangent::at(site.candidates[*site.chosen].up*world.radius);
+    highways_=city::highwayPreview(network,world,chart,city::RoadLens::District,links);
+    auto &walk=graded_->pavement.sidewalks;
+    for(auto &link:links) {
+        const auto &n=link.ramp.front();
+        auto start=city::Point(chart.local(n.position));
+        auto dir=glm::normalize(city::Point(chart.local(link.ramp[1].position))-start);
+        openKerb(walk,start,dir,n.halfWidth);
+    }
+    if(!links.empty()) walk.finalize();
+    portals_=std::move(links);
+    for(auto &p:portals_)
+        log(LogLevel::info,std::format("[Interchange] place={} to={} street={} corridor={} join={} stations={}",
+            place,p.neighbour,p.street,p.corridor,p.join,p.ramp.size()));
+}
+
 glm::vec4 PlanetCity::coverage() const {
     return {V(local_*glm::vec4(0,0,site_.surveyOrigin.z,1)),float(graded_->grid->extent())};
 }
@@ -121,6 +141,7 @@ void PlanetCity::draw(Frame& f,double seconds) {
         if(!mesh->indices.empty())
             submitInstance(f,{{graded_,mesh},{}},glm::mat4(1),
                            {&env::cityAtlas(),1},false);
+    if(highways_) submitInstance(f,{highways_,{}},glm::mat4(1),materials,false);
     verge_->draw(f,*ground_,place);
     if(!paths_->indices.empty()) submitInstance(f,{paths_,{}},glm::mat4(1),{&env::cityAtlas(),1},false);
     if(farms_) submitInstance(f,{farms_,{}},glm::mat4(1),materials);

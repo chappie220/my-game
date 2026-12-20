@@ -191,41 +191,57 @@ std::vector<StreetProp> planetStreetProps(const Plan &plan,std::uint64_t seed,
     });
 }
 
+namespace {
+double cutPaving(Mesh &mesh, Rect pit, bool cutKerb, auto local) {
+    double removed=0.;
+    std::vector<std::uint32_t> input;
+    input.swap(mesh.indices);
+    mesh.indices.reserve(input.size());
+    for(std::size_t i=0;i<input.size();i+=3) {
+        if(cutKerb || mesh.vertices[input[i]].metalRough.y==float(city::Paving::slab)) {
+            Triangle triangle;
+            for(unsigned k=0;k<3;++k) {
+                const auto id=input[i+k];
+                triangle[k]={id,local(mesh.vertices[id].position)};
+            }
+            if(overlaps(triangle,pit)) {
+                removed+=clip(triangle,pit,[&](Corner a,Corner b,double t) {
+                    Vertex v=mesh.vertices[a.index];
+                    const auto &end=mesh.vertices[b.index];
+                    v.position=glm::mix(v.position,end.position,float(t));
+                    v.uv=glm::mix(v.uv,end.uv,float(t));
+                    v.metalRough.x=std::lerp(v.metalRough.x,end.metalRough.x,float(t));
+                    mesh.vertices.push_back(v);
+                    return Corner{unsigned(mesh.vertices.size()-1),glm::mix(a.local,b.local,t)};
+                },[&](const Polygon &outside) {
+                    for(std::size_t j=2;j<outside.size();++j)
+                        mesh.indices.insert(mesh.indices.end(),{outside[0].index,outside[j-1].index,outside[j].index});
+                });
+                continue;
+            }
+        }
+        mesh.indices.insert(mesh.indices.end(),{input[i],input[i+1],input[i+2]});
+    }
+    return removed;
+}
+}
+
+void openKerb(Mesh &mesh, glm::dvec2 start, glm::dvec2 out, double halfWidth) {
+    mesh.subsets.clear();
+    const XY left{-out.y,out.x};
+    cutPaving(mesh,{0.,-halfWidth,20.,halfWidth},true,[&](glm::vec3 p){
+        const auto delta=XY(p)-start;
+        return XY(glm::dot(delta,out),glm::dot(delta,left));
+    });
+}
+
 void cutTreePits(Mesh &mesh,std::span<const StreetProp> props,const glm::mat4 &toStreet) {
     mesh.subsets.clear();
-    std::vector<std::uint32_t> input;
     for(const auto &prop:props) {
         if(prop.mesh!=PropMesh::Tree) continue;
-        const auto pit=streetFootprint(prop);
-        double removed=0.;
-        input.clear();
-        input.swap(mesh.indices);
-        mesh.indices.reserve(input.size());
-        for(std::size_t i=0;i<input.size();i+=3) {
-            if(mesh.vertices[input[i]].metalRough.y==float(city::Paving::slab)) {
-                Triangle triangle;
-                for(unsigned k=0;k<3;++k) {
-                    const auto id=input[i+k];
-                    triangle[k]={id,XY(toStreet*glm::vec4(mesh.vertices[id].position,1))};
-                }
-                if(overlaps(triangle,pit)) {
-                    removed+=clip(triangle,pit,[&](Corner a,Corner b,double t) {
-                        Vertex v=mesh.vertices[a.index];
-                        const auto &end=mesh.vertices[b.index];
-                        v.position=glm::mix(v.position,end.position,float(t));
-                        v.uv=glm::mix(v.uv,end.uv,float(t));
-                        v.metalRough.x=std::lerp(v.metalRough.x,end.metalRough.x,float(t));
-                        mesh.vertices.push_back(v);
-                        return Corner{unsigned(mesh.vertices.size()-1),glm::mix(a.local,b.local,t)};
-                    },[&](const Polygon &outside) {
-                        for(std::size_t j=2;j<outside.size();++j)
-                            mesh.indices.insert(mesh.indices.end(),{outside[0].index,outside[j-1].index,outside[j].index});
-                    });
-                    continue;
-                }
-            }
-            mesh.indices.insert(mesh.indices.end(),{input[i],input[i+1],input[i+2]});
-        }
+        const double removed=cutPaving(mesh,streetFootprint(prop),false,[&](glm::vec3 p){
+            return XY(toStreet*glm::vec4(p,1));
+        });
         if(std::abs(removed-4.*pitHalfLength*prop.pitWidth)>1.e-6)
             throw std::logic_error("tree pit does not cut one complete sidewalk opening");
     }

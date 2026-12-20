@@ -14,6 +14,7 @@ std::vector<StreetProp> surveyedStreetProps(const Plan &,std::uint64_t seed,
 std::vector<StreetProp> planetStreetProps(const Plan &,std::uint64_t seed,
         const PlanetRoam &,const city::Graph &,const city::Pavement &);
 std::optional<std::size_t> appendPlanetFixtures(std::vector<Draw> &, std::span<const StreetProp>);
+void openKerb(Mesh &, glm::dvec2 start, glm::dvec2 out, double halfWidth);
 // Cut only the upper paving slabs. The caller finalizes the resulting mesh.
 void cutTreePits(Mesh &, std::span<const StreetProp>, const glm::mat4 &toStreet);
 glm::vec3 diffuserEmission(float demand);

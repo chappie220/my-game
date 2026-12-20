@@ -1299,7 +1299,7 @@ struct View::State {
         }
         frame.eyeWorld=eye;
         const float fov=streetShot?streetShot->fov:intersection?.98f:vehicle?.625f:(creator||sunPortrait)?.34f:overview?.93f:street?1.13f:corner?.96f:1.14f;
-        auto projection=glm::perspectiveRH_ZO(std::lerp(fov,glm::radians(52.f),flightBlend),aspect,.052f,creator?215.f:farPlane);
+        auto projection=glm::perspectiveRH_ZO(std::lerp(fov,glm::radians(52.f),flightBlend),aspect,config.site=="city_interchange_link" ? 1.f : .052f,creator?215.f:farPlane);
         projection[1][1]*=-1.f;
         // Off-axis framing leaves the turntable square to the lens beside the editor.
         if(creator&&!config.hideHud) projection[2][0]=-.32f;
@@ -1471,8 +1471,24 @@ struct View::State {
 };
 View::View(const RuntimeConfig &c)
     :state_(std::make_unique<State>(c,c.xiangzhouPlay?std::optional{xiangzhouSite(c.seed)}:std::nullopt,std::nullopt)){}
-View::View(const RuntimeConfig &c,XiangzhouSite site,PlanetAnchor anchor,city::Lease survey,city::Id place)
-    :state_(std::make_unique<State>(c,std::move(site),anchor,std::move(survey),place)){}
+View::View(const RuntimeConfig &c,XiangzhouSite site,PlanetAnchor anchor,city::Lease survey,city::Id place,
+           const planet::Definition& world,const city::ContinentalNetwork& network)
+    :state_(std::make_unique<State>(c,std::move(site),anchor,std::move(survey),place)){
+    auto &district=*state_->cityView;
+    district.attachHighways(world,network);
+    if(c.site=="city_interchange_link") {
+        auto links=district.portals();
+        if(links.empty()) throw std::runtime_error("no connected portal in selected district");
+        auto &ramp=std::ranges::max_element(links,{},[](const auto& link){
+            return link.ramp.back().halfWidth;
+        })->ramp;
+        auto pos=anchor.toLocal(ramp.front().position);
+        auto dir=glm::transpose(anchor.localToPlanetBasis())*ramp.front().tangent;
+        auto center=glm::dvec3(pos.x,pos.y,pos.z);
+        auto eye=center+dir*94.+glm::cross(dir,glm::dvec3(0,0,1))*70.+glm::dvec3(0,0,117);
+        state_->streetShot=StreetShot{{eye.x,eye.y,eye.z},pos,1.05f};
+    }
+}
 View::~View()=default;
 void View::update(Frame &f,const Window &w,const FrameTiming &t,float aspect,unsigned n){state_->tick(f,w,t,aspect,n);}
 void View::updateInPlanet(Frame& frame,const Window& window,const FrameTiming& timing,float aspect,unsigned index,

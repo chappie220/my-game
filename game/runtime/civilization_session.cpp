@@ -1,4 +1,5 @@
 #include "game/runtime/civilization_session.hpp"
+#include "game/runtime/highway_preview.hpp"
 #include "engine/environment/world.hpp"
 #include "engine/planet/coordinates.hpp"
 #include "engine/settlement/replay.hpp"
@@ -11,7 +12,7 @@
 namespace omg::city {
 namespace {
 using D = glm::dvec3;
-GlobalPlan load(const RuntimeConfig &c) {
+GlobalPlan settlements(const RuntimeConfig &c) {
   if (!c.cityPlan.empty()) {
     auto plan=replay(c.cityPlan,c.planetMacro.expected());
     c.planetMacro.requireCompatible(plan.config.world.macro);
@@ -24,13 +25,18 @@ GlobalPlan load(const RuntimeConfig &c) {
   spec.population = c.population.value_or(spec.population);
   return planSettlements(spec);
 }
+std::shared_ptr<const GlobalPlan> load(const RuntimeConfig &c) {
+  auto plan = std::make_shared<GlobalPlan>(settlements(c));
+  planHighways(*plan);
+  return plan;
+}
 } // namespace
 CivilizationSession::CivilizationSession(const RuntimeConfig &c,
                                          ResourceManager &catalog)
-    : catalog_(catalog), plan_(std::make_shared<const GlobalPlan>(load(c))),
-      stream_(catalog, plan_), overlay_(*plan_, stream_.network()),
+    : catalog_(catalog), plan_(load(c)), stream_(catalog, plan_),
+      overlay_(*plan_, highways()),
       metropolis_(catalog, plan_, !c.frames && c.route != "settlements"),
-      locations_(plan_->regions.size()), layer_(c.worldLayer),
+      locations_(plan_->regions.size()), layer_(c.site=="continent_network_orbit" || c.site=="corridor_bridge_tunnel" ? 5 : c.worldLayer),
       touring_(c.route == "settlements"), interactive_(c.frames == 0),
       coastalReplay_(c.route == "land-coast") {
   for (auto &p : plan_->places)
@@ -98,6 +104,10 @@ CivilizationSession::CivilizationSession(const RuntimeConfig &c,
   }
   if (touring_ && tour_.empty())
     throw std::invalid_argument("no populated tour stops");
+  std::cout << "[Highways] routes=" << highways().routes.size()
+            << " pages=" << highways().pages.size()
+            << " routing_ms=" << plan_->ms.routing
+            << " structures_ms=" << plan_->ms.structures << '\n';
   std::cout << "Global plan=" << plan_->id
             << " regions=" << plan_->regions.size()
             << " centers=" << plan_->centers.size()
@@ -451,6 +461,23 @@ bool CivilizationSession::draw(Frame &frame, D eye, double altitude,
   if (debug)
     return true;
   bool ready = metropolis_.draw(frame, eye, altitude);
+  if (altitude < 5000. && !replaced && (layer_==0 || layer_==5)) {
+    D center = glm::normalize(eye)*world().radius;
+    const bool diagram = layer_==5;
+    if (!preview_ || glm::distance(preview_->chart.origin,center)>4000. ||
+        preview_->engineering!=diagram) {
+      auto chart=planet::Tangent::at(center);
+      preview_=RoadPage{chart, highwayPreview(highways(),world(),chart,
+                            diagram ? RoadLens::Engineering : RoadLens::Flight),diagram};
+    }
+    if (preview_->mesh) {
+      glm::mat4 model{glm::mat3(preview_->chart.axes)};
+      model[3]=glm::vec4(planet::relativeFloat(preview_->chart.origin,eye),1);
+      Material paint;
+      paint.roughness=.93f;
+      submitInstance(frame,{preview_->mesh,{}},model,{&paint,1},false);
+    }
+  }
   auto alpha =
       layer_ == 0
           ? std::max(metropolis_.opacity(),

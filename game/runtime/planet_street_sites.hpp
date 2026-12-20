@@ -18,6 +18,7 @@ inline bool planetHomeSite(std::string_view name) {
 inline std::optional<StreetShot> planetStreetSite(std::string_view name) {
     struct Station { std::string_view name; StreetShot shot; };
     constexpr Station stations[]{
+        {"planet_city_regression", {{-35.,-2.,2.2}, {-12.,8.,4.8}, 1.06f}},
         {"street_frontage", {{-35.,-2.,2.2}, {-12.,8.,4.8}, 1.06f}},
         {"junction_furniture", {{2.1,-1.4,2.15}, {-7.,-5.5,1.45}, .99f}},
         {"city_overview_check", {{-66.,-73.,64.}, {12.,5.,6.}, .90f}},

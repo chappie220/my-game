@@ -1,5 +1,6 @@
 #include "game/runtime/planet_session.hpp"
 #include "game/runtime/planet_water.hpp"
+#include "game/runtime/highway_preview.hpp"
 #include "game/runtime/planet_street_sites.hpp"
 #include "engine/planet/coordinates.hpp"
 #include "engine/renderer/render_world.hpp"
@@ -58,7 +59,7 @@ bool playable(const RuntimeConfig &c) {
   return c.route == "fixed" && (c.surfacePlay || !c.frames);
 }
 Site startingSite(const RuntimeConfig &c) {
-  if (settlement::walkable::planetStreetSite(c.site) || omg::settlement::walkable::planetHomeSite(c.site))
+  if (c.site=="city_interchange_link" || settlement::walkable::planetStreetSite(c.site) || omg::settlement::walkable::planetHomeSite(c.site))
     return sites.at("globe");
   if (c.surfacePlay && c.site == "globe") {
     const auto site = replaySite(c.surfaceReplay);
@@ -123,7 +124,16 @@ Session::Session(const RuntimeConfig &c, ResourceManager &catalog, Scene &scene,
       stream_(catalog, def_, 16, 48, 960, playable(c) ? playableTerrain : generateFlight,
               playable(c) ? "hydraulic/" : "flight/"),
       debug_(c.tileDebug) {
-  const auto site = startingSite(c);
+  const auto site = [&]() -> Site {
+    if (c.site=="continent_network_orbit" || c.site=="corridor_bridge_tunnel") {
+      if (!civilization_ || c.route!="fixed" || c.surfacePlay || c.planetPlay)
+        throw std::invalid_argument("highway surveys require fixed planet flight with settlements");
+      if (c.site=="continent_network_orbit")
+        return {civilization_->primaryPlace().up, 2450000.};
+      return {city::structureFocus(civilization_->highways()), 4100., .2, 1.18};
+    }
+    return startingSite(c);
+  }();
   if (def_.macro.tier || c.planetMacro)
     reportMacro(std::cout, def_);
   state_.up = unitDirection(site.axis);
@@ -293,7 +303,7 @@ bool Session::prepareDistrict(const city::Lease& lease) {
     auto config = config_;
     config.seed = def_.seed;
     const auto place=civilization_->districtPlace();
-    district_.emplace(config, std::move(*site), *anchor_,lease,place);
+    district_.emplace(config, std::move(*site), *anchor_,lease,place,def_,civilization_->highways());
     districtLayout_ = layout;
     if (slot_) {
       if (resuming_ && slot_->district->place!=place) throw std::invalid_argument("saved settlement mismatch");

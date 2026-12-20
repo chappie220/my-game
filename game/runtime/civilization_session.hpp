@@ -14,6 +14,7 @@ class CivilizationSession {
 public:
   CivilizationSession(const RuntimeConfig &, ResourceManager &);
   const planet::Definition &world() const { return plan_->config.world; }
+  const ContinentalNetwork &highways() const { return *plan_->transport.highways; }
   Lease activeSurvey() const;
   // Survey tangent origin (unit direction) and reserved radius in metres.
   std::vector<glm::dvec4> surveyReserves() const;
@@ -50,6 +51,12 @@ private:
   std::shared_ptr<const GlobalPlan> plan_;
   RegionalSet stream_;
   CivilizationOverlay overlay_;
+  struct RoadPage {
+    planet::Tangent chart;
+    std::shared_ptr<const Mesh> mesh;
+    bool engineering;
+  };
+  std::optional<RoadPage> preview_;
   metro::WorldLayer metropolis_;
   std::vector<std::vector<Destination>> locations_;
   std::vector<Destination> tour_;

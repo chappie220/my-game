@@ -96,7 +96,8 @@ endif()
 add_library(omg_world_save engine/persistence/world_save.cpp)
 target_link_libraries(omg_world_save PUBLIC omg_character omg_environment_core)
 target_link_libraries(omg_runtime PRIVATE omg_world_save)
-target_sources(omg_runtime PRIVATE game/runtime/planet_city.cpp game/runtime/verge.cpp game/settlement/planet_roam.cpp)
+target_sources(omg_runtime PRIVATE game/runtime/planet_interchange.cpp game/runtime/highway_preview.cpp
+  game/runtime/planet_city.cpp game/runtime/verge.cpp game/settlement/planet_roam.cpp)
 if(BUILD_TESTING)
   add_executable(omg_world_save_tests tests/world_save.cpp)
   target_link_libraries(omg_world_save_tests PRIVATE omg_world_save)
@@ -110,7 +111,9 @@ if(BUILD_TESTING)
     game/settlement/xiangzhou_site.cpp game/settlement/walkable_plan.cpp game/settlement/walkable_walk.cpp)
   target_link_libraries(omg_planet_roam_tests PRIVATE omg_highrise_play omg_settlement GTest::gtest_main)
   add_test(NAME planet.roam COMMAND omg_planet_roam_tests)
-  add_executable(omg_planet_city_tests tests/planet_interior_routes.cpp tests/planet_glazing.cpp tests/planet_interior_gen.cpp
+  add_executable(omg_planet_city_tests tests/planet_interchange.cpp
+    game/runtime/planet_interchange.cpp game/runtime/highway_preview.cpp
+    tests/planet_interior_routes.cpp tests/planet_glazing.cpp tests/planet_interior_gen.cpp
     game/runtime/planet_city.cpp game/runtime/verge.cpp game/runtime/street_furniture.cpp
     tests/planet_city_props.cpp tests/planet_city_style.cpp tests/planet_city_maps.cpp
     game/settlement/planet_roam.cpp game/settlement/walkable_props.cpp game/runtime/tree_pits.cpp

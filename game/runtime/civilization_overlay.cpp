@@ -142,32 +142,32 @@ struct Batch {
     }
   }
 
-  // Join the actual access graph nodes, including shared region ports, on
-  // great circles. No interpolation in longitude or projected screen space.
-  void road(D from, D to, RoadClass grade, bool focused) {
-    if (!near(from, glm::distance(from, to)))
-      return;
-    D axis = glm::cross(from, to);
-    if (glm::length(axis) < 1.e-12)
-      return;
-    bool highway = grade <= RoadClass::Expressway;
-    bool rural = grade >= RoadClass::Rural;
-    Ink ink = highway ? Amber : rural ? Sky : Ivory;
-    double half = (highway ? 1.24 : rural ? .51 : .84) * (focused ? 1.55 : 1.);
-    D side = glm::normalize(axis) * (pixel * half);
-    double step = scale < 100000. ? scale * .15 : std::sqrt(radius * 6000.);
-    unsigned pieces =
-        unsigned(std::ceil(glm::distance(from, to) * radius / step));
-    auto start = mesh.vertices.size();
-    for (unsigned k = 0; k <= pieces; ++k) {
-      D up = glm::normalize(glm::mix(from, to, double(k) / pieces));
-      if (!near(up, step / radius))
-        continue;
-      D v = lift(up, highway ? 2. : 1.);
-      unsigned j = vertex(v - side, up);
-      vertex(v + side, up);
-      if (j >= start + 2)
-        quad(ink, j - 2, j, j + 1, j - 1);
+  // Thin the surveyed alignment at screen resolution. Always retain shared
+  // page endpoints and use the same lateral axis at both copies of a seam.
+  void road(const ContinentalNetwork &network, bool focused) {
+    auto pages = network.query(origin, reach * radius + 12000.);
+    for (auto key : pages) {
+      const auto &page = network.pages[key];
+      const auto &route = network.routes[page.route];
+      bool trunk = route.edge.road == Road::Highway;
+      if (!trunk && scale > 4.e6) continue;
+      const double half = pixel * (trunk ? 1.12 : .58) * (focused ? 1.26 : 1.);
+      const auto chart = network.stations(key);
+      double last = chart.front().distance;
+      for (const auto &s : chart) {
+        const bool first = &s == &chart.front();
+        if (!first && &s != &chart.back() && s.distance-last < pixel*.72)
+          continue;
+        last = s.distance;
+        const auto side = glm::normalize(glm::cross(s.up,s.tangent)) * half;
+        // A cartographic offset keeps the stroke above the orbital LOD.
+        auto v = scale < 100000. ? s.position + s.up * (scale*.045)
+                                 : s.up * (radius+10500.+std::min(pixel,1500.));
+        unsigned j = vertex(v-side,s.up);
+        vertex(v+side,s.up);
+        if (!first)
+          quad(trunk ? (route.reliefLink ? Gold : Amber) : Ivory, j-2,j,j+1,j-1);
+      }
     }
   }
 
@@ -386,7 +386,7 @@ struct Batch {
 } // namespace
 
 CivilizationOverlay::CivilizationOverlay(const GlobalPlan &p,
-                                         const AccessNetwork &n)
+                                         const ContinentalNetwork &n)
     : plan_(p), network_(n) {}
 
 void CivilizationOverlay::draw(Frame &frame, D eye, double altitude,
@@ -419,11 +419,8 @@ void CivilizationOverlay::draw(Frame &frame, D eye, double altitude,
       batch.streamStatus(up, detail[std::get<0>(tasks.front())]);
     else if (mode == 0 || mode == 2 || mode == 4 || mode == 6 || mode == 7)
       batch.land(mode, detail);
-    if (mode == 0 || mode == 5 || mode == 7) {
-      for (auto &link : network_.links)
-        batch.road(network_.nodes[link.a].up, network_.nodes[link.b].up,
-                   link.road, mode == 5);
-    }
+    if (!local && (mode == 0 || mode == 5 || mode == 7))
+      batch.road(network_, mode == 5);
     if (mode != 6)
       for (auto &p : plan_.places)
         batch.settlement(p, mode);

@@ -5,6 +5,7 @@
 #include "game/runtime/street_views.hpp"
 #include "game/settlement/planet_roam.hpp"
 #include "game/settlement/walkable_props.hpp"
+#include "game/runtime/planet_interchange.hpp"
 #include <span>
 
 namespace omg::settlement::walkable {
@@ -25,6 +26,8 @@ class PlanetCity {
     city::home::HomeScene scene_;
     glm::dmat3 axes_;
     glm::mat4 local_;
+    std::vector<HighwayPortal> portals_;
+    std::shared_ptr<const Mesh> highways_;
     bool visiting_{};
     unsigned floor() const;
 public:
@@ -35,6 +38,8 @@ public:
                std::function<bool(Point)> streetClear);
     const city::Snapshot& weatherSurvey() const { return *graded_; }
     const glm::mat4& weatherTransform() const { return local_; }
+    void attachHighways(const planet::Definition&,const city::ContinentalNetwork&);
+    std::span<const HighwayPortal> portals() const { return portals_; }
     glm::vec4 coverage() const;
     void draw(Frame&,double seconds);
     std::optional<StreetShot> visitHome(env::Outdoor,std::string_view site={});
