@@ -35,10 +35,28 @@ enum class Finish {
 inline glm::vec2 finish(Finish kind, float roughness) {
   return {-2.f - float(kind), roughness};
 }
+// Building-local placement witnesses, including non-blocking details.
+enum class Mount { Floor, Wall, Mat };
+struct Piece {
+  Box bounds;
+  unsigned firstVertex, endVertex;
+  Mount mount;
+};
+struct Detail {
+  unsigned firstVertex, endVertex;
+  double supportZ;
+};
+inline unsigned interiorTheme(Id building) {
+  return unsigned(derive(building, 1209) % 4);
+}
 struct Fitout {
   Mesh mesh; // local, finalized when nonempty
   std::vector<Box> obstacles;
+  unsigned layout{}, theme{}, wall{};
+  std::optional<Vec> core;
+  std::vector<Piece> pieces;
+  std::vector<Detail> details;
 };
-// The hall, lights, doors and window frames belong to the building renderer.
+// Lights, doors and window frames belong to the building renderer.
 Fitout furnish(const Plan &, const Room &);
 } // namespace omg::city::home

@@ -194,4 +194,110 @@ inline void chair(const Maker &m, Paint seat) {
     m.rod({x, -.185, .377}, {x, -.235, .834}, .016, walnut);
   m.tilted({0, -.228, .766}, .10).soft({}, {.48, .056, .242}, .043, oak);
 }
+inline void sofa(const Maker &m, double width, Paint cloth, Paint accent) {
+  m.block({0, -.432, .427}, {width, .864, .854});
+  legs(m.at({0, -.437, 0}), width - .14, .68, .113, walnut);
+  m.box({0, -.429, .122}, {width - .038, .805, .043}, walnut);
+  m.soft({0, -.431, .214}, {width, .85, .16}, .071, cloth);
+  m.soft({0, -.082, .506}, {width - .014, .164, .589}, .058, cloth);
+  for (double sign : {-1., 1.})
+    m.soft({sign * (width * .5 - .076), -.458, .43}, {.152, .808, .373}, .06,
+           cloth);
+
+  int n = width > 2.13 ? 3 : width > 1.46 ? 2 : 1;
+  double span = (width - .311) / n;
+  for (int i = 0; i < n; ++i) {
+    double x = span * (i - .5 * (n - 1));
+    m.soft({x, -.55, .366}, {span - .008, .593, .16}, .073, cloth);
+    m.tilted({x, -.24, .631}, -.14)
+        .soft({}, {span - .009, .185, .435}, .078, cloth);
+  }
+  // Toss pillows tilt away from the sitter, resting on the seat.
+  for (double sign : {-1., 1.}) {
+    if (sign > 0 && width < 1.6)
+      continue;
+    auto p = m.at({sign * (width * .5 - .38), -.438, .617},
+                  glm::normalize(Vec{1, sign * .14, 0}));
+    p.tilted({}, -.22).soft({}, {.374, .144, .36}, .071,
+                            sign > 0 ? cream : accent);
+  }
+}
+
+inline void bed(const Maker &m, double width, Paint accent) {
+  m.block({0, -1.061, .43}, {width, 2.122, .86});
+  legs(m.at({0, -1.059, 0}), width - .135, 1.91, .168, walnut);
+  m.soft({0, -1.068, .213}, {width, 2.106, .159}, .037, oak);
+  m.soft({0, -.048, .496}, {width, .094, .73}, .043, walnut);
+  int panels = std::max(3, int(width / .216));
+  double span = (width - .058) / panels;
+  for (int j = 0; j < panels; ++j)
+    m.soft({span * (j - .5 * (panels - 1)), -.104, .625},
+           {span - .004, .049, .403}, .028, canvas);
+
+  m.soft({0, -1.103, .368}, {width - .055, 1.974, .216}, .071, cream);
+  m.soft({0, -1.30, .488}, {width - .024, 1.606, .125}, .087, cream);
+  m.soft({0, -.611, .549}, {width - .029, .239, .054}, .035, canvas);
+  m.soft({0, -1.716, .553}, {width - .011, .535, .039}, .042, accent);
+  for (double y : {-1.936, -1.482})
+    m.panel({0, y, .5729}, X * (width - .142), Y * .012, cream);
+  unsigned pillows = width < 1.39 ? 1u : 2u;
+  for (unsigned i = 0; i < pillows; ++i) {
+    double x = (i - .5 * (pillows - 1)) * width * .46;
+    m.tilted({x, -.332, .554}, .11)
+        .soft({}, {std::min(.69, width * .88 / pillows), .39, .16}, .112,
+              cream);
+  }
+}
+
+// A recessed steel sink with an actual opening in the stone top.
+inline void counter(const Maker &m, double span, Paint fronts, Id seed) {
+  m.block({0, 0, .455}, {span, .658, .91});
+  m.box({0, .019, .067}, {span - .078, .54, .134}, walnut);
+  m.box({0, .012, .467}, {span - .03, .6, .678}, oak);
+  for (double side : {-1., 1.})
+    m.box({side * (span * .5 - .024), .012, .838}, {.018, .6, .064}, oak);
+  m.box({0, .29, .838}, {span - .038, .025, .064}, oak);
+  int modules = std::clamp(int(span / .61), 3, 7);
+  double w = (span - .058) / modules;
+  int oven = modules - 1;
+  for (int i = 0; i < modules; ++i) {
+    auto f = m.at({w * (i + .5 - .5 * modules), -.304, 0});
+    if (i == oven) {
+      f.box({0, 0, .489}, {w - .008, .028, .729}, iron);
+      f.panel({0, -.015, .414}, X * (w - .097), Z * .446, ink);
+      f.box({0, -.039, .694}, {w - .111, .048, .024}, steel);
+      for (double sign : {-1., 1.})
+        f.at({sign * .13, -.014, .788}, X, -Y)
+            .turn({}, {{.035, 0}, {.033, .03}}, steel);
+    } else {
+      f.box({0, 0, .499}, {w - .011, .031, .726}, fronts);
+      f.box({0, -.029, .779}, {.191, .03, .019}, brass);
+    }
+  }
+  const double sink = -span * .5 + w * .5 + .07;
+  auto top = [&](double l, double r, double y, double depth) {
+    m.box({(l + r) * .5, y, .89}, {r - l, depth, .04}, porcelain);
+  };
+  top(-span * .5, sink - .24, 0, .658);
+  top(sink + .24, span * .5, 0, .658);
+  top(sink - .24, sink + .24, -.274, .11);
+  top(sink - .24, sink + .24, .244, .17);
+  // Cabinet material is recessed below the visible basin.
+  m.box({sink, -.03, .814}, {.48, .378, .033}, steel);
+  for (double sign : {-1., 1.}) {
+    m.box({sink + sign * .238, -.03, .871}, {.005, .378, .078}, steel);
+    m.box({sink, -.03 + sign * .187, .871}, {.469, .005, .078}, steel);
+  }
+  m.turn({sink, -.019, .8305}, {{.042, 0}, {.042, .002}}, iron);
+  tap(m.at({sink, .222, .91}), steel);
+
+  Vec hob{w * (oven + .5 - .5 * modules), 0, .91};
+  m.soft(hob + Z * .009, {.608, .518, .018}, .027, ink);
+  for (double x : {-.142, .142})
+    for (double y : {-.116, .116})
+      m.turn(hob + Vec{x, y, .018}, {{.094, 0}, {.089, .006}}, iron, 16);
+  plant(m.at({-.176, .102, .91}), .416, seed);
+  m.soft({.083, -.09, .925}, {.311, .306, .03}, .019, maple);
+}
+
 } // namespace omg::city::home::craft
