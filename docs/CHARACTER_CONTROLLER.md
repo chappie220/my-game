@@ -11,7 +11,7 @@
   ├─ 3  取同一 tick 的 LocalGrid，门扇先扫静止角色，再确定角色可行空间
   ├─ 2  水体与动作决策 → 1  胶囊恢复、姿态、扫掠、支撑 → 提交或整步撤销
   ├─ 3  成功后发布下一步的刚体推力请求，失败丢弃
-  └─ 1  previous / current → 4  只读快照页 → alpha 插值、动画、Foot IK → Model → 香洲网格
+  └─ 1  previous / current → 4  只读快照页 → alpha 插值、动画、Foot IK → Model → Planet 常驻网格及骨骼矩阵
 设备最新视角增量 ────────────────────────────→ 4  本渲染帧直接旋转镜头
 ```
 
@@ -111,7 +111,7 @@
 
 - 每名角色各有一个 [CharacterAnimationDriver](../game/character/animation.cpp)。外观变化时用 `Model::legs(profile)` 取得形变后髋、膝、踝绑定点。扣除支撑点速度与自转后推导切向速度、归一化转速、步相和步态权重，混合蹲伏、游动、攀爬、滑坡与腾空信号。起跳、落地和攀爬完成按读到的 tick 去重。
 - 从预测足底上方 0.55 m 沿负上轴投射 1.1 m，同时探测静态表与当前刚体支撑的插值几何。记录支撑 ID、句柄代次、局部锚点、法线、距离与状态。支撑期逐帧复验锚点，摆动期抬脚降权，缺块或离地后每秒最多减去 12 的权重。短暂断流后重获支撑，旧目标到新目标的追赶速度限于 3 m/s。
-- 根据两腿可达距离下移骨盆，余弦定理解算膝弯曲，脚掌对齐法线。输出 glTF 绑定空间的髋、膝、踝局部旋转。`Pose` 前三项仍为 `gait_phase, gait_weight, seated`。默认无 `motion` 时沿用原关节及贴底逻辑。启用时保留足底相对高度，经 `Model::evaluate` 与原 `xiangzhou::avatar` 生成网格。IK、动画和镜头均无物理位姿写接口。
+- 根据两腿可达距离下移骨盆，余弦定理解算膝弯曲，脚掌对齐法线。输出 glTF 绑定空间的髋、膝、踝局部旋转。`Pose` 前三项仍为 `gait_phase, gait_weight, seated`。默认无 `motion` 时沿用原关节及贴底逻辑。启用时保留足底相对高度。CPU 读回仍可调用 `Model::evaluate`，Planet 使用 `Model::joints` 驱动顶点蒙皮。IK、动画和镜头均无物理位姿写接口。
 
 ## 四阶段验收门槛
 
@@ -239,10 +239,10 @@
 2. [PlanetPhysics](../game/runtime/planet_physics.cpp) 按 60 Hz 在同一只读覆盖和向心重力场中先提交上一步的偏心冲量，再推进本地 World，然后由 CharacterCoupling 唯一写入脚底和朝向。地表期间不执行旧 `navigate()`，场景实体、飞行参数和存档只接收已提交值。缺块时停止追步、折叠展示位姿，未消费的偏航及按键边沿保留至成功步。起飞或着陆时额外眼高也做球扫，按活动支撑和当地水面较高者交接。快速下降等待近场瓦片期间保留采样眼位。
 3. [水体查询](../game/runtime/planet_water.cpp) 先查覆盖，再用[地表生成器](../engine/terrain/surface.cpp)的同一水文函数计算水面、法线、浸没、密度和流速。海面半径为星球半径，默认 6,371,000 m。湖面由 L16 盆地边缘的最低溢流高程估计，河道按侵蚀强度切入最多 3.5 m，沿谷底坡向流动。采用稳态水位和流速，未求解随时间变化的洪水或潮汐。地表渲染水面和水下碰撞床共用瓦片拓扑。眼位入水后近处改画活动床面，在透明发丝混合前计算水下衰减。
 4. 适合放置的干地最多生成两个密度为 18 kg/m³ 的动态补给箱。碰撞体和[箱体网格](../game/runtime/planet_cargo.cpp)共用尺寸。超过 24 m 暂存状态，回到 18 m 内且覆盖就绪后恢复。新一次着陆重新布置。攀爬探针沿实际倾斜墙面寻顶，目标可为稳定支撑刚体。移动、换形或槽位复用导致目标失效时在最后有效位置中止。
-5. 角色快照通过三页 `CharacterExchange` 发布。摄像机和动画驱动在渲染帧借阅同一页，按 `FrameTiming::alpha` 插值，`YawSample` 只叠加尚未消费的偏航。星球镜臂设为 4.15 m。第三人称使用存档档案或种子生成的档案，按实际腿长求双足 IK，通过 `Pose::motion` 和 `xiangzhou::avatar` 生成蒙皮网格。HUD 显示动作和视角。草木与散布装饰石没有独立碰撞体，地形岩坎和补给箱可交互。相机球扫覆盖静态地形。
+5. 角色快照通过三页 `CharacterExchange` 发布。摄像机和动画驱动在渲染帧借阅同一页，按 `FrameTiming::alpha` 插值，`YawSample` 只叠加尚未消费的偏航。星球镜臂设为 4.15 m。第三人称使用存档档案或种子生成的档案，按实际腿长求双足 IK，通过 `Pose::motion` 更新每帧调色板，驱动常驻蒙皮网格。HUD 显示动作和视角。草木与散布装饰石没有独立碰撞体，地形岩坎和补给箱可交互。相机球扫覆盖静态地形。
 6. `WorldSave` 保留已有格式。街区之外 `grounded=false`，保存球面方向、航向、观察高度、俯仰、视角模式、角色档案及环境。重新进入地表时在当前活动地面或平衡吃水线安放角色。瞬时跳跃、下潜深度、速度和箱体状态不跨会话保存。
 
-### DX12 复现与验收
+### 首次接入的 DX12 复现与验收（CPU 蒙皮）
 
 Windows x64、MSVC 19.52、Ninja Release，NVIDIA GeForce GTX 1050 Ti（4004 MiB，驱动 32.0.15.6094）。以下 PowerShell 命令使用已配置好依赖的 DX12 预设。截图在真实 Planet 会话中等待活动集就绪，重放固定步输入并提交末帧，`--terrain-only` 关闭聚落生成。默认星球种子、无存档。每次运行检查最终动作，收镜、推力和潜水另有结果断言。
 
@@ -281,6 +281,41 @@ foreach ($case in 'hill','wade','swim','dive','jump','crouch','mantle','before',
 
 **帧时间对照**　使用 `--planet --site walk --headless --terrain-only --frames 120 --size 1120x720 --weather clear --hour 15.2 --planet-stats <csv>`，第二次增加 `--planet-play`。从各次 120 个 run 帧去掉前 20 帧，余下 100 帧取第 95 个有序样本。固定观察的整帧 / GPU p95 为 28.99 / 27.01 ms，第三人称地表静止时为 57.90 / 28.79 ms。原始数据见 `build/pc-flight.csv` 和 `build/pc-surface.csv`。视角、蒙皮网格生成和上传、可见物及 HUD 同时变化，差值不能单独归因于物理内核。输入与模拟解耦，本机全场景未达稳定 60 fps。此次在 DX12 离屏读取真实 GPU 画面，未测窗口连续手操、端到端显示延迟、CachyOS、Vulkan 运行时或新增接入层的 Sanitizer。
 
+## Planet 顶点蒙皮与实机复测
+
+代码候选 `be11a1e`。角色外观固定在一次地表会话内。[Model::bind](../game/character/model.cpp) 只在建立角色时对选中的身体、衣物和发型应用形变、焊接法线、重建 UV 切线与烘焙肤色材质。地表通过 `Frame::residentMeshes` 持有不可变网格，切换第一人称或收镜隐藏角色时仍然保留。恢复第三人称时沿用相同指针。局部玩家作为镜头主体整体提交，避免按未变形部件的包围盒剔除摆动肢体或影子。
+
+每帧 `Model::joints` 用父关节变换确定子关节中心，合成旋转后直接写入预分配矩阵。手腕和手指的放松姿态相对肘部缓存，只有非坐姿且步态权重为零时复用，手臂仍按当帧运动。步态、潜泳、攀爬、骨盆和双腿 IK 都由原动画驱动。档案变化时重算关节原点与放松手形。调色板已转换到 Z 向上的角色空间，使用到下一次求值之前。每个可见角色向帧数组追加 45 个矩阵，颜色、阴影和发丝绘制共用这个范围。
+
+CPU `Model::evaluate` 仍提供完整顶点读回，保留无 motion 预览的最低点对齐。按本轮确认，CPU 法线和切线改用绑模空间焊接后逐顶点变换，原来关节附近按变形三角形重算的光照数据会变化。[CharacterSkinning](../tests/character_skinning.cpp) 在两份档案、站立、行走、蹲伏、游泳、攀爬和不对称 IK 姿态上逐顶点比较 CPU 输出与着色器数学公式。共 1,078,698 次比较，最大位置误差 9.889×10⁻⁷ m，法线和切线最小点积 0.999999702 和 0.999999762。此项对照在 CPU 执行，GPU 另用真实渲染验收。另测非法索引、非有限权重、调色板越界以及移动和切换视角时的常驻对象、主体与发丝提交。
+
+### 复现与结果
+
+```powershell
+./build/dx12/omg_runtime.exe --planet --planet-play --site walk --headless --terrain-only `
+    --frames 120 --size 1120x720 --weather clear --hour 15.2 --planet-stats build/skin.csv
+./build/dx12/omg_runtime.exe --planet --planet-play --surface-replay hill --headless --terrain-only `
+    --frames 58 --size 1120x720 --weather clear --hour 15.2 --planet-stats build/skin-walk.csv
+```
+
+同机 GTX 1050 Ti，DX12 Release，性能采样关闭验证层和回读。第一条与原站点一致，三次独立进程各取后 100 个 run 帧。p50 为中位数，p95 取排序第 95 项。第二条在同一星球把 58 步输入分配到 58 帧实际绘制，用于核对持续移动的上传量。单张 `--capture` 依旧直接绘制末姿态。
+
+| walk 站点 | 整帧 p50 / p95 (ms) | GPU p50 / p95 (ms) | 骨骼 p50 / p95 (µs) |
+| --- | ---: | ---: | ---: |
+| 上轮 CPU 原始记录 | 43.36 / 57.90 | 28.09 / 28.79 | 未单列 |
+| 本轮改动前复跑，开启额外帧剖析 | 43.49 / 52.30 | 28.37 / 29.16 | 未单列 |
+| GPU 第 1 轮 | 29.15 / 30.71 | 27.63 / 28.53 | 4.55 / 8.3 |
+| GPU 第 2 轮 | 28.60 / 29.93 | 27.42 / 28.52 | 4.30 / 7.7 |
+| GPU 第 3 轮 | 29.06 / 30.70 | 27.59 / 28.38 | 5.10 / 8.4 |
+
+对照日志为 `build/pc-surface.csv`、`skin-base.csv` 和 `skin-hands-{1,2,3}.csv`。首次构建 11 个网格，顶点和权重共上传 8,930,164 B，不含索引和材质。其后各帧 `skin_mesh_builds=0`、`skin_upload_bytes=0`、`palette_bytes=2880`。三轮后 100 帧的 `hud_builds` 和 `bed_builds` 均为零。HUD 按文字、模式、分辨率变化重建，水下床面按活动集更新缓存，未对两者做推测性改写。
+
+**时延范围**　`joint_us` 计量 `Model::joints` 调用的墙钟时间，包含函数自身的缓存访问和可能的线程调度。三轮站点测试 p95 均低于 10 µs，采样期最大 11.7 µs。单独对非零步态和游泳混合姿态连续推进相位，每轮 10,000 次，三轮 p95 为 2.2 / 2.4 / 3.1 µs（本地 `build/skin-rig-check.cpp`、`build/skin-micro.txt`）。整帧时间仍有长尾，站点样本最大 395.5 ms。
+
+**移动回放**　DX12 三轮 hill 回放各走 3.137 m，首帧后 57 帧均零角色网格重建、零角色顶点和权重上传，每帧调色板 2,880 B。骨骼平均每帧 6.30–6.71 µs，p95 为 10.7 / 11.8 / 10.1 µs，未达到每帧严格低于 10 µs 的上限。移动期间活动集从代次 2 变至 5，整帧 p50 为 24.97–25.95 ms，少数慢帧使 p95 达到 192.66–222.40 ms。这些慢帧的角色上传和 HUD、床面重建计数仍为零，尚未隔离其他成本。Vulkan 同一山坡 58 帧也通过上传量核对。统计见 `build/skin-summary.csv`，包括 `skin-handswalk.csv`、`skin-walk2.csv`、`skin-walk3.csv` 和 `skin-vk-hill.csv`。Vulkan 验证时还有其他任务在运行，不作性能对比。
+
+**回归与画面**　Windows x64 Release 独立正序和乱序各 210/210，原 206 项无缺失。DX12 预设 19/19。两后端各 20 个 SPIR-V 模块通过 Vulkan 1.3 校验，Windows Vulkan 使用同一 GTX 1050 Ti 跑过核心和同步验证。DX12 调试层未报验证错误，仍有原清屏优化值提示。复用本章截图命令，把输出目录改为 `build/planet-skinning-captures/`。逐张查看 hill、swim、dive、jump、crouch、mantle、push、arm、wade、before 十张 PNG。坡地和站立投影衔接，起跳时阴影与抬腿姿态相符，屈膝、攀箱、推箱和水中动作未见关节撕裂、爆点、光照反转或头发分离。收镜图中靴子被草遮挡。截图只能验证可见部分，未做逐像素阴影误差量测、窗口手操、Linux 或本轮 Sanitizer 验证。
+
 ## 五个容易出错的地方
 
 1. **折痕死锁**。交替投影到两堵墙会反复引入入墙分量。保留第一法线，第二面约束到交线。先用支承平面排除共面切向运动，防止内部边抢先命中。
@@ -295,7 +330,7 @@ foreach ($case in 'hill','wade','swim','dive','jump','crouch','mantle','before',
 
 ```bash
 targets="omg_planet_character_tests omg_presentation_tests omg_xiangzhou_character_tests omg_xiangzhou_profile_tests omg_gltf_character_tests omg_coupling_tests omg_locomotion_tests omg_character_tests omg_physics_tests omg_rigid_tests omg_streaming_tests omg_island_tests omg_home_tests omg_planet_tests"
-filter='PlanetCharacter|PlanetStreaming|CharacterPresentation|CharacterCoupling|CharacterLocomotion|CharacterKernel|Physics|Interior|PlanetTerrain|^xiangzhou\.(character|profile)$|^gltf_character$'
+filter='CharacterSkinning|PlanetCharacter|PlanetStreaming|CharacterPresentation|CharacterCoupling|CharacterLocomotion|CharacterKernel|Physics|Interior|PlanetTerrain|^xiangzhou\.(character|profile)$|^gltf_character$'
 cmake --preset release
 cmake --build --preset release --target $targets omg_character_bench
 ctest --preset release --no-tests=error -R "$filter"

@@ -1947,8 +1947,35 @@ owner = "rendering-engineer"
 implementer = "rendering-engineer"
 input = "c1e8ca1，Planet 地表角色与既有 CPU 蒙皮"
 output = "常驻角色网格、共享蒙皮 ABI 和骨骼调色板"
-paths = ["engine/renderer", "engine/resources/gltf_character.cpp", "engine/rhi", "game/character", "game/runtime/planet_surface.cpp", "game/runtime/planet_surface.hpp", "game/runtime/planet_session.cpp", "shaders", "tools/shader_build.py", "tests/character_skinning.cpp", "CMakeLists.txt", "docs/CHARACTER_CONTROLLER.md"]
+paths = ["CMakeLists.txt", "docs/CHARACTER_CONTROLLER.md", "docs/RENDERING.md", "engine/renderer/frame.hpp", "engine/renderer/mesh.hpp", "engine/resources/gltf_character.cpp", "engine/resources/gltf_character.hpp", "engine/rhi/device.hpp", "engine/rhi/dx12/backend.hpp", "engine/rhi/dx12/pipeline.cpp", "engine/rhi/dx12/resources.hpp", "engine/rhi/dx12/scene.cpp", "engine/rhi/scene_data.hpp", "engine/rhi/vulkan/context.cpp", "engine/rhi/vulkan/mesh_buffers.hpp", "engine/rhi/vulkan/mesh_upload.hpp", "engine/rhi/vulkan/scene_bindings.hpp", "engine/rhi/vulkan/scene_gpu.cpp", "engine/rhi/vulkan/scene_pipeline.hpp", "engine/rhi/vulkan/scene_textures.hpp", "game/character/model.cpp", "game/character/model.hpp", "game/runtime/planet_session.cpp", "game/runtime/planet_surface.cpp", "game/runtime/planet_surface.hpp", "shaders/common/skinning.glsl", "shaders/material/mesh.vert", "shaders/shadow/shadow.vert", "tests/character_skinning.cpp", "tests/planet_character.cpp", "tools/shader_build.py"]
 depends = ["OMG-CHARACTER-005"]
 acceptance = ["顶点一致性", "常驻上传统计", "双后端验证", "DX12 实机回放和性能"]
 branch = "codex/omg-character-001"
-status = "In Progress"
+candidate = "be11a1ee8782970e30e056e2567a30c90b8b78127fa83657e8a19af63d21e494"
+status = "Completed"
+
+[task.gate.build]
+result = "passed"
+evidence = "be11a1e，Windows x64 MSVC 19.52 Ninja Release，DX12 与 Vulkan omg_runtime 已构建。build/skin-hands.log、skin-final-build.log、skin-vk-final.log。"
+
+[task.gate.test]
+result = "passed"
+by = "test-engineer"
+evidence = "be11a1e，独立正序和乱序各 210/210，原 206 项按名核对无缺失。1,078,698 顶点公式对比最大位置差 9.889e-7 m。build/skin-qa-results.txt 与对应 JUnit。集成方另跑 DX12 19/19 及十张 Planet PNG 目视。"
+
+[task.gate.review]
+result = "passed"
+by = "independent-code-reviewer"
+evidence = "be11a1e，复审核对同源双后端、围栏与缓存、关节中心合成和手腕、手指局部变换复用。补齐主体、发丝实际提交及常驻网格关联断言，无阻断。"
+
+[task.gate.static]
+result = "passed"
+evidence = "git diff --check c1e8ca1..be11a1e 通过。两个后端各 20 个模块通过 spirv-val --target-env vulkan1.3 与散列核对，build/skin-spirv.log。全量编译存在原有转换警告，最终增量未发现新增警告。"
+
+[task.gate.interface]
+result = "passed"
+evidence = "be11a1e，保留 CPU 顶点读回，法线切线按用户确认同步为绑模变换。静态顶点 68 B，蒙皮独立 24 B。DX12 调试层与 Vulkan 同步验证无错误，DX12 保留清屏优化值提示。build/skin-vk-hill.log、planet-skinning-captures/。"
+
+[task.gate.performance]
+result = "passed"
+evidence = "be11a1e，build/skin-summary.csv，GTX 1050 Ti，walk 站点三轮各 120 取后 100，整帧 p95 29.93–30.71 ms，骨骼 p95 7.7–8.4 µs。首帧后重建与顶点上传均为零，调色板 2880 B/帧。额外移动场景骨骼 p95 10.1–11.8 µs，不能保证所有帧均低于 10 µs，另有整帧尖峰，见 docs/CHARACTER_CONTROLLER.md。"
