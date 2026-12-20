@@ -600,5 +600,19 @@
       "nor_gl": "fdfb9fe192d438176508290fe873e181d88c5e6444a43bbab2ec156c9a78aa33",
       "arm": "e21a6758bb84ffce7baf0dd5937f77fa9e40c94d4d6b779097b1c5dd6189d81b"
     }
+  },
+  "vehicle_rubber": {
+    "id": "rubber_tiles",
+    "authors": [
+      "Amal Kumar"
+    ],
+    "max": 16384,
+    "side": 512,
+    "input": 4096,
+    "files": {
+      "Diffuse": "722d3d5e26921bc9bab71b529dda5469ce3bc63daa807eb80e4c08f5b205fdeb",
+      "nor_gl": "16ba80bf70628c1cf6d1d211038be518ebbe16959b3c370c1b970b2540c8d424",
+      "arm": "044b5be4a0fa5d659c3167a730d83e88f39d7287d6e1c66c63f2ada8a792033d"
+    }
   }
 }

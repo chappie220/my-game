@@ -27,6 +27,9 @@ CITY = {"asphalt", "paver", "curb", "redBrick", "greyBrick", "cement", "limeston
         "timber", "steel", "roofGravel", "roofTile"}
 INTERIOR = {"interior_parquet", "interior_oak", "interior_walnut", "interior_plaster",
             "interior_linen", "interior_rug", "interior_leather", "interior_stone", "interior_tile"}
+VEHICLE = {"vehicle_rubber"}
+# Coordinates of 896-square unjointed patches in the pinned 4K scans.
+SLABS = {"interior_stone": (336, 2944), "vehicle_rubber": (1088, 1600)}
 
 
 def fetch(path, url, offline):
@@ -175,13 +178,12 @@ def card(name, images, size):
     return canvas, byte(255 * opacity)
 
 
-def slab(image):
+def slab(image, x, y):
     import numpy as np
     from PIL import Image
 
-    # Isolate one unjointed 896² section of marble_01 4k. Crossfade 128 pixels
-    # at the wrap of each axis with the same registration for all nine channels.
-    pixels = np.asarray(image.crop((336, 2944, 1232, 3840)), dtype=float)
+    # Crossfade at the wrap of each axis, with the same registration for all channels.
+    pixels = np.asarray(image.crop((x, y, x + 896, y + 896)), dtype=float)
     t = np.linspace(0, 1, 128)[:, None, None]
     t = t * t * (3 - 2 * t)
     for _ in range(2):
@@ -200,8 +202,8 @@ def bake(name, record, source, dest):
     else:
         if name == "rings":
             source = {k: im.crop((2233, 83, 2397, 247)) for k, im in source.items()}
-        elif name == "interior_stone":
-            source = {k: slab(im) for k, im in source.items()}
+        elif name in SLABS:
+            source = {k: slab(im, *SLABS[name]) for k, im in source.items()}
         # In the source increasing GL +Y points up the image. OMG's V increases
         # with row number, so reverse the rows of all channels, retaining green.
         rgb = np.concatenate([np.asarray(source[k].resize((side, side), Image.Resampling.LANCZOS),
@@ -251,10 +253,10 @@ def bake(name, record, source, dest):
 
 def provenance(lock):
     lines = [
-        "# Planet 自然、城市与室内材质来源",
+        "# Planet 自然、城市、室内与载具材质来源",
         "",
         "全部源图来自 [Poly Haven](https://polyhaven.com/)，适用 [CC0](https://polyhaven.com/license)。",
-        "离线工具 fetch_polyhaven_assets.py v4 用[官方文件 API](https://polyhaven.com/our-api) 获取 JPEG 和位移 PNG。sources.json 固定输入通道和原文件 SHA-256。",
+        "离线工具 fetch_polyhaven_assets.py v5 用[官方文件 API](https://polyhaven.com/our-api) 获取 JPEG 和位移 PNG。sources.json 固定输入通道和原文件 SHA-256。",
         "输入列为本次实际下载的图像尺寸，最大列为来源资产公布的最大尺寸。正方形图仅列边长，单位均为像素。",
         "",
         "|目录|Poly Haven ID|作者|最大|输入|输出|许可|",
@@ -279,6 +281,10 @@ def provenance(lock):
         "亚麻与地毯保留整幅织纹后重采样。台面从 4K marble_01 裁取无砖缝区域"
         " [336, 1232) × [2944, 3840)，分别对两轴重叠的 128 像素平滑拼接后缩放，三图同位。"
         "室内材质只在离线烘焙阶段下载，运行时读取本地 PNG。",
+        "载具轮胎与仪表软包复用同一组 vehicle_rubber。原素材为深色橡胶地砖 rubber_tiles，"
+        "从 4K 砖面裁取 [1088, 1984) × [1600, 2496)，避开砖缝，与石材共用 128 像素环绕拼接。"
+        "每块约 0.375 m，三张 512² RGBA8 含完整 mip 链共 4,194,300 B（约 4 MiB，未计驱动对齐）。"
+        "座椅、内衬与金属件使用原有 interior_leather、interior_linen、interior_rug 与 steel。",
         "地表八组 " + "、".join(sorted(TERRAIN)) + " 的 orm.a 存储同向的相对高度。"
         "将 Displacement 的第 1 至 99 百分位线性映射到 0–255，高处更亮，仅用于材质混合。"
         "其余 orm.a 恒为 255。",
@@ -287,13 +293,25 @@ def provenance(lock):
         "",
         "离线复验运行 python tools/fetch_polyhaven_assets.py --verify。"
         "首次重烘移除 --verify，已有原图缓存可指定 --offline。",
+        "仅重烘载具贴图可用 --vehicle-only。该选项先校验其他贴图的既有 SHA-256，再更新整包清单。",
     ])
     return "\n".join(lines) + "\n"
 
 
-def checksums(lock, dest):
+def checksums(lock, dest, retained=()):
+    if retained:
+        rows = (OUTPUT / "SHA256SUMS").read_text("ascii").splitlines()
+        hashes = {path: sha for sha, path in (row.split("  ", 1) for row in rows)}
     files = ["PROVENANCE.md", "sources.json"] + [f"{name}/{f}" for name in lock for f in PNG]
-    return "".join(f"{hashlib.sha256((dest / f).read_bytes()).hexdigest()}  {f}\n" for f in sorted(files))
+    entries = []
+    for path in sorted(files):
+        keep = path.partition("/")[0] in retained
+        base = OUTPUT if keep else dest
+        sha = hashlib.sha256((base / path).read_bytes()).hexdigest()
+        if keep and hashes[path] != sha:
+            raise ValueError(f"unmodified asset differs from lock: {path}")
+        entries.append(f"{sha}  {path}\n")
+    return "".join(entries)
 
 
 def publish(lock, stage, backup):
@@ -328,21 +346,23 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--cache", type=Path, default=BASE / "build/polyhaven")
     parser.add_argument("--offline", action="store_true")
-    parser.add_argument("--verify", action="store_true")
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument("--verify", action="store_true")
+    mode.add_argument("--vehicle-only", action="store_true", help="bake only the vehicle scans")
     args = parser.parse_args()
     sources = OUTPUT / "sources.json"
     lock = json.loads(sources.read_bytes())
-    if lock.keys() != TERRAIN | SOLIDS | CARDS | CITY | INTERIOR:
+    if lock.keys() != TERRAIN | SOLIDS | CARDS | CITY | INTERIOR | VEHICLE:
         raise ValueError("incomplete Poly Haven lock")
     for name, record in lock.items():
         if not re.fullmatch("[a-z0-9_]+", record["id"]):
             raise ValueError("invalid Poly Haven source ID")
-        if name in TERRAIN or name in CITY or name in INTERIOR:
+        if name in TERRAIN | CITY | INTERIOR | VEHICLE:
             channels = {"Diffuse", "nor_gl", "arm"}
             if name in TERRAIN:
                 channels.add("Displacement")
-            width = 4096 if name == "interior_stone" else 1024
-            side = 512 if name in INTERIOR else 1024
+            width = 4096 if name in SLABS else 1024
+            side = 512 if name in INTERIOR | VEHICLE else 1024
             if record["input"] != width or record["side"] != side or record["files"].keys() != channels:
                 raise ValueError(f"{name}: invalid Planet surface inputs")
         elif record["side"] not in (512, 1024) or record["input"] not in (1024, 2048, 4096):
@@ -358,12 +378,15 @@ def main():
     args.cache.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory(dir=OUTPUT.parent) as tmp:
         staged = Path(tmp)
-        for name, record in lock.items():
+        selected = sorted(VEHICLE) if args.vehicle_only else lock
+        for name in selected:
+            record = lock[name]
             bake(name, record, load(record, args.cache, args.offline), staged / name)
         (staged / "sources.json").write_bytes(sources.read_bytes())
         (staged / "PROVENANCE.md").write_text(provenance(lock), encoding="utf-8", newline="\n")
-        (staged / "SHA256SUMS").write_text(checksums(lock, staged), encoding="ascii", newline="\n")
-        publish(lock, staged, staged / "previous")
+        manifest = checksums(lock, staged, lock.keys() - selected)
+        (staged / "SHA256SUMS").write_text(manifest, encoding="ascii", newline="\n")
+        publish(selected, staged, staged / "previous")
 
 
 if __name__ == "__main__":
