@@ -147,6 +147,8 @@ struct Parcel {
 };
 enum class Use { House, Apartment, Shop, Office, Factory, Civic };
 enum class Roof { Gable, Flat, Hip };
+enum class WallRole : unsigned char { Frontage, StreetSide, Rear, Secondary, Gable };
+using WallRoles = std::array<WallRole,4>;
 struct Building {
   Id id{}, parcel{};
   Use use;
@@ -164,6 +166,8 @@ struct Building {
   // Metro frontage patterns can survive subdivision. Other buildings
   // derive their appearance from the current identity, including copies.
   std::optional<Id> designSeed{};
+  // Present only on surveyed Planet blocks. Indexed like the four footprint edges.
+  std::optional<WallRoles> walls;
   Id designKey() const { return designSeed.value_or(id); }
 };
 Blocks polygonize(const Layout &, const Graph &);
@@ -172,6 +176,7 @@ std::vector<Parcel> subdivide(const Layout &, const Graph &, const Blocks &,
                               const Survey &);
 std::vector<Building> construct(const Layout &, std::span<const Parcel>,
                                 const Survey &);
+void classifyFacades(std::span<Building>,const Graph &,std::span<const Parcel>);
 Mesh buildingMesh(const Building &, bool detailed);
 Mesh buildingMesh(const Building &, bool detailed, Id place);
 void finishBuildingMesh(Mesh &, const Building &, Id place);

@@ -15,6 +15,7 @@ std::string Request::key() const {
     auto up = *config.region->farmReserve;
     key += std::format("/farm/{}/{}/{}", up.x, up.y, up.z);
   }
+  if (planetFacades) key += "/frontage";
   if (deferPavement)
     key += "/paged";
   for (auto &[id, e] : edits.parcels)
@@ -113,6 +114,20 @@ Snapshot generate(const Request &r) {
   } else if ((layers & (Neighborhoods | Lots | Buildings | Networks)) ||
              (r.config.region && (layers & Districts))) {
     Survey sample = std::cref(*s.grid);
+    // Resolve the full neighbourhood before slicing the requested block.
+    // Demolished neighbours must not keep a side blind.
+    if (layers & (Buildings | Networks)) {
+      std::erase_if(s.buildings, [&](Building &b) {
+        auto it = r.edits.parcels.find(b.parcel);
+        if (it == r.edits.parcels.end())
+          return false;
+        auto rgb = it->second.rgb;
+        b.facade = glm::vec3(rgb >> 16, (rgb >> 8) & 255, rgb & 255) / 255.f;
+        return it->second.demolished;
+      });
+      if (r.planetFacades)
+        classifyFacades(s.buildings, s.graph, s.parcels);
+    }
     if (r.block) {
       std::erase_if(s.zones, [&](auto &z) { return z.block != *r.block; });
       std::erase_if(s.blocks.blocks, [&](auto &b) { return b.id != *r.block; });
@@ -136,14 +151,6 @@ Snapshot generate(const Request &r) {
 
       if (layers & (Buildings | Networks)) {
 
-        std::erase_if(s.buildings, [&](Building &b) {
-          auto it = r.edits.parcels.find(b.parcel);
-          if (it == r.edits.parcels.end())
-            return false;
-          auto rgb = it->second.rgb;
-          b.facade = glm::vec3(rgb >> 16, (rgb >> 8) & 255, rgb & 255) / 255.f;
-          return it->second.demolished;
-        });
         if (r.config.region) {
           Id beds = 0;
           for (auto &b : s.buildings)

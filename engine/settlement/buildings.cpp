@@ -4,6 +4,7 @@
 #include "engine/settlement/city_style.hpp"
 #include "engine/settlement/glazing.hpp"
 #include <algorithm>
+#include <cassert>
 #include <array>
 #include <cmath>
 #include <tuple>
@@ -886,6 +887,69 @@ struct Wall {
         panel(x, first * storey, width, height, finish, pier ? .24 : .055);
     }
   }
+  // Surveyed windows are explicit even at proxy range. A single analytic
+  // ribbon cannot encode asymmetric piers, set-backs and the entrance.
+  void surveyed(const Building &b, const Envelope &e, double length,
+                double storey, unsigned levels, bool detailed, Id seed) {
+    const bool near = detailed && !shell.proxy;
+    const double depth = e.wallThickness * .5;
+    if ((*b.walls)[wall] == WallRole::Gable) {
+      panel(0, 0, length, levels * storey, b.facade);
+      return;
+    }
+    std::vector<const Opening *> cuts;
+    for (unsigned k = 0; k < levels; ++k) {
+      const double y = k * storey;
+      cuts.clear();
+      if (!wall && !level && !k)
+        cuts.push_back(&e.entrance);
+      auto begin =
+          std::ranges::lower_bound(e.windows, level + k, {}, &Opening::floor);
+      for (auto it = begin; it != e.windows.end() && it->floor == level + k;
+           ++it)
+        if (it->wall == wall)
+          cuts.push_back(&*it);
+      auto start = [&](const Opening *w) {
+        return glm::dot(w->corners[0] - origin, u);
+      };
+      std::ranges::sort(cuts, {}, start);
+      double last = 0.;
+      for (auto *cut : cuts) {
+        const double x = start(cut);
+        const auto &pane = cut->corners;
+        const double width = glm::distance(pane[0], pane[1]);
+        const double sill = pane[0].z - origin.z - y;
+        const double head = pane[2].z - origin.z - y;
+        assert(x > last && head < storey);
+        panel(last, y, x - last, storey, b.facade);
+        const bool door = cut == &e.entrance;
+        if (!door)
+          panel(x, y, width, sill, b.facade);
+        panel(x, y + head, width, storey - head, b.facade);
+        auto finish = door ? glm::vec2(0, .65f) : glassFinish(b, seed);
+        // The shader supplies the optical frame for unrecessed proxies.
+        if (!near) {
+          panel(x, y + (door ? 0. : sill), width, head - (door ? 0. : sill),
+                door ? wood : glass, 0, finish);
+        } else {
+          shell.quad(pane[0], pane[1], pane[2], pane[3], door ? wood : glass,
+                     finish);
+          recess(pane, depth);
+          if (door) {
+            relief(x - .19, y + head, width + .38, .105, slate, .72);
+          } else {
+            relief(x - .064, y + sill - .076, width + .128, .076, trim, .09,
+                   stoneFinish);
+          }
+        }
+        last = x + width;
+      }
+      assert(last < length);
+      panel(last, y, length - last, storey, b.facade);
+      if (near && k + 1 < levels)
+        relief(0, y + storey - .15, length, .083, trim, .063, stoneFinish);
+    }
+  }
   static constexpr double doorWidth = 1.42;
   void bay(double x, double y, double span, double h, bool door, V facade,
            Id seed, bool shop, const Building &building, unsigned k,
@@ -1052,6 +1116,10 @@ void emit(const Building &b,bool detailed,Envelope *capture,Mesh &mesh,bool prox
       !(b.height > 0 && b.foundation > 0))
     throw std::invalid_argument("invalid building envelope");
   Shell shell{mesh,capture,proxy};
+  // The capture pass lays out storeys and the entrance without emitting
+  // glass. The mesh pass below consumes the finished survey schedule.
+  std::optional<Envelope> survey;
+  if (b.walls && !capture && !cap) survey=envelope(b,{});
   std::array<D, 4> p;
   for (unsigned i = 0; i < 4; ++i)
     p[i] = D(b.footprint[i], b.base);
@@ -1099,16 +1167,28 @@ void emit(const Building &b,bool detailed,Envelope *capture,Mesh &mesh,bool prox
       auto edge = p[(i + 1) % 4] - p[i];
       auto u = glm::normalize(edge);
       Wall wall{shell, p[i], u, glm::cross(u, up), start, i};
-      if (!part && !proxy)
+      if (!part && (!proxy || survey))
         wall.panel(0, -b.foundation, glm::length(edge), b.foundation, stone, 0,
                    cap ? glm::vec2(0, .65f) : stoneFinish);
       if (!proxy && !cap && detailed && b.roof == Roof::Flat && b.floors > 1) {
         const double top = storey * (end - start);
         wall.relief(0, top - .105, glm::length(edge), .105, slate, .15, metal);
       }
-      if (!cap)
+      if (cap) continue;
+      if (survey) {
+        wall.surveyed(b,*survey,glm::length(edge),storey,end-start,detailed,profile.seed);
+      } else if (b.walls) {
+        if (!i && !part) {
+          double left=(glm::length(edge)-Wall::doorWidth)*.5;
+          double right=left+Wall::doorWidth;
+          double depth=-capture->wallThickness*.5;
+          wall.opening(b,0,0,{wall.point(left,0,depth),wall.point(right,0,depth),
+                              wall.point(right,2.37,depth),wall.point(left,2.37,depth)},true);
+        }
+      } else {
         wall.facade(b, glm::length(edge), storey, end - start, i, !part, detailed,
                     profile.seed);
+      }
     }
     for (auto &q : p)
       q += up * (storey * (end - start));
@@ -1286,6 +1366,7 @@ Envelope envelope(const Building &b, const Utilities &utilities) {
   out.wallThickness = .21 + .15 * style.insulation + .04 * style.coastal;
   Mesh unused;
   emit(b,true,&out,unused);
+  if (b.walls) layOutWindows(out,b);
   for (const auto &net : utilities.networks)
     for (const auto &node : net.nodes)
       if (node.building && node.building == b.id)

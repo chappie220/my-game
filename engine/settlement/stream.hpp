@@ -24,6 +24,7 @@ struct Request {
   std::optional<Id> block;
   Changes edits;
   bool deferPavement{};
+  bool planetFacades{};
   std::string key() const;
 };
 struct Costs {

@@ -369,6 +369,7 @@ bool CivilizationSession::update(planet::FlightPose &state,
       request.config =
           d.place ? plan_->local(d.place) : plan_->landscape(d.region);
       request.deferPavement = true;
+      request.planetFacades = true;
     }
     targets.push_back({d.region, 100, request_});
   } else
