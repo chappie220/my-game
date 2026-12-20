@@ -419,6 +419,21 @@ vec3 harborRadiance(vec2 p,float clock,vec3 ray,vec3 sun,vec3 normal,float foam,
     return mix(body,vec3(.637,.776,.914),haze);
 }
 
+// Four Poly Haven charts share the existing material bindings. Mirror before
+// atlas addressing, not after. Keep the coarser trilinear tap inside its chart.
+void groundLayer(vec2 p, vec2 cell, float share, inout vec3 base, inout vec3 normal, inout vec3 orm) {
+    vec2 dx = dFdx(p), dy = dFdy(p);
+    vec2 slopeSign = 1.-2.*mod(floor(p),2.);
+    vec2 folded = .5+(fract(p)-.5)*slopeSign;
+    float border = clamp(max(length(dx),length(dy)),.5/1024.,.49);
+    vec2 st = .5*(cell+clamp(folded,vec2(border),vec2(1.-border)));
+    float lod = min(9.,log2(border*1024.));
+    base += share*textureLod(albedoMap,st,lod).rgb;
+    vec3 relief = 2.*textureLod(normalMap,st,lod).xyz-1.;
+    normal += share*vec3(relief.xy*slopeSign,relief.z);
+    orm += share*textureLod(ormMap,st,lod).rgb;
+}
+
 void main() {
     vec3 geom = unitVector(n);
     vec3 T = unitVector(t.xyz - geom * dot(t.xyz, geom));
@@ -506,7 +521,26 @@ void main() {
         orm=w.x*texture(ormMap,p.yz)+w.y*texture(ormMap,p.xz)+w.z*texture(ormMap,p.xy);
         mapped=2.*(w.x*texture(normalMap,p.yz).xyz+w.y*texture(normalMap,p.xz).xyz+w.z*texture(normalMap,p.xy).xyz)-1.;
     }
-    if (meadow || forest) {
+    if (forest) {
+        float elevation = (surfaceData.y-1.)*65536.;
+        float incline = length(cross(geom,scene.sky.xyz));
+        float outcrop = smoothstep(.17,.48,incline+.09*field2(uv*.54));
+        float beach = (1.-smoothstep(6.,59.,elevation))*(1.-outcrop);
+        float litter = smoothstep(-.05,.49,field2(uv*.20)+.38*field2(uv*.61));
+        float turf = 1.-outcrop-beach;
+        vec3 color=vec3(0.), data=vec3(0.);
+        mapped=vec3(0.);
+        groundLayer(uv,vec2(0.,0.),turf*(1.-litter),color,mapped,data);
+        groundLayer(uv*1.5+.39,vec2(1.,0.),turf*litter,color,mapped,data);
+        groundLayer(uv*1.25,vec2(0.,1.),beach,color,mapped,data);
+        groundLayer(uv*.75+.28,vec2(1.,1.),outcrop,color,mapped,data);
+        // Carry through the planet's chlorophyll term below the grass canopy.
+        float green = smoothstep(-.11,.08,vertexColor.g-vertexColor.r);
+        color *= mix(vec3(1.),vec3(.49,.89,.57),green*turf*(1.-.75*litter));
+        albedoSample=vec4(color,1.);
+        orm=vec4(data,1.);
+    }
+    if (meadow) {
         // A second, rotated chart interrupts repetitions in the litter.
         // Transform the horizontal normal components back to the first chart.
         const mat2 rotation = mat2(.6,.8,-.8,.6);
@@ -726,11 +760,10 @@ void main() {
         if (forest) {
             // Fade by range. Screen-space derivatives change abruptly along
             // shallow terrain, even between neighbouring fragment quads.
-            float terrainSlope = length(cross(geom,scene.sky.xyz));
-            float cover = smoothstep(.018,.17,field.z)*land*(1.-smoothstep(.12,.46,terrainSlope))
-                        * (1.-smoothstep(54.,145.,length(world)));
+            float cover = land*(1.-smoothstep(54.,145.,length(world)))
+                        * (1.-smoothstep(.55,.79,vertexColor.b));
             float damp = .89-.31*wet;
-            vec3 litter = albedoSample.rgb * mix(vec3(1.),vec3(1.32,.71,.5),field.w);
+            vec3 litter = albedoSample.rgb * mix(vec3(1.),vec3(1.32,.71,.5),field.w*soil*smoothstep(12.,80.,elevation));
             albedo = mix(albedo,litter*damp*(1.+.43*field2(uv*.74)),.97*cover);
             soilCoverage = cover*(1.-field.y);
             N = unitVector(mix(geom,N,soilCoverage));

@@ -1,4 +1,5 @@
 #include "game/runtime/surface_maps.hpp"
+#include "game/runtime/nature_maps.hpp"
 #include <algorithm>
 #include <cmath>
 #include <numbers>
@@ -297,6 +298,38 @@ Material claddingMap() {
     return f.publish();
 }
 } // namespace
+
+const Material &planetGround() {
+    static const auto atlas = [] {
+        auto sheet = [](bool color) {
+            return std::make_shared<TextureImage>(2 * side, 2 * side, color, false,
+                                                  std::vector<uint8_t>(16 * side * side));
+        };
+        auto base = sheet(true), normal = sheet(false), orm = sheet(false);
+        unsigned slot = 0;
+        for (auto name : {"meadow", "forest", "shore", "scree"}) {
+            auto material = planetMaterial(name, side);
+            auto copy = [&](TextureImage &dest, const TextureImage &src) {
+                for (int y = 0; y < side; ++y) {
+                    auto row = (slot / 2 * side + y) * 2 * side + slot % 2 * side;
+                    std::copy_n(src.rgba.data() + 4 * y * side, 4 * side, dest.rgba.data() + 4 * row);
+                }
+            };
+            copy(*base, *material.albedoMap);
+            copy(*normal, *material.normalMap);
+            copy(*orm, *material.ormMap);
+            ++slot;
+        }
+        Material m;
+        m.roughness = m.albedoWeight = m.normalScale = 1.f;
+        m.albedoMap = base;
+        m.normalMap = normal;
+        m.ormMap = orm;
+        m.validate();
+        return m;
+    }();
+    return atlas;
+}
 
 const Material &cladding() {
     static const auto value=claddingMap();

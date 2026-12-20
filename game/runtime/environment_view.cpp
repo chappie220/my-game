@@ -225,7 +225,7 @@ void EnvironmentView::terrain(Frame &f, size_t first, const planet::Terrain &t) 
         auto &d = f.draws[i];
         d.climate = field;
         if (t.patch.tile.level>=15)
-            d.material = meadow();
+            d.material = planetGround();
         d.material.ao =
             .06f + .94f * glm::smoothstep(-.15f, .22f,
                                           float(glm::dot(glm::normalize(t.origin), D(f.light.direction))));
