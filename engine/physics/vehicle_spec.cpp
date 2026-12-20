@@ -141,7 +141,7 @@ VehicleSpec electricSedan() {
     displacement(s, .38f, 3.35f, -.13f);
     s.buoyancy.floodDepth = .42f;
     s.buoyancy.floodSeconds = .45f;
-    cabin(s, 2, -.18f, .56f);
+    cabin(s, 2, -.095f, .616f);
     return s;
 }
 VehicleSpec trailSuv() {
@@ -176,7 +176,7 @@ VehicleSpec trailSuv() {
     d.keys = 5;
     displacement(s, .48f, 4.35f, -.18f);
     s.buoyancy.intakePoint.z = -.10f;
-    cabin(s, 2, -.13f, .61f);
+    cabin(s, 2, -.10f, .611f);
     return s;
 }
 VehicleSpec utilityTruck() {
@@ -255,11 +255,11 @@ VehicleSpec cityBus() {
     s.doorCount = 2;
     s.doors[0] = {{5.52f, -1.24f, -.24f}, {0, 0, 1}, 1.18f, 1.05f, 2.04f};
     s.doors[1] = {{1.32f, -1.24f, -.24f}, {0, 0, 1}, 1.18f, 1.05f, 2.04f};
-    s.seats = {{{{4.89f, .67f, -.83f}, 0},
-                {{3.02f, .82f, -.83f}, 0},
-                {{3.02f, -.82f, -.83f}, 0},
-                {{2.12f, .82f, -.83f}, 1}}};
-    s.sockets[0].position = {4.98f, .67f, -.07f};
+    s.seats = {{{{4.89f, .67f, -.715f}, 0},
+                {{2.47f, .82f, -.715f}, 0},
+                {{2.47f, -.82f, -.715f}, 0},
+                {{1.61f, .82f, -.715f}, 1}}};
+    s.sockets[0].position = {4.98f, .67f, -.004f};
     s.sockets[2].position = {-5.41f, 0, -.95f};
     s.cabin = detail::makeCabin(s);
     return s;
