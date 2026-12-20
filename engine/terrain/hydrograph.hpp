@@ -14,5 +14,7 @@ struct WaterColumn {
     float density;
 };
 std::optional<WaterColumn> waterColumn(const Definition &, glm::dvec3 radial);
+// Reuse the surface sampled on the same unit direction during ecological placement.
+std::optional<WaterColumn> waterColumn(const Definition &, glm::dvec3 radial, const Surface &);
 Terrain generateHydraulic(const Definition &, Patch);
 } // namespace omg::planet

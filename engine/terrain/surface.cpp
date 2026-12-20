@@ -393,7 +393,10 @@ Terrain buildTerrain(const Definition &world, Patch patch, bool hydraulic) {
 } // namespace
 
 std::optional<WaterColumn> waterColumn(const Definition &world, D radial) {
-    const auto s = sample(world, radial);
+    return waterColumn(world, radial, sample(world, radial));
+}
+
+std::optional<WaterColumn> waterColumn(const Definition &world, D radial, const Surface &s) {
     BasinSurvey survey;
     return column(world, radial, Plates(world.seed), s, survey);
 }
