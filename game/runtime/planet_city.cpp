@@ -5,6 +5,7 @@
 #include "game/runtime/city_maps.hpp"
 #include "engine/settlement/approach.hpp"
 #include <algorithm>
+#include <cassert>
 #include <format>
 
 namespace omg::settlement::walkable {
@@ -204,40 +205,90 @@ void PlanetCity::restore(const planet::DistrictState& d,env::Outdoor outside) {
 }
 
 namespace omg::settlement::walkable {
-void PlanetCity::visitHome(env::Outdoor outside) {
-    // Spawn on a real frontage, then exercise the same door, stair collision
-    // and indoor air network as interactive play.
+std::optional<StreetShot> PlanetCity::visitHome(env::Outdoor outside,std::string_view site) {
+    using city::home::Purpose;
+    using Q=city::Point;
+    // Stable survey bookmarks. Travel is via the normal player, not a pose load.
+    constexpr auto house=5951801644940649434ull;
+    struct Stop { std::string_view site; city::Id address; Purpose use; };
+    constexpr Stop stops[]{
+        {"living_room",house,Purpose::Living}, {"interior_closeup",house,Purpose::Living},
+        {"bedroom",house,Purpose::Bedroom}, {"kitchen_dining",house,Purpose::Kitchen},
+        {"shop_interior",62714716715079416ull,Purpose::Shop},
+        {"study_or_office",house,Purpose::Study}, {"door_transition",house,Purpose::Hall}
+    };
+    const auto stop=std::ranges::find(stops,site,&Stop::site);
+    assert(site.empty() || stop!=std::end(stops));
     for(const auto& [id,lot]:homes_->lots()) {
-        if(lot.building->use!=city::Use::Apartment && lot.building->use!=city::Use::House) continue;
+        if(!site.empty()) {
+            if(id!=stop->address) continue;
+        } else if(lot.building->use!=city::Use::Apartment && lot.building->use!=city::Use::House) continue;
         const auto& plan=homes_->residence(id).plan;
         if(plan.levels.empty()) continue;
         const auto x=plan.doors.front().closed.center().x;
-        const auto start=plan.world({x,-2.75,0});
-        auto p=roam.local(city::Point(start),start.z);
+        auto local=[&](D q) {
+            auto pos=plan.world(q);
+            return roam.local(Q(pos),pos.z);
+        };
+        auto p=local({x,-2.75,0});
         if(std::hypot(p.x,p.y)<100.) continue;
         const auto direction=point(glm::transpose(axes_)*D(plan.y,0));
         if(!approach(p,direction,outside) || homes_->nearby()!=id)
             throw std::runtime_error("surveyed entry apron is obstructed");
         constexpr double dt=1./60.;
-        const auto advance=[&](double target){
-            for(int i=0;i<300;++i) {
-                const double remaining=target-plan.local(homes_->session().feet).y;
-                if(remaining<.001) return;
-                city::home::Intent in;
-                in.move.y=std::min(1.,remaining/(1.82*dt));
-                step(in,dt,outside,dt);
+        auto at=[&]{return Q(plan.local(homes_->session().feet));};
+        const auto advance=[&](Q target){
+            for(int i=0;i<600;++i) {
+                const auto delta=target-at();
+                if(glm::length(delta)<.001) return;
+                step({.move=delta/(1.82*dt)},dt,outside,dt);
             }
-            throw std::runtime_error(std::format("blocked survey entry {} at y={}",id,plan.local(homes_->session().feet).y));
+            throw std::runtime_error(std::format("blocked survey entry {} at {},{} to {},{}",id,at().x,at().y,target.x,target.y));
         };
-        advance(-1.5);
-        step({.tilt=-.21,.use=true},dt,outside,dt);
-        for(int i=0;i<60;++i) step({},dt,outside,dt);
+        auto use=[&](double turn) {
+            step({.turn=turn,.tilt=-.21,.use=true},dt,outside,dt);
+            for(int i=0;i<60;++i) step({},dt,outside,dt);
+            if (!site.empty()) step({.turn=-turn,.tilt=.21},dt,outside,dt);
+        };
+        advance({x,-1.5});
+        use(0);
         if(homes_->session().homes.at(id).doors.front()!=1.)
             throw std::runtime_error("survey entrance did not open");
-        advance(1.65);
+        if(site=="door_transition") return std::nullopt;
+        advance({x,1.65});
         if(!homes_->room()) throw std::runtime_error("survey replay did not reach the hall");
         log(LogLevel::info,std::format("[SurveyHome] entered={} rooms={} levels={}",id,plan.rooms.size(),plan.levels.size()));
-        return;
+        if(site.empty()) return std::nullopt;
+        const auto room=std::ranges::find(plan.rooms,stop->use,&city::home::Room::purpose);
+        if(room==plan.rooms.end()) throw std::logic_error("missing bookmarked room");
+        if(room->floor) {
+            const auto& stair=plan.stairs.front();
+            const auto mid=stair.well.center().x, foot=stair.well.lo.y-.48;
+            const auto landing=std::lerp(stair.landing,stair.well.hi.y,.47);
+            advance({mid+.59,foot});
+            advance({mid+.59,landing});
+            advance({mid-.59,landing});
+            advance({mid-.59,foot});
+        }
+        auto &door=*std::ranges::find(plan.doors,room->id,&city::home::Door::to);
+        auto q=Q(door.passage().center());
+        const double side=q.x<x?-1.:1.;
+        advance({x,q.y});
+        if(!initiallyOpen(plan,door)) use(-side*std::numbers::pi*.5);
+        advance(q+Q{side*.54,0});
+        if(homes_->room()!=room->id) throw std::runtime_error("room replay missed its door");
+        auto b=room->clear;
+        auto lens=D(at(),b.lo.z+1.55);
+        auto focus=b.center();
+        focus.x+=side*.62;
+        focus.z=b.lo.z+.86;
+        if(site=="interior_closeup") {
+            lens=glm::mix(lens,focus,.55);
+            lens.z=b.lo.z+.92;
+            focus.z=b.lo.z+.37;
+        }
+        log(LogLevel::info,std::format("[Indoor] site={} room={} eye={:.3f},{:.3f},{:.3f}",site,room->id,lens.x,lens.y,lens.z));
+        return StreetShot{local(lens),local(focus),site=="interior_closeup"?.85f:1.17f};
     }
     throw std::runtime_error("no surveyed house for replay");
 }

@@ -1159,7 +1159,18 @@ struct View::State {
             const auto wind=light->atmosphere.windPlanet;
             road={float(w.wetness),float(w.snowCover),float(w.glazeCover),wind.x,wind.y};
         }
-        if(window.headless()) {prepare(index);earlyReplay();}
+        if(window.headless()) {
+            if (cityView && planetHomeSite(config.site)) {
+                if (!visiting()) streetShot=cityView->visitHome(outside,config.site);
+                if (config.site=="door_transition" && index>=20 && index<120) {
+                    cityView->step({.move={0,1}},1./60.,outside,1./60.);
+                    if(index==119 && !cityView->room())
+                        throw std::runtime_error("door transition did not reach the hall");
+                }
+            }
+            prepare(index);
+            earlyReplay();
+        }
         if(light && !creator && !visiting() && walker.inside() && !air) coreClimate(airSeconds(t.fixedDelta));
         if(corner && window.headless() && !index && !stream.metrics().loads) {
             const Point apron{16.5,-13.8,0};

@@ -2,6 +2,7 @@
 #include "engine/persistence/world_save.hpp"
 #include "game/runtime/home_scene.hpp"
 #include "game/runtime/verge.hpp"
+#include "game/runtime/street_views.hpp"
 #include "game/settlement/planet_roam.hpp"
 #include "game/settlement/walkable_props.hpp"
 
@@ -32,7 +33,7 @@ public:
     const glm::mat4& weatherTransform() const { return local_; }
     glm::vec4 coverage() const;
     void draw(Frame&,double seconds);
-    void visitHome(env::Outdoor);
+    std::optional<StreetShot> visitHome(env::Outdoor,std::string_view site={});
     bool visiting() const { return visiting_; }
     Point feet() const;
     Point eye() const;

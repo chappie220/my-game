@@ -5,6 +5,13 @@
 #include <string_view>
 
 namespace omg::settlement::walkable {
+inline bool planetHomeSite(std::string_view name) {
+    constexpr std::string_view sites[]{"living_room","bedroom","kitchen_dining",
+        "shop_interior","study_or_office","interior_closeup","door_transition"};
+    for (auto site:sites)
+        if (name==site) return true;
+    return false;
+}
 // Fixed local camera poses in the actual landed district. These never move the walker.
 inline std::optional<StreetShot> planetStreetSite(std::string_view name) {
     struct Station { std::string_view name; StreetShot shot; };

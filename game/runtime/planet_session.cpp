@@ -58,7 +58,7 @@ bool playable(const RuntimeConfig &c) {
   return c.route == "fixed" && (c.surfacePlay || !c.frames);
 }
 Site startingSite(const RuntimeConfig &c) {
-  if (settlement::walkable::planetStreetSite(c.site))
+  if (settlement::walkable::planetStreetSite(c.site) || omg::settlement::walkable::planetHomeSite(c.site))
     return sites.at("globe");
   if (c.surfacePlay && c.site == "globe") {
     const auto site = replaySite(c.surfaceReplay);
