@@ -35,6 +35,9 @@ struct LocomotionInput {
     bool jump{}, climb{}; // press edges
     float swimVertical{}; // [-1,1], negative dives
     float yaw{};
+    // Without an analogue set point, use the selected gait's configured speed.
+    static constexpr float minPace = .65f, maxPace = 4.8f;
+    std::optional<float> paceSpeed;
 };
 struct LocomotionConfig {
     CharacterConfig body{};

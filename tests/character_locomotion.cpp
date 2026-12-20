@@ -1,4 +1,5 @@
 #include "engine/physics/character_locomotion.hpp"
+#include <algorithm>
 #include <cmath>
 #include <gtest/gtest.h>
 #include <limits>
@@ -169,6 +170,49 @@ TEST(CharacterLocomotion, GaitSpeedFrictionBrakingAndBoundaries) {
     auto invalid = c;
     invalid.swimExit = c.swimEnter;
     EXPECT_THROW(CharacterLocomotion({}, invalid), std::invalid_argument);
+}
+
+TEST(CharacterLocomotion, ContinuousPaceScalesStrideAndStrokeButKeepsDiveAuthority) {
+    Course course;
+    course.strip(-10, 0, 50, 0);
+    course.mount();
+    const auto view = course.scene.view();
+    const LocomotionConfig config;
+    const auto pool = [](float level) {
+        return LocomotionEnvironment{[level](D foot, V up, std::uint64_t) -> WaterResult {
+            const float depth = level - float(foot.z);
+            return Submerged{1, foot + D(up) * double(depth), up, depth,
+                             std::min(1.f, depth / 1.8f), {}, 1000.f};
+        }};
+    };
+    const auto shallow = pool(.45f), deep = pool(4.f);
+    for (const float pace : {.65f, 1.375f, 3.25f, 4.8f}) {
+        SCOPED_TRACE(pace);
+        CharacterLocomotion walker({}), crouched({}), wader({});
+        CharacterLocomotion swimmer({{0, 0, 2.65}});
+        LocomotionInput input{.move = {1, 0, 0}, .paceSpeed = pace};
+        auto low = input;
+        low.gait = Gait::Crouch;
+        for (int i = 0; i < 170; ++i) {
+            ASSERT_EQ(walker.step(view, field, dry, input).to, S::Grounded);
+            ASSERT_EQ(crouched.step(view, field, dry, low).to, S::Grounded);
+            ASSERT_EQ(wader.step(view, field, shallow, input).to, S::Wading);
+            ASSERT_EQ(swimmer.step(view, field, deep, input).to, S::Swimming);
+        }
+        EXPECT_NEAR(walker.controller().velocity().x, pace, .0001);
+        EXPECT_NEAR(crouched.controller().velocity().x, config.crouch * pace / config.jog, .0001);
+        EXPECT_NEAR(wader.controller().velocity().x, pace / (1 + config.drag * .25f), .003);
+        EXPECT_NEAR(swimmer.controller().velocity().x, config.swimThrust * pace / (config.drag * config.jog), .002);
+        input.swimVertical = -1.f;
+        for (int i = 0; i < 60; ++i)
+            ASSERT_EQ(swimmer.step(view, field, deep, input).to, S::Underwater);
+        EXPECT_LT(swimmer.controller().current().foot.z, 2.);
+    }
+    CharacterLocomotion player({});
+    for (float invalid : {.64f, 4.81f, std::numeric_limits<float>::quiet_NaN()})
+        EXPECT_THROW({ [[maybe_unused]] auto result = player.step(view, field, dry, {.paceSpeed = invalid}); },
+                     std::invalid_argument);
+    EXPECT_EQ(player.tick(), 0u);
 }
 
 TEST(CharacterLocomotion, CriticalSlopeCannotAlternateOrRearmJump) {

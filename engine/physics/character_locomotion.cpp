@@ -50,12 +50,16 @@ V approach(V current, V desired, float budget) {
 }
 
 V drive(const LocomotionConfig &c, State state, const Start &start, V velocity, V wish,
-        Gait gait, const Water &water, const FrictionQuery &query, std::uint64_t tick) {
+        const LocomotionInput &input, const Water &water, const FrictionQuery &query, std::uint64_t tick) {
     const float dt = c.body.fixedDelta;
     const V up = start.pose.up;
     const V current = tangent(velocity, up);
-    if (state == State::Airborne)
-        return approach(current, wish * c.sprint, dt * c.airControl * glm::length(wish));
+    const bool sprint = input.gait == Gait::Sprint;
+    const float pace = input.paceSpeed.value_or(sprint ? c.sprint : input.gait == Gait::Walk ? c.walk : c.jog);
+    if (state == State::Airborne) {
+        const float limit = sprint ? c.sprint : input.paceSpeed.value_or(c.sprint);
+        return approach(current, wish * limit, dt * c.airControl * glm::length(wish));
+    }
     if (state == State::Sliding) {
         // Keep existing downhill momentum. Limit only the steering increment.
         return current + wish * (c.airControl * dt);
@@ -63,8 +67,9 @@ V drive(const LocomotionConfig &c, State state, const Start &start, V velocity, 
     const float friction = query(start.pose.foot, up, tick);
     if (!(friction >= 0 && std::isfinite(friction)))
         throw std::invalid_argument("invalid support friction");
-    const float speed = start.pose.stance == Stance::crouching ? c.crouch :
-                        gait == Gait::Sprint ? c.sprint : gait == Gait::Walk ? c.walk : c.jog;
+    const float speed = start.pose.stance == Stance::crouching
+        ? c.crouch * (input.paceSpeed.value_or(c.jog) / c.jog)
+        : sprint && state != State::Wading ? c.sprint : pace;
     V target = wish * speed;
     if (state == State::Wading) {
         const float resistance = c.drag * water->immersion;
@@ -118,6 +123,8 @@ void CharacterLocomotion::validate(const LocomotionEnvironment &env, LocomotionI
     using namespace character_detail;
     if (!(glm::length(input.move) <= 1 + tolerance && std::abs(input.swimVertical) <= 1 &&
           std::isfinite(input.yaw) && input.gait >= Gait::Walk && input.gait <= Gait::Crouch &&
+          (!input.paceSpeed || (*input.paceSpeed >= LocomotionInput::minPace &&
+                                *input.paceSpeed <= LocomotionInput::maxPace)) &&
           env.water && env.friction))
         throw std::invalid_argument("invalid locomotion input or sampling contract");
 }
@@ -213,7 +220,10 @@ LocomotionResult CharacterLocomotion::advance(const rigid::StaticView &view, con
             if (input.jump)
                 action = Action::rejected;
             const float verticalThrust = mode == State::Underwater ? input.swimVertical : 0.f;
-            return swim(motor, *start, velocity + drift, wish, **water, c, gravity, verticalThrust);
+            // Scale the horizontal stroke only. Divers must retain enough vertical
+            // thrust to overcome buoyancy even at the slowest cruise setting.
+            const float stroke = input.paceSpeed.value_or(c.jog) / c.jog;
+            return swim(motor, *start, velocity + drift, wish * stroke, **water, c, gravity, verticalThrust);
         }
         const bool late = mode == State::Airborne && grace != 0;
         if (input.jump && !input.climb) {
@@ -226,7 +236,7 @@ LocomotionResult CharacterLocomotion::advance(const rigid::StaticView &view, con
                 action = Action::rejected;
             }
         }
-        V desired = drive(c, mode, *start, velocity, wish, input.gait, *water, env.friction, tick_);
+        V desired = drive(c, mode, *start, velocity, wish, input, *water, env.friction, tick_);
         if (mode == State::Airborne || mode == State::Sliding || action == Action::jumped)
             desired += drift;
         const float oldSpeed = controller_.support() == Support::grounded ? 0.f : glm::dot(velocity, pose.up);
