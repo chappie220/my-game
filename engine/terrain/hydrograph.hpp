@@ -16,5 +16,7 @@ struct WaterColumn {
 std::optional<WaterColumn> waterColumn(const Definition &, glm::dvec3 radial);
 // Reuse the surface sampled on the same unit direction during ecological placement.
 std::optional<WaterColumn> waterColumn(const Definition &, glm::dvec3 radial, const Surface &);
+// Both Planet render paths carry geological chart weights in the near vertex stream.
+Terrain generateFlight(const Definition &, Patch);
 Terrain generateHydraulic(const Definition &, Patch);
 } // namespace omg::planet

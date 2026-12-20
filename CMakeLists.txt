@@ -112,7 +112,7 @@ set(shader_sources debug/triangle.vert debug/triangle.frag material/mesh.vert
     material/mesh.frag material/home.frag postprocess/overlay.vert postprocess/overlay.frag
     shadow/shadow.vert shadow/coverage.frag shadow/shadow_cutout.frag postprocess/tone.vert postprocess/tone.frag
     postprocess/walk_tone.frag)
-set(shader_dependencies ${shader_sources} material/facade.glsl material/weather_surface.glsl
+set(shader_dependencies ${shader_sources} material/planet_ground.glsl material/facade.glsl material/weather_surface.glsl
     common/skinning.glsl material/wind.glsl postprocess/puddle.glsl postprocess/windshield.glsl common/scene.glsl common/draw.glsl common/coverage.glsl
     common/cutout.glsl common/film.glsl common/walk_coverage.glsl lighting/brdf.glsl lighting/atmosphere.glsl
     lighting/clouds.glsl lighting/celestial.glsl shadow/filter.glsl)

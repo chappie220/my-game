@@ -286,7 +286,18 @@ std::optional<WaterColumn> column(const Definition &world, D d, const Plates &pl
     return WaterColumn{WaterKind::river, 2, s.height, s.normal, glm::vec3(flow), 1000.f};
 }
 
-Terrain buildTerrain(const Definition &world, Patch patch, bool hydraulic) {
+// The near mesh has a 17x17 climate grid. Reuse its two UV floats as exact
+// 24-bit integers. mesh.vert unpacks all fields BEFORE raster interpolation.
+float chart(unsigned grid, float a, float b, float c, float d) {
+    static_assert(cells == 16);
+    const auto q = [](float v) { return unsigned(v * 31.f + .5f); };
+    return float(grid | q(a) << 5 | q(b) << 10 | q(c) << 15 | unsigned(d * 15.f + .5f) << 20);
+}
+
+enum class Survey { geometry, flight, hydraulic };
+Terrain buildTerrain(const Definition &world, Patch patch, Survey survey) {
+    const bool hydraulic = survey == Survey::hydraulic;
+    const bool charts = survey != Survey::geometry && patch.tile.level >= 15;
     world.validate();
     requirePrepared(world);
     patch.tile.validate();
@@ -300,12 +311,14 @@ Terrain buildTerrain(const Definition &world, Patch patch, bool hydraulic) {
     std::array<Surface, count> values;
     std::array<D, count> positions;
     std::array<double, count> depths{};
+    std::array<float, count> oceanBed{};
     BasinSurvey basin;
     for (unsigned i = 0; i < count; ++i) {
         const auto d = direction(patch.tile, i % stride, i / stride);
         const auto land = relief(world, d, plates);
         auto &s = values[i];
         s = evaluate(world, d, plates, land);
+        oceanBed[i] = float(std::min(0., land.bed));
         if (hydraulic) {
             if (const auto wet = column(world, d, plates, s, basin)) {
                 depths[i] = wet->kind == WaterKind::river
@@ -337,12 +350,19 @@ Terrain buildTerrain(const Definition &world, Patch patch, bool hydraulic) {
     for (unsigned i = 0; i < count; ++i) {
         const auto &s = values[i];
         glm::vec2 uv = glm::vec2(i % stride, i / stride) / float(cells);
+        float elevation = float(s.height);
+        if (charts) {
+            uv = {chart(i % stride, s.rock, s.soil, s.sand, s.ice),
+                  chart(i / stride, s.gravel, s.vegetation, s.incision, s.snow)};
+            // Keep the surface geometry at sea level. The signed bed in the
+            // optical band resolves the waterline even on mixed wet triangles.
+            elevation += std::max(-256.f, oceanBed[i]);
+        }
         mesh.vertices.push_back({glm::vec3(positions[i] - result.origin),
                                  glm::vec3(s.normal),
                                  s.color,
-                                 // The planet material band [1,1.5) carries the actual
-                                 // projected elevation for continuous bedding across tiles.
-                                 {s.water, 1.f + float(s.height) / 65536.f},
+                                 // Signed elevation in the near optical band.
+                                 {s.water, 1.f + elevation / 65536.f},
                                  uv,
                                  {glm::vec3(east(s.normal)), 1.f}});
         if (hydraulic) {
@@ -402,9 +422,12 @@ std::optional<WaterColumn> waterColumn(const Definition &world, D radial, const 
 }
 
 Terrain generate(const Definition &world, Patch patch) {
-    return buildTerrain(world, patch, false);
+    return buildTerrain(world, patch, Survey::geometry);
+}
+Terrain generateFlight(const Definition &world, Patch patch) {
+    return buildTerrain(world, patch, Survey::flight);
 }
 Terrain generateHydraulic(const Definition &world, Patch patch) {
-    return buildTerrain(world, patch, true);
+    return buildTerrain(world, patch, Survey::hydraulic);
 }
 } // namespace omg::planet

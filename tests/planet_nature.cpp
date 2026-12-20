@@ -24,6 +24,7 @@ bool tree(Element kind) { return kind == Element::canopy || kind == Element::sec
 TEST(PlanetNature, RawPngAndLinearChannels) {
     const auto &atlas = planetGround();
     ASSERT_EQ(atlas.normalMap->width,2048u);
+    ASSERT_EQ(atlas.normalMap->height,4096u);
     atlas.validate();
     EXPECT_TRUE(atlas.albedoMap->srgb);
     const auto moss = planetMaterial("mossy",512);
@@ -52,6 +53,75 @@ TEST(PlanetNature, RawPngAndLinearChannels) {
     fs::resize_file(tmp/"orm.png",110);
     EXPECT_THROW(readNatureMaps(tmp,512,true),std::runtime_error);
     fs::remove_all(tmp);
+}
+
+TEST(PlanetNature, AllTerrainChartsKeepLinearHeightAndOrientation) {
+    const auto &atlas = planetGround();
+    unsigned slot = 0;
+    for (auto name : {"meadow", "forest", "shore", "scree", "loam", "cliff", "snow", "wetSand"}) {
+        SCOPED_TRACE(name);
+        const auto src = planetMaterial(name,1024);
+        const auto &data = src.ormMap->rgba;
+        const auto &normal = src.normalMap->rgba;
+        double x = 0, y = 0;
+        unsigned low = 255, high = 0;
+        for (unsigned row=0; row<1024; ++row) {
+            const unsigned start = 4096*row;
+            const unsigned dest = 4*((1024*(slot/2)+row)*2048+1024*(slot%2));
+            auto matches = [&](const auto &a,const auto &b) {
+                return std::equal(a->rgba.begin()+start,a->rgba.begin()+start+4096,b->rgba.begin()+dest);
+            };
+            ASSERT_TRUE(matches(src.albedoMap,atlas.albedoMap));
+            ASSERT_TRUE(matches(src.normalMap,atlas.normalMap));
+            ASSERT_TRUE(matches(src.ormMap,atlas.ormMap));
+            if (!row || row==1023) continue;
+            for (unsigned i=start+4;i<start+4092;i+=4) {
+                low = std::min(low,unsigned(data[i+3]));
+                high = std::max(high,unsigned(data[i+3]));
+                x += (normal[i]-127.5)*(data[i-1]-data[i+7]);
+                y += (normal[i+1]-127.5)*(data[i+3-4096]-data[i+3+4096]);
+            }
+        }
+        EXPECT_LT(low,8u);
+        EXPECT_GT(high,247u);
+        EXPECT_GT(x,0.);
+        EXPECT_GT(y,0.);
+        ++slot;
+    }
+}
+
+TEST(PlanetNature, ClimateGridGeologyAndSignedOceanBed) {
+    const auto shore = unitDirection({.781598263005491,-.083908587027065,-.618112857243660});
+    unsigned wet=0, dry=0;
+    for (auto up : {shore, unitDirection({-.232343134709533,-.084065219742291,.968994172625939})}) {
+        const auto tile = locate(up,19);
+        const auto active = generateHydraulic(def,{tile});
+        const auto flight = generateFlight(def,{tile});
+        for (unsigned i=0; i<active.mesh.vertices.size(); ++i) {
+            const auto &v = active.mesh.vertices[i];
+            const unsigned u=unsigned(v.uv.x), w=unsigned(v.uv.y);
+            const unsigned a=i%(cells+1), b=i/(cells+1);
+            ASSERT_EQ(u&31u,a);
+            ASSERT_EQ(w&31u,b);
+            const auto geo=sample(def,direction(tile,a,b));
+            ASSERT_NEAR(((u>>5)&31u)/31.,geo.rock,.017);
+            ASSERT_NEAR(((u>>10)&31u)/31.,geo.soil,.017);
+            ASSERT_NEAR(((u>>15)&31u)/31.,geo.sand,.017);
+            ASSERT_NEAR((u>>20)/15.,geo.ice,.034);
+            ASSERT_NEAR(((w>>5)&31u)/31.,geo.gravel,.017);
+            ASSERT_NEAR(((w>>10)&31u)/31.,geo.vegetation,.017);
+            ASSERT_NEAR(((w>>15)&31u)/31.,geo.incision,.017);
+            ASSERT_NEAR((w>>20)/15.,geo.snow,.034);
+            ASSERT_EQ(v.uv,flight.mesh.vertices[i].uv);
+            if (up != shore) continue;
+            const double height=glm::length(active.collision[i])-def.radius;
+            EXPECT_NEAR((v.metalRough.y-1.)*65536.,height,.004);
+            wet += height<0;
+            dry += height>0;
+        }
+    }
+    EXPECT_GT(wet,0u);
+    EXPECT_GT(dry,0u);
 }
 
 TEST(PlanetNature, SixDistinctPairedForms) {

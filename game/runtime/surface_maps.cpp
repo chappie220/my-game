@@ -302,12 +302,13 @@ Material claddingMap() {
 const Material &planetGround() {
     static const auto atlas = [] {
         auto sheet = [](bool color) {
-            return std::make_shared<TextureImage>(2 * side, 2 * side, color, false,
-                                                  std::vector<uint8_t>(16 * side * side));
+            return std::make_shared<TextureImage>(2 * side, 4 * side, color, false,
+                                                  std::vector<uint8_t>(32 * side * side));
         };
         auto base = sheet(true), normal = sheet(false), orm = sheet(false);
         unsigned slot = 0;
-        for (auto name : {"meadow", "forest", "shore", "scree"}) {
+        // Chart indices match planet_ground.glsl. ORM alpha is linear relief.
+        for (auto name : {"meadow", "forest", "shore", "scree", "loam", "cliff", "snow", "wetSand"}) {
             auto material = planetMaterial(name, side);
             auto copy = [&](TextureImage &dest, const TextureImage &src) {
                 for (int y = 0; y < side; ++y) {

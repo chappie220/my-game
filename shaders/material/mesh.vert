@@ -23,6 +23,14 @@ layout(location = 4) out vec2 texCoord;
 layout(location = 5) out vec4 lightSpace;
 
 layout(location = 6) out vec2 surfaceData;
+layout(location = 7) out vec4 substrate;
+layout(location = 8) out vec4 ecology;
+
+// Matches the metric chart packer in engine/terrain/surface.cpp.
+vec4 chart(uint bits) {
+    return vec4((bits >> 5u) & 31u, (bits >> 10u) & 31u, (bits >> 15u) & 31u, bits >> 20u)
+        / vec4(31.,31.,31.,15.);
+}
 
 void main() {
     mat4 model = gl_InstanceIndex == 0 ? drawData.model : drawData.model * mat4(instance0, instance1, instance2, instance3);
@@ -51,6 +59,18 @@ void main() {
     vertexColor = albedo;
     surfaceData = legacyMetalRough;
     texCoord = uv;
+    substrate = ecology = vec4(0.);
+    if (legacyMetalRough.y >= .996 && legacyMetalRough.y < 1.5 && legacyMetalRough.x >= 0. &&
+        drawData.factors.z <= -2097152.) {
+        uvec2 bits = uvec2(uv);
+        texCoord = vec2(bits & 31u) / 16.;
+        substrate = chart(bits.x);
+        ecology = chart(bits.y);
+        // Snow and ice share a chart. Interpolate signed metres rather than
+        // a small offset around 1.0 to keep shoreline derivatives stable.
+        ecology.w += substrate.w;
+        substrate.w = (legacyMetalRough.y-1.)*65536.;
+    }
     // Only legacy tiles use the interior projection marker. Authored
     // maps and cutouts use the same mesh UVs as the shadow pass.
     if (gl_InstanceIndex != 0 && uv.x >= 10000. && drawData.factors.z >= 0.) {

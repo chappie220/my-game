@@ -3,6 +3,7 @@
 #include "engine/planet/coordinates.hpp"
 #include "engine/renderer/render_world.hpp"
 #include "engine/terrain/collision.hpp"
+#include "engine/terrain/hydrograph.hpp"
 #include <algorithm>
 #include <cmath>
 #include <iostream>
@@ -31,6 +32,7 @@ const std::map<std::string, Site> sites{
     {"mountain", {mountain, 1300}},
     {"ridge", {mountain, 450, .53}},
     {"gorge", {{-.499384930245, .658427673755, .563105398552}, 580, .095}},
+    {"canyon_cliff", {{-.232343134709533,-.084065219742291,.968994172625939}, 5., .635323263962}},
     {"canyon", {{-.720278722, -.4211338377, .5512212382}, 900}},
     {"coast", {{-.05016925973, -.7744228209, .6306760974}, 30000}},
     {"plateau", {{0, 0, 1}, 4200}},
@@ -115,8 +117,8 @@ Session::Session(const RuntimeConfig &c, ResourceManager &catalog, Scene &scene,
         def.effort = c.aiEffort;
         return def;
       }()),
-      stream_(catalog, def_, 16, 48, 960, playable(c) ? playableTerrain : generate,
-              playable(c) ? "hydraulic/" : ""),
+      stream_(catalog, def_, 16, 48, 960, playable(c) ? playableTerrain : generateFlight,
+              playable(c) ? "hydraulic/" : "flight/"),
       debug_(c.tileDebug) {
   const auto site = startingSite(c);
   if (def_.macro.tier || c.planetMacro)

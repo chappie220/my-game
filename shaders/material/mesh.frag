@@ -102,6 +102,8 @@ vec3 localContribution(LocalLight lamp, Surface s, vec3 N, vec3 V,vec3 T,int tag
 }
 
 layout(location = 6) in vec2 surfaceData;
+layout(location = 7) in vec4 substrate;
+layout(location = 8) in vec4 ecology;
 
 // Periodic planet-fixed detail. Filtering removes frequencies below the pixel footprint.
 float hash3(ivec3 cell) {
@@ -419,20 +421,7 @@ vec3 harborRadiance(vec2 p,float clock,vec3 ray,vec3 sun,vec3 normal,float foam,
     return mix(body,vec3(.637,.776,.914),haze);
 }
 
-// Four Poly Haven charts share the existing material bindings. Mirror before
-// atlas addressing, not after. Keep the coarser trilinear tap inside its chart.
-void groundLayer(vec2 p, vec2 cell, float share, inout vec3 base, inout vec3 normal, inout vec3 orm) {
-    vec2 dx = dFdx(p), dy = dFdy(p);
-    vec2 slopeSign = 1.-2.*mod(floor(p),2.);
-    vec2 folded = .5+(fract(p)-.5)*slopeSign;
-    float border = clamp(max(length(dx),length(dy)),.5/1024.,.49);
-    vec2 st = .5*(cell+clamp(folded,vec2(border),vec2(1.-border)));
-    float lod = min(9.,log2(border*1024.));
-    base += share*textureLod(albedoMap,st,lod).rgb;
-    vec3 relief = 2.*textureLod(normalMap,st,lod).xyz-1.;
-    normal += share*vec3(relief.xy*slopeSign,relief.z);
-    orm += share*textureLod(ormMap,st,lod).rgb;
-}
+#include "material/planet_ground.glsl"
 
 void main() {
     vec3 geom = unitVector(n);
@@ -469,15 +458,14 @@ void main() {
         geom=-geom;
         B=-B;
     }
-    // Paving finishes use metric UVs, forest terrain retains tile UVs
+    // Paving finishes use metric UVs, Planet terrain retains tile UVs
     // for the climate grid and projects the soil in the planet frame.
     bool paved = maps!=0u && tag>=11 && tag<=16;
     bool meadow = paved && tag==15;
     bool concrete = tag==13 || tag==14;
-    // Sea level encodes exactly one. Perspective interpolation may put
-    // adjacent fragments one ULP on opposite sides of this boundary.
-    bool planetTerrain = surfaceData.x >= 0. && surfaceData.y >= .999999 && surfaceData.y < 1.5;
-    bool forest = planetTerrain && maps!=0u;
+    // Includes 256 metres of signed optical bathymetry below sea level.
+    bool planetTerrain = surfaceData.x >= 0. && surfaceData.y >= .996 && surfaceData.y < 1.5;
+    bool groundPBR = planetTerrain && maps!=0u;
     float soilCoverage = 0.;
     vec2 uv = texCoord;
     if(tag==30 || tag==31) uv*=.137;
@@ -498,20 +486,9 @@ void main() {
         wall=vec2(dot(facadePosition,T),dot(facadePosition,B));
         uv=wall*.5;
     }
-    if (forest) {
-        vec3 p = scene.settings.w > 0. ? world + scene.eye.xyz : world;
-        // Dominant-axis projection keeps sampling density near both poles.
-        vec3 axis = abs(scene.sky.xyz);
-        vec3 U = axis.z >= max(axis.x,axis.y) ? vec3(1,0,0) :
-                 axis.x > axis.y ? vec3(0,1,0) : vec3(0,0,1);
-        vec3 W = U.zxy;
-        uv = vec2(dot(p,U),dot(p,W))*.25;
-        T = unitVector(U-geom*dot(geom,U));
-        B = cross(geom,T)*sign(dot(cross(geom,T),W));
-    }
-    vec4 albedoSample = texture(albedoMap, uv);
-    vec4 orm = (maps & 4u) != 0u ? texture(ormMap,uv) : vec4(1.);
-    vec3 mapped = texture(normalMap,uv).xyz * 2. - 1.;
+    vec4 albedoSample = groundPBR ? vec4(vertexColor,1.) : texture(albedoMap, uv);
+    vec4 orm = !groundPBR && (maps & 4u) != 0u ? texture(ormMap,uv) : vec4(1.);
+    vec3 mapped = groundPBR ? vec3(0.,0.,1.) : texture(normalMap,uv).xyz * 2. - 1.;
     if (tag==23) {
         // Use object-space metre charts on overhangs and vertical strata.
         vec3 p=vec3(texCoord,surfaceData.x-20.)*.39;
@@ -520,25 +497,6 @@ void main() {
         albedoSample=w.x*texture(albedoMap,p.yz)+w.y*texture(albedoMap,p.xz)+w.z*texture(albedoMap,p.xy);
         orm=w.x*texture(ormMap,p.yz)+w.y*texture(ormMap,p.xz)+w.z*texture(ormMap,p.xy);
         mapped=2.*(w.x*texture(normalMap,p.yz).xyz+w.y*texture(normalMap,p.xz).xyz+w.z*texture(normalMap,p.xy).xyz)-1.;
-    }
-    if (forest) {
-        float elevation = (surfaceData.y-1.)*65536.;
-        float incline = length(cross(geom,scene.sky.xyz));
-        float outcrop = smoothstep(.17,.48,incline+.09*field2(uv*.54));
-        float beach = (1.-smoothstep(6.,59.,elevation))*(1.-outcrop);
-        float litter = smoothstep(-.05,.49,field2(uv*.20)+.38*field2(uv*.61));
-        float turf = 1.-outcrop-beach;
-        vec3 color=vec3(0.), data=vec3(0.);
-        mapped=vec3(0.);
-        groundLayer(uv,vec2(0.,0.),turf*(1.-litter),color,mapped,data);
-        groundLayer(uv*1.5+.39,vec2(1.,0.),turf*litter,color,mapped,data);
-        groundLayer(uv*1.25,vec2(0.,1.),beach,color,mapped,data);
-        groundLayer(uv*.75+.28,vec2(1.,1.),outcrop,color,mapped,data);
-        // Carry through the planet's chlorophyll term below the grass canopy.
-        float green = smoothstep(-.11,.08,vertexColor.g-vertexColor.r);
-        color *= mix(vec3(1.),vec3(.49,.89,.57),green*turf*(1.-.75*litter));
-        albedoSample=vec4(color,1.);
-        orm=vec4(data,1.);
     }
     if (meadow) {
         // A second, rotated chart interrupts repetitions in the litter.
@@ -559,7 +517,7 @@ void main() {
         mapped=vec3(0.,0.,1.);
     }
     vec3 tint = mix(vec3(1.), albedoSample.rgb, weight);
-    vec3 albedo = forest ? vertexColor : clamp(drawData.baseMetal.rgb * vertexColor * tint, 0., 1.);
+    vec3 albedo = groundPBR ? vertexColor : clamp(drawData.baseMetal.rgb * vertexColor * tint, 0., 1.);
     vec2 dx=dFdx(texCoord),dy=dFdy(texCoord);
     vec2 uvPixel=max(abs(dx),abs(dy));
     vec3 wx=dFdx(world),wy=dFdy(world);
@@ -708,7 +666,7 @@ void main() {
             N = unitVector(N + water*(T*slope.x + B*slope.y));
         }
     }
-    if (maps==0u && tag==0 && scene.settings.w > 0. && surfaceData.y >= 0. && water < 1.) {
+    if ((maps==0u || groundPBR) && tag==0 && scene.settings.w > 0. && surfaceData.y >= 0. && water < 1.) {
         vec3 p = world + scene.eye.xyz;
         float detail = grain(p,16.,footprint)*.55 + grain(p,2.,footprint)*.34
                      + grain(p,.125,footprint)*.3 + grain(p,.015625,footprint)*.32
@@ -723,7 +681,7 @@ void main() {
     // Bilinear corner weights from the same spherical field on both sides of an edge.
     bool climate = planetary();
     bool walking = scene.sky.w<-.5 || (climate && scene.settings.w==0.);
-    float elevation = (surfaceData.y - 1.) * 65536.;
+    float elevation = groundPBR ? substrate.w : (surfaceData.y - 1.) * 65536.;
     vec2 dz = vec2(dFdx(elevation), dFdy(elevation));
     // Reconstruct the downhill slope from the projected elevation on the
     // same triangles as the collision mesh, in either scene coordinate frame.
@@ -746,6 +704,8 @@ void main() {
         albedo *= mix(vec3(1.), vec3(1.12,.88,.69), exposed*ledge);
     }
     float wet = 0.;
+    float bend = (dot(dFdx(geom),wx)+dot(dFdy(geom),wy)) /
+                 max(1.e-10,dot(wx,wx)+dot(wy,wy));
     if (planetTerrain && climate) {
         uvec4 c = drawData.climate;
         vec4 field = mix(mix(unpackUnorm4x8(c.x), unpackUnorm4x8(c.y), texCoord.x),
@@ -753,36 +713,17 @@ void main() {
         float land = 1. - smoothstep(.08,.6,surfaceData.x);
         wet = field.x * land;
         vec3 leaves = mix(vec3(.062,.175,.038), vec3(.44,.169,.037),field.w);
-        vec3 substrate = mix(vec3(.32,.215,.114), leaves, smoothstep(.02,.53,field.z));
+        vec3 seasonal = mix(vec3(.32,.215,.114), leaves, smoothstep(.02,.53,field.z));
         float relief = clamp(dot(vertexColor,vec3(.7,1.,.3))+.5,.63,1.22);
         float soil = 1.-smoothstep(.12,.46,slope);
-        albedo = mix(albedo,substrate*relief,land*soil*.4)*(1.-.34*wet);
-        if (forest) {
-            // Fade by range. Screen-space derivatives change abruptly along
-            // shallow terrain, even between neighbouring fragment quads.
-            float cover = land*(1.-smoothstep(54.,145.,length(world)))
-                        * (1.-smoothstep(.55,.79,vertexColor.b));
-            float damp = .89-.31*wet;
-            vec3 litter = albedoSample.rgb * mix(vec3(1.),vec3(1.32,.71,.5),field.w*soil*smoothstep(12.,80.,elevation));
-            albedo = mix(albedo,litter*damp*(1.+.43*field2(uv*.74)),.97*cover);
-            soilCoverage = cover*(1.-field.y);
-            N = unitVector(mix(geom,N,soilCoverage));
-            orm = mix(vec4(1.),orm,soilCoverage);
-        }
+        albedo = mix(albedo,seasonal*relief,land*soil*.4)*(1.-.34*wet);
         albedo = mix(albedo,vec3(.81,.88,.96),field.y*land);
-    }
-    // Use the planet-fixed metric chart, not the per-tile climate UV.
-    // A small wind drift only affects the normals, never the water level.
-    if (forest && climate && surfaceData.x > .12) {
-        water = smoothstep(.12, .52, surfaceData.x);
-        vec2 drift = vec2(.18, -.11) * scene.weatherMotion.x;
-        vec2 waves = ripple(4.*uv + drift, footprint)
-                   + .052*slopeField(uv*vec2(17.,39.)-drift*2.,footprint*9.75)
-                   + .027*slopeField(uv*vec2(82.,48.)+drift*5.,footprint*20.5);
-        N = unitVector(N + water * (waves.x*T + waves.y*B));
-        float shore = 1. - smoothstep(.5, .93, surfaceData.x);
-        vec3 column = mix(vec3(.009,.076,.114),vec3(.037,.24,.218),shore);
-        albedo = mix(albedo, column, water);
+        if (groundPBR) {
+            float incline = length(cross(geom,scene.sky.xyz));
+            float pixel = max(.22*footprint,sqrt(length(cross(wx,wy))));
+            planetGroundSurface(geom,field,elevation,pixel,incline,clamp(5.*bend,-1.,1.),
+                                length(dz),T,B,albedo,N,orm,soilCoverage,water);
+        }
     }
     // WindowBand::proxy encodes the actual opening schedule in the two
     // material channels. Physical glass keeps the same tint and roughness.
@@ -867,7 +808,10 @@ void main() {
     Surface s = Surface(albedo, mix(vec3(.04), albedo, metal), metal, clamp(drawData.emissiveRough.w, .05, 1.));
     if (tag>=4 && tag<=8) detailSurface(s,N,T,B,tag,surfaceData.x,texCoord,uvPixel,maps!=0u);
     else if (surfaceData.y < 0.) s.rough = mix(.69,.225,glazing);
-    else if (survey || water > 0.) {
+    else if (groundPBR) {
+        s.rough = mix(mix(1.,.24,max(wet,surfaceData.x)*(1.-soilCoverage)),.205,water);
+        s.f0 = mix(s.f0,vec3(.0204),water);
+    } else if (survey) {
         s.rough = mix(.78, .19, water);
         s.f0 = mix(s.f0, vec3(.0204), water);
     } else if (!paved && scene.settings.w > 0.)
@@ -1006,7 +950,7 @@ void main() {
         indirect=s.albedo*(.109+.39*scene.fog.rgb);
     }
     // Rough, porous surfaces have weak, highly diffuse sky reflections.
-    if (paved || forest) {
+    if (paved || groundPBR) {
         float daylight = smoothstep(-.14,.32,dot(scene.sky.xyz,L));
         indirect = mix(indirect,s.albedo*(vec3(.075,.065,.05)*daylight+scene.fog.rgb*.31),.93*(paved ? 1. : soilCoverage));
     }

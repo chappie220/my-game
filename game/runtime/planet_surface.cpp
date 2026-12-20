@@ -275,7 +275,7 @@ std::shared_ptr<const Mesh> PlanetSurface::terrainMesh(const Lease &tile) {
         const auto position = tile->collision[i];
         v.position = relativeFloat(position, tile->origin);
         if (v.metalRough.x >= .5f) {
-            v.metalRough = {0, .85f};
+            v.metalRough.x = 0;
             v.albedo = {.32f, .395f, .29f};
         }
     }

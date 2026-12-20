@@ -7,6 +7,6 @@ const Material &asphalt();
 const Material &concrete();
 const Material &meadow();
 const Material &cladding();
-// Planet terrain uses four metric charts in a single 2x2 material atlas.
+// Planet terrain uses eight height-bearing charts in a single 2x4 material atlas.
 const Material &planetGround();
 } // namespace omg::env
