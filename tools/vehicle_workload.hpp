@@ -3,6 +3,8 @@
 #include "engine/memory/counting_resource.hpp"
 #include "engine/physics/vehicle_controller.hpp"
 #include "tools/physics_allocations.hpp"
+#include <algorithm>
+#include <cassert>
 #include <chrono>
 #include <cmath>
 #include <stdexcept>
@@ -87,15 +89,31 @@ void mount(r::StaticTable &table) {
 struct Sample {
     double us, firstX;
     float firstSpeed;
+    std::size_t waterQueries;
 };
 struct Run {
     Counts allocations;
     double minTravel;
+    std::size_t waterQueries;
+};
+
+// The mixed run uses three parallel water bands over the same 20,480
+// triangles as the original dry runs. Elevation is relative to mean bed.
+struct WaterLane {
+    v::VehicleSpec (*spec)();
+    double elevation;
+    unsigned wheels;
+};
+inline constexpr std::array lanes{
+    WaterLane{v::electricSedan, .12, 4},
+    WaterLane{v::utilityBoat, 4., 0},
+    WaterLane{v::heavyTruck8x4, .07, 8},
 };
 
 // Includes command recording, pre-step dispatch, full world step and a 120 Hz
 // midpoint sample for each car. Input feedback keeps every car in motion.
-Run measure(unsigned cars, std::span<Sample> trace) {
+Run measure(unsigned cars, std::span<Sample> trace, std::span<const WaterLane> water = {}) {
+    assert(water.empty() || water.size() == cars);
     Probes probes;
     probes.verify();
     r::StaticTable table(r::Grid{anchor + D(0, -64, -64), 128., {chunks, 1, 1}}, chunks);
@@ -108,30 +126,59 @@ Run measure(unsigned cars, std::span<Sample> trace) {
     std::vector<v::VehicleHandle> handles;
     std::vector<v::VehicleSnapshot> display(cars);
     std::vector<double> start(cars);
-    const auto lane = [cars](unsigned i) { return anchor.y + 5. * (i - (cars - 1) * .5); };
+    const bool dry = water.empty();
+    const auto lane = [cars, dry](unsigned i) {
+        return anchor.y + (dry ? 5. : 12.) * (i - (cars - 1) * .5);
+    };
+    std::size_t queries = 0;
+    const omg::physics::WaterQuery query = [&](D p, glm::vec3 up,
+                                               std::uint64_t) -> omg::physics::WaterResult {
+        ++queries;
+        unsigned i = 0;
+        while (i + 1 < cars && p.y > lane(i) + 6.)
+            ++i;
+        const double depth = anchor.z + water[i].elevation - p.z;
+        if (depth <= 0.)
+            return omg::physics::Dry{};
+        return omg::physics::Submerged{
+            1 + i, p + D(up) * depth, up, float(depth), float(std::min(depth, 1.)), {}, 1000.f};
+    };
     for (unsigned i = 0; i < cars; ++i) {
-        const D position{anchor.x + 8, lane(i), anchor.z + .54 + .04 * std::sin(8 * .24)};
-        handles.push_back(vehicles.spawn({1 + i, v::electricSedan(), {position}, {12, 0, 0}}));
+        const auto spec = dry ? v::electricSedan() : water[i].spec();
+        double height;
+        if (spec.count) {
+            const auto &w = spec.wheels[0];
+            height =
+                (dry ? .54 : w.staticLength + w.radius - w.mount.z + spec.com.z) + .04 * std::sin(8 * .24);
+        } else {
+            height = water[i].elevation;
+        }
+        const D position{anchor.x + 8, lane(i), anchor.z + height};
+        handles.push_back(vehicles.spawn({1 + i, spec, {position}, {dry ? 12.f : 10.f, 0, 0}}));
     }
 
+    bool poweredBoat = false;
     const auto before = probes.since({});
     for (unsigned tick = 0; tick < warmup + trace.size(); ++tick) {
-        if (tick == warmup)
+        if (tick == warmup) {
+            queries = 0;
             for (unsigned i = 0; i < cars; ++i)
                 start[i] = vehicles.current(handles[i]).pose.center.x;
+        }
+        const auto priorQueries = queries;
         const auto begin = Clock::now();
         commands.clear();
         for (unsigned i = 0; i < cars; ++i) {
             const auto &state = vehicles.current(handles[i]);
-            const float target = (tick / 180) % 2 ? 11.f : 14.f;
+            const float target = dry ? ((tick / 180) % 2 ? 11.f : 14.f) : 10.f;
             v::VehicleInput input;
-            input.throttle = std::clamp(.15f + .35f * (target - state.velocity.x), 0.f, 1.f);
+            input.throttle = std::clamp((dry ? .15f : .48f) + .35f * (target - state.velocity.x), 0.f, 1.f);
             input.steer = std::clamp(.04f * float(lane(i) - state.pose.center.y) - .09f * state.velocity.y,
                                      -.2f, .2f);
             commands.push(handles[i], input);
         }
         vehicles.consume(commands);
-        const auto status = vehicles.step(gravity, view);
+        const auto status = dry ? vehicles.step(gravity, view) : vehicles.step(gravity, view, {}, query);
         for (unsigned i = 0; i < cars; ++i)
             display[i] = v::interpolate(vehicles.previous(handles[i]), vehicles.current(handles[i]), .5);
         const auto us = std::chrono::duration<double, std::micro>(Clock::now() - begin).count();
@@ -140,21 +187,32 @@ Run measure(unsigned cars, std::span<Sample> trace) {
         for (const auto &command : commands.commands())
             if (command.status != v::CommandStatus::applied)
                 throw std::runtime_error("vehicle input rejected");
-        for (const auto handle : handles) {
-            const auto &state = vehicles.current(handle);
-            if (!(state.velocity.x > 5 && state.count == 4))
-                throw std::runtime_error("vehicle stopped during measurement");
-            for (unsigned k = 0; k < state.count; ++k)
+        for (unsigned i = 0; i < cars; ++i) {
+            const auto &state = vehicles.current(handles[i]);
+            if (!(state.velocity.x > 5 && state.count == (dry ? 4u : water[i].wheels)) ||
+                state.fault != v::EngineFault::none)
+                throw std::runtime_error("vehicle stopped or wrong workload during measurement");
+            if (!state.count) {
+                if (!(state.submergence > 0))
+                    throw std::runtime_error("boat lost displacement during measurement");
+                poweredBoat |= tick >= warmup && state.thrust > 0;
+            }
+            for (unsigned k = 0; k < state.count; ++k) {
                 if (state.wheels[k].contact == v::WheelContactState::airborne)
                     throw std::runtime_error("wheel lost ground during measurement");
+                if (!dry && !(state.wheels[k].waterDepth > 0))
+                    throw std::runtime_error("wading wheel left the water during measurement");
+            }
         }
         if (tick >= warmup)
             trace[tick - warmup] = {us, display.front().pose.center.x - anchor.x,
-                                    display.front().velocity.x};
+                                    display.front().velocity.x, queries - priorQueries};
     }
     const auto allocations = probes.since(before);
+    if (std::ranges::find(water, 0u, &WaterLane::wheels) != water.end() && !poweredBoat)
+        throw std::runtime_error("no thrust during boat measurement");
     for (unsigned i = 0; i < cars; ++i)
         start[i] = vehicles.current(handles[i]).pose.center.x - start[i];
-    return {allocations, std::ranges::min(start)};
+    return {allocations, std::ranges::min(start), queries};
 }
 } // namespace workload

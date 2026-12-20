@@ -56,9 +56,7 @@ std::span<const city::HighwayStation> crossing(const city::ContinentalNetwork &n
     return best;
 }
 
-TEST(VehicleKernel, ContinentalAsphaltAndRiverBridgePageSeam) {
-    auto plan = city::planSettlements();
-    city::planHighways(plan);
+void driveAcross(const city::GlobalPlan &plan, const v::VehicleSpec &spec, unsigned count, double height) {
     const auto &def = plan.config.world;
     auto atlas = std::make_shared<HighwayAtlas>(plan.transport.highways);
     auto path = crossing(*plan.transport.highways);
@@ -115,8 +113,8 @@ TEST(VehicleKernel, ContinentalAsphaltAndRiverBridgePageSeam) {
     v::VehicleSystem cars(world);
     constexpr float target = 12.f;
     auto car = cars.spawn({1,
-                           v::electricSedan(),
-                           {deck->position + .54 * normal, glm::quat_cast(glm::mat3(axes))},
+                           spec,
+                           {deck->position + height * normal, glm::quat_cast(glm::mat3(axes))},
                            glm::vec3(forward) * target});
     unsigned tick = 0, seams = 0;
     std::optional<omg::physics::BodyId> previousPage;
@@ -136,13 +134,13 @@ TEST(VehicleKernel, ContinentalAsphaltAndRiverBridgePageSeam) {
         ASSERT_GT(along, progress) << "tick=" << tick;
         progress = along;
         ASSERT_LT(std::abs(glm::dot(pos - start, left)), 1.) << "s=" << progress;
-        ASSERT_EQ(next.count, 4u);
+        ASSERT_EQ(next.count, count);
         for (unsigned i = 0; i < next.count; ++i) {
             ASSERT_NE(next.wheels[i].contact, v::WheelContactState::airborne)
                 << "s=" << progress << " wheel=" << i;
             ASSERT_GT(next.wheels[i].load, 0.f) << "s=" << progress << " wheel=" << i;
         }
-        const auto support = r::cast(view, r::WorldRay{pos, -glm::normalize(pos), 1.});
+        const auto support = r::cast(view, r::WorldRay{pos, -glm::normalize(pos), height + .46});
         ASSERT_TRUE(std::holds_alternative<r::Hit>(support));
         const auto &hit = std::get<r::Hit>(support);
         ASSERT_TRUE(std::ranges::any_of(roads.cover().chunks,
@@ -151,12 +149,30 @@ TEST(VehicleKernel, ContinentalAsphaltAndRiverBridgePageSeam) {
         if (previousPage && *previousPage != hit.object)
             ++seams;
         previousPage = hit.object;
-        maxHeave = std::max(maxHeave, std::abs(hit.distance - .54));
+        maxHeave = std::max(maxHeave, std::abs(hit.distance - height));
         ASSERT_LT(maxHeave, .10) << "s=" << progress;
     }
     EXPECT_GT(seams, 0u);
-    std::cout << "driven_m=" << progress << " river_m=" << exit.distance - entry.distance
-              << " deck_page_seams=" << seams << " grounded_ticks=" << tick << " max_heave_m=" << maxHeave
-              << '\n';
+    std::cout << "wheels=" << count << " driven_m=" << progress
+              << " river_m=" << exit.distance - entry.distance << " deck_page_seams=" << seams
+              << " grounded_ticks=" << tick << " max_heave_m=" << maxHeave << '\n';
+}
+TEST(VehicleKernel, ContinentalAsphaltAndRiverBridgePageSeam) {
+    auto plan = city::planSettlements();
+    city::planHighways(plan);
+    driveAcross(plan, v::electricSedan(), 4, .54);
+}
+
+TEST(VehicleMedium, BusAndTruckCrossContinentalRiverBridgePageSeam) {
+    auto plan = city::planSettlements();
+    city::planHighways(plan);
+    auto drive = [&](const v::VehicleSpec &spec, unsigned count) {
+        SCOPED_TRACE(count);
+        const auto &wheel = spec.wheels.front();
+        const double ride = wheel.staticLength + wheel.radius - wheel.mount.z + spec.com.z;
+        driveAcross(plan, spec, count, ride);
+    };
+    ASSERT_NO_FATAL_FAILURE(drive(v::cityBus(), 6));
+    ASSERT_NO_FATAL_FAILURE(drive(v::heavyTruck8x4(), 8));
 }
 } // namespace
