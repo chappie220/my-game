@@ -342,6 +342,11 @@ Fitout furnish(const Plan &plan, const Room &room) {
   case Purpose::Shop:
     place(1.36, shop);
     break;
+  case Purpose::Workshop:
+  case Purpose::Warehouse:
+  case Purpose::Reception:
+  case Purpose::Reading:
+    throw std::logic_error("planet programme in non-planet room");
   case Purpose::Hall:
     break;
   }

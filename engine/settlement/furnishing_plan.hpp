@@ -42,7 +42,16 @@ enum class Unit {
   Mat,
   Bench,
   Console,
-  Kiosk
+  Kiosk,
+  Rack,
+  Pallet,
+  Press,
+  Tools,
+  Lane,
+  Information,
+  Bulletin,
+  Waiting,
+  ReadingTable
 };
 constexpr std::array display{Unit::Bakery, Unit::Produce, Unit::Books,
                              Unit::Medicine};
@@ -152,7 +161,8 @@ struct Constraints {
       if (overlap(block, b))
         return false;
     for (auto &other : a.list)
-      if (other.mount != Mount::Mat && item.mount != Mount::Mat &&
+      if (((other.mount != Mount::Mat && item.mount != Mount::Mat) ||
+           item.type == Unit::Lane) &&
           overlap(other.bounds, b, .016))
         return false;
     return true;
@@ -340,6 +350,18 @@ struct Layout {
     case Purpose::Study:
       target(1.24);
       return put(Unit::Desk, c, d - .451, {1.42, .73, 1.39});
+    case Purpose::Workshop:
+      target(1.26);
+      return put(Unit::Tools, c, d - .433, {.94, .68, .92});
+    case Purpose::Warehouse:
+      target(1.39);
+      return put(Unit::Pallet, c, d - .493, {1.22, .82, 1.06});
+    case Purpose::Reception:
+      target(1.1);
+      return put(Unit::Waiting, c, d - .37, {1.2, .57, .86});
+    case Purpose::Reading:
+      target(.91);
+      return put(Unit::Library, c, d - .30, {.94, .42, 1.71});
     case Purpose::Hall:
       break;
     }
@@ -516,6 +538,104 @@ struct Layout {
         put(stock, c, 1.15, {.94, .42, .94}, -X);
       break;
     }
+    case Purpose::Workshop:
+    case Purpose::Warehouse: {
+      // Arrange each bay around an unobstructed loading lane. Keep tall
+      // shelves off the perimeter when they would cover a clerestory.
+      bool store = kind == Purpose::Warehouse;
+      auto rack = [&](double u, double v, Vec dir = X) {
+        return put(Unit::Rack, u, v, {2.25, .88, 2.52}, dir);
+      };
+      auto pallet = [&](double u, double v, Vec dir = X) {
+        return put(Unit::Pallet, u, v, {1.22, .82, 1.06}, dir);
+      };
+      double row = d - (variant == 1 ? 1.32 : .56);
+      if (store ? !rack(c, row) : !put(Unit::Press, c, row, {1.92, .89, 1.83}))
+        return false;
+      target(c, row - 1.);
+      for (double sign : {-1., 1.}) {
+        auto u = c + sign * 2.39;
+        if (!store && sign < 0 &&
+            put(Unit::Tools, c + sign * 1.5, row, {.94, .68, .92}))
+          continue;
+        if (!rack(u, row))
+          pallet(c + sign * 1.86, row);
+      }
+      if (variant == 0) {
+        if (!rack(c, .57, -X))
+          return false;
+        for (double sign : {-1., 1.})
+          pallet(c + sign * 1.88, .55, -X);
+      } else if (variant == 1) {
+        if (!pallet(c, .55, -X))
+          return false;
+        for (double sign : {-1., 1.})
+          rack(c + sign * 2., .57, -X);
+      } else {
+        if (!rack(.56, row - 2.43, Y) && !rack(w - .56, row - 2.43, -Y))
+          return false;
+        pallet(c, .55, -X);
+      }
+      // Deep halls receive a second assembly station or pick aisle.
+      if (d > 9.) {
+        if (store)
+          rack(c, d * .5);
+        else
+          put(Unit::Press, c, d * .5, {1.92, .89, 1.83}, -X);
+        for (double sign : {-1., 1.})
+          pallet(c + sign * 2., d * .5);
+      }
+      for (double v : {row - 1.34, 1.63})
+        if (put(Unit::Lane, c, v, {std::min(4.2, w * .78), 1.16, .006}, X,
+                Mount::Mat))
+          break;
+      break;
+    }
+    case Purpose::Reception: {
+      if (!put(Unit::Information, c, d - 1.52, {2.44, .79, 1.42}))
+        return false;
+      target(c, d - 2.42);
+      put(Unit::Bulletin, c, d - .025, {1.52, .05, .82}, X, Mount::Wall, 1.37);
+      if (variant == 0) {
+        if (!put(Unit::Waiting, c, .38, {1.8, .57, .86}, -X))
+          return false;
+        for (double s : {-1., 1.})
+          put(Unit::Waiting, c + s * 1.92, .38, {1.8, .57, .86}, -X);
+      } else {
+        bool bench = false;
+        for (double s : {-1., 1.})
+          if (put(Unit::Waiting, s < 0 ? .38 : w - .38, d * .43,
+                  {1.8, .57, .86}, -s * Y))
+            bench = true;
+        if (!bench)
+          return false;
+      }
+      put(Unit::Seat, c, d - .774, {.5, .556, .902}, -X);
+      plant();
+      break;
+    }
+    case Purpose::Reading: {
+      auto y0 = d * .49;
+      if (!put(Unit::ReadingTable, c, y0, {2.32, 1.05, 1.35}))
+        return false;
+      for (double u : {c - .68, c + .68}) {
+        if (!put(Unit::Seat, u, y0 - .87, {.5, .556, .902}))
+          return false;
+        put(Unit::Seat, u, y0 + .87, {.5, .556, .902}, -X);
+      }
+      target(c, y0 - .97);
+      for (int i = -2; i <= 2; ++i)
+        put(Unit::Library, c + i, d - .30, {.94, .42, 1.71});
+      if (variant == 1) {
+        if (!put(Unit::Waiting, c, .38, {1.8, .57, .86}, -X))
+          return false;
+      } else {
+        for (double s : {-1., 1.})
+          put(Unit::Filing, c + s * .57, .32, {1., .442, .86}, -X);
+      }
+      plant();
+      break;
+    }
     case Purpose::Hall: {
       auto start = rules.room.clear.lo.y;
       double length = rules.end - start;
@@ -536,11 +656,13 @@ struct Layout {
 
 inline std::optional<Arrangement> solve(const Constraints &s, unsigned shop) {
   auto purpose = s.room.purpose;
-  unsigned count = (purpose == Purpose::Living || purpose == Purpose::Bedroom ||
-                    purpose == Purpose::Kitchen)
-                       ? 3
-                   : purpose == Purpose::Shop ? 1
-                                              : 2;
+  unsigned count =
+      (purpose == Purpose::Living || purpose == Purpose::Bedroom ||
+       purpose == Purpose::Kitchen || purpose == Purpose::Workshop ||
+       purpose == Purpose::Warehouse)
+          ? 3
+      : purpose == Purpose::Shop ? 1
+                                 : 2;
   bool hall = purpose == Purpose::Hall;
   unsigned first = unsigned(derive(s.seed, 1246) % count);
   unsigned start = unsigned(derive(s.seed, 1247) % 4);

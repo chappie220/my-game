@@ -1,15 +1,8 @@
 #pragma once
 
-#include "engine/settlement/furnishing_plan.hpp"
-#include <tuple>
+#include "engine/settlement/furnishing_facilities.hpp"
 
 namespace omg::city::home::rooms {
-template <class Emit> void tabletop(const Maker &m, double height, Emit emit) {
-  auto first = m.start();
-  emit(m.at(Z * height));
-  m.fit.details.push_back({first, m.start(), m.position(Z * height).z});
-}
-
 inline void shelf(const Maker &m, Unit type, double height, Id seed,
                   Paint timber) {
   const unsigned tiers = height > 1. ? 4 : 2;
@@ -179,6 +172,36 @@ inline void make(const Maker &m, const Item &u, Id seed, Purpose purpose,
   auto w = u.size.x;
   auto d = u.size.y;
   switch (u.type) {
+  case Unit::Rack:
+    rack(m, seed);
+    break;
+  case Unit::Pallet:
+    pallet(m, seed);
+    break;
+  case Unit::Press:
+    press(m, seed);
+    break;
+  case Unit::Tools:
+    toolChest(m);
+    break;
+  case Unit::Lane:
+    for (double s : {-1., 1.}) {
+      m.panel({0, s * (.5 * d - .04), .003}, (w - .02) * X, .079 * Y, hazard);
+      m.panel({s * (.5 * w - .04), 0, .003}, .079 * X, (d - .16) * Y, hazard);
+    }
+    break;
+  case Unit::Information:
+    serviceCounter(m, timber);
+    break;
+  case Unit::Waiting:
+    waiting(m, w, cloth);
+    break;
+  case Unit::Bulletin:
+    bulletin(m, seed);
+    break;
+  case Unit::ReadingTable:
+    studyTable(m, timber, accent);
+    break;
   case Unit::Couch:
     sofa(m.at(Y * .432), w, theme == 1 ? leather : cloth, accent);
     break;
@@ -358,6 +381,9 @@ inline void make(const Maker &m, const Item &u, Id seed, Purpose purpose,
 }
 
 inline Fitout fit(const Plan &plan, const Room &room) {
+  // All four galleries form a continuous clear path round the void.
+  if (room.purpose == Purpose::Hall && plan.levels[room.floor].court)
+    return {};
   Constraints constraints(plan, room);
   auto arrangement = solve(constraints, plan.storefront);
   Fitout out;
