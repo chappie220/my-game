@@ -2430,3 +2430,44 @@ evidence = "DX12 19/19、星球综合会话 2/2、SPIR-V 40、DXIL 21。build/b2
 [task.gate.performance]
 result = "passed"
 evidence = "GTX 1050 Ti 六张 PNG 实读，七机位各 120 取后 100 帧，250 帧城区交接与 15 次重挂。build/planet-highway-b2-captures/timings.csv、ship-walk/、build/b2-qa-5de249f.log。"
+
+[[task]]
+id = "OMG-VEHICLE-001"
+title = "地面轮式载具物理内核"
+team = "Engine"
+owner = "studio-cto"
+implementer = "studio-cto"
+input = "dc51b69 刚体世界、静态路网与载具设计"
+output = "轮胎、动力、悬架、命令与快照"
+paths = ["engine/physics","tests","tools/vehicle_bench.cpp","docs","CMakeLists.txt"]
+depends = ["OMG-PLANET-009"]
+acceptance = ["真实路网行驶", "零分配与载具动力学", "星球回归与 ASan"]
+branch = "codex/omg-vehicle-001"
+status = "Completed"
+candidate = "dfa8896de5120d26238afda8c17736a37f3428c2d5659d50d6effd8713779c29"
+
+[task.gate.build]
+result = "passed"
+evidence = "Windows x64 MSVC 14.52 Release、/MDd 基准与 ASan，build/v1-{test6,rel2,dbg-build,san-final-build}.log。"
+
+[task.gate.test]
+by = "test-engineer"
+result = "passed"
+evidence = "dfa8896 同一候选，独立种子 25183，19/19，build/v1-qa-dfa8896.log。星球 264 原项 + 19 + 旧车辆 1，常规与乱序各 284/284，ASan 109/109，build/v1-{ship,random,san-final}.log。"
+
+[task.gate.static]
+result = "passed"
+evidence = "git diff --check dc51b69..dfa8896。载具编译无新增 C 系警告，物理目标沿用 /Ob3 覆盖 /Ob2 的 D9025。"
+
+[task.gate.review]
+by = "independent-code-reviewer"
+result = "passed"
+evidence = "bbecdd6 的压缩端行程、重复消费、冻结与旋转局部帧四项问题均在 dfa8896 修复。复审放行，核对 CCD 前掩码清理及新回归。"
+
+[task.gate.interface]
+result = "passed"
+evidence = "真实大陆跨河桥实驶 425.377 m，2146 步四轮支承。旧车辆与流送回放通过。未改关卡或图形路径。"
+
+[task.gate.performance]
+result = "passed"
+evidence = "60 Hz 预热 600 采样 3000 三轮，单车 Release p95 最大 118.1 µs，1/16 车三探针零分配，见 build/v1-{final,crt-isolated}-summary.csv。"
