@@ -185,6 +185,12 @@ TEST(CharacterAnimationClip, WalkStartsFromSupportAndSettlesAfterBraking) {
         ++snap.tick;
         return driver.update(snap,scene,1.,1./60.);
     };
+    // Pressing forward during load can make the first snapshot a partial stride.
+    for(unsigned i=1;i<=32;++i) {
+        auto f=advance(std::min(.35f*i,1.35f));
+        for(const auto& foot:f.feet)
+            if(foot.locked) EXPECT_LT(std::abs(foot.localAnchor.x-snap.current.foot.x),.38);
+    }
     for(unsigned count:{11u,29u,40u,53u}) {
         for(unsigned n=0;n<count;++n) advance(0);
         const auto start=advance(.3f);

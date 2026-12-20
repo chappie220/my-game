@@ -78,7 +78,7 @@ const LocalPose &MotionGraph::update(State state, float speed, float seconds) {
         elapsed_ = state_ ? 0 : config_.fadeSeconds;
         // Start with the stance foot underneath the pelvis regardless
         // of where the idle breathing loop happens to be.
-        if (state_ == State::standing && state == State::ground)
+        if (state == State::ground && (state_ == State::standing || (!state_ && speed < config_.walk)))
             phase_ = .22f;
         else if (!(state_ && ground(*state_) && ground(state)))
             phase_ = 0;
