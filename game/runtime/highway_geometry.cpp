@@ -197,8 +197,8 @@ struct Builder {
     auto cross = [](const Section &s) {
       double w = s.w;
       return std::array{s.at(w, 0.),           s.at(w, -.50),
-                        s.at(.72 * w, -.66),   s.at(.60 * w, -2.15),
-                        s.at(-.60 * w, -2.15), s.at(-.72 * w, -.66),
+                        s.at(.72 * w, -.66),   s.at(.60 * w, -city::girderDepth),
+                        s.at(-.60 * w, -city::girderDepth), s.at(-.72 * w, -.66),
                         s.at(-w, -.50),        s.at(-w, 0.)};
     };
     auto left = cross(a), right = cross(b);

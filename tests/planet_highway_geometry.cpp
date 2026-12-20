@@ -142,9 +142,14 @@ void structures(const city::GlobalPlan &p, unsigned road,
         continue;
       }
       if (roadSample(w, b.up).channel()) {
-        double gap =
-            glm::length(b.position) - w.radius - sample(w, b.up).height;
-        EXPECT_GE(gap, 4. - 1.e-6);
+        // Approach the bearing station along the incoming box girder.
+        // Test its actual bottom, away from the top face and the pier cap.
+        auto origin = glm::mix(b.position,a.position,.00001);
+        auto soffit = r::raycastChunk(*chunk, {origin - b.up * (city::girderDepth + .01), b.up, .02});
+        ASSERT_TRUE(soffit);
+        ASSERT_NEAR(soffit->distance, .01, .0001);
+        double gap = glm::length(b.position) - w.radius - sample(w,b.up).height - city::girderDepth;
+        EXPECT_GE(gap, city::channelHeadroom - 1.e-6);
         clearance = std::min(clearance, gap);
         ++checks;
       }

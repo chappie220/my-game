@@ -201,7 +201,7 @@ void audit(Id seed) {
       grade = std::max(grade, std::abs(g));
       const auto ground = planet::roadSample(w, b.up);
       if (ground.channel() &&
-          glm::length(b.position) - w.radius - b.terrain < 4. - 1.e-6)
+          glm::length(b.position) - w.radius - b.terrain < channelHeadroom + girderDepth - 1.e-6)
         FAIL() << "channel headroom at " << i;
       if (ground.ocean() ||
           planet::roadSample(w, glm::normalize(a.up + b.up)).ocean())

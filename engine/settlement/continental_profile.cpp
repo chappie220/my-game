@@ -315,7 +315,7 @@ std::vector<double> vertical(Track &t) {
     s.channel = s.terrain.channel();
     if (!s.channel)
       continue;
-    double deck = s.terrain.height + 4.;
+    double deck = s.terrain.height + channelHeadroom + girderDepth;
     start = std::max(start, deck - g * s.x);
     end = std::max(end, deck - g * (length - s.x));
   }
@@ -328,7 +328,7 @@ std::vector<double> vertical(Track &t) {
     auto lo = std::max({0., start - g * s.x, end - g * (length - s.x)});
     auto hi = std::min(start + g * s.x, end + g * (length - s.x));
     if (s.channel)
-      lo = std::max(lo, h + 4.);
+      lo = std::max(lo, h + channelHeadroom + girderDepth);
     bands.push_back({h, h, lo, hi});
   }
   auto propagate = [&](unsigned to, unsigned from) {
@@ -460,7 +460,7 @@ void crossings(ContinentalRoute &r, const Track &t,
       s.exits.push_back(s.last);
       ++r.edge.tunnels;
     } else {
-      s.clearance = river ? headroom : relief;
+      s.clearance = river ? headroom - girderDepth : relief;
       s.spans = unsigned(std::ceil(s.meters / 150.));
       s.span = s.meters / s.spans;
       ++r.edge.bridges;

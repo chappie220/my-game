@@ -4,6 +4,9 @@
 #include "engine/terrain/road_sample.hpp"
 
 namespace omg::city {
+// Clearance is measured to the soffit, not to the top of the wearing course.
+inline constexpr double girderDepth = 2.15;
+inline constexpr double channelHeadroom = 4.;
 struct HighwayTown {
   Id id{};
   glm::dvec3 up{};
