@@ -2307,3 +2307,44 @@ evidence = "b41c846 门窗气候与存档 70/70，DX12 19/19，星球会话 2/2�
 [task.gate.performance]
 result = "passed"
 evidence = "b41c846 GTX 1050 Ti 星球实走 9 张 PNG 逐张核验，12 个机位各 120 帧取后 100 帧，build/planet-all-interiors-captures/timings.csv。复用原图集。"
+
+[[task]]
+id = "OMG-PLANET-007"
+title = "星球核心街区家具接入 Poly Haven 室内图集"
+team = "World"
+owner = "studio-cto"
+implementer = "studio-cto"
+input = "54dd287 星球街区实例与测绘室内九组扫描材质"
+output = "两类星球室内共用材质绑定与家具回归"
+paths = ["game/runtime/planet_city.cpp", "game/runtime/planet_city.hpp", "game/runtime/walkable_view.cpp", "tests/planet_interior_gen.cpp", "docs/PLANET_CITY.md"]
+depends = ["OMG-PLANET-006"]
+acceptance = ["米制家具采样实图", "隔离投影外壳与玻璃", "星球 DX12 读回"]
+branch = "codex/omg-planet-gen-001"
+status = "Completed"
+candidate = "784406f12c3f26fe7798c08c8bf4421ce700e9d7741b4c01281f01967a4fa6e3"
+
+[task.gate.build]
+result = "passed"
+evidence = "MSVC x64 Release omg_runtime 与 omg_planet_city_tests，build/furniture-pbr/build.log。"
+
+[task.gate.test]
+by = "test-engineer"
+result = "passed"
+evidence = "784406f 独立复测 PlanetInteriorGen、来源校验与 texture.contract 5/5，build/furniture-pbr/qa.log。"
+
+[task.gate.static]
+result = "passed"
+evidence = "git diff --check 54dd287..784406f 通过，增量构建无编译警告。"
+
+[task.gate.review]
+by = "independent-code-reviewer"
+result = "passed"
+evidence = "784406f 复核材质生命周期、投影隔离与调用范围放行。墙画太阳圆片已有单点 UV 限制记入 PLANET_CITY.md。"
+
+[task.gate.interface]
+result = "passed"
+evidence = "DX12 预设 19/19，build/furniture-pbr/dx12.log。测绘住宅同机位 PNG 字节一致，未改变材质 ABI 和着色器。"
+
+[task.gate.performance]
+result = "passed"
+evidence = "GTX 1050 Ti 咖啡店实走 120 帧取末 100 帧，GPU p95 21.38 到 21.45 ms，见 build/furniture-pbr/{before-perf,after-perf}/quest.csv。"

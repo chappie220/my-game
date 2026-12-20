@@ -275,3 +275,18 @@ New-Item -ItemType Directory -Force $out | Out-Null
 MSVC x64 Release 对照上轮 252 个测试名，无缺失。新增 `PlanetAllInteriors.TwoAdditionalPlanetRegions`、`StreetDoorStairsAndWorldSave` 和 `GradedPorchAndHighBayLimits`。常规及乱序均 255/255。门窗、家具、存档和气候扩展集 70/70。DX12 预设 19/19，星球起降、行车、入户气候与读档 2/2。独立复验最终候选的三城审计，乱序种子 92738，2/2 通过。对应日志为 `build/all-ship-{release,random,home,dx,unified}.log` 与 `build/all-independent-b41c846.log`。数字按既有星球综合集计，各组有交集，不含仓库无关产品和独立关卡全套测试。
 
 双后端重新编译并核对实际运行字节，SPIR-V 40/40，DXIL 21/21，见 `build/all-{spirv,dxil}.log`。九张最终读回均开启 DX12 调试层，未发现验证错误，仍有深度和颜色清除值与资源创建值不同的性能警告。未验证 Linux、TSan 或 Vulkan 实机呈现。
+
+### 核心街区家具贴图
+
+从 `784406f` 开始，星球核心街区内已加载住宅、商住楼、办公室、咖啡店和商店的家具实例，与测绘建筑共用 [Poly Haven 室内九组扫描图](../assets/textures/polyhaven/PROVENANCE.md)。`bindPlanetFurniture` 只处理该地块本次追加的实例批次。每个原型使用同一种 UV 约定。家具携带米制 UV，缩放外壳全顶点携带 `uv.x >= 10000` 的投影标记，继续走原投影。玻璃、外墙和雨棚独立提交。按顶点 Finish 选择木皮、织物、皮革、石材等，保留染色、金属和发光响应，无新增贴图或绘制批次。
+
+对照 `54dd287`，Windows x64 Release，GTX 1050 Ti，DX12 离屏 1120×720，晴天 14 时。在 `--planet --play --xiangzhou-view quest` 实走进入咖啡店。前后均可见 20 件道具，圆桌木纹、卡座皮纹与吧台木条有变化，未见明显拉伸。另用 `--planet --planet-play --site interior_closeup` 检查测绘住宅，沙发、茶几与织毯近景 PNG 字节一致。读回见 `build/furniture-pbr/{before,after}/{quest,interior_closeup}.png`。DX12 调试层未报错，保留原清屏值性能警告。
+
+咖啡店各采一轮 120 帧，取末 100 帧，单位 ms。原始 CSV 在 `build/furniture-pbr/{before-perf,after-perf}/quest.csv`。
+
+| 版本 | 整帧 p50 | 整帧 p95 | GPU p50 | GPU p95 |
+|---|---:|---:|---:|---:|
+| 54dd287 | 21.39 | 22.75 | 20.25 | 21.38 |
+| 784406f | 21.45 | 23.13 | 20.11 | 21.45 |
+
+本次只验收两处机位。商住楼两款装饰画的太阳圆片沿用原有单点 UV，圆片上看不到亚麻织纹。该限制不涉及桌椅和沙发。
