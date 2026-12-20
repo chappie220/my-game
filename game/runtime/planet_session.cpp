@@ -568,7 +568,7 @@ void Session::update(Frame &frame, Scene &scene, const Window &window,
       scene.transform(player_).position = datum;
       if (local)
         eye = glm::mix(datum + up * altitude, eye, glm::smoothstep(2., 64., altitude));
-      else if (altitude <= 2. && ready_)
+      else if (!playable(config_) && altitude <= 2. && ready_)
         eye = datum + up * altitude;
       // Bootstrap tiles can be chords kilometres below sea level.
       if (glm::length(eye) < glm::length(datum) + 1.75)
