@@ -58,3 +58,11 @@ foreach ($case in "walk","walk_slow","jog","sprint") {
         --validation --capture-sequence "build/gait-review/$case"
 }
 ```
+
+Planet 的跳跃单张回读在第 111 个模拟步取样。连续回读使用同一套物理输入，固定观察方位，跑完 178 步至重新接地。以下命令在新目录生成逐帧 PPM。
+
+```sh
+build/dx12/omg_runtime.exe --planet --planet-play --terrain-only --headless --surface-replay jump --size 1120x720 --hour 15.2 --weather clear --weather-speed 0 --frames 178 --capture-sequence build/jump-cycle
+```
+
+`CharacterAnimationClip.FlightKeysStayCompactAndMeetAtApex` 检查两段衔接、髋宽、肘腕位置、抬膝差和落脚位置。GLB 摘要为 `409d8b6653af00818b4ab7bd2f5b73ba9db9d335b8a433ab6d38c5afe7e9a58b`，Khronos Validator 2.0.0-dev.3.10 报 0 错误、0 警告、13 条空节点信息。最终 DX12 连拍第 178 步恢复接地，双脚 IK 权重均为 1。第 76 至 177 帧以 60 fps 编码在 `build/planet-gen-p2-captures/after/jump.mp4`，十格连拍为同目录 `check.png`。已打开的 Planet 地表会话可按 R 重新读取动画目录。

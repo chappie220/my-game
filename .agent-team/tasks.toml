@@ -2102,3 +2102,44 @@ evidence = "0fb39e2 保留 reserves，DX12 预设 19/19，build/ph-dx.log。GTX 
 [task.gate.performance]
 result = "passed"
 evidence = "0fb39e2 五个机位每版本两轮，每轮 120 取后 100 帧，build/planet-gen-p1-captures/timings.csv。森林 p95 降 3.94 ms，其他机位升 0.66–2.81 ms，完整材质库含 mip 增约 52 MiB。"
+
+[[task]]
+id = "OMG-PLANET-002"
+title = "Planet 跳跃和着陆净空、地表材质与海岸"
+team = "World"
+owner = "shader-material-artist"
+implementer = "shader-material-artist"
+input = "c2d4445，Phase 1 实机"
+output = "动作、避让与岩形修复，地质混合与海岸渲染"
+paths = ["game/runtime", "shaders/material", "engine/terrain", "tools/bake_character_animation.py", "assets/character", "tools/fetch_polyhaven_assets.py", "assets/textures/polyhaven", "tests/planet_nature.cpp", "tests/planet_character.cpp", "tests/character_animation.cpp", "tools/shader_build.py", "CMakeLists.txt", "docs/CHARACTER_ANIMATION.md", "docs/RENDERING.md", "docs/FOLIAGE.md"]
+depends = ["OMG-PLANET-001"]
+acceptance = ["离线 GLB 与地表校验", "DX12 同机位前后对比与性能"]
+branch = "codex/omg-planet-gen-001"
+status = "Completed"
+candidate = "565407717a05fcaf77cf22b77b4c881f6a5dfaa0d3b53820715e282c57bef424"
+
+[task.gate.build]
+result = "passed"
+evidence = "5654077 MSVC Release DX12 运行时和专项测试，build/anim-p2-final.log。"
+
+[task.gate.test]
+by = "test-engineer"
+result = "passed"
+evidence = "5654077 独立乱序 CTest 239/239，build/p2-random.log。上一版 5868c0b 正序 239/239，原 235 项逐名保留。GLB 0 错误 0 警告。"
+
+[task.gate.static]
+result = "passed"
+evidence = "5654077 git diff --check，离线 60 PNG 清单，两个后端各 20 个 SPIR-V 的 spirv-val 与摘要检查，build/p2-spirv.log。"
+
+[task.gate.review]
+by = "independent-code-reviewer"
+result = "passed"
+evidence = "5654077 复查通过。5868c0b 的低海拔河口问题已用顶点阶段分离内陆水覆盖并保留水文色修复。"
+
+[task.gate.interface]
+result = "passed"
+evidence = "5654077 共用渲染材质槽、原顶点步幅、气候格和城市避让，DX12 预设 19/19 见 build/p2-dx.log，七对 Planet PNG 逐图回读。Windows Vulkan 海岸回读和同步验证无报错。"
+
+[task.gate.performance]
+result = "passed"
+evidence = "5654077 GTX 1050 Ti 七个机位两轮各 120 帧，build/planet-gen-p2-captures/timings.csv，GPU p95 增 0.78–4.80 ms，地表含 mip 载荷增约 64 MiB，跳跃、森林、潜水整帧长尾详见 docs/FOLIAGE.md。"
