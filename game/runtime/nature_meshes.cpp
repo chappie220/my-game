@@ -451,11 +451,13 @@ void log(Model &m, bool fine, unsigned variant) {
 // breaks up the silhouette. Use one polar UV chart, closing below grade.
 void stone(Model &m, Surface surface, V base, V scale, float phase, float rounding,
            float tilt, unsigned sides, unsigned rings) {
-    std::array<V,17> planes;
+    auto &out = m.indices[unsigned(surface)];
+    const auto firstIndex = out.size();
+    std::array<V,12> planes;
     for (unsigned i = 0; i < planes.size(); ++i) {
         float y = 1 - (2*i+1.f)/planes.size();
         V normal = y*up + std::sqrt(1-y*y)*radial(i*phyllotaxis + phase);
-        planes[i] = normal * (1.13f + .22f*std::sin(7.2f*i+phase));
+        planes[i] = normal * (1.18f + .29f*std::sin(7.2f*i+phase));
     }
     auto position = [&](glm::vec2 uv) {
         float theta = glm::length(uv);
@@ -469,17 +471,22 @@ void stone(Model &m, Surface surface, V base, V scale, float phase, float roundi
             inv = std::max(inv,h) + edge*edge/(4*rounding);
         }
         const float stratum = dir.y + .31f*dir.x - .19f*dir.z;
-        const float sediment = .065f*std::exp(-76*stratum*stratum) +
-                               .016f*std::sin(12*dir.x+17*dir.z+phase);
+        // Two intersecting joints cut into the exposed strata. A shallow
+        // asymmetric cap breaks the continuous dome even in the coarse LOD.
+        inv = std::max(inv, 1.48f*dir.y + .38f*dir.x - .19f*dir.z);
+        const float seam = dir.x - .55f*dir.z - .33f*dir.y + .17f*std::cos(phase);
+        const float sediment = .105f*std::exp(-56*stratum*stratum) +
+                               .085f*std::exp(-40*seam*seam) +
+                               .024f*std::sin(9*dir.x+11*dir.z+phase);
         V p = scale*dir*(1/inv-(1.f-rounding)*sediment);
         p.x += tilt*p.y;
         return base+p;
     };
     auto push = [&](glm::vec2 uv) {
-        constexpr glm::vec2 du{.065f,0}, dv{0,.065f};
+        constexpr glm::vec2 du{.065f,0};
         V p = position(uv);
         V tangent = glm::normalize(position(uv+du)-position(uv-du));
-        V n = glm::normalize(glm::cross(tangent,position(uv+dv)-position(uv-dv)));
+        V n(0);
         V tone = surface == Surface::coastal ? V(1,.97f,.91f) : V(1.f);
         tone *= .66f+.34f*glm::smoothstep(-.11f,.22f,p.y);
         m.mesh.vertices.push_back({p,n,tone,{0,.5f},.36f*uv + glm::vec2(.5f),{tangent,1}});
@@ -501,7 +508,21 @@ void stone(Model &m, Surface surface, V base, V scale, float phase, float roundi
     }
     auto bottom = m.next();
     m.mesh.vertices.push_back({base-scale.y*V(tilt,1,0),-up,V(.46f),{0,.5f},{.5f,.5f},{1,0,0,1}});
-    auto &out = m.indices[unsigned(surface)];
+    // Use the actual LOD facets, not derivatives of sub-triangle fissures.
+    auto &vertices = m.mesh.vertices;
+    for (size_t i = firstIndex; i < out.size(); i += 3) {
+        auto &a = vertices[out[i]], &b = vertices[out[i+1]], &c = vertices[out[i+2]];
+        const auto n = glm::normalize(glm::cross(b.position-a.position, c.position-a.position));
+        a.normal += n;
+        b.normal += n;
+        c.normal += n;
+    }
+    for (auto i = top; i < bottom; ++i) {
+        auto &v = vertices[i];
+        v.normal = glm::normalize(v.normal);
+        const V tangent(v.tangent);
+        v.tangent = {glm::normalize(tangent - v.normal*glm::dot(tangent,v.normal)),1};
+    }
     for (unsigned i=0; i<sides; ++i)
         out.insert(out.end(), {bottom,bottom-sides+(i+1)%sides,bottom-sides+i});
 }
@@ -534,11 +555,11 @@ void scannedBoulder(Model &m, bool fine) {
 
 // Granite, jointed crag, mossy block, water-worn cobble, mossy shelf, reef fins.
 constexpr Strata strata[] = {
-    {{.68f,.55f,.57f}, .91f,.19f,-.14f,1},
+    {{.68f,.55f,.57f}, .91f,.045f,-.24f,1},
     {{.48f,.76f,.54f}, 1.6f,.08f, .36f,2},
-    {{.57f,.44f,.67f}, 3.1f,.32f, .12f,0},
-    {{.76f,.42f,.62f}, 1.3f,.58f, .04f,0},
-    {{.72f,.41f,.46f}, 4.9f,.14f,-.31f,2},
+    {{.57f,.44f,.67f}, 3.1f,.035f, .28f,1},
+    {{.76f,.42f,.62f}, 1.3f,.12f, .15f,0},
+    {{.72f,.41f,.46f}, 4.9f,.055f,-.31f,2},
     {{.34f,.54f,.65f}, 2.4f,.11f, .43f,2},
 };
 
