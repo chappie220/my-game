@@ -80,6 +80,23 @@ TEST(PlanetCharacter, DeferredPushOnStitchedGroundAndFrozenInput) {
     EXPECT_EQ(play.committed().tick, prior.tick + 1);
 }
 
+TEST(PlanetCharacter, MantleRealSettledCrateAndJumpFromIt) {
+    Zone zone(meadow, 0);
+    PlanetPhysics play(zone.def, zone.stream, zone.floor(), zone.front);
+    for (int n=0; n<118; ++n)
+        ASSERT_EQ(play.step({float(n>=90 && n<108)}), advanced);
+    ASSERT_EQ(play.step({.climb=true}), advanced);
+    ASSERT_EQ(play.committed().state, p::LocomotionState::Mantle) << testing::PrintToString(play.rejection());
+    for (int i=0; i<60 && play.committed().state==p::LocomotionState::Mantle; ++i) {
+        ASSERT_EQ(play.step({}), advanced);
+        ASSERT_FALSE(play.rejection()) << testing::PrintToString(play.rejection());
+    }
+    ASSERT_EQ(play.committed().state, p::LocomotionState::Grounded);
+    ASSERT_TRUE(play.committed().deck);
+    ASSERT_EQ(play.step({.jump=true}), advanced);
+    EXPECT_EQ(play.committed().action, p::Action::jumped);
+}
+
 TEST(PlanetCharacter, UnrestrainedLoadSlidesOnActualHillside) {
     Zone zone(slope, 3.05246);
     PlanetPhysics play(zone.def, zone.stream, zone.floor(), zone.front);

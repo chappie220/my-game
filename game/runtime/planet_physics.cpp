@@ -130,6 +130,7 @@ p::CharacterStepStatus PlanetPhysics::step(const SurfaceInput &input) {
     env.water = [&](D foot, V up, std::uint64_t) { return waterAt(definition_, scene, foot, up, height); };
     const auto motion = actor_.step(scene, world_, gravity_, env, move);
     const auto status = motion.movement.status;
+    rejection_ = motion.movement.rejection;
     const auto consumed = status == p::CharacterStepStatus::advanced ? input.yaw : committed_.consumed;
     requests_ = motion.pushes;
     committed_ = p::capture(actor_, motion, world_, consumed);

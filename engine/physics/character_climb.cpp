@@ -106,9 +106,12 @@ Trial<Plan> detect(const Motor &m, V start, V direction, const LocomotionConfig 
     if (incidence < .7f || std::abs(wall.normal.z) > .25f)
         return Reason::oblique;
     const float distance = glm::dot(start - wall.point, wall.normal) / incidence;
-    const V lip = start + direction * distance;
-    const V above = lip + vertical * (cfg.maxMantle + .02f);
-    const auto top = ray(m, deck, above + direction * .01f, -vertical, cfg.maxMantle + .02f);
+    // A box settled on sloped ground leans with the terrain. Follow the
+    // measured wall plane to its crest instead of sampling its front side.
+    const V alongWall = vertical + direction * (wall.normal.z / incidence);
+    const V above = start + direction * distance + alongWall * (cfg.maxMantle + .02f);
+    const auto top = ray(m, deck, above + direction * .01f, -glm::normalize(alongWall),
+                         (cfg.maxMantle + .02f) * glm::length(alongWall));
     if (!top)
         return std::unexpected(top.error());
     if (!*top || m.frame.point((**top).point).z <= start.z + tolerance) {
@@ -125,6 +128,8 @@ Trial<Plan> detect(const Motor &m, V start, V direction, const LocomotionConfig 
     if (std::abs(glm::dot((**top).normal, m.frame.axes[2])) < m.limit)
         return Reason::steepTop;
 
+    const float frontEdge = distance + height * wall.normal.z / incidence;
+    const V lip = start + direction * frontEdge;
     // Sample the connected top until the first drop. Refine the far edge
     // before testing the full footprint on either side of the thickness limit.
     const float inset = (m.radius() + .1f) / incidence;
@@ -165,14 +170,14 @@ Trial<Plan> detect(const Motor &m, V start, V direction, const LocomotionConfig 
     const float crest = highest + .05f;
     const bool thin = edge && *edge <= cfg.vaultThickness;
     if (!fromWater && thin && highest <= cfg.maxVault) {
-        auto vault = clearance(m, start, wall, direction * (distance + *edge + inset), crest,
+        auto vault = clearance(m, start, wall, direction * (frontEdge + *edge + inset), crest,
                                State::Vault, cfg.maxVault);
         if (!vault || std::holds_alternative<Traversal>(*vault) || *edge < inset + m.radius())
             return vault;
     }
     if (edge && *edge < inset + m.radius())
         return thin ? Reason::noLanding : Reason::tooThick;
-    return clearance(m, start, wall, direction * (distance + inset), crest, State::Mantle, 0);
+    return clearance(m, start, wall, direction * (frontEdge + inset), crest, State::Mantle, 0);
 }
 
 Trial<Progress> follow(const Motor &m, CharacterPose pose, Traversal &path, float speed) {

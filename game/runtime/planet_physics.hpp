@@ -20,6 +20,7 @@ class PlanetPhysics {
     physics::rigid::StaticView view() const { return terrain_.view(); }
     auto acquire() { return pages_.acquire(); }
     const physics::CharacterSnapshot &committed() const { return committed_; }
+    std::optional<physics::ClimbRejection> rejection() const { return rejection_; }
     unsigned pushes() const { return pushes_; }
     double walked() const { return walked_; }
 
@@ -33,6 +34,7 @@ class PlanetPhysics {
     physics::CharacterExchange pages_;
     std::span<const physics::PushRequest> requests_;
     std::array<std::optional<physics::rigid::Body>, 2> dormant_;
+    std::optional<physics::ClimbRejection> rejection_;
     unsigned pushes_{};
     double walked_{};
     void publish();
