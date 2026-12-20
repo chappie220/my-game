@@ -1,6 +1,9 @@
 #include "engine/settlement/city_style.hpp"
 #include "tests/planet_stair_audit.hpp"
 #include "engine/settlement/global.hpp"
+#include "engine/renderer/reference_mesh.hpp"
+#include "engine/rhi/scene_data.hpp"
+#include "game/hillside/style.hpp"
 #include "game/runtime/city_maps.hpp"
 #include "game/runtime/nature_maps.hpp"
 #include "game/runtime/planet_city.hpp"
@@ -16,6 +19,45 @@ using namespace city::home;
 using city::Id;
 using city::Point;
 namespace walkable = settlement::walkable;
+
+TEST(PlanetInteriorGen, CoreFurnitureUsesSharedScans) {
+  hillside::Prop sofa{};
+  sofa.asset = "sofa";
+  sofa.box.half = {1.09, .45, .42};
+  auto model = std::make_shared<Mesh>(
+      hillside::propMesh(hillside::StylePack::UrbanModern, sofa));
+  auto has = [&](Finish tag) {
+    return std::ranges::any_of(model->vertices, [&](const Vertex &v) {
+      return v.metalRough.x == finish(tag, 0).x;
+    });
+  };
+  ASSERT_TRUE(has(Finish::Linen));
+  ASSERT_TRUE(has(Finish::Walnut));
+  auto shell = std::make_shared<Mesh>(cubeMesh());
+  for (auto &v : shell->vertices)
+    v.uv.x += 10000.f;
+  Draw prop{model, 0, unsigned(model->indices.size()), true, true, glm::mat4(1), {}};
+  prop.material.model = Material::Model::Interior;
+  prop.material.baseColor = {.8f, .7f, .5f};
+  prop.instances = std::make_shared<std::vector<glm::mat4>>(2, glm::mat4(1));
+  std::array group{prop, prop, prop, prop};
+  group[1].mesh = shell;
+  group[1].count = unsigned(shell->indices.size());
+  group[2].material.model = Material::Model::Glass;
+  group[3].instances.reset();
+  walkable::bindPlanetFurniture(group);
+  const auto &m = group[0].material;
+  const auto &atlas = env::interiorAtlas();
+  m.validate();
+  EXPECT_EQ(m.albedoMap, atlas.albedoMap);
+  EXPECT_EQ(m.normalMap, atlas.normalMap);
+  EXPECT_EQ(m.ormMap, atlas.ormMap);
+  EXPECT_EQ(m.normalScale, atlas.normalScale);
+  EXPECT_EQ(m.baseColor, prop.material.baseColor);
+  EXPECT_LT(scene_detail::objectData(group[0]).factors.z, 0.f);
+  for (size_t i = 1; i < group.size(); ++i)
+    EXPECT_FALSE(group[i].material.textured());
+}
 
 TEST(PlanetInteriorGen, ScanTupleAndRepeatGutters) {
   const auto &a = env::interiorAtlas();

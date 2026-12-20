@@ -5,8 +5,12 @@
 #include "game/runtime/street_views.hpp"
 #include "game/settlement/planet_roam.hpp"
 #include "game/settlement/walkable_props.hpp"
+#include <span>
 
 namespace omg::settlement::walkable {
+// Only the draws appended by a resident parcel in the landed district.
+void bindPlanetFurniture(std::span<Draw> batches);
+
 // One survey lease and one graded presentation shared by both lenses.
 // Neighborhood owns motion near surveyed entrances, Walker elsewhere.
 class PlanetCity {

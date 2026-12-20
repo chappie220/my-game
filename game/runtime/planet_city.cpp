@@ -15,6 +15,23 @@ using V=glm::vec3;
 D vector(Point p) { return {p.x,p.y,p.z}; }
 Point point(D v) { return {v.x,v.y,v.z}; }
 
+void bindScans(Material& mat) {
+    const auto& scan=env::interiorAtlas();
+    mat.albedoMap=scan.albedoMap;
+    mat.normalMap=scan.normalMap;
+    mat.ormMap=scan.ormMap;
+    mat.normalScale=scan.normalScale;
+}
+}
+
+void bindPlanetFurniture(std::span<Draw> batches) {
+    // Parcel instances are either metric prop meshes or scaled shell boxes.
+    // The latter mark every vertex for world projection in mesh.vert.
+    constexpr float projectedUV=10000.f;
+    for(auto& batch:batches)
+        if(batch.instances && batch.material.model==Material::Model::Interior &&
+           batch.mesh->vertices.front().uv.x<projectedUV)
+            bindScans(batch.material);
 }
 
 PlanetCity::PlanetCity(const XiangzhouSite& site,city::Lease source,city::Id placeId,
@@ -119,14 +136,8 @@ void PlanetCity::draw(Frame& f,double seconds) {
     for(size_t i=nearStart;i<f.draws.size();++i)
         if(f.draws[i].material.model==Material::Model::Standard)
             f.draws[i].material=env::cityAtlas();
-        else if(f.draws[i].material.model==Material::Model::Interior) {
-            auto &mat=f.draws[i].material;
-            const auto &scan=env::interiorAtlas();
-            mat.albedoMap=scan.albedoMap;
-            mat.normalMap=scan.normalMap;
-            mat.ormMap=scan.ormMap;
-            mat.normalScale=scan.normalScale;
-        }
+        else if(f.draws[i].material.model==Material::Model::Interior)
+            bindScans(f.draws[i].material);
     for(auto& l:f.lights) {
         l.positionRange={V(local_*glm::vec4(V(l.positionRange),1)),l.positionRange.w};
         l.directionOuter={glm::mat3(local_)*V(l.directionOuter),l.directionOuter.w};

@@ -1376,12 +1376,15 @@ struct View::State {
         auto emit=[&](const Parcel &p,bool inside,bool useInterior) {
             if(auto i=live.find(p.id);useInterior && i!=live.end()) {
                 auto &b=i->second;
+                const auto start=frame.draws.size();
                 if(b.high) {
                     b.high->appendTo(frame,placement(p),inside);
+                } else b.house->appendTo(frame,placement(p),inside);
+                if(cityView) bindPlanetFurniture(std::span{frame.draws}.subspan(start));
+                if(b.high) {
                     if (const auto a=awnings.find(p.id);a!=awnings.end())
                         frame.draws.insert(frame.draws.end(),a->second.begin(),a->second.end());
                 }
-                else b.house->appendTo(frame,placement(p),inside);
             } else {
                 const auto &drawList=shells.at(p.id);
                 frame.draws.insert(frame.draws.end(),drawList.begin(),drawList.end());
