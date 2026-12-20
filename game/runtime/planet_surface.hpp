@@ -30,8 +30,11 @@ class PlanetSurface {
     bool thirdPerson() const { return third_; }
     double pitch() const { return pitch_; }
     double speed() const { return animation_.speed; }
-    double jointMicros() const { return jointMicros_; }
-    unsigned takeMeshBuilds() { return std::exchange(meshBuilds_, 0); }
+    struct Work {
+        double jointMicros{};
+        unsigned meshBuilds{}, hudBuilds{}, bedBuilds{};
+    };
+    Work takeWork() { return std::exchange(work_, Work{}); }
     double walked() const { return sim_.walked(); }
 
   private:
@@ -59,8 +62,13 @@ class PlanetSurface {
         bool strands;
     };
     std::vector<ResidentPart> body_;
-    unsigned meshBuilds_{};
-    double jointMicros_{};
+    Work work_;
+    struct Replay {
+        glm::dvec3 start;
+        std::optional<glm::dvec3> box;
+        unsigned frame{};
+    };
+    std::optional<Replay> replay_;
     std::string_view label_;
     unsigned hudWidth_{}, hudHeight_{};
     bool hudThird_{};

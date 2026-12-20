@@ -1,9 +1,9 @@
 #include "game/runtime/planet_surface.hpp"
 #include "game/runtime/planet_water.hpp"
 #include "engine/planet/coordinates.hpp"
-#include <chrono>
 
 #include <algorithm>
+#include <chrono>
 #include <cmath>
 #include <format>
 #include <iostream>
@@ -37,7 +37,7 @@ PlanetSurface::PlanetSurface(const Definition &def, const TileStream &stream, co
     for (auto &part : model_.bind(profile_)) {
         const bool strands = part.surfaceTag == 6 && part.material.alphaCutoff > 0.f;
         body_.push_back({std::make_shared<const Mesh>(std::move(part.mesh)), std::move(part.material), strands});
-        ++meshBuilds_;
+        ++work_.meshBuilds;
     }
 }
 
@@ -89,18 +89,22 @@ void PlanetSurface::present(double alpha, double elapsed) {
         indices_[i] = unsigned(bodies.bodies[i].id - 1);
 }
 
-// Replay ordinary inputs on a settled active cover. Only the requested
-// terminal frame is submitted to the GPU, independent of loading latency.
+// A still capture needs the terminal pose on the first ready frame.
+// Multi-frame runs spread the same inputs over actual GPU submissions.
 void PlanetSurface::replayInputs(std::string_view name) {
     const bool hill = name == "hill", arm = name == "arm";
     const unsigned ticks = name == "wade" ? 77 : name == "swim" ? 302 : name == "dive" ? 470 :
                            name == "push" ? 164 : name == "jump" ? 111 : name == "mantle" ? 139 :
                            hill ? 58 : arm ? 32 : 90;
     pitch_ = arm ? -.092 : hill ? -.27 : name == "swim" ? -.25 : -.18;
-    const auto start = sim_.current().foot;
-    const auto bodies = sim_.world().snapshot().bodies;
-    const auto box = bodies.empty() ? std::optional<D>{} : bodies.front().current.center;
-    for (unsigned n = 0; n < ticks; ++n) {
+    if (!replay_) {
+        const auto bodies = sim_.world().snapshot().bodies;
+        replay_.emplace(sim_.current().foot, bodies.empty() ? std::optional<D>{} : bodies.front().current.center);
+    }
+    const unsigned frames = config_.capture.empty() ? std::min(config_.frames, ticks) : 1u;
+    if (replay_->frame == frames) return;
+    const unsigned end = (++replay_->frame * ticks) / frames;
+    for (unsigned n = unsigned(sim_.committed().tick); n < end; ++n) {
         if (hill && n == 0)
             input_.yaw = {1, 1.45};
         if ((name == "jump" || name == "crouch") && n == 0)
@@ -121,6 +125,8 @@ void PlanetSurface::replayInputs(std::string_view name) {
         }
         present(1., 1./60.);
     }
+    if (end != ticks) return;
+    const auto &box = replay_->box;
     const auto expected = name == "wade" ? "WADING" : name == "swim" ? "SWIMMING" :
                           name == "dive" ? "UNDERWATER" : name == "jump" ? "AIRBORNE" :
                           name == "crouch" ? "CROUCH" : name == "mantle" ? "MANTLE" : "GROUNDED";
@@ -128,7 +134,7 @@ void PlanetSurface::replayInputs(std::string_view name) {
         (name == "dive" && eyeDepth_ <= 0) || (name == "push" && !sim_.pushes()))
         throw std::runtime_error(std::format("surface replay {} missed its target, state {}", name, label()));
     std::clog << std::format("[PlanetCharacter] {} ticks={} state={} distance={:.3f} arm={:.4f} depth={:.3f} pushes={} box_m={:.4f} ik={:.2f},{:.2f}\n",
-        name, ticks, label(), glm::distance(start, sim_.current().foot), cameraView_.arm, eyeDepth_, sim_.pushes(),
+        name, ticks, label(), glm::distance(replay_->start, sim_.current().foot), cameraView_.arm, eyeDepth_, sim_.pushes(),
         box ? glm::distance(*box, cargo_[0].center) : 0., animation_.feet[0].weight, animation_.feet[1].weight);
 }
 
@@ -150,8 +156,7 @@ void PlanetSurface::update(const TileStream &stream, const InputState &keys, con
         });
     }
     if (!config_.surfaceReplay.empty()) {
-        if (!sim_.committed().tick)
-            replayInputs(config_.surfaceReplay);
+        replayInputs(config_.surfaceReplay);
         return;
     }
     if (keys.button(Key::o).pressed)
@@ -213,6 +218,7 @@ std::shared_ptr<const Mesh> PlanetSurface::terrainMesh(const Lease &tile) {
     const auto found = beds_.find(tile->patch);
     if (found != beds_.end())
         return found->second.second;
+    ++work_.bedBuilds;
     auto bed = std::make_shared<Mesh>(tile->mesh);
     for (std::size_t i = 0; i < bed->vertices.size(); ++i) {
         auto &v = bed->vertices[i];
@@ -248,12 +254,12 @@ void PlanetSurface::draw(Frame &frame, unsigned width, unsigned height) {
     // Retain the same vertex allocations through first-person and arm occlusion.
     for (const auto &part : body_)
         frame.residentMeshes.push_back(part.mesh);
-    jointMicros_ = 0;
+    work_.jointMicros = 0;
     if (cameraView_.arm > .65) {
         using Clock = std::chrono::steady_clock;
         const auto start = Clock::now();
         const auto palette = model_.joints(profile_, animation_.pose);
-        jointMicros_ = std::chrono::duration<double, std::micro>(Clock::now() - start).count();
+        work_.jointMicros = std::chrono::duration<double, std::micro>(Clock::now() - start).count();
         const auto offset = static_cast<std::uint32_t>(frame.joints.size());
         frame.joints.insert(frame.joints.end(), palette.begin(), palette.end());
         const glm::mat4 model{{glm::cross(sample_.forward, sample_.up), 0}, {sample_.forward, 0},
@@ -278,6 +284,7 @@ void PlanetSurface::draw(Frame &frame, unsigned width, unsigned height) {
     }
     if (config_.hideHud) return;
     if (label_ != label() || third_ != hudThird_ || width != hudWidth_ || height != hudHeight_) {
+        ++work_.hudBuilds;
         hud_ = surfaceHud(label(), third_, width, height);
         label_ = label();
         hudThird_ = third_;

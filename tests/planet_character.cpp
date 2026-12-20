@@ -119,7 +119,7 @@ TEST(CharacterSkinning, PlanetRetainsBindMeshesWhileMovingAndSwitchingPerspectiv
     render();
     const auto pinned = frame.residentMeshes;
     ASSERT_FALSE(pinned.empty());
-    EXPECT_EQ(play.takeMeshBuilds(), pinned.size());
+    EXPECT_EQ(play.takeWork().meshBuilds, pinned.size());
     const auto rest = frame.joints;
     ASSERT_EQ(rest.size(), 45u);
     keys.apply(omg::ButtonEvent{omg::Key::s, true});
@@ -147,7 +147,7 @@ TEST(CharacterSkinning, PlanetRetainsBindMeshesWhileMovingAndSwitchingPerspectiv
     for (int i = 0; i < 12; ++i) render();
     EXPECT_EQ(frame.residentMeshes, pinned);
     EXPECT_EQ(frame.joints.size(), rest.size());
-    EXPECT_EQ(play.takeMeshBuilds(), 0u);
+    EXPECT_EQ(play.takeWork().meshBuilds, 0u);
 }
 
 TEST(PlanetCharacter, OceanTakeoffUsesFreeSurfaceInsteadOfSeabed) {

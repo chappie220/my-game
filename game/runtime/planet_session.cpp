@@ -165,7 +165,7 @@ Session::Session(const RuntimeConfig &c, ResourceManager &catalog, Scene &scene,
           "bytes,visible,resident,generated,generation_ms,mesh_ms,collision_ms,"
           "latency_ms,cancelled,"
           "evicted,hits,face,altitude,walk_m,lod,canopy,secondary,shrub,fern,boulder,log,rock,"
-          "joint_us,skin_mesh_builds,skin_upload_bytes,palette_bytes");
+          "joint_us,skin_mesh_builds,skin_upload_bytes,palette_bytes,hud_builds,bed_builds");
   if (!c.tileLog.empty())
     logFile(events_, c.tileLog.string() + ".events.csv",
             "frame,epoch,tile,stitch,state,priority,error");
@@ -742,9 +742,10 @@ void Session::submitted(const RenderStats &gpu, const Frame &,
         stats_ << i << ':' << levels[i] << '|';
     for (auto count : natureVisible_)
       stats_ << ',' << count;
-    stats_ << ',' << (surface_ ? surface_->jointMicros() : 0.)
-           << ',' << (surface_ ? surface_->takeMeshBuilds() : 0u)
-           << ',' << gpu.skinUploadBytes << ',' << gpu.paletteBytes;
+    const auto work = surface_ ? surface_->takeWork() : PlanetSurface::Work{};
+    stats_ << ',' << work.jointMicros << ',' << work.meshBuilds
+           << ',' << gpu.skinUploadBytes << ',' << gpu.paletteBytes
+           << ',' << work.hudBuilds << ',' << work.bedBuilds;
     stats_ << '\n';
   }
   if (tiles_.is_open() && loggedEpoch_ != s.epoch) {
