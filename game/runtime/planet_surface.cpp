@@ -294,6 +294,14 @@ std::shared_ptr<const Mesh> PlanetSurface::terrainMesh(const Lease &tile) {
     return bed;
 }
 
+void PlanetSurface::reserveCargo(std::vector<glm::dvec4> &areas) const {
+    // Use the rendered pose, including interpolation during a push. The bounding
+    // sphere covers tipped cases and leaves space for a player on either side.
+    constexpr double clearance = .65;
+    for (std::size_t i = 0; i < count_; ++i)
+        areas.emplace_back(glm::normalize(cargo_[i].center), glm::length(D(crateHalf[indices_[i]])) + clearance);
+}
+
 void PlanetSurface::draw(Frame &frame, unsigned width, unsigned height) {
     for (std::size_t i = 0; i < count_; ++i)
         drawCargo(frame, indices_[i], cargo_[i], cameraView_.eye);

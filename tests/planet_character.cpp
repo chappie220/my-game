@@ -51,6 +51,28 @@ struct Zone {
     }
 };
 
+TEST(PlanetCharacter, ForestLandingReservesBothCasesAlongsideCity) {
+    Zone zone({-.0984172890131, -.0895741945090, .9911056961300}, 0);
+    omg::RuntimeConfig config;
+    config.characterAsset = OMG_TEST_CHARACTER_GLB;
+    PlanetSurface play(zone.def, zone.stream, zone.floor(), zone.front, config, {}, true, 0, false);
+    omg::FrameClock clock;
+    play.update(zone.stream, {}, clock.advance(1./60));
+    const glm::dvec4 city(meadow, 42.);
+    std::vector<glm::dvec4> areas{city};
+    play.reserveCargo(areas);
+    ASSERT_EQ(areas.size(), 3u);
+    EXPECT_EQ(areas.front(), city);
+    const auto left = glm::cross(zone.up, zone.front);
+    for (unsigned i = 0; i < 2; ++i) {
+        const auto centre = unitDirection(zone.floor().position +
+            (i == 0 ? 2.15 * zone.front : 3.35 * zone.front + 1.7 * left));
+        const auto &area = areas[i+1];
+        EXPECT_LE(glm::distance(centre, D(area)) * zone.def.radius + glm::length(D(crateHalf[i])), area.w);
+        EXPECT_LT(area.w, 2.);
+    }
+}
+
 TEST(PlanetCharacter, InputBetweenTicksAndContinuousFlightHandoff) {
     Zone zone(meadow, 0);
     omg::RuntimeConfig config;

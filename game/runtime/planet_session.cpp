@@ -709,6 +709,8 @@ void Session::draw(Frame &frame, D eye, D forward) {
       reserves = civilization_->surveyReserves();
     if (frame.blendSphere.w > 0.f)
       reserves.emplace_back(glm::normalize(eye + D(frame.blendSphere)), frame.blendSphere.w);
+    if (surface_)
+      surface_->reserveCargo(reserves);
     natureVisible_ = environment_->plants(frame, def_, stream_.active(), eye, glm::mat4(1.f), reserves);
   }
   // Loading submissions advance the upload fence, but offscreen itineraries

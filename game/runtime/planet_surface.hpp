@@ -22,6 +22,7 @@ class PlanetSurface {
                   const RuntimeConfig &, character::Profile, bool third, double pitch, bool arriving);
     void update(const TileStream &, const InputState &, const FrameTiming &);
     void draw(Frame &, unsigned width, unsigned height);
+    void reserveCargo(std::vector<glm::dvec4> &) const;
     float eyeDepth() const { return eyeDepth_; }
     std::shared_ptr<const Mesh> terrainMesh(const Lease &);
     const character::CameraView &camera() const { return cameraView_; }
