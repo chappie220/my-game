@@ -2553,3 +2553,44 @@ evidence = "CharacterCoupling 仍是角色位姿唯一写入者。新旧车辆�
 [task.gate.performance]
 result = "passed"
 evidence = "联合步进三轮 p95 148.9 / 124.4 / 161.4 µs。Release 和调试 CRT 各复核 63000 行，PMR、全局 new 和调试 CRT 零步内分配。build/v3-{final,crt}-summary.csv。"
+
+[[task]]
+id = "OMG-VEHICLE-004"
+title = "载具 GLB、PBR、舱内和追尾相机、呈现与仪表"
+team = "Engine"
+owner = "studio-cto"
+implementer = "studio-cto"
+input = "0762030 载具快照、角色模型、静态球扫与本地扫描贴图"
+output = "标准车模与加载器、零分配相机呈现、验证和帧级测量"
+paths = ["game/vehicles","assets/vehicles","tools/bake_vehicle_assets.py","tools/fetch_polyhaven_assets.py","engine/physics","CMakeLists.txt"]
+depends = ["OMG-VEHICLE-003"]
+acceptance = ["三款 GLB 验证与替换","高刷相机与座舱","零分配、回归与 ASan"]
+branch = "codex/omg-vehicle-001"
+status = "Completed"
+candidate = "aafe6eab7b455a66d58a4dd1b619941d60832ce865cc7794f34338f3a5e85e51"
+
+[task.gate.build]
+result = "passed"
+evidence = "MSVC Release、/MDd 与 ASan。DX12/Vulkan RHI，20 + 20 SPIR-V，21 DXIL。build/v4a-{candidate,approved-crt,approved-asan-build,dx,vk}.log。"
+
+[task.gate.test]
+by = "test-engineer"
+result = "passed"
+evidence = "aafe6ea 独立乱序 12/12 与三车 Khronos、重烘核对，build/v4a-qa-aafe6ea.log。原 320 加 13 项综合、乱序各 333/333，ASan 252/252。build/v4a-{approved,approved-random,approved-asan}.log。"
+
+[task.gate.static]
+result = "passed"
+evidence = "git diff --check 0762030..aafe6ea 通过。最终构建无新增 C 系警告，原目标保留 D9025。Poly Haven 42 组与 GLB 文件清单复验通过。"
+
+[task.gate.review]
+by = "independent-code-reviewer"
+result = "passed"
+evidence = "8b45da4 发现高身材、反向深度玻璃、透明顺序、门框和静态挂点问题，4058b89 和 aafe6ea 修复并通过复核。"
+
+[task.gate.interface]
+result = "passed"
+evidence = "车身盒坐标对齐六轮公交及四轮乘用车，默认及六种最高发型净空通过。两端重编，实际星球绘制留到 4B。"
+
+[task.gate.performance]
+result = "passed"
+evidence = "三轮呈现 p95 6.0 / 4.8 / 3.9 µs，逐帧回放一致，Release 与调试 CRT 各 72000 条原始数据，零分配。build/v4a-{final,crt}-summary.csv。"

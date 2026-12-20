@@ -1,6 +1,6 @@
 # OMG 载具控制器
 
-**交付边界**　Stage 1–3 已在 [omg_physics](../engine/physics/vehicle_controller.hpp) 落地并通过 Windows x64 测试。Stage 4 与脚本运行时仍是设计草案。[现有 2.5D 原型](../game/vehicles/vehicles.hpp) 保持原样，正式驾驶接入留在 Stage 4。
+**交付边界**　Stage 1–3 已在 [omg_physics](../engine/physics/vehicle_controller.hpp) 落地，Stage 4A 已实现[车模与高刷呈现](../game/vehicles/vehicle_presentation.hpp)。Stage 4B 与脚本运行时仍是设计草案。[现有 2.5D 原型](../game/vehicles/vehicles.hpp) 保持原样，正式驾驶接入留在 Stage 4B。
 
 ## 四阶段总体数据流（含规划）
 
@@ -285,11 +285,103 @@ cmake --build build/char-crt --target omg_vehicle_bench
 ./build/char-crt/omg_vehicle_bench.exe build/v3-crt-summary.csv build/v3-crt-samples.csv
 ```
 
-## Stage 4（规划）　高刷相机、动画与车内前端屏幕
+## Stage 4A　标准车模、驾驶舱与高刷呈现（引擎和离线管线已实现）
 
-- **相机**　支持第一人称驾驶舱视角（锚定 `cam_cockpit`，对高频悬架震动做低通滤波，本渲染帧直接响应鼠标偏航/俯仰）与第三人称追尾视角（速度感 FOV 与阻尼跟随、倒车视角切换、复用球扫防穿墙）。
-- **视觉与音频驱动**　输出只读渲染快照：各轮压缩行程、前轮转向角、车轮滚转角、刹车/转向/倒车/大灯状态、发动机转速、负载与轮胎滑移比（供音效与烟尘粒子消费）。
-- **车内 3D 屏幕**　支持将 CEF 离屏纹理 绑定到载具 glTF 模型的 `screen_dash` / `screen_center` 挂点，渲染实时液晶仪表盘、车载导航、双模浏览器或玩家自制车机应用。
+### 资产与替换
+
+[三车资产及授权](../assets/vehicles/PROVENANCE.md) 使用原创 CC0 参数化网格。材质按 [Poly Haven 来源与校验和](../assets/textures/polyhaven/PROVENANCE.md) 解析。程序只打开本地文件。[导入器](../game/vehicles/vehicle_asset.cpp) 和角色共用 [GLB 二进制读取器](../engine/resources/glb_reader.hpp)，检查首部、JSON、内嵌 BIN、accessor 类型、字节范围、跨度和解码预算。解析阶段一次检查三角形、法切线、材质、层级、挂点和车型尺寸。无效文件报错，保留旧版本。
+
+| 车型 | 物理预设 | 三角形 | 节点 | 不透明 / 玻璃 Draw |
+|---|---|---:|---:|---:|
+| [四门电轿车](../assets/vehicles/electric_sedan.glb) | `electricSedan()` | 31,370 | 60 | 102 / 7 |
+| [四驱 SUV](../assets/vehicles/trail_suv.glb) | `trailSuv()` | 30,368 | 64 | 100 / 9 |
+| [三轴城市公交](../assets/vehicles/city_bus.glb) | `cityBus()` | 53,944 | 77 | 146 / 3 |
+
+**第三方替换步骤**
+
+1. 在 DCC 中使用米和右手坐标。以车身碰撞盒中心为原点，OMG 前、左、上为 X、Y、Z，GLB 写入 `(x,z,-y)`。对齐对应预设的轮距、轴距、门铰链和骨盆，误差必须小于 5 mm。角度单位为弧度。把旋转和缩放应用到车轮、滚转节点和门的网格，枢轴保留局部平移。
+2. 导出 glTF 2.0 Binary，选中场景只有一个单位变换根 `chassis`。采用唯一命名的刚性节点、三角形、密集 FLOAT POSITION/NORMAL/TANGENT、UV0（浮点或归一化无符号 8/16 位），支持无索引和 8/16/32 位索引。材质写出标准 metallic-roughness。扫描贴图使用下面的已注册同名配方和相对 URI。此导入配置不支持任意材质目录、远端贴图、骨骼蒙皮、稀疏车体、Draco 或必需扩展。
+3. 由 `VehicleAsset::load(path, spec)` 取得共享只读包。可先在项目外准备同规格 GLB，再在帧边界调 `VehiclePresentation::reload(path)`，成功后重新按新 `cam_cockpit` 挂点构造相机。允许覆盖默认路径并显式重载，无文件监视线程。重载不需要编译 C++；旧帧已复制的 `Draw` 保持网格和贴图引用。重新运行烘焙脚本会覆盖默认三个 GLB，离线验证用 `--verify`。
+
+| 语义 | 装配规则 |
+|---|---|
+| `chassis`、`interior`、`glass` | 分别含车体、舱内、固定风挡的真实图元。玻璃双面 BLEND，独立于不透明绘制 |
+| `wheel_i` | 车身直系子节点，零基索引，静态中心为 `mount + axis × staticLength`。直系 `hub_i`、`caliper_i` 不滚转，`roll_i` 带轮辐并携带 `tire_i`、`disc_i` |
+| `door_fl/fr/rl/rr` | 绕车身局部铰链旋转，分别携带 `glass_fl/fr/rl/rr`、内衬和把手。公交只用 `door_fr`、`door_rr` 对应右侧前门和中门 |
+| `interior` 子树 | `steering_wheel` 绕局部 X 轴转动。`seat_driver`、`seat_passenger_1…` 的原点是坐姿骨盆。固定座椅、屏幕和相机不能挂在活动件下 |
+| `cam_cockpit`、`cam_hood`、`cargo_socket` | 驾驶眼点、引擎盖观察点、载货点。当前视角只提供驾驶舱和追尾 |
+| `screen_dash`、`screen_center` | 各自为单独一批、覆盖单位 UV 四角的发光面板。按节点索引取得矩阵与对应 Draw，后续由前端绑定动态图像 |
+| `light_{head,brake,reverse,turn}_{l,r}` | 八个独立发光节点。转向信号可选左、右、双闪，已提交的仿真时钟每 0.4 s 切换相位 |
+
+### 材质、渲染与内存
+
+车漆材质命名为 `paint`，使用共享着色器的车漆标记 9、低粗糙度金属底层及介质清漆反射。`paint(linearRGB)` 可逐实例改色。车窗使用 `Material::Model::Glass` 与现有玻璃表面编码，实际反射和透明度随视角变化，不把 BLEND 透明度当成固定遮盖率。DX12 与 Vulkan 均支持星球反向深度的透明比较和禁止深度写入。反射视向在相机相对空间取 `-world`。
+
+扫描材质 `interior_leather`、`interior_linen`、`interior_rug`、`steel`、`vehicle_rubber` 使用 `../textures/polyhaven/<材质名>/{albedo,normal,orm}.png`。颜色按 sRGB，法线按线性 +Y，线性 ORM 为 AO、粗糙度、金属度。钢材原图为 1024²，首次准备时在线性空间缩至 512² 并重新单位化法线。其余配方直接读取 512² 图片。各车型和实例共用同一组不可变纹理。新下载的橡胶单组含 mip 为 4,194,300 B。按车辆独立绑定全部五组计算，15 张 RGBA8 图片完整 mip 共 20,971,500 B，约 20 MiB，未计驱动对齐、几何、帧缓冲或未来动态屏幕。
+
+### 帧契约
+
+1. 物理步提交后调用 `presentation.update(previous, current, alpha, renderOrigin, mode)`，相对原点在 double 下相减再转为 float。矩阵与 Draw 空间在装配期分配，更新时借用现有网格。悬架长度为 `travel - compression`，车轮先随转向绕 Z 轴，再绕局部 Y 轴滚转。方向盘按转向轮平均角和 15:1 转向比绕局部 X 旋转。
+2. 高刷相机直接消费同一个 `presentation.sample()`。驾驶舱滤波限制沿局部上轴的眼点滞后在 6 cm 内。追尾按速度调节距离与垂直 FOV（默认 57°–71°）。向后行驶且处于倒挡时平滑转向后视，手动输入优先。视角增量最后应用，物理步不消耗视角。追尾每帧向目标位置发射 12 cm 半径球扫，命中立即收臂，移开后阻尼伸长，Pending 回到锚点。
+3. 在角色档案变化时创建 `SeatedDriver`，缓存 `seated` 片段的 45 骨调色板。按足舱高度调整长腿驾驶员的膝位，保持骨长和鞋底姿态。角色模型 +Y 前向转到载具 +X，骨盆贴合座位。驾驶位为空时 `driver()` 返回空。先提交 `draws().first(asset.opaqueCount)` 与其他不透明物体和驾驶员，再提交 `draws().subspan(asset.opaqueCount)` 的车窗。跨车排序、驾驶舱内自遮挡和 GPU 最终画面由 4B 验收。
+4. `dashboard()` 和矩阵、Draw 均只读，借用至下一次更新或重载。显示 km/h、RPM、轮端机械功率（驱动轮限扭后扭矩乘轮速）、踏板百分比、ABS/TCS、驻车制动、涉水和故障、翻车扶正状态与视角。静止拉手刹显示 P，空挡显示 N，倒挡 R，电驱前进 D，燃油前进按实际挡位显示。P 为驻车提示。此阶段没有变速箱锁止棘爪或 CEF 运行时。
+
+### 自动化验收
+
+代码候选 `aafe6ea`。三款 GLB 在 Windows x64 完整读取本地 PNG，Khronos glTF Validator 2.0.0-dev.3.10 各 0 错误、0 警告。离线重烘逐字节相同，Poly Haven 共 42 组、126 张 PNG 通过校验。两端 RHI 编译通过，Vulkan 和 DX12 各校验 20 个 SPIR-V，另生成 21 个 DXIL（含发丝特化变体）。
+
+| 车型 | 轮拱最小径向余量 | 头顶最小净空 | 鞋底最小净空 |
+|---|---:|---:|---:|
+| 电轿车 | 48.12 mm | 42.61 mm | 17.75 mm |
+| SUV | 35.73 mm | 48.61 mm | 14.75 mm |
+| 公交 | 19.10 mm | 924.11 mm | 14.75 mm |
+
+轮拱测量使用满压缩、五个转向采样和实际轮胎顶点。坐姿测量使用默认档案和身高、性别参数均为 +10 的六种发型，以真实蒙皮包围高度与座舱顶棚、脚部地板三角面比较。上述为几何采样，不是全身与每个装饰件的连续碰撞保证。
+
+相机在 10⁷ m 坐标系、0–35 m/s、窄巷、拱顶、桥墩与斜坡四类静态 BVH 中完成 1,000 次遮挡，球心最小净距 0.125056 m。60 Hz 物理配 120/240 Hz 视角更新，两种模式最大偏航误差 2.14 × 10⁻¹⁴ rad，悬架高频位移幅值比 0.111747。当前球扫只包含静态几何，动态遮挡与实车高速路线留给后续集成。
+
+### Stage 4A 回归与帧成本
+
+Windows x64 MSVC 14.52。以 Stage 3 的 320 项星球综合名单逐名比对，新增 13 项 `VehiclePresentation.*`。常规 333/333（141.78 s），乱序种子 31841 同样 333/333（120.91 s）。车辆、物理及角色 ASan 252/252（339.39 s）。独立复验用种子 41843 直接运行两个测试程序（12/12），另验证可复现 GLB 和 Khronos 报告。日志为 `build/v4a-{approved,approved-random,approved-asan,qa-aafe6ea}.log`。
+
+早期并行回归中 `PendingRoadCover` 记录过 1 次分配，未能复现。保留原断言，单独连续复测 3 次和最终两轮综合测试均通过。调整门框和顶棚时，旧版本的二进制和重烘进行中的文件曾被挂点与字节一致性检查拒绝。最终固定模型版本并重编验证。
+
+[帧基准](../tools/vehicle_render_workload.hpp) 以 60 Hz 驾驶员入座、起步及加速的轿车快照驱动 240 Hz 呈现，真实读取 GLB，使用带侧墙的静态三角面 BVH。每轮预热 600 帧，采样 3,000 帧，单独计时矩阵、灯光、仪表和相机球扫。分配探针同时覆盖物理步、上车与摘要。此表不包含 GPU 绘制、数据上传或整帧游戏耗时。
+
+| Release 轮次 | p50 µs | p95 µs | 最大 µs | 遮挡帧 | 分配 |
+|---|---:|---:|---:|---:|---:|
+| 1 | 3.4 | 6.0 | 22.1 | 1,550 | 0 |
+| 2 | 3.3 | 4.8 | 16.2 | 1,550 | 0 |
+| 3 | 3.2 | 3.9 | 21.5 | 1,550 | 0 |
+
+八组工况在 Release 和 /MDd 各输出 72,000 条样本。逐轮由明细复算分位值和遮挡次数。呈现的逐帧摘要三轮一致，汇总值为 `2623462824664238145`。两种构建均检查 PMR 与全局 new，/MDd 另启用调试 CRT 钩子，均为 0。原单车物理最高 p95 为 135.6 µs，低于 250 µs 门槛。公交舱内与轿车门联合工况三轮 p95 为 172.2 / 163.2 / 269.2 µs，高于 Stage 3 历史数据。该合计包含两车与角色，不能与单车或单帧呈现混算。
+
+### Windows x64 复现
+
+沿用 Stage 3 的构建目录和 MSVC 环境。Khronos 验证脚本第二个参数为本机已有的 `gltf-validator` npm 包目录，也可由 Node 常规模块路径解析。第一条脚本只在内存中重建并比对车型。
+
+```powershell
+python -B tools/bake_vehicle_assets.py --verify
+python -B tools/fetch_polyhaven_assets.py --verify
+node tools/validate_vehicle_assets.cjs build/gait-validator/package
+
+$vehicle = 'omg_vehicle_tests','omg_vehicle_medium_tests','omg_vehicle_coupling_tests','omg_vehicle_highway_tests','omg_vehicle_allocation_tests','omg_vehicle_presentation_tests','omg_vehicle_render_allocations'
+$core = 'omg_physics_tests','omg_rigid_tests','omg_island_tests','omg_streaming_tests','omg_character_tests','omg_locomotion_tests','omg_coupling_tests','omg_presentation_tests'
+cmake --build build/dx12 --target @vehicle @core omg_rhi omg_vehicle_bench omg_gltf_character_tests omg_xiangzhou_vehicles_tests omg_walkable_payload_tests omg_home_tests omg_planet_city_tests omg_planet_character_tests
+cmake --build build/vk --target omg_rhi
+$set = '^(VehiclePresentation\.|VehicleCoupling\.|VehicleMedium\.|VehicleKernel\.|Physics|Character|ContinentalHighways\.|HomeStreet\.CachedDrawTracksARealDoorAfterTheInteriorIsReleased$|InteriorMotion\.|Planet(AllInteriors|Character|CityGen|Glazing|HighwayRuntime|InteriorGen|Nature|Streaming|Terrain)\.|diffusion\.nature$|gltf_character$|xiangzhou\.(character|profile|vehicles)$)'
+ctest --test-dir build/dx12 -j 3 -R $set --no-tests=error --output-on-failure
+ctest --test-dir build/dx12 -j 3 -R $set --no-tests=error --output-on-failure --schedule-random --schedule-random-seed 31841
+cmake --build build/v1-asan --target @vehicle @core
+ctest --test-dir build/v1-asan -j 2 -R '^(VehiclePresentation|VehicleMedium|VehicleCoupling|Character|VehicleKernel|Physics)' --no-tests=error --output-on-failure
+cmake --build build/char-crt --target omg_vehicle_bench
+./build/dx12/omg_vehicle_bench.exe build/v4a-final-summary.csv build/v4a-final-samples.csv
+./build/char-crt/omg_vehicle_bench.exe build/v4a-crt-summary.csv build/v4a-crt-samples.csv
+```
+
+## Stage 4B（待实施）　星球驾驶与实机画面验收
+
+将已加载车模及本地车队接入 `--planet --planet-play`，在真实城市、城际高速及桥隧切换驾驶与步行。使用相机给出的双精度眼点作为相对原点组装完整帧，检查透明排序、乘员遮挡、眼位、轮胎、车门和闪灯。驾驶动画、动态仪表内容、音效、可见性降频与 DX12 实机截屏均未在 4A 交付。原型入口本阶段保持不变。
 
 ## 暴露给模组平台的 API 与钩子（规划）
 
@@ -315,4 +407,5 @@ cmake --build build/char-crt --target omg_vehicle_bench
 | Stage 1 内核（已验收） | 60 Hz 固定步内堆分配 0；单车单步 p95 ≤ 250 µs；大坐标（10⁷ m）与跨区块缝直线行驶横偏 < 1 mm；缺块冻结 600 步零漂移、零速度累积，复挂后平滑恢复 |
 | Stage 2 介质（已验收） | 涉水与浮力采样遇 `Pending` 严格冻结；干/湿/雪/冰四种路面制动距离与侧滑阈值符合单调物理预期 |
 | Stage 3 耦合 | 1,000 次受阻环境上下车穿墙 0；行驶与转弯载具内 `LocalGrid` 进出 1,000 次脚锚误差 < 1 mm；C++ 策略回调、改装命令和过期句柄拒绝通过。Luau 接入另行验证 |
-| Stage 4 呈现 | 60 Hz 模拟配 120/240 Hz 渲染零额外输入延迟；1,000 次高速遮挡切换追尾镜头穿墙 0；3D 车机屏幕离线/离开视野自动降帧不拖垮主帧率 |
+| Stage 4A 资产与呈现 | 三款 GLB 0 错误和警告，60 Hz 模拟配 120/240 Hz 视角额外等待 0 步，1,000 次静态遮挡穿墙 0，测量窗口内分配 0 |
+| Stage 4B 星球接入（规划） | 高速、城市及桥隧实机驾驶，车机屏幕离线或离开视野后降帧，DX12 目视验收 |
