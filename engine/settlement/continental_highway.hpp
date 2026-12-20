@@ -15,8 +15,16 @@ struct HighwayStation {
   double distance{}, grade{}, halfWidth{}, terrain{};
   Crossing incoming{};
 };
+struct ContinentalEdge {
+  Id id{};
+  unsigned a{}, b{}; // town indices, independent of the regional survey grid
+  Road road{};
+  double meters{}, cost{};
+  bool bridge{};
+  unsigned bridges{}, tunnels{};
+};
 struct ContinentalRoute {
-  Corridor edge;                // a and b index towns, in increasing order
+  ContinentalEdge edge;         // a and b index towns, in increasing order
   std::vector<glm::dvec3> path; // dry horizontal control points
   std::vector<HighwayStation> nodes;
   std::vector<Structure> structures;

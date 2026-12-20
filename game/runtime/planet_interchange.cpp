@@ -167,7 +167,7 @@ std::optional<std::vector<HighwayStation>> connector(const Survey &s,
       } else {
         n.up = glm::normalize(s.frame.planet(V(x, 0.)));
         auto sample = planet::roadSample(s.world, n.up);
-        if (sample.water >= .5)
+        if (sample.ocean())
           return {};
         n.terrain = sample.height;
         n.position = n.up * (s.world.radius + n.terrain + .14);

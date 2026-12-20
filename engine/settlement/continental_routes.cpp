@@ -23,7 +23,7 @@ bool dry(const planet::Definition &world, D a, D b, double step) {
   for (unsigned i = 1; i < count; ++i)
     if (planet::roadSample(world,
                            glm::normalize(glm::mix(a, b, double(i) / count)))
-            .water >= .5f)
+            .ocean())
       return false;
   return true;
 }
@@ -100,11 +100,11 @@ void survey(const planet::Definition &w, planet::Tile tile,
     auto &c = cell.corners[i];
     c = probe(w, planet::direction(tile, (i & 1) * planet::cells,
                                    (i >> 1) * planet::cells));
-    dryCount += c.terrain.water < .5f;
+    dryCount += !c.terrain.ocean();
   }
   const auto mid = probe(w, planet::direction(tile));
-  if (tile.level < 10 && (dryCount != 0 || mid.terrain.water < .5f) &&
-      (dryCount != 4 || mid.terrain.water >= .5f)) {
+  if (tile.level < 10 && (dryCount != 0 || !mid.terrain.ocean()) &&
+      (dryCount != 4 || mid.terrain.ocean())) {
     for (unsigned k = 0; k < 4; ++k)
       survey(w,
              {tile.face, tile.level + 1, tile.x * 2 + (k & 1),
@@ -121,7 +121,7 @@ GraphSurvey surveyWorld(const planet::Definition &w,
   GraphSurvey graph;
   for (unsigned i = 0; i < towns.size(); ++i) {
     auto site = probe(w, towns[i].up);
-    if (site.terrain.water >= .5f || graph.add(site) != i)
+    if (site.terrain.ocean() || graph.add(site) != i)
       throw std::logic_error("coincident or submerged settlement anchor");
     local[tileIndex(planet::locate(site.up, baseLevel))].push_back(i);
   }
@@ -140,7 +140,7 @@ GraphSurvey surveyWorld(const planet::Definition &w,
       std::array<unsigned, 4> ids{};
       unsigned used = 0;
       for (auto &c : cell.corners)
-        if (c.terrain.water < .5f) {
+        if (!c.terrain.ocean()) {
           auto v = graph.add(c);
           for (unsigned k = 0; k < used; ++k)
             graph.link(v, ids[k], w.radius);
@@ -364,7 +364,7 @@ bool appendDry(const planet::Definition &w, D a, D b, Path &out) {
   for (unsigned i = 1; i <= n; ++i) {
     auto next =
         probe(w, i == n ? b : glm::normalize(glm::mix(a, b, double(i) / n)));
-    if (next.terrain.water >= .5f ||
+    if (next.terrain.ocean() ||
         !dry(w, before.up, next.up,
              std::min(before.terrain.height, next.terrain.height) < 120.
                  ? 70.
@@ -566,7 +566,7 @@ std::optional<Path> coastalDetour(const planet::Definition &w, D a, D b) {
           if (cost >= best[j])
             continue;
           auto q = point(j);
-          if (planet::roadSample(w, q).water >= .5f || !dry(w, p, q, 40.))
+          if (planet::roadSample(w, q).ocean() || !dry(w, p, q, 40.))
             continue;
           best[j] = cost;
           parent[j] = i;

@@ -69,7 +69,7 @@ void refine(const World &w, Track &out, Probe b, D destination) {
                       std::max(p.incision, q.incision) > .85f;
   const bool urban =
       a.x < 2100. || glm::distance(b.up, destination) * w.radius < 2100.;
-  if (ds > (urban ? 50. : coast ? 80. : relief ? 120. : 560.)) {
+  if (ds > (urban ? 50. : coast ? 80. : relief ? 120. : 245.)) {
     auto m = glm::normalize(a.up + b.up);
     refine(w, out, {m, .5 * (a.x + b.x), planet::roadSample(w, m)},
            destination);
@@ -80,7 +80,7 @@ void refine(const World &w, Track &out, Probe b, D destination) {
   // Return a wet witness to the coastal rerouter, never a bridge proposal.
   auto mid = glm::normalize(a.up + b.up);
   auto sample = planet::roadSample(w, mid);
-  if (sample.water >= .5f)
+  if (sample.ocean())
     out.push_back({mid, .5 * (a.x + b.x), sample});
   out.push_back(b);
 }
@@ -151,9 +151,8 @@ Track extend(const World &w, const Track &shortest, Standard rule,
           w, {a, glm::normalize(a + offset), glm::normalize(b + offset), b},
           rule, rule.minRadius * 1.25, turns);
       auto span = alt.back().x;
-      if (rise > .044 * span || std::ranges::any_of(alt, [](auto &s) {
-            return s.terrain.water >= .5f;
-          }))
+      if (rise > .044 * span ||
+          std::ranges::any_of(alt, [](auto &s) { return s.terrain.ocean(); }))
         continue;
       double effort = span;
       for (unsigned i = 1; i < alt.size(); ++i) {
@@ -191,7 +190,7 @@ Controls passes(const World &w, const Controls &coarse) {
     auto prev = planet::roadSample(w, a);
     for (int i = 1; i <= 10; ++i) {
       auto s = planet::roadSample(w, glm::normalize(glm::mix(a, b, i * .1)));
-      if (s.water >= .5f)
+      if (s.ocean())
         return std::numeric_limits<double>::infinity();
       double rise = std::abs(s.height - prev.height);
       total += rise * 3. + std::max(0., rise - .0045 * length) * 12. +
@@ -226,7 +225,7 @@ Controls passes(const World &w, const Controls &coarse) {
         for (unsigned j = 1; j < n; ++j)
           if (planet::roadSample(
                   w, glm::normalize(glm::mix(from, to, double(j) / n)))
-                  .water >= .5f)
+                  .ocean())
             return false;
         return true;
       };
@@ -250,7 +249,7 @@ Track horizontal(const World &w, const ContinentalRoute &r, Standard rule) {
   for (unsigned attempt = 0; attempt < 12; ++attempt) {
     auto t = survey(w, controls, rule, radius, turns);
     auto wet =
-        std::ranges::find_if(t, [](auto &s) { return s.terrain.water >= .5f; });
+        std::ranges::find_if(t, [](auto &s) { return s.terrain.ocean(); });
     if (wet == t.end()) {
       double rise =
           std::abs(t.front().terrain.height - t.back().terrain.height);
@@ -264,10 +263,9 @@ Track horizontal(const World &w, const ContinentalRoute &r, Standard rule) {
       continue;
     }
     auto a = wet, b = wet;
-    while (a != t.begin() && (wet->x - a->x < 2000. || a->terrain.water >= .5f))
+    while (a != t.begin() && (wet->x - a->x < 2000. || a->terrain.ocean()))
       --a;
-    while (b + 1 != t.end() &&
-           (b->x - wet->x < 2000. || b->terrain.water >= .5f))
+    while (b + 1 != t.end() && (b->x - wet->x < 2000. || b->terrain.ocean()))
       ++b;
     if (a->x <= 400.)
       a = t.begin();
@@ -308,9 +306,19 @@ struct Choice {
 using Layer = std::array<Choice, 5>;
 std::vector<double> vertical(Track &t) {
   const auto n = unsigned(t.size());
-  const auto length = t.back().x, start = t.front().terrain.height,
-             end = t.back().terrain.height;
+  const auto length = t.back().x;
   constexpr double g = .044;
+  // A river may extend into a town. Solve the minimum grade-separated
+  // approach levels first, rather than revoking the channel near an anchor.
+  double start = t.front().terrain.height, end = t.back().terrain.height;
+  for (auto &s : t) {
+    s.channel = s.terrain.channel();
+    if (!s.channel)
+      continue;
+    double deck = s.terrain.height + 4.;
+    start = std::max(start, deck - g * s.x);
+    end = std::max(end, deck - g * (length - s.x));
+  }
   const double gradeLimit = highwayRules(Road::Highway).grade - .00005;
   std::vector<Band> bands;
   bands.reserve(n);
@@ -319,14 +327,8 @@ std::vector<double> vertical(Track &t) {
     auto h = s.terrain.height;
     auto lo = std::max({0., start - g * s.x, end - g * (length - s.x)});
     auto hi = std::min(start + g * s.x, end + g * (length - s.x));
-    // Same 0.5 channel threshold as routeGround. A thalweg is a local
-    // low point, not the full width of the regional incision field.
-    if (s.terrain.incision >= .9625f && i > 0 && i + 1 < n &&
-        h < t[i - 1].terrain.height && h <= t[i + 1].terrain.height &&
-        h + 4. <= hi) {
-      s.channel = true;
+    if (s.channel)
       lo = std::max(lo, h + 4.);
-    }
     bands.push_back({h, h, lo, hi});
   }
   auto propagate = [&](unsigned to, unsigned from) {

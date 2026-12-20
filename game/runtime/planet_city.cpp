@@ -123,6 +123,39 @@ void PlanetCity::attachHighways(const planet::Definition& world,const city::Cont
             place,p.neighbour,p.street,p.corridor,p.join,p.ramp.size()));
 }
 
+std::optional<OutboundTrip> PlanetCity::outbound(const city::ContinentalNetwork& network,
+                                                unsigned streetNode,city::Id neighbour) const {
+    const auto portal=std::ranges::find(portals_,neighbour,&HighwayPortal::neighbour);
+    if(portal==portals_.end()) return {};
+    auto streets=city::navigate(graded_->graph,streetNode,portal->junction,city::Mode::Vehicle);
+    if(streets.nodes.empty()) return {};
+    const auto route=std::ranges::lower_bound(network.routes,portal->corridor,{},
+                                             [](const auto& r){return r.edge.id;});
+    if(route==network.routes.end() || route->edge.id!=portal->corridor ||
+       route->nodes.at(portal->join).position!=portal->ramp.back().position)
+        throw std::logic_error("portal belongs to a different road survey");
+    // Keep exactly one copy of the surveyed landing. Reversing the edge also
+    // reverses the incoming segment ownership, not just the tangent vector.
+    OutboundTrip trip{std::move(streets),portal->ramp};
+    auto &path=trip.alignment;
+    auto &nodes=route->nodes;
+    const auto join=portal->join;
+    const auto count=portal->fromStart ? nodes.size()-1-join : join;
+    path.reserve(path.size()+count);
+    for(size_t k=1;k<=count;++k) {
+        const auto i=portal->fromStart ? join+k : join-k;
+        auto n=nodes[i];
+        if(!portal->fromStart) {
+            n.tangent=-n.tangent;
+            n.grade=-nodes[i+1].grade;
+            n.incoming=nodes[i+1].incoming;
+        }
+        n.distance=portal->ramp.back().distance+std::abs(n.distance-nodes[join].distance);
+        path.push_back(n);
+    }
+    return trip;
+}
+
 glm::vec4 PlanetCity::coverage() const {
     return {V(local_*glm::vec4(0,0,site_.surveyOrigin.z,1)),float(graded_->grid->extent())};
 }

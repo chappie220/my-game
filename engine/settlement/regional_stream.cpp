@@ -24,7 +24,7 @@ struct RegionalStream::Index {
     for (unsigned i = 0; i < plan.places.size(); ++i)
       buckets.at(plan.places[i].region).places.push_back(i);
     const auto &world = *plan.climate->snapshot;
-    auto publish = [&](unsigned region, unsigned i, const Corridor &c) {
+    auto publish = [&](unsigned region, unsigned i, const auto &c) {
       auto &b = buckets.at(region);
       b.corridors.push_back(i);
       b.revision = derive(derive(b.revision, c.id, c.bridges), 853, c.tunnels);
@@ -66,10 +66,11 @@ struct RegionalStream::Index {
     auto &b = buckets.at(region);
     for (auto i : b.places)
       p.places.push_back(plan.places[i]);
-    for (auto i : b.corridors)
-      p.corridors.push_back(plan.transport.highways
-                                ? plan.transport.highways->routes[i].edge
-                                : plan.transport.corridors[i]);
+    if (plan.transport.highways)
+      p.highwayRoutes = b.corridors;
+    else
+      for (auto i : b.corridors)
+        p.corridors.push_back(plan.transport.corridors[i]);
 
     p.access.radius = network.radius;
     p.access.source = network.source;

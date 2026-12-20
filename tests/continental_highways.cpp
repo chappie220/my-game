@@ -1,6 +1,7 @@
 #include "engine/planet/coordinates.hpp"
 #include "engine/settlement/access.hpp"
 #include "engine/settlement/continental_highway.hpp"
+#include "engine/settlement/regional_stream.hpp"
 #include <algorithm>
 #include <bit>
 #include <chrono>
@@ -146,6 +147,12 @@ void audit(Id seed) {
         ++tunnels;
         ASSERT_GE(s.cover, 8.);
         ASSERT_GE(s.clearance, 5.);
+        ASSERT_EQ(s.exits.front(), s.first);
+        ASSERT_EQ(s.exits.back(), s.last);
+        for (size_t k = 1; k < s.exits.size(); ++k)
+          ASSERT_LE(r.nodes[s.exits[k]].distance -
+                        r.nodes[s.exits[k - 1]].distance,
+                    250.);
       } else {
         ASSERT_GT(s.spans, 0u);
         ASSERT_NEAR(s.span * s.spans, s.meters, 1.e-7);
@@ -192,8 +199,12 @@ void audit(Id seed) {
           FAIL() << "bend radius at " << i;
       }
       grade = std::max(grade, std::abs(g));
-      if (planet::roadSample(w, b.up).water >= .5f ||
-          planet::roadSample(w, glm::normalize(a.up + b.up)).water >= .5f)
+      const auto ground = planet::roadSample(w, b.up);
+      if (ground.channel() &&
+          glm::length(b.position) - w.radius - b.terrain < 4. - 1.e-6)
+        FAIL() << "channel headroom at " << i;
+      if (ground.ocean() ||
+          planet::roadSample(w, glm::normalize(a.up + b.up)).ocean())
         FAIL() << "wet alignment at station " << i;
     }
   }
@@ -260,6 +271,21 @@ void audit(Id seed) {
             << " routing_ms=" << plan.ms.routing
             << " structures_ms=" << plan.ms.structures << " digest=" << hash
             << std::endl;
+  {
+    TaskSystem workers(2);
+    ResourceManager catalog(workers);
+    RegionalStream stream(catalog, std::make_shared<const GlobalPlan>(plan));
+    const auto &anchor = *places.at(towns[sample.a].id);
+    stream.request(anchor.region, RegionalStream::regionalMeters);
+    auto regional = stream.wait();
+    ASSERT_TRUE(regional.page->corridors.empty());
+    std::set<Id> owners;
+    for (auto i : regional.page->highwayRoutes)
+      owners.insert(network->routes.at(i).edge.id);
+    ASSERT_TRUE(owners.contains(sample.id));
+    for (auto &link : regional.page->access.links)
+      ASSERT_TRUE(owners.contains(link.corridor));
+  }
   network.reset();
   std::ranges::reverse(plan.places);
   planHighways(plan, 1);

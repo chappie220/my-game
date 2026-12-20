@@ -95,6 +95,21 @@ void audit(const city::GlobalPlan &plan,
     const auto &highway = road.nodes.at(link.join);
     const auto &ramp = link.ramp;
     ASSERT_GE(ramp.size(), 4u);
+    auto trip = district.outbound(network,frontage->a,link.neighbour);
+    ASSERT_TRUE(trip);
+    ASSERT_EQ(trip->streets.nodes.front(),frontage->a);
+    ASSERT_EQ(trip->streets.nodes.back(),link.junction);
+    auto &path = trip->alignment;
+    ASSERT_EQ(path.front().position,ramp.front().position);
+    ASSERT_EQ(path[ramp.size()-1].position,highway.position);
+    ASSERT_EQ(path.back().position,link.fromStart ? road.nodes.back().position
+                                                : road.nodes.front().position);
+    ASSERT_NEAR(path.back().distance,link.meters,.001);
+    for(size_t j=1;j<path.size();++j) {
+      auto delta=path[j].position-path[j-1].position;
+      ASSERT_GT(glm::dot(path[j].tangent,delta),0.);
+      ASSERT_GT(path[j].distance,path[j-1].distance);
+    }
     stations += ramp.size();
     auto &end = ramp.back();
     EXPECT_EQ(link.road, road.edge.road);

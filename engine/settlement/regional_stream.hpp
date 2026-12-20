@@ -12,7 +12,8 @@ struct RegionalPage {
   LandUse land;
   Agronomy agriculture;
   std::vector<Place> places;
-  std::vector<Corridor> corridors;
+  std::vector<Corridor> corridors; // pre-population region reservations
+  std::vector<unsigned> highwayRoutes; // plan.transport.highways->routes indices
   AccessNetwork access; // local dense offsets, shared node and corridor IDs
 };
 

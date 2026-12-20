@@ -6,11 +6,17 @@
 #include "game/settlement/planet_roam.hpp"
 #include "game/settlement/walkable_props.hpp"
 #include "game/runtime/planet_interchange.hpp"
+#include "engine/settlement/roads.hpp"
 #include <span>
 
 namespace omg::settlement::walkable {
 // Only the draws appended by a resident parcel in the landed district.
 void bindPlanetFurniture(std::span<Draw> batches);
+
+struct OutboundTrip {
+    city::Route streets; // indices in the resident graded graph
+    std::vector<city::HighwayStation> alignment; // junction to neighbouring town
+};
 
 // One survey lease and one graded presentation shared by both lenses.
 // Neighborhood owns motion near surveyed entrances, Walker elsewhere.
@@ -40,6 +46,8 @@ public:
     const glm::mat4& weatherTransform() const { return local_; }
     void attachHighways(const planet::Definition&,const city::ContinentalNetwork&);
     std::span<const HighwayPortal> portals() const { return portals_; }
+    std::optional<OutboundTrip> outbound(const city::ContinentalNetwork&, unsigned streetNode,
+                                         city::Id neighbour) const;
     glm::vec4 coverage() const;
     void draw(Frame&,double seconds);
     std::optional<StreetShot> visitHome(env::Outdoor,std::string_view site={});

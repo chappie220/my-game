@@ -7,6 +7,8 @@ namespace omg::planet {
 struct RoadSample {
     double height;
     float water, incision;
+    bool ocean() const { return height == 0. || water >= .5f; }
+    bool channel() const { return incision > .94; }
 };
 RoadSample roadSample(const Definition &, glm::dvec3 up);
 } // namespace omg::planet
