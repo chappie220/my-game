@@ -2184,3 +2184,44 @@ evidence = "ce7315c DX12 19/19，门窗等回放 23/23，另测星球会话起�
 [task.gate.performance]
 result = "passed"
 evidence = "ce7315c GTX 1050 Ti 五个固定落地机位各取 120 帧后 100 帧，build/planet-gen-p3-captures/timings.csv。俯视整帧 p95 增 1.74 ms，等量替换的含 mip 纹理载荷增约 144 MiB，首帧成本见 docs/PLANET_CITY.md。"
+
+[[task]]
+id = "OMG-PLANET-004"
+title = "Planet 入户陈设、通行与室内扫描材质"
+team = "World"
+owner = "studio-cto"
+implementer = "studio-cto"
+input = "e60f198，真实测绘入户"
+output = "室内布局、材质、约束审计与固定机位"
+paths = ["engine/settlement", "engine/renderer/material.hpp", "game/gameplay", "game/runtime", "game/settlement/walkable_targets.cmake", "shaders/material", "tools", "assets/textures/polyhaven", "tests", "docs", "CMakeLists.txt"]
+depends = ["OMG-PLANET-003"]
+acceptance = ["真实入户六对截图", "通行与几何审计", "双后端验证与预算"]
+branch = "codex/omg-planet-gen-001"
+status = "Completed"
+candidate = "e124e809c05506f52a3ae245225d1cc12f1a299d6463d373ee75b87a05ef8830"
+
+[task.gate.build]
+result = "passed"
+evidence = "e124e80 MSVC x64 Release 运行时、测试和两套着色器。build/anim-p4-{windows,rel2,fixture,vk}.log。"
+
+[task.gate.test]
+by = "test-engineer"
+result = "passed"
+evidence = "e124e80 独立复测种子 410 正反两轮 PlanetInteriorGen 2/2，2448 个已布置房间。build/p4-independent-e124e80-test.log。综合与乱序均 247/247，build/p4-{release,random}.log。"
+
+[task.gate.static]
+result = "passed"
+evidence = "e124e80 git diff --check。独立复验 125 个哈希、40 个 SPIR-V 和 21 个 DXIL，build/p4-independent-e124e80-{assets,shaders}.log。"
+
+[task.gate.review]
+by = "independent-code-reviewer"
+result = "passed"
+evidence = "e124e80 独立复审通过。对 ffdf78d 的隔断透明、家具朝向、台面共面、盆底悬空和布局证据完成复核。旧存档受阻限制见 docs/PLANET_CITY.md。"
+
+[task.gate.interface]
+result = "passed"
+evidence = "e124e80 DX12 19/19，入户、存档和室内气候等 70/70，星球运行时 2/2，日志 build/p4-{dx,home,unified}.log。Windows 目录联接替代无权限的文件符号链接。"
+
+[task.gate.performance]
+result = "passed"
+evidence = "e124e80 GTX 1050 Ti 七组前后各 120 帧，后 100 帧统计见 build/planet-gen-p4-captures/timings.csv，图集含 mip 38.284 MiB。六对 PNG 逐张检查，见 docs/PLANET_CITY.md。"
