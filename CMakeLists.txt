@@ -274,7 +274,16 @@ add_library(omg_character_presentation game/character/camera.cpp game/character/
 target_link_libraries(omg_character_presentation PUBLIC omg_character omg_physics)
 target_link_libraries(omg_character_bench PRIVATE omg_character_presentation)
 target_sources(omg_runtime PRIVATE game/runtime/planet_surface.cpp game/runtime/planet_cargo.cpp)
-target_link_libraries(omg_runtime PRIVATE omg_planet_physics omg_character_presentation)
+add_library(omg_highway_pages game/runtime/highway_stream.cpp game/runtime/highway_grading.cpp
+  game/runtime/highway_geometry.cpp game/runtime/highway_sites.cpp)
+target_link_libraries(omg_highway_pages PUBLIC omg_planet_physics omg_settlement omg_nature)
+target_compile_options(omg_highway_pages PRIVATE ${omg_precise})
+target_link_libraries(omg_runtime PRIVATE omg_planet_physics omg_character_presentation omg_highway_pages)
+if(BUILD_TESTING)
+  target_link_libraries(omg_planet_city_tests PRIVATE omg_highway_pages)
+  target_sources(omg_planet_city_tests PRIVATE tests/planet_highway_cover.cpp
+      tests/planet_highway_geometry.cpp tests/planet_highway_grading.cpp tests/planet_highway_runtime.cpp)
+endif()
 if(BUILD_TESTING)
   add_executable(omg_presentation_tests tests/character_clip.cpp tests/character_graph.cpp tests/character_skinning.cpp tests/character_camera.cpp tests/character_sweep.cpp
       tests/character_animation.cpp tests/character_presentation.cpp game/xiangzhou/presentation.cpp
