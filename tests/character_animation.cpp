@@ -170,6 +170,50 @@ TEST(CharacterAnimationClip, UprightWalkAndAlternatingRunningStride) {
     }
 }
 
+TEST(CharacterAnimationClip, FlightKeysStayCompactAndMeetAtApex) {
+    namespace a=omg::animation;
+    const auto bank=c::Model(OMG_TEST_CHARACTER_GLB).motions();
+    const auto bind=omg::loadGltfCharacter(OMG_TEST_CHARACTER_GLB).jointOrigins;
+    std::vector<a::Transform> work(bank.workspace());
+    const auto jump=bank.pose(a::Action::jump,1.f,work);
+    EXPECT_EQ(jump,bank.pose(a::Action::fall,0.f,work));
+    for(auto clip:{a::Action::jump,a::Action::fall}) {
+        for(int i=0;i<=60;++i) {
+            SCOPED_TRACE(i);
+            auto pose=bank.pose(clip,i/60.f,work);
+            ASSERT_LT(glm::length(pose[0].translation),.0001f);
+            // Reconstruct joint centres in the +Y up, +Z forward GLB basis.
+            pose[0].translation+=bind[0];
+            for(unsigned j=1;j<=29;++j) {
+                const auto parent=a::parent(j);
+                const auto& world=pose[parent];
+                pose[j].translation=world.translation+world.rotation*(bind[j]-bind[parent]+pose[j].translation);
+                pose[j].rotation=world.rotation*pose[j].rotation;
+            }
+            const auto point=[&](unsigned j){return pose[j].translation;};
+            EXPECT_LT(std::abs(point(1).z-point(0).z),.09f);
+            EXPECT_LT(std::abs(point(6).x-point(11).x),.24f);
+            for(unsigned j:{4u,9u}) {
+                EXPECT_LT(std::abs(point(j).x),.26f);
+                EXPECT_GT(point(j).z-point(0).z,-.1f);
+            }
+            for(unsigned j:{13u,29u}) {
+                EXPECT_LT(std::abs(point(j).x),.24f);
+                EXPECT_GT(point(j).y,point(0).y);
+                EXPECT_GT(point(j).z,point(0).z);
+            }
+            if(clip==a::Action::jump && i==36) {
+                EXPECT_GT(point(6).y-point(11).y,.08f);
+                EXPECT_GT(point(29).z-point(13).z,.15f);
+            }
+            if(clip==a::Action::fall && i==60) {
+                EXPECT_LT(std::abs(point(7).z-point(12).z),.12f);
+                EXPECT_LT(std::abs(point(7).y-point(12).y),.02f);
+            }
+        }
+    }
+}
+
 TEST(CharacterAnimationClip, WalkStartsFromSupportAndSettlesAfterBraking) {
     Track track(Course::flat);
     const auto scene=track.table.view();

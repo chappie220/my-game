@@ -159,8 +159,8 @@ CLIPS = {
     "sprint": (.56, None, True),
     "crouch_idle": (3., "Idle_crouching", True),
     "crouch_walk": (1.1, "Walk_crouched_forwards", True),
-    "jump": (.28, "Jump_take_off", False),
-    "fall": (1., "Jump_in_the_air", True),
+    "jump": (.5, None, False),
+    "fall": (.5, None, False),
     "slide": (1.1, "Idle_crouching", True),
     "mantle": (.65, "Move_climb_up_1_m", False),
     "vault": (.45, "Move_climb_up_1_m", False),
@@ -298,6 +298,38 @@ def stride_pose(bind, name, phase):
     return root, q
 
 
+# One second at 5 m/s takeoff speed. Both one-shots include the apex.
+# Time, pitch, twist, then left and right (ankle Z/Y, toe pitch,
+# shoulder extension, elbow flexion). Distances in metres, angles in degrees.
+FLIGHT = [
+    (0.,  7, 2,  .056,.105,  6,  5,50,  -.108,.120, 10,  -5,57),
+    (.12, 5, 4,  .120,.151, 15, 12,62,  -.183,.163, 22, -13,78),
+    (.28, 4, 6,  .153,.219, 18, 16,72,  -.253,.212, 34, -21,87),
+    (.39, 4, 6,  .145,.227, 16, 15,74,  -.251,.237, 37, -20,90),
+    (.50, 5, 5,  .142,.209, 11, 12,72,  -.227,.244, 35, -17,86),
+    (.66, 6, 3,  .151,.163,  5,  5,67,  -.162,.209, 26,  -9,78),
+    (.83, 7, 1,  .114,.126,  2, -3,60,  -.075,.143, 13,  -6,67),
+    (1.,  8, 0,  .059,.100,  0, -9,52,  -.033,.107,  4,  -7,55),
+]
+
+
+def flight_pose(bind, t):
+    # Hold the landing keys on long falls. No displacement of the root.
+    pitch, twist, *limbs = curve(FLIGHT, t, 2.)
+    q = [REST]*len(bind)
+    q[0] = compose(rot(Y, math.radians(twist)), rot(X, math.radians(pitch)))
+    q[1] = compose(inv(q[0]), rot(X, math.radians(2.)))
+    for side, _, j, w in SIDES:
+        z, y, toe, extension, flexion = limbs[:5] if side > 0 else limbs[5:]
+        planted_leg(q, bind, j+2, bind[0], (side*.103, y, z), math.radians(toe))
+        arm = compose(rot(X, math.radians(extension)), rot(Z, -side*.55))
+        fore = apply(rot(X, math.radians(extension-flexion)), (-side*.14, -1., 0.))
+        q[j] = compose(inv(q[0]), arm)
+        q[j+1] = align(sub(bind[w], bind[j+1]), apply(inv(arm), fore))
+        hand(q, bind, side, w, .04, 1.42)
+    return bind[0], q
+
+
 def contact_pose(name, phase, s, ref, ankle, toe):
     pos = sub(ankle, ref)
     pitch = math.atan2(ankle[1]-toe[1], toe[2]-ankle[2])-.52
@@ -403,6 +435,9 @@ def frames(archive, bind, name, source, loop):
         n = len(poses)-1
         for i, points in enumerate(poses):
             yield retarget(bind, name, points, i/n)
+    elif name in ("jump", "fall"):
+        for i in range(31):
+            yield flight_pose(bind, i/60 + (.5 if name == "fall" else 0.))
     elif name in FOOT:
         for i in range(101):
             yield stride_pose(bind, name, i/100)

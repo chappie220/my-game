@@ -30,7 +30,9 @@
 
 ## 默认包与重建
 
-参考动作来自 [Quaternius Universal Animation Library](https://quaternius.com/packs/universalanimationlibrary.html) 的 [KinemIQ v1.0 GLB 发布包](https://github.com/Kinemiq/free-game-animations/releases/tag/v1.0)，CC0 1.0。蹲伏、跳跃和攀爬等参考该包的 66 骨关键帧。普通步行、慢跑、冲刺已改为按角色腿长和支撑节拍重新编排的关键帧。站立、坐姿和水中片段也由离线工具制作。默认素材没有真人动捕来源声明。
+参考动作来自 [Quaternius Universal Animation Library](https://quaternius.com/packs/universalanimationlibrary.html) 的 [KinemIQ v1.0 GLB 发布包](https://github.com/Kinemiq/free-game-animations/releases/tag/v1.0)，CC0 1.0。蹲伏、滑坡和攀爬等参考该包的 66 骨关键帧。普通步行、慢跑、冲刺已改为按角色腿长和支撑节拍重新编排的关键帧。站立、坐姿、腾空和水中片段由离线工具制作。默认素材没有真人动捕来源声明。
+
+默认起跳速度为 5 m/s。打包工具按同一条腾空轨迹每秒采样 60 次，分成各 0.5 秒的 `jump` 和 `fall` 两段，顶点姿态共用。双脚沿髋宽轨迹前后错开，屈肘反向平衡，下降时双脚逐渐回到髋下，长时间下落保持预备着陆姿态。骨盆不额外平移，升降完全由控制器决定。
 
 在仓库根目录用 Python 3.10 以上执行以下命令。首次运行下载并校验压缩包，已下载时可用 `--archive` 指定本地文件。预烘焙 GLB 随仓库交付，运行游戏不需要 Python 或网络。
 
