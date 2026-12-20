@@ -26,6 +26,7 @@ class TileStream {
     TileStream(const TileStream &) = delete;
     TileStream &operator=(const TileStream &) = delete;
 
+    void replaceGenerator(Generator, std::string variant);
     void update(std::span<const Request> requests, bool teleport = false);
     // Keep both lists GPU-resident. Only active() may be drawn or used for physics.
     const std::vector<Lease> &active() const { return active_; }

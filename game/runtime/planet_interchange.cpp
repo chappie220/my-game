@@ -175,7 +175,7 @@ std::optional<std::vector<HighwayStation>> connector(const Survey &s,
       height[i] = n.terrain + .14;
     }
     n.halfWidth = std::lerp(a.lane, end.halfWidth,
-                            glm::smoothstep(.08, .90, double(i) / (count + 2)));
+                            glm::smoothstep(.10, 1., double(i) / std::min(16u, count + 2)));
     if (i) {
       arc[i] = arc[i - 1] +
                planet::arcDistance(ramp[i - 1].up, n.up, s.world.radius);
@@ -282,13 +282,25 @@ connectHighways(const planet::Definition &world,
             glm::dot(a.dir, chord) / std::max(1., glm::length(chord));
         auto used =
             std::ranges::count(result, a.node, &HighwayPortal::junction);
-        return std::tuple{1. - align + .18 * unsigned(a.road) + .40 * used,
+        double deviation=glm::length(chord)/glm::length(dest);
+        return std::tuple{1. - align + .18 * unsigned(a.road) + .40 * used + .65*deviation,
                           a.street, a.node};
       });
       for (auto &a : arms) {
         auto ramp = connector(survey, a, nodes[j], sign);
         if (!ramp)
           continue;
+        // Reserve each earlier right of way including its shoulders. A good
+        // compass heading alone does not prevent two cubic approaches crossing.
+        const bool conflict=std::ranges::any_of(result,[&](const HighwayPortal &other){
+          for(auto &x:*ramp) for(auto &y:other.ramp) {
+              auto delta=x.position-y.position;
+              auto distance=x.halfWidth+y.halfWidth+6.;
+              if(glm::dot(delta,delta)<distance*distance) return true;
+          }
+          return false;
+        });
+        if(conflict) continue;
         const double meters =
             route.edge.meters - along(j) + ramp->back().distance;
         auto &portal =

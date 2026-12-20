@@ -424,6 +424,13 @@ vec3 harborRadiance(vec2 p,float clock,vec3 ray,vec3 sun,vec3 normal,float foam,
 #include "material/planet_ground.glsl"
 #include "material/city.glsl"
 
+// Fraction of a pixel covered by thermoplastic of physical half-width r.
+// Integrate across both edges at grazing angles and subpixel widths.
+float markingCoverage(float offset, float r, float pixel) {
+    float halfPixel=max(.5*pixel,.0005);
+    return max(0.,min(offset+halfPixel,r)-max(offset-halfPixel,-r))/(2.*halfPixel);
+}
+
 void main() {
     vec3 geom = unitVector(n);
     vec3 T = unitVector(t.xyz - geom * dot(t.xyz, geom));
@@ -493,11 +500,17 @@ void main() {
     vec4 albedoSample = (groundPBR || urban) ? vec4(vertexColor,1.) : texture(albedoMap, uv);
     vec4 orm = !groundPBR && !urban && (maps & 4u) != 0u ? texture(ormMap,uv) : vec4(1.);
     vec3 mapped = (groundPBR || urban) ? vec3(0.,0.,1.) : texture(normalMap,uv).xyz * 2. - 1.;
-    vec2 dx=dFdx(texCoord),dy=dFdy(texCoord);
+    // Highway faces reuse city paving (tag 45). Their auxiliary channels
+    // carry half-width, local metric phase and road class + ingress fade.
+    bool motorway=urbanPaving && tag==11 && vertexColor.r>1.5;
+    vec2 metres=motorway ? vec2(texCoord.x,vertexColor.g) : texCoord;
+    vec2 dx=dFdx(metres),dy=dFdy(metres);
+    float roadFootprint=fwidth(metres.x);
+    float widthFootprint=fwidth(vertexColor.r);
     if (urban) {
         int slot=urbanPaving ? (tag==13 ? 2 : tag==14 ? 1 : 0) : tag-33;
         float pixel=max(.26*max(length(dx),length(dy)),sqrt(abs(dx.x*dy.y-dx.y*dy.x)));
-        CitySample scan=citySurface(slot,texCoord,surfaceData.x,pixel);
+        CitySample scan=citySurface(slot,metres,surfaceData.x,pixel);
         albedoSample=vec4(scan.color,1.);
         mapped=scan.relief;
         orm=vec4(scan.orm,1.);
@@ -566,8 +579,8 @@ void main() {
     if(mineral || proxy)
         cladding(albedo,N,T,B,wall,footprint,tag);
     if (paved) {
-        float mottle = octave(texCoord,.42,footprint);
-        float speck = octave(texCoord,39.,footprint);
+        float mottle = octave(metres,.42,footprint);
+        float speck = octave(metres,39.,footprint);
         albedo = albedoSample.rgb*(1.+.32*mottle);
         if (meadow) {
             // Surface data is distance to hardscape in metres.
@@ -612,10 +625,33 @@ void main() {
             float tire = 1.-smoothstep(.025,.126,abs(abs(track-.49)-.22));
             float edge = smoothstep(.85,1.,track);
             float grain = dot(albedo,vec3(.299,.587,.114));
-            float scuff = octave(texCoord*vec2(.23,4.),.7,footprint);
+            float scuff = octave(metres*vec2(.23,4.),.7,footprint);
             float paint = 0.;
             vec3 pigment = vec3(.88,.87,.81);
-            if (tag==11) {
+            if (motorway) {
+                bool divided=vertexColor.b>1.5;
+                float width=vertexColor.r;
+                float fade=vertexColor.b-(divided ? 2. : 0.);
+                float lateral=abs(metres.x);
+                float edgeLine=min(width-1.22,divided ? 8.6 : 3.74);
+                float centerLine=divided ? .78 : .17;
+                float laneWidth=(edgeLine-centerLine)/(divided ? 1.+smoothstep(6.,8.7,width) : 1.);
+                float mid=centerLine+laneWidth*(divided && lateral>centerLine+laneWidth ? 1.5 : .5);
+                tire=1.-smoothstep(.085,.36,abs(abs(lateral-mid)-.86));
+                albedo*=1.+fade*(.21*tire+.13*scuff-.25*smoothstep(edgeLine,edgeLine+.8,lateral));
+                orm.g=clamp(orm.g-.055*fade*tire,.58,.88);
+                float px=roadFootprint+widthFootprint;
+                float line=markingCoverage(lateral-edgeLine,.105,px);
+                float yellow=markingCoverage(lateral-centerLine,.099,roadFootprint);
+                if(divided) {
+                    float dyPx=abs(dx.y)+abs(dy.y);
+                    float dash=markingCoverage(mod(metres.y+6.,12.)-6.,2.8,dyPx);
+                    dash=mix(dash,5.6/12.,smoothstep(3.,10.,dyPx));
+                    line+=smoothstep(6.,8.7,width)*dash*markingCoverage(lateral-centerLine-laneWidth,.096,px);
+                }
+                paint=fade*min(1.,line+yellow);
+                pigment=mix(pigment,vec3(.96,.59,.067),yellow/max(.001,line+yellow));
+            } else if (tag==11) {
                 float wear=min(1.,vertexColor.b/(vertexColor.r>.12 ? .17 : .105));
                 albedo *= mix(1.,(1.+.35*tire+.18*scuff)*(1.-.53*edge),wear);
                 orm.g = clamp(orm.g-.055*wear*tire,.58,.88);

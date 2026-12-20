@@ -19,6 +19,18 @@ TileStream::~TileStream() {
     cancel(entry);
 }
 
+void TileStream::replaceGenerator(Generator generator, std::string variant) {
+  // Keep the submitted leases visible until a complete resurvey is uploaded.
+  for (auto &[key, entry] : entries_)
+    cancel(entry);
+  entries_.clear();
+  order_.clear();
+  uploads_.clear();
+  prepared_ = pending_ = superseded_ = false;
+  generate_ = std::move(generator);
+  variant_ = std::move(variant);
+}
+
 void TileStream::cancel(Entry &entry) {
   if (entry.job) {
     catalog_.cancelIfExclusive(*entry.job);
