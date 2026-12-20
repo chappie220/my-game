@@ -103,11 +103,12 @@ Box bounds(const Mesh &m, unsigned start, unsigned end) {
   return b;
 }
 
-void checkRoom(const Plan &p, const Room &r, const Fitout &f) {
+void checkRoom(const Plan &p, const Room &r, const Fitout &f,
+               std::span<const Box> furniture) {
   ASSERT_TRUE(f.core);
   ASSERT_FALSE(f.pieces.empty());
   std::vector<double> open(p.doors.size(), 1.);
-  Collision c{p, f.obstacles, open, {}};
+  Collision c{p, furniture, open, {}};
   ASSERT_TRUE(canStand(c, *f.core));
   auto check = f.obstacles;
   unsigned next{};
@@ -168,12 +169,13 @@ void checkRoom(const Plan &p, const Room &r, const Fitout &f) {
   for (auto &b : check) {
     ASSERT_TRUE(glm::all(glm::greaterThanEqual(b.lo, r.clear.lo - eps)));
     ASSERT_TRUE(glm::all(glm::lessThanEqual(b.hi, r.clear.hi + eps)));
-    for (auto &s : p.stairs)
-      if (s.lower == r.id || s.upper == r.id) {
-        auto well = s.well;
-        well.hi.z += bodyHeight;
-        EXPECT_FALSE(intersects(b, well));
-      }
+    for (auto &s : p.stairs) {
+      auto well = s.well;
+      well.hi.z += bodyHeight;
+      EXPECT_FALSE(intersects(b, well));
+    }
+    if (const auto &court = p.levels.at(r.floor).court)
+      EXPECT_FALSE(intersects(b, *court));
     for (auto &w : p.windows)
       if (w.room == r.id) {
         auto pane = w.opening;
@@ -209,45 +211,122 @@ void checkRoom(const Plan &p, const Room &r, const Fitout &f) {
     }
 }
 
-TEST(PlanetInteriorGen, GradedDistrictClearanceDiversityAndReplay) {
-  auto world = city::planSettlements({});
-  auto place =
-      std::ranges::max_element(world.places, {}, &city::Place::residents);
-  city::Request request{};
-  request.config = world.local(place->id);
-  request.deferPavement = true;
-  request.planetFacades = true;
-  auto lease = std::make_shared<city::Snapshot>(city::generate(request));
-  const auto seed = world.config.world.seed;
-  auto site = walkable::trySelectPlayableSite(*lease, seed).value();
+struct Coverage {
+  size_t total{}, entered{};
+  double glass{}, wall{};
+
+  void inspect(const city::Building &b, const city::Envelope &e,
+               const Plan &p) {
+    ++total;
+    ASSERT_FALSE(p.levels.empty());
+    ASSERT_EQ(p.use, b.use);
+    ASSERT_EQ(p.levels.size(), b.floors);
+    ASSERT_EQ(p.stairs.size() + 1, b.floors);
+    ASSERT_FALSE(p.rooms.empty());
+    ASSERT_FALSE(p.doors.empty());
+    ASSERT_EQ(p.doors.front().from, 0u);
+    ASSERT_EQ(p.windows.size(), e.windows.size());
+    ASSERT_TRUE(b.walls);
+    for (auto &w : e.windows) {
+      auto role = b.walls->at(w.wall);
+      const auto sill = w.corners[0].z - e.floors.at(w.floor).base;
+      if (sill < .6) {
+        EXPECT_EQ(w.floor, 0u);
+        EXPECT_TRUE(role == city::WallRole::Frontage ||
+                    role == city::WallRole::StreetSide);
+        EXPECT_TRUE(b.use == city::Use::Shop || b.use == city::Use::Office);
+      }
+      glass += glm::distance(w.corners[0], w.corners[1]) *
+               glm::distance(w.corners[1], w.corners[2]);
+    }
+    for (unsigned k = 0; k < b.floors; ++k) {
+      auto &f = e.floors.at(k);
+      for (unsigned i = 0; i < 4; ++i)
+        wall += (f.ceiling + .20 - f.base) *
+                glm::distance(f.boundary.at(i), f.boundary.at((i + 1) % 4));
+      EXPECT_TRUE(std::ranges::any_of(p.rooms, [&](auto &r) {
+        return r.floor == k && r.purpose != Purpose::Hall;
+      }));
+      const auto &level = p.levels[k];
+      ASSERT_EQ(level.court.has_value(), !f.courtyard.empty());
+      if (level.court) {
+        auto cut = *level.court;
+        for (auto q : f.courtyard) {
+          auto v = p.local(Vec(q, f.base));
+          EXPECT_NEAR(std::abs(v.x - cut.center().x), cut.size().x * .5, eps);
+          EXPECT_NEAR(std::abs(v.y - cut.center().y), cut.size().y * .5, eps);
+        }
+        cut.lo.z = level.inside.lo.z - .20;
+        cut.hi.z = level.inside.hi.z;
+        for (auto &surface : p.surfaces)
+          EXPECT_FALSE(intersects(cut, surface));
+        for (auto &stair : p.stairs)
+          EXPECT_FALSE(intersects(cut, stair.well));
+      }
+    }
+    auto climate = initial(p, {});
+    ASSERT_EQ(climate.air.size(), p.rooms.size());
+    for (size_t i = 0; i < p.windows.size(); ++i)
+      climate.windows[i] = p.windows[i].operable;
+    ventilate(p, climate, {}, 1., p.doors.front().to);
+    for (auto &room : climate.air) {
+      EXPECT_GT(room.volume, 0.);
+      EXPECT_TRUE(std::isfinite(room.kelvin));
+    }
+    ++entered;
+  }
+};
+
+void audit(const walkable::XiangzhouSite &site, const city::Lease &lease,
+           city::Id place, std::uint64_t seed, bool primary) {
+  SCOPED_TRACE(place);
   std::vector<walkable::StreetProp> street;
-  walkable::PlanetCity district(site, lease, place->id, seed, street,
+  walkable::PlanetCity district(site, lease, place, seed, street,
                                 [](walkable::Point) { return true; });
-  std::array<std::set<unsigned>, 8> variants;
+  const auto &survey = district.weatherSurvey();
+  const auto replaced = lease->buildings.size() - survey.buildings.size();
+  if (primary) {
+    EXPECT_EQ(survey.buildings.size(), 203u);
+    EXPECT_EQ(replaced, 4u);
+  }
+  std::set<Id> core;
+  for (auto &lot : site.district.parcels) {
+    ASSERT_TRUE(core.insert(lot.id).second);
+    ASSERT_GT(lot.floors, 0);
+    EXPECT_GT(glm::distance(Point(lot.origin.x, lot.origin.y),
+                            Point(lot.approach.x, lot.approach.y)),
+              bodyRadius);
+  }
+  EXPECT_EQ(core.size(), 7u);
+  ASSERT_EQ(district.homes().lots().size(), survey.buildings.size());
+  constexpr size_t programs = unsigned(Purpose::Reading) + 1;
+  std::array<std::set<unsigned>, programs> variants;
   std::set<unsigned> themes, walls;
-  std::array<std::set<std::vector<unsigned>>, 8> silhouettes;
+  std::array<std::set<std::vector<unsigned>>, programs> silhouettes;
   size_t showerScreens{};
   size_t rooms{}, pieces{}, details{}, compact{}, clearHalls{}, doors{},
       windows{};
-  std::array<unsigned, 4> addresses{};
-  for (auto &[id, lot] : district.homes().lots()) {
-    auto use = lot.building->use;
-    if (use != city::Use::Shop && use != city::Use::House &&
-        use != city::Use::Apartment && use != city::Use::Office)
-      continue;
-    auto &count = addresses[unsigned(use)];
+  std::array<Coverage, 6> coverage{};
+  size_t courts{};
+  for (auto &b : survey.buildings) {
+    const auto id = b.id;
+    SCOPED_TRACE(id);
+    ASSERT_TRUE(district.homes().lots().contains(id));
     auto &p = district.floorPlan(id);
-    if (p.levels.empty())
-      continue;
     ASSERT_TRUE(p.planetary);
-    ++count;
+    auto env = city::envelope(b, survey.utilities);
+    ASSERT_NO_FATAL_FAILURE(coverage[unsigned(b.use)].inspect(b, env, p));
+    courts += p.levels.front().court.has_value();
     auto replay = p;
     std::ranges::reverse(replay.windows);
     std::ranges::reverse(replay.doors);
     std::ranges::reverse(replay.rooms);
     std::map<Id, Fitout> original;
-    for (auto &r : p.rooms)
-      original.emplace(r.id, furnish(p, r));
+    std::vector<Box> furniture;
+    for (auto &r : p.rooms) {
+      auto &f = original.emplace(r.id, furnish(p, r)).first->second;
+      furniture.insert(furniture.end(), f.obstacles.begin(), f.obstacles.end());
+    }
     for (auto &r : replay.rooms) {
       SCOPED_TRACE(testing::Message()
                    << id << " room=" << r.id << " purpose=" << int(r.purpose));
@@ -264,7 +343,7 @@ TEST(PlanetInteriorGen, GradedDistrictClearanceDiversityAndReplay) {
       ASSERT_EQ(0,
                 std::memcmp(f.mesh.vertices.data(), second.mesh.vertices.data(),
                             f.mesh.vertices.size() * sizeof(Vertex)));
-      ASSERT_NO_FATAL_FAILURE(checkRoom(p, r, f));
+      ASSERT_NO_FATAL_FAILURE(checkRoom(p, r, f, furniture));
       std::vector<unsigned> signature;
       for (auto &item : f.pieces)
         signature.push_back(item.endVertex - item.firstVertex);
@@ -297,20 +376,41 @@ TEST(PlanetInteriorGen, GradedDistrictClearanceDiversityAndReplay) {
         variants[unsigned(r.purpose)].insert(f.layout);
       if (r.purpose == Purpose::Shop)
         EXPECT_EQ(p.storefront,
-                  city::cityStyle(place->id, id, city::Program::shop).rhythm);
+                  city::cityStyle(place, id, city::Program::shop).rhythm);
     }
   }
   std::cout << "rooms=" << rooms << " pieces=" << pieces
             << " supported groups=" << details << " compact=" << compact
             << " clear halls=" << clearHalls << " doors=" << doors
             << " windows=" << windows << " addresses";
-  for (auto n : addresses) {
-    std::cout << " " << n;
-    EXPECT_GT(n, 0u);
+  constexpr const char *names[]{"House",  "Apartment", "Shop",
+                                "Office", "Factory",   "Civic"};
+  size_t entered{};
+  double glass{}, wall{};
+  for (unsigned i = 0; i < coverage.size(); ++i) {
+    auto &row = coverage[i];
+    std::cout << " " << names[i] << "=" << row.entered << "/" << row.total;
+    if (primary)
+      EXPECT_GT(row.total, 0u);
+    EXPECT_EQ(row.entered, row.total);
+    entered += row.entered;
+    glass += row.glass;
+    wall += row.wall;
+  }
+  ASSERT_EQ(entered, survey.buildings.size());
+  ASSERT_GT(wall, 0.);
+  EXPECT_LT(glass / wall, .30);
+  std::cout << " place=" << place << " entered=" << entered
+            << " coreLots=" << core.size() << " replaced=" << replaced
+            << " courts=" << courts << " WWR=" << 100. * glass / wall;
+  if (!primary) {
+    std::cout << std::endl;
+    return;
   }
   std::cout << " layouts";
-  constexpr unsigned minimum[]{2, 3, 3, 3, 2, 2, 4, 2};
-  for (unsigned i = 0; i < 8; ++i) {
+  constexpr unsigned minimum[]{2, 3, 3, 3, 2, 2, 4, 2, 2, 1, 1, 1};
+  static_assert(std::size(minimum) == programs);
+  for (unsigned i = 0; i < programs; ++i) {
     std::cout << " " << variants[i].size();
     EXPECT_GE(variants[i].size(), minimum[i]) << i;
     if (i != unsigned(Purpose::Hall))
@@ -322,5 +422,27 @@ TEST(PlanetInteriorGen, GradedDistrictClearanceDiversityAndReplay) {
   EXPECT_GT(showerScreens, 0u);
   EXPECT_GE(rooms, 40u);
   EXPECT_GT(details, 40u);
+}
+
+constexpr Id primaryCity = 14891676709917541022ull;
+void auditCity(const city::GlobalPlan &world, Id place) {
+  city::Request request{};
+  request.config = world.local(place);
+  request.deferPavement = true;
+  request.planetFacades = true;
+  auto lease = std::make_shared<city::Snapshot>(city::generate(request));
+  const auto seed = world.config.world.seed;
+  auto site = walkable::trySelectPlayableSite(*lease, seed);
+  ASSERT_TRUE(site) << place;
+  audit(*site, lease, place, seed, place == primaryCity);
+}
+
+TEST(PlanetInteriorGen, GradedDistrictClearanceDiversityAndReplay) {
+  auditCity(city::planSettlements({}), primaryCity);
+}
+TEST(PlanetAllInteriors, TwoAdditionalPlanetRegions) {
+  auto world = city::planSettlements({});
+  for (Id place : {3007371326487892650ull, 13015176010658341220ull})
+    auditCity(world, place);
 }
 } // namespace
