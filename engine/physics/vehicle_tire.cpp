@@ -59,6 +59,13 @@ Power transmission(Vehicle &v, float dt, double speed, bool braking) {
             shaft += out.wheels[i].omega;
             ++driven;
         }
+    if (v.input.neutral) {
+        out.rpm = out.fault == EngineFault::none ? d.idle : 0;
+        out.reverseLights = false;
+        out.brakeLights = v.input.brake > 0 || v.input.handbrake;
+        v.nextDelay = v.shiftDelay;
+        return {0, 0, v.input.brake};
+    }
     if (out.fault != EngineFault::none) {
         out.rpm = 0;
         out.brakeLights = v.input.brake > 0 || v.input.handbrake;
@@ -331,6 +338,7 @@ std::optional<rigid::World::TrialMotion> solve(Vehicle &v, const rigid::State &b
                 wheel.tcsActive = true;
             }
         }
+        out.powerKW += float(torque * wheel.omega * .001);
         p.omegaFree = wheel.omega + dt * torque / w.inertia;
         p.brake = dt * braking;
     }

@@ -25,14 +25,14 @@ void displacement(VehicleSpec &s, float radius, float volume, float z) {
             b.cells[b.count++] = {{x * s.half.x, y * s.half.y, z}, radius, volume / 8};
     b.intakePoint = {s.half.x * .85f, 0, .08f};
 }
-void cabin(VehicleSpec &s, unsigned rows) {
+void cabin(VehicleSpec &s, unsigned rows, float hipZ, float eyeZ) {
     s.seatCount = s.doorCount = 2 * rows;
     for (unsigned i = 0; i < s.seatCount; ++i) {
         float y = (i % 2 ? -.46f : .46f), x = .48f - 1.08f * (i / 2);
-        s.seats[i] = {{x, y, .04f}, i};
+        s.seats[i] = {{x, y, hipZ}, i};
         s.doors[i] = {{x + .44f, std::copysign(s.half.y, y), 0}, {0, 0, 1}, -std::copysign(1.18f, y)};
     }
-    s.sockets = {{{Socket::cockpit, {.47f, .46f, .42f}},
+    s.sockets = {{{Socket::cockpit, {.55f, .46f, eyeZ}},
                   {Socket::chase, {-s.half.x, 0, .48f}},
                   {Socket::cargo, {-s.half.x + .44f, 0, .07f}}}};
 }
@@ -141,7 +141,7 @@ VehicleSpec electricSedan() {
     displacement(s, .38f, 3.35f, -.13f);
     s.buoyancy.floodDepth = .42f;
     s.buoyancy.floodSeconds = .45f;
-    cabin(s, 2);
+    cabin(s, 2, -.18f, .56f);
     return s;
 }
 VehicleSpec trailSuv() {
@@ -176,7 +176,7 @@ VehicleSpec trailSuv() {
     d.keys = 5;
     displacement(s, .48f, 4.35f, -.18f);
     s.buoyancy.intakePoint.z = -.10f;
-    cabin(s, 2);
+    cabin(s, 2, -.13f, .61f);
     return s;
 }
 VehicleSpec utilityTruck() {
@@ -196,7 +196,7 @@ VehicleSpec utilityTruck() {
         w.brakeTorque = 4100;
     }
     displacement(s, .5f, 6.4f, -.19f);
-    cabin(s, 1);
+    cabin(s, 1, .04f, .42f);
     s.cabin = detail::makeCabin(s);
     return s;
 }
@@ -239,7 +239,7 @@ VehicleSpec diesel(float mass, glm::vec3 half, std::initializer_list<float> axle
     d.curve = {{{0, 900}, {800, 1480}, {1300, 2100}, {1900, 1800}, {2800, 0}}};
     displacement(s, .78f, mass * .00145f, .78f - half.z);
     s.buoyancy.dragArea = {6, 16, 20};
-    cabin(s, 2);
+    cabin(s, 2, .04f, .42f);
     return s;
 }
 } // namespace
@@ -252,6 +252,15 @@ VehicleSpec heavyTruck8x4() {
 }
 VehicleSpec cityBus() {
     auto s = diesel(12000, {5.85f, 1.24f, 1.41f}, {3.86f, -1.28f, -2.58f});
+    s.doorCount = 2;
+    s.doors[0] = {{5.52f, -1.24f, -.24f}, {0, 0, 1}, 1.18f, 1.05f, 2.04f};
+    s.doors[1] = {{1.32f, -1.24f, -.24f}, {0, 0, 1}, 1.18f, 1.05f, 2.04f};
+    s.seats = {{{{4.89f, .67f, -.83f}, 0},
+                {{3.02f, .82f, -.83f}, 0},
+                {{3.02f, -.82f, -.83f}, 0},
+                {{2.12f, .82f, -.83f}, 1}}};
+    s.sockets[0].position = {4.98f, .67f, -.07f};
+    s.sockets[2].position = {-5.41f, 0, -.95f};
     s.cabin = detail::makeCabin(s);
     return s;
 }

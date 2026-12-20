@@ -8,9 +8,12 @@
 namespace omg::physics::vehicle {
 using VehicleHandle = Handle<struct VehicleTag>;
 using StepStatus = rigid::Status;
+enum class TurnSignal { off, left, right, hazard };
 struct VehicleInput {
     float throttle{}, brake{}, steer{};
     bool handbrake{}, reverse{}, abs = true, tcs = true;
+    bool headlights{}, neutral{};
+    TurnSignal indicator{};
 };
 struct RoadWeather {
     float wetness{}, snow{}, glaze{};
@@ -127,6 +130,10 @@ struct VehicleSnapshot {
     bool overturned{}, rightingActive{};
     RightingStatus righting = RightingStatus::idle;
     double invertedSeconds{};
+    VehicleInput controls{};
+    float powerKW{}; // delivered mechanical power at the driven wheels
+    double signalSeconds{};
+    Drive driveType{};
 };
 VehicleSnapshot interpolate(const VehicleSnapshot &, const VehicleSnapshot &, double alpha);
 struct Wrench {

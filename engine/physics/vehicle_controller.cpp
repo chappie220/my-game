@@ -163,6 +163,7 @@ VehicleHandle VehicleSystem::spawn(const Spawn &spawn) {
     snap.pose = spawn.pose;
     snap.velocity = spawn.velocity;
     snap.count = s.count;
+    snap.driveType = s.drive.type;
     snap.rpm = s.drive.idle;
     const float speed = (glm::conjugate(spawn.pose.rotation) * spawn.velocity).x;
     for (unsigned i = 0; i < s.count; ++i)
@@ -409,6 +410,13 @@ StepStatus VehicleSystem::advance(const rigid::Gravity &gravity, const rigid::St
         }
         if (v.trial.rightingActive)
             v.input = {};
+        v.trial.controls = v.input;
+        v.trial.driveType = v.spec.drive.type;
+        v.trial.powerKW = 0;
+        v.trial.signalSeconds =
+            v.input.indicator != TurnSignal::off && v.current.controls.indicator == v.input.indicator
+                ? std::fmod(v.current.signalSeconds + schedule.fixedDelta, .8)
+                : 0.;
         auto motion = detail::solve(v, *body, view, g, weather, external, schedule.fixedDelta, water,
                                     x.world.revision());
         if (motion)
@@ -467,6 +475,7 @@ VehicleSnapshot interpolate(const VehicleSnapshot &a, const VehicleSnapshot &b, 
     out.velocity = a.velocity + (b.velocity - a.velocity) * u;
     out.spin = a.spin + (b.spin - a.spin) * u;
     out.rpm = std::lerp(a.rpm, b.rpm, u);
+    out.powerKW = std::lerp(a.powerKW, b.powerKW, u);
     for (unsigned i = 0; i < maxDoors; ++i)
         out.doors[i] = std::lerp(a.doors[i], b.doors[i], u);
     if (b.grid) {
