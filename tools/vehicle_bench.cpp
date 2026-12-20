@@ -8,6 +8,7 @@ struct Scenario {
     const char *name;
     unsigned cars;
     std::span<const workload::WaterLane> water;
+    bool coupled{};
 };
 constexpr std::span water(workload::lanes);
 constexpr std::array scenarios{
@@ -17,6 +18,7 @@ constexpr std::array scenarios{
     Scenario{"boat", 1, water.subspan(1, 1)},
     Scenario{"truck_8x4", 1, water.subspan(2, 1)},
     Scenario{"mixed", 3, water},
+    Scenario{"cabin_doors", 2, {}, true},
 };
 } // namespace
 
@@ -29,20 +31,24 @@ int main(int argc, char **argv) try {
         file->exceptions(std::ios::badbit | std::ios::failbit);
         *file << std::fixed << std::setprecision(4);
     }
-    summary.open(argc == 3 ? argv[1] : "build/v2-final-summary.csv");
-    raw.open(argc == 3 ? argv[2] : "build/v2-final-samples.csv");
+    summary.open(argc == 3 ? argv[1] : "build/v3-final-summary.csv");
+    raw.open(argc == 3 ? argv[2] : "build/v3-final-samples.csv");
     summary << "round,cars,triangles,warmup,samples,p50_us,p95_us,max_us,pmr_allocs,new_calls,crt_allocs,"
-               "min_travel_m,workload,water_queries\n";
-    raw << "round,cars,tick,us,first_x_m,first_speed_mps,workload,water_queries\n";
+               "min_travel_m,workload,water_queries,boards,exits,crate_events,walk_m,digest\n";
+    raw << "round,cars,tick,us,first_x_m,first_speed_mps,workload,water_queries,boards,exits,crate_events,"
+           "passenger_x_m,door_rad\n";
     bool passed = true;
+    std::optional<std::uint64_t> replay;
     for (unsigned round = 1; round <= 3; ++round) {
-        for (const auto &[name, cars, wet] : scenarios) {
+        for (const auto &[name, cars, wet, coupled] : scenarios) {
             std::array<Sample, samples> trace;
-            auto [allocations, travel, queries] = measure(cars, trace, wet);
+            const auto run = coupled ? measureCoupling(trace) : measure(cars, trace, wet);
+            const auto &[allocations, travel, queries, activity, walk, digest] = run;
             for (unsigned i = 0; i < samples; ++i) {
-                auto [us, x, vx, count] = trace[i];
+                auto [us, x, vx, count, events, passenger, door] = trace[i];
                 raw << round << ',' << cars << ',' << warmup + i << ',' << us << ',' << x << ',' << vx
-                    << ',' << name << ',' << count << '\n';
+                    << ',' << name << ',' << count << ',' << events.boards << ',' << events.exits << ','
+                    << events.impacts << ',' << passenger << ',' << door << '\n';
             }
             std::ranges::sort(trace, {}, &Sample::us);
             const double p50 = trace[samples / 2 - 1].us, p95 = trace[samples * 95 / 100 - 1].us;
@@ -53,8 +59,15 @@ int main(int argc, char **argv) try {
                 summary << *allocations.crt;
             else
                 summary << "unavailable";
-            summary << ',' << travel << ',' << name << ',' << queries << '\n';
-            passed &= allocations.empty() && travel > (wet.empty() ? 450. : 350.);
+            summary << ',' << travel << ',' << name << ',' << queries << ',' << activity.boards << ','
+                    << activity.exits << ',' << activity.impacts << ',' << walk << ',' << digest << '\n';
+            passed &= allocations.empty();
+            if (coupled) {
+                if (replay)
+                    passed &= *replay == digest;
+                replay = digest;
+            } else
+                passed &= travel > (wet.empty() ? 450. : 350.);
 #ifdef NDEBUG
             passed &= cars != 1 || p95 <= 250.;
 #endif

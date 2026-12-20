@@ -4,6 +4,7 @@
 #include "engine/physics/vehicle_controller.hpp"
 #include "tools/physics_allocations.hpp"
 #include <algorithm>
+#include <bit>
 #include <cassert>
 #include <chrono>
 #include <cmath>
@@ -65,9 +66,11 @@ struct Probes {
 };
 
 // Adjacent cooked terrain chunks with a gentle undulation across the travel axis.
-void mount(r::StaticTable &table) {
+void mount(r::StaticTable &table, double amplitude = .04) {
     std::array<r::Command, chunks> commands;
-    const auto vertex = [](int x, int y) { return anchor + D(x, y, .04 * std::sin(x * .24)); };
+    const auto vertex = [amplitude](int x, int y) {
+        return anchor + D(x, y, amplitude * std::sin(x * .24));
+    };
     for (unsigned i = 0; i < chunks; ++i) {
         const int x0 = 128 * int(i);
         std::vector<r::WorldTriangle> faces;
@@ -86,15 +89,24 @@ void mount(r::StaticTable &table) {
         throw std::runtime_error("vehicle terrain mount failed");
 }
 
+struct Activity {
+    unsigned boards{}, exits{}, impacts{};
+};
 struct Sample {
     double us, firstX;
     float firstSpeed;
     std::size_t waterQueries;
+    Activity activity{};
+    double passengerX{};
+    float doorAngle{};
 };
 struct Run {
     Counts allocations;
     double minTravel;
     std::size_t waterQueries;
+    Activity activity{};
+    double walk{};
+    std::uint64_t digest{};
 };
 
 // The mixed run uses three parallel water bands over the same 20,480
@@ -214,5 +226,118 @@ Run measure(unsigned cars, std::span<Sample> trace, std::span<const WaterLane> w
     for (unsigned i = 0; i < cars; ++i)
         start[i] = vehicles.current(handles[i]).pose.center.x - start[i];
     return {allocations, std::ranges::min(start), queries};
+}
+
+// Both chassis remain parked. The passenger crosses the entrance step and
+// paces the aisle. A second character cycles the driver's door independently.
+// A supported ball supplies real normal impulses throughout the measurement.
+Run measureCoupling(std::span<Sample> trace) {
+    namespace p = omg::physics;
+    Probes probes;
+    probes.verify();
+    r::StaticTable table(r::Grid{anchor + D(0, -64, -64), 128., {chunks, 1, 1}}, chunks);
+    mount(table, 0.);
+    const auto view = table.view();
+    const r::Gravity gravity(glm::vec3(0, 0, -9.81f));
+    r::World world(3, {128, 256, 768, 32}, {anchor, glm::dmat3(1)}, probes.pmr);
+    const auto busSpec = v::cityBus(), carSpec = v::electricSedan();
+    const D busOrigin = anchor + D(16, -6, .88);
+    const D carOrigin = anchor + D(16, 6, .54);
+    p::CharacterCoupling passenger(10, {busOrigin + D(busSpec.cabin.value().entrance.center)});
+    p::CharacterCoupling driver(11, {carOrigin + D(-.35, 1.51, -.539)});
+    v::VehicleSystem vehicles(world);
+    const auto bus = vehicles.spawn({1, busSpec, {busOrigin}});
+    const auto car = vehicles.spawn({2, carSpec, {carOrigin}});
+    constexpr p::BodyId cargo = 3;
+    const double top = double(carSpec.half.z) - carSpec.com.z;
+    world.create({cargo, {{r::Ball{.25f}, {}, {1, 0, 0, 0}, 365.f}}, {carOrigin + D(0, 0, top + .25)}});
+    if (vehicles.enterCabin(bus, passenger) != v::CabinStatus::entered)
+        throw std::runtime_error("passenger could not board bus");
+
+    v::VehicleCommandBuffer commands(2);
+    constexpr v::VehicleInput parked{.handbrake = true};
+    float direction = 1;
+    std::uint64_t hash = 14695981039346656037ull;
+    auto record = [&](auto value) {
+        // Only deterministic fields. Do not hash elapsed time or handle owners.
+        for (auto byte : std::bit_cast<std::array<unsigned char, sizeof(value)>>(value))
+            hash = (hash ^ byte) * 1099511628211ull;
+    };
+    double walk = 0;
+    auto busStart = busOrigin, carStart = carOrigin;
+    Activity total;
+    const auto baseline = probes.since({});
+    for (unsigned tick = 0; tick < warmup + trace.size(); ++tick) {
+        if (tick == warmup) {
+            busStart = vehicles.current(bus).pose.center;
+            carStart = vehicles.current(car).pose.center;
+        }
+        const auto begin = Clock::now();
+        commands.clear();
+        commands.push(bus, parked);
+        commands.push(car, parked);
+        vehicles.consume(commands);
+        const double x = passenger.controller().current().foot.x;
+        if (x > 1.8)
+            direction = -1;
+        if (x < -1.8)
+            direction = 1;
+        if (vehicles.walkCabin(bus, passenger, {.move = {direction, 0, 0}}) != v::CabinStatus::accepted)
+            throw std::runtime_error("cabin movement refused");
+
+        const auto &state = vehicles.current(car);
+        if (state.doors[0] == 0) {
+            const auto seat = state.seats[0].state;
+            if (seat == v::OccupantState::Outside &&
+                vehicles.board(car, 0, driver, view, gravity) != v::BoardStatus::opening)
+                throw std::runtime_error("sedan failed to start boarding");
+            if (seat == v::OccupantState::Seated &&
+                vehicles.exit(car, 0, view, gravity) != v::DisembarkStatus::opening)
+                throw std::runtime_error("sedan failed to start disembarking");
+        }
+        if (auto status = vehicles.step(gravity, view); status != v::StepStatus::advanced)
+            throw std::runtime_error("coupled vehicle step failed at " + std::to_string(tick) + " status " +
+                                     std::to_string(int(status)));
+        const auto cabin = v::interpolate(vehicles.previous(bus), vehicles.current(bus), .5);
+        const auto sedan = v::interpolate(vehicles.previous(car), vehicles.current(car), .5);
+        const auto position = passenger.controller().sample(.5).foot;
+        const auto &frame = cabin.grid.value().frame();
+        const auto worldFoot = frame.origin + frame.axes * position;
+        Activity events;
+        for (const auto &event : vehicles.events()) {
+            if (const auto *hit = std::get_if<v::CollisionEvent>(&event))
+                events.impacts += hit->vehicle == car && hit->other == cargo && hit->impulse > 0;
+            events.boards += std::holds_alternative<v::BoardEvent>(event);
+            events.exits += std::holds_alternative<v::DisembarkEvent>(event);
+        }
+        const auto us = std::chrono::duration<double, std::micro>(Clock::now() - begin).count();
+        if (tick < warmup)
+            continue;
+        for (const auto &command : commands.commands())
+            if (command.status != v::CommandStatus::applied)
+                throw std::runtime_error("joint input rejected");
+        total.boards += events.boards;
+        total.exits += events.exits;
+        total.impacts += events.impacts;
+        walk += std::abs(passenger.controller().current().foot.x - x);
+        trace[tick - warmup] = {
+            us, cabin.pose.center.x - anchor.x, cabin.velocity.x, 0, events, position.x, sedan.doors[0]};
+        for (int i = 0; i < 3; ++i) {
+            record(worldFoot[i]);
+            record(sedan.pose.center[i]);
+            record(driver.controller().current().foot[i]);
+        }
+        record(sedan.doors[0]);
+        record(sedan.seats[0].state);
+        record(sedan.seats[0].occupant);
+        record(events.boards);
+        record(events.exits);
+        record(events.impacts);
+    }
+    if (!total.boards || !total.exits || !total.impacts || walk < trace.size() * .01)
+        throw std::runtime_error("joint workload missing transfers, contact events or aisle travel");
+    const double minTravel = std::min(glm::distance(busStart, vehicles.current(bus).pose.center),
+                                      glm::distance(carStart, vehicles.current(car).pose.center));
+    return {probes.since(baseline), minTravel, 0, total, walk, hash};
 }
 } // namespace workload
