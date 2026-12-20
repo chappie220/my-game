@@ -245,6 +245,10 @@ void house(Parts& parts,const Parcel& p,const std::optional<city::CityStyle> &st
     const auto upper=style && style->rhythm%2 ? F::Wood : wall;
     Wall{parts,d-u}.row(upper,-w,w,3.05,5.90,style ? int(2+style->rhythm) : 3,.86);
     if(style) {
+        // Match the three occupied stoop treads, including their buried plinth.
+        box(parts,F::Stone,e-.87,e+.87,-d-.55,-d,-.82,-.015);
+        box(parts,F::Stone,e-.87,e+.87,-d-.96,-d-.55,-.82,-.14);
+        box(parts,F::Stone,e-.87,e+.87,-d-1.35,-d-.96,-.82,-.255);
         const double half=1.03+.17*style->rhythm;
         const double reach=.70+.22*style->crown;
         front.panel(F::Trim,e-half,e+half,2.47,2.57,-reach,reach);

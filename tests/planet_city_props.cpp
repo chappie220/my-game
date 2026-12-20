@@ -1,4 +1,5 @@
 #include "game/runtime/street_furniture.hpp"
+#include "game/runtime/avenue_tree.hpp"
 #include "game/settlement/planet_roam.hpp"
 #include "engine/settlement/global.hpp"
 #include "engine/settlement/stream.hpp"
@@ -15,6 +16,23 @@ using namespace settlement::walkable;
 
 bool intersects(Rect a,Rect b) {
     return a.x0<b.x1 && a.x1>b.x0 && a.y0<b.y1 && a.y1>b.y0;
+}
+
+TEST(PlanetCityGen, AllRootFlaresClearTheNarrowGrateAtEveryYaw) {
+    for(unsigned variant=0;variant<5;++variant) {
+        auto tree=avenueTree(variant);
+        EXPECT_LT(tree->bounds.minimum.y,0.f);
+        unsigned roots=0;
+        for(const auto &v:tree->vertices) {
+            const double radial=2.34*std::hypot(v.position.x,v.position.z);
+            EXPECT_LE(radial,2.34001);
+            if(v.position.y<=.41401f) {
+                ++roots;
+                EXPECT_LT(radial,.24*pocketHalfWidth/pitHalfWidth);
+            }
+        }
+        EXPECT_GT(roots,0u);
+    }
 }
 
 TEST(PlanetCityGen, DrainedSlabsReserveWalkwaysAndEntrances) {

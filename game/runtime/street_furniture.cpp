@@ -1,3 +1,4 @@
+#include "game/runtime/avenue_tree.hpp"
 #include "game/runtime/street_furniture.hpp"
 #include "game/runtime/foliage.hpp"
 #include "game/runtime/city_maps.hpp"
@@ -243,25 +244,7 @@ Model fixture(PropMesh kind) {
     return stone;
 }
 
-// Use the Phase 1 broadleaf variants. Train their low forks above the
-// pedestrian envelope and fit the horizontal reach to the reserved radius.
-std::shared_ptr<const Mesh> avenueTree(unsigned variant) {
-    auto tree=std::make_shared<Mesh>(*env::natureMesh(env::Element::secondary,true,variant));
-    float radius=0;
-    for(const auto &v:tree->vertices)
-        radius=std::max(radius,std::hypot(v.position.x,v.position.z));
-    const float top=tree->bounds.maximum.y;
-    for(auto &v:tree->vertices) {
-        const float z=v.position.y;
-        const float h=z<.46f ? .414f/.46f : .586f/(top-.46f);
-        const V scale{1.f/radius,h,1.f/radius};
-        v.position=v.position*scale+V(0,z<.46f?0:.414f-h*.46f,0);
-        v.normal=glm::normalize(v.normal/scale);
-        v.tangent={glm::normalize(V(v.tangent)*scale),v.tangent.w};
-    }
-    tree->finalize();
-    return tree;
-}
+
 }
 
 std::optional<std::size_t> appendPlanetFixtures(std::vector<Draw> &out,std::span<const StreetProp> props) {

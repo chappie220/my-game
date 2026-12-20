@@ -67,6 +67,9 @@ PlanetCity::PlanetCity(const XiangzhouSite& site,city::Lease source,city::Id pla
     }
     std::erase_if(plants_.trees,[&](const auto& tree){
         auto p=roam.local(city::Point(tree.transform[3]),tree.transform[3].z);
+        // Stop before the survey begins fading into the planetary surface.
+        if(glm::length(glm::dvec3(tree.transform[3])-glm::dvec3(0,0,site.surveyOrigin.z)) + 10. > .8*grid.extent())
+            return true;
         return std::ranges::any_of(site.district.parcels,[&](const auto& lot){
             auto b=lot.footprint;
             return p.x>b.x0-3 && p.x<b.x1+3 && p.y>b.y0-3 && p.y<b.y1+3;
