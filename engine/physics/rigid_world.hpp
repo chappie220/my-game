@@ -138,6 +138,15 @@ class World {
           std::pmr::memory_resource & = *std::pmr::get_default_resource());
     ~World();
     BodyHandle create(Body);
+    BodyHandle create(Body, glm::vec3 centerOffset);
+    Schedule schedule() const;
+    glm::mat3 inverseInertia(BodyHandle) const; // body-local
+    // Initial velocities after an external impulse solve. Applied to trial storage only.
+    struct TrialMotion {
+        BodyHandle body;
+        glm::vec3 velocity, spin;
+    };
+    [[nodiscard]] Result step(const Gravity &, const StaticView &, std::span<const TrialMotion>);
     void destroy(BodyHandle);
     bool alive(BodyHandle) const;
     void configure(Schedule, std::optional<Spring> = std::nullopt);
@@ -165,7 +174,7 @@ class World {
     std::span<const Event> triggers() const;
 
   private:
-    Result advance(const Gravity &, const CoverageQuery *, const StaticView *);
+    Result advance(const Gravity &, const CoverageQuery *, const StaticView *, std::span<const TrialMotion> = {});
     struct Impl;
     std::unique_ptr<Impl> impl_;
 };

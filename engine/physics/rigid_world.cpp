@@ -18,7 +18,7 @@ bool unit(glm::quat q) {
     return std::abs(glm::length(q) - 1.f) < 1.e-5f;
 }
 
-Properties assemble(Body &body) {
+Properties assemble(Body &body, V offsetFromCentroid = {}) {
     const auto &m = body.material;
     if (body.parts.empty() || body.parts.size() > UINT32_MAX || !finite(body.pose.center) ||
         !unit(body.pose.rotation) || !finite(body.velocity) || !finite(body.spin) ||
@@ -47,7 +47,7 @@ Properties assemble(Body &body) {
     if (!(total > 0 && total <= std::numeric_limits<float>::max()))
         throw std::invalid_argument("invalid assembly mass");
 
-    const D com = first / total;
+    const D com = first / total + D(offsetFromCentroid);
     glm::dmat3 tensor(0);
     Properties result{};
     auto pieces = std::make_shared<std::vector<Piece>>();
@@ -151,14 +151,25 @@ World::World(std::size_t capacity, Budget b, LocalFrame frame, std::pmr::memory_
 }
 World::~World() = default;
 
+Schedule World::schedule() const { return impl_->timing; }
+glm::mat3 World::inverseInertia(BodyHandle h) const {
+    return impl_->properties[impl_->states[impl_->lookup(h)].handle.slot].inverse;
+}
+
 BodyHandle World::create(Body body) {
+    return create(std::move(body), {});
+}
+
+BodyHandle World::create(Body body, V centerOffset) {
     auto &x = *impl_;
     const auto pos = std::ranges::lower_bound(x.states, body.id, {}, &State::id);
     if (!body.id || (pos != x.states.end() && pos->id == body.id))
         throw std::invalid_argument("invalid or duplicate body ID");
+    if (!finite(centerOffset))
+        throw std::invalid_argument("invalid center of mass");
     if (x.states.size() == x.properties.size())
         throw std::length_error("body capacity exceeded");
-    auto properties = assemble(body);
+    auto properties = assemble(body, centerOffset);
     const auto handle = x.handles.emplace(body.id);
     if (handle.slot >= x.properties.size()) {
         x.handles.erase(handle);
@@ -849,7 +860,18 @@ void World::Impl::freeze() {
     }
 }
 
-Result World::advance(const Gravity &gravity, const CoverageQuery *custom, const StaticView *chunks) {
+Result World::step(const Gravity &g, const StaticView &view, std::span<const TrialMotion> motions) {
+    for (const auto &m : motions) {
+        const auto slot = impl_->states[impl_->lookup(m.body)].handle.slot;
+        if (!finite(m.velocity) || !finite(m.spin) || impl_->properties[slot].motion != Motion::dynamic ||
+            impl_->asleep(slot))
+            throw std::invalid_argument("trial motion requires an active dynamic body and finite velocities");
+    }
+    return advance(g, nullptr, &view, motions);
+}
+
+Result World::advance(const Gravity &gravity, const CoverageQuery *custom, const StaticView *chunks,
+                      std::span<const TrialMotion> motions) {
     const StepView view{custom, chunks};
     auto &x = *impl_;
     auto &p = x.pages;
@@ -883,6 +905,12 @@ Result World::advance(const Gravity &gravity, const CoverageQuery *custom, const
         x.restart = false;
         x.collectActive();
         x.resetTrial();
+        const M local(glm::transpose(x.frame.axes));
+        for (const auto &m : motions) {
+            const auto i = m.body.slot;
+            x.velocity[i] = local * m.velocity;
+            x.spin[i] = local * m.spin;
+        }
         Solver solver{x.velocity, x.spin, p.rows, x.soft};
         Result result{Status::advanced, {}, 0, 0, 0};
         std::ranges::fill(x.selected, 0);
@@ -899,7 +927,8 @@ Result World::advance(const Gravity &gravity, const CoverageQuery *custom, const
                 const D start = s.current.center;
                 const double accel =
                     body.motion == Motion::dynamic ? glm::length(D(gravity.at(start, s.velocity))) : 0.;
-                if (chunks->coverage({start, start + dt * D(s.velocity),
+                const D velocity = motions.empty() ? D(s.velocity) : x.frame.offset(x.velocity[s.handle.slot]);
+                if (chunks->coverage({start, start + dt * velocity,
                                       body.radius + skin + float(dt * dt * accel)}) == Coverage::pending) {
                     x.freeze();
                     x.cached = dynamicCount;
