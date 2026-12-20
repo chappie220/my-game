@@ -1979,3 +1979,44 @@ evidence = "be11a1e，保留 CPU 顶点读回，法线切线按用户确认同�
 [task.gate.performance]
 result = "passed"
 evidence = "be11a1e，build/skin-summary.csv，GTX 1050 Ti，walk 站点三轮各 120 取后 100，整帧 p95 29.93–30.71 ms，骨骼 p95 7.7–8.4 µs。首帧后重建与顶点上传均为零，调色板 2880 B/帧。额外移动场景骨骼 p95 10.1–11.8 µs，不能保证所有帧均低于 10 µs，另有整帧尖峰，见 docs/CHARACTER_CONTROLLER.md。"
+
+[[task]]
+id = "OMG-CHARACTER-007"
+title = "Planet 无级步速和 glTF 动画图"
+team = "Engine"
+owner = "character-animation-engineer"
+implementer = "character-animation-engineer"
+input = "45d894a，已接入的双后端 GPU 蒙皮和 Planet"
+output = "标准动画片段、重定向、同步混合、地表步速与验收"
+paths = ["CMakeLists.txt", "assets/character/SHA256SUMS", "assets/character/animations/locomotion.glb", "docs/CHARACTER_ANIMATION.md", "docs/CHARACTER_CONTROLLER.md", "engine/animation/clip.cpp", "engine/animation/clip.hpp", "engine/animation/graph.cpp", "engine/animation/humanoid.cpp", "engine/animation/humanoid.hpp", "engine/physics/character_locomotion.cpp", "engine/physics/character_locomotion.hpp", "engine/resources/gltf_character.cpp", "engine/resources/gltf_character.hpp", "game/character/animation.cpp", "game/character/animation.hpp", "game/character/creator.hpp", "game/character/model.cpp", "game/character/model.hpp", "game/runtime/main.cpp", "game/runtime/planet_cargo.cpp", "game/runtime/planet_cargo.hpp", "game/runtime/planet_physics.cpp", "game/runtime/planet_physics.hpp", "game/runtime/planet_session.cpp", "game/runtime/planet_surface.cpp", "game/runtime/planet_surface.hpp", "game/settlement/walkable_targets.cmake", "tests/character_animation.cpp", "tests/character_clip.cpp", "tests/character_graph.cpp", "tests/character_locomotion.cpp", "tests/planet_character.cpp", "tools/bake_character_animation.py"]
+depends = ["OMG-CHARACTER-006"]
+acceptance = ["GLB 动画和混合测试", "步速和锁脚回归", "双后端与性能", "DX12 星球实拍"]
+branch = "codex/omg-character-001"
+candidate = "f2b0a4d4f6eef526cacbaa3d9b8a0e3d27c16cb221dcd3bd69d972ef64189fc5"
+status = "Completed"
+
+[task.gate.build]
+result = "passed"
+evidence = "f2b0a4d Windows x64 MSVC 19.52 Release，DX12 和 Vulkan omg_runtime，build/anim-review.log、anim-vk-final.log、anim-final-build.log。"
+
+[task.gate.test]
+result = "passed"
+by = "test-engineer"
+evidence = "f2b0a4d 独立 223/223，按名核对原 210 项保留，build/anim-qa-results.txt。集成方另测乱序 223/223，DX12 19/19，动画锁脚和 11 张 Planet 截图见 docs/CHARACTER_CONTROLLER.md。"
+
+[task.gate.review]
+result = "passed"
+by = "independent-code-reviewer"
+evidence = "f2b0a4d 复核工作区、非法缩放和退化腿段、双路径根位移、反向横移、待机与最终脚矩阵对照，阻断已解决。"
+
+[task.gate.static]
+result = "passed"
+evidence = "f2b0a4d git diff --check 通过，双端各 20 个 SPIR-V 校验无误。Khronos GLB 校验 0 错误 0 警告，build/anim-validator.json。"
+
+[task.gate.interface]
+result = "passed"
+evidence = "f2b0a4d 同一 Planet 接入，保留预览 CPU 读回。DX12 调试层和 Vulkan 同步验证未报告错误。build/planet-animation-captures/shots.csv，build/anim-vk-hill.log。"
+
+[task.gate.performance]
+result = "passed"
+evidence = "f2b0a4d 同站点 3 轮各 120 取后 100，稳态角色每帧 0 次重建和 0 B 顶点上传，2880 B 调色板。角色 CPU 对照 p95 28255.5 降至 48.1 µs。并发 GPU 负载下整帧 p95 为 72.73–349.83 ms，未复现历史帧时，详见 build/anim-summary.csv 和 docs/CHARACTER_CONTROLLER.md。"
