@@ -16,7 +16,8 @@ public:
     Point local(city::Point surveyXY,double elevation) const;
     double terrain(double x,double y) const;
     double terrain(double x,double y,double localZ) const;
-    city::Pavement pavement(city::Graph &,const city::Survey &);
+    enum class WalkGrade { level, drained };
+    city::Pavement pavement(city::Graph &,const city::Survey &,WalkGrade = WalkGrade::level);
     void finishApproaches(Mesh &);
     bool clearSidewalk(Rect strip,Rect canopy) const;
     bool replaced(city::Id id) const { return replaced_.contains(id); }

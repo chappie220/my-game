@@ -98,7 +98,7 @@ city::RoadSection PlanetRoam::section(double x) const {
     section.rise=std::lerp(survey.rise,section.rise,weight);
     return section;
 }
-city::Pavement PlanetRoam::pavement(city::Graph &graph,const city::Survey &grid) {
+city::Pavement PlanetRoam::pavement(city::Graph &graph,const city::Survey &grid,WalkGrade grade) {
     std::array<V,crossingCuts.size()> cuts;
     std::ranges::transform(crossingCuts,cuts.begin(),[this](double x) {
         const auto p=site_.surveyPoint({x,0});
@@ -127,6 +127,28 @@ city::Pavement PlanetRoam::pavement(city::Graph &graph,const city::Survey &grid)
             return section(local(p,site_.surveyOrigin.z).x);
         return city::RoadSection::surveyed(edge.width*.5);
     },city::ProfileCuts{site_.surveyRoad,site_.surveySegment,cuts},extend);
+    if(grade==WalkGrade::drained) {
+        // Lower the kerb rim by 1.25% of the clear slab width. The road toe
+        // and the porch boundary are invariant, including on the house ramp.
+        auto &mesh=pavement.sidewalks;
+        const auto &road=site_.district.roads.front();
+        const double kerb=section(0).kerb, rim=road.halfWidth+kerb;
+        for(auto &v:mesh.vertices) {
+            const auto p=local(V(v.position),v.position.z);
+            if(std::abs(p.y)>rim+.0005) continue;
+            const auto taper=glm::smoothstep(0.,3.,std::min({p.x-road.a.x,
+                site_.district.roads.back().b.x-p.x,std::max(stopWest-p.x,p.x-stopEast),
+                p.x-approachStart_-city::Crossings::stopEnd,approachEnd_-p.x-city::Crossings::stopEnd}));
+            const double rise=v.metalRough.y==float(city::Paving::kerb) ? v.metalRough.x : 1.;
+            v.position.z-=float(.0125*(road.sidewalkWidth-kerb)*taper*rise);
+        }
+        for(std::size_t i=0;i<mesh.indices.size();i+=3) {
+            auto &a=mesh.vertices[mesh.indices[i]],&b=mesh.vertices[mesh.indices[i+1]],
+                 &c=mesh.vertices[mesh.indices[i+2]];
+            a.normal=b.normal=c.normal=glm::normalize(glm::cross(b.position-a.position,c.position-a.position));
+        }
+        mesh.finalize();
+    }
     chart(pavement.streets);
     chart(pavement.junctions);
     chart(pavement.sidewalks);
@@ -223,6 +245,12 @@ bool PlanetRoam::clearSidewalk(Rect strip,Rect canopy) const {
         return std::ranges::any_of(buildings_,[&](const Obb &b){return vehicles::footprintOverlap(body,b);});
     };
     if(occupiedByBuilding(strip,0.) || occupiedByBuilding(canopy,1.3)) return false;
+    for(const auto &lot:survey_.buildings) {
+        if(replaced(lot.id)) continue;
+        const auto entry=local(lot.entrance,lot.base);
+        if(entry.y*strip.y0>0. && std::abs(entry.y)<profile.half+lot.apron+2. &&
+           entry.x+1.8>strip.x0 && entry.x-1.8<strip.x1) return false;
+    }
     return true;
 }
 

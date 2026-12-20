@@ -11,6 +11,9 @@ class PlanetRoam;
 inline constexpr double lensReach=armReach+.377, lensHeight=lampHeight-.316;
 std::vector<StreetProp> surveyedStreetProps(const Plan &,std::uint64_t seed,
         const PlanetRoam &,const city::Graph &,const city::Pavement &);
+std::vector<StreetProp> planetStreetProps(const Plan &,std::uint64_t seed,
+        const PlanetRoam &,const city::Graph &,const city::Pavement &);
+std::optional<std::size_t> appendPlanetFixtures(std::vector<Draw> &, std::span<const StreetProp>);
 // Cut only the upper paving slabs. The caller finalizes the resulting mesh.
 void cutTreePits(Mesh &, std::span<const StreetProp>, const glm::mat4 &toStreet);
 glm::vec3 diffuserEmission(float demand);

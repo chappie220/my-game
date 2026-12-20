@@ -1,14 +1,17 @@
 #include "game/runtime/street_furniture.hpp"
 #include "game/runtime/foliage.hpp"
+#include "game/runtime/city_maps.hpp"
 #include "game/runtime/nature_assets.hpp"
 #include "engine/logging/log.hpp"
 #include <glm/gtc/matrix_transform.hpp>
+#include <algorithm>
 #include <array>
 #include <cmath>
 #include <format>
 #include <memory>
 #include <numbers>
 #include <utility>
+#include <optional>
 
 namespace omg::settlement::walkable {
 glm::vec3 diffuserEmission(float demand) {
@@ -156,6 +159,195 @@ void lamp(Model &steel,Model &alloy,Model &lens) {
     for (int i=-1;i<=1;++i)
         lens.box(center+V{.083f*i,0,-.028f},{.038f,.217f,.006f},{1.f,.93f,.78f});
 }
+}
+
+namespace {
+using Map=env::CityMap;
+
+void tag(Model &model,Map map,V gain) {
+    for(auto &v:model.mesh.vertices) {
+        v.metalRough={0.f,33.f+unsigned(map)};
+        v.albedo*=gain;
+    }
+}
+
+Model fixture(PropMesh kind) {
+    Model stone,steel,boards;
+    using enum PropMesh;
+    switch(kind) {
+    case Bench:
+        for(float side:{-1.f,1.f}) {
+            stone.box({side*.658f,0,.154f},{.101f,.245f,.154f},V(.98f));
+            steel.box({side*.658f,0,.356f},{.056f,.26f,.05f},V(.48f));
+            steel.box({side*.658f,-.236f,.62f},{.031f,.037f,.235f},V(.44f));
+            steel.box({side*.658f,.133f,.521f},{.021f,.023f,.08f},V(.44f));
+            boards.box({side*.658f,-.033f,.61f},{.034f,.199f,.021f},V(1.1f));
+        }
+        for(int j=-2;j<=2;++j)
+            boards.box({0,j*.098f+.04f,.428f},{.905f,.043f,.024f},V(1.f+.045f*j));
+        for(int j=0;j<3;++j)
+            boards.box({0,-.179f-.014f*j,.616f+j*.105f},{.896f,.025f,.046f},V(1.04f-.047f*j));
+        break;
+    case Bins:
+        for(float s:{-1.f,1.f}) {
+            const float x=s*.22f;
+            const V code=s>0?V(.18f,.85f,.58f):V(.26f,.59f,1.2f);
+            steel.box({x,0,.342f},{.187f,.221f,.342f},V(.57f));
+            steel.box({x,0,.674f},{.207f,.234f,.041f},code);
+            steel.box({x,0,.717f},{.133f,.162f,.003f},V(.026f));
+            for(float hand:{-1.f,1.f}) {
+                steel.box({x+hand*.176f,0,.82f},{.012f,.204f,.107f},V(.46f));
+                steel.box({x,hand*.224f,.474f},{.117f,.006f,.041f},code);
+            }
+            steel.box({x,0,.957f},{.211f,.24f,.036f},code);
+        }
+        break;
+    case Bollard: {
+        const std::array lower{Model::Ring{{},.114f,.114f,0},
+            Model::Ring{up*.086f,.114f,.114f,0},Model::Ring{up*.115f,.077f,.077f,0},
+            Model::Ring{up*.714f,.069f,.069f,0}};
+        const std::array stripe{lower.back(),Model::Ring{up*.762f,.069f,.069f,0}};
+        const std::array cap{stripe.back(),Model::Ring{up*.787f,.069f,.069f,0},
+                              Model::Ring{up*.809f,.038f,.038f,0}};
+        steel.sweep(lower,V(.52f),12);
+        steel.sweep(stripe,{2.2f,1.74f,.34f},12);
+        steel.sweep(cap,V(.49f),12);
+        break;
+    }
+    case Cabinet:
+        stone.box({0,0,.072f},{.438f,.19f,.072f},V(.69f));
+        steel.box({0,0,.638f},{.422f,.175f,.498f},V(.79f,.96f,.85f));
+        steel.box({0,0,1.159f},{.445f,.20f,.025f},V(.72f));
+        for(float s:{-1.f,1.f}) {
+            steel.box({s*.207f,.18f,.625f},{.199f,.012f,.452f},V(.88f,1.f,.92f));
+            steel.box({s*.044f,.196f,.732f},{.015f,.005f,.046f},V(.31f));
+            for(int i=0;i<6;++i)
+                steel.box({s*.205f,.194f,.234f+.027f*i},{.146f,.004f,.006f},V(.22f));
+        }
+        break;
+    case Planter:
+        stone.box({0,0,.19f},{.794f,.265f,.19f},V(.81f));
+        stone.box({0,0,.388f},{.819f,.29f,.042f},V(.99f));
+        boards.box({0,0,.431f},{.758f,.223f,.004f},{.18f,.119f,.096f});
+        break;
+    case Tree: case Lamp: std::unreachable();
+    }
+    tag(stone,Map::limestone,V(1.f));
+    tag(steel,Map::steel,V(1.f));
+    tag(boards,Map::timber,V(1.04f,.92f,.73f));
+    for(auto *source:{&boards.mesh,&steel.mesh}) {
+        const auto base=unsigned(stone.mesh.vertices.size());
+        for(auto i:source->indices) stone.mesh.indices.push_back(base+i);
+        stone.mesh.vertices.insert(stone.mesh.vertices.end(),source->vertices.begin(),source->vertices.end());
+    }
+    return stone;
+}
+
+// Use the Phase 1 broadleaf variants. Train their low forks above the
+// pedestrian envelope and fit the horizontal reach to the reserved radius.
+std::shared_ptr<const Mesh> avenueTree(unsigned variant) {
+    auto tree=std::make_shared<Mesh>(*env::natureMesh(env::Element::secondary,true,variant));
+    float radius=0;
+    for(const auto &v:tree->vertices)
+        radius=std::max(radius,std::hypot(v.position.x,v.position.z));
+    const float top=tree->bounds.maximum.y;
+    for(auto &v:tree->vertices) {
+        const float z=v.position.y;
+        const float h=z<.46f ? .414f/.46f : .586f/(top-.46f);
+        const V scale{1.f/radius,h,1.f/radius};
+        v.position=v.position*scale+V(0,z<.46f?0:.414f-h*.46f,0);
+        v.normal=glm::normalize(v.normal/scale);
+        v.tangent={glm::normalize(V(v.tangent)*scale),v.tangent.w};
+    }
+    tree->finalize();
+    return tree;
+}
+}
+
+std::optional<std::size_t> appendPlanetFixtures(std::vector<Draw> &out,std::span<const StreetProp> props) {
+    using enum PropMesh;
+    std::array<Instances,7> items;
+    std::array<Instances,5> trees;
+    Instances foliage;
+    for(const auto &p:props) {
+        auto model=glm::translate(glm::mat4(1),V(p.center.x,p.center.y,p.seat.height));
+        if(p.mesh==Tree) {
+            const auto &n=p.seat.normal;
+            auto plate=glm::scale(model,V(1,p.pitWidth/pitHalfWidth,1));
+            plate[0].z=float(-n.x/n.z);
+            plate[1].z=float(-n.y/n.z)*plate[1].y;
+            items[unsigned(Tree)].push_back(plate);
+            auto form=treeForm(p.variation);
+            auto tree=glm::rotate(model,float(form.yaw),up);
+            tree=glm::rotate(tree,tau*.25f,across);
+            trees[p.variation%trees.size()].push_back(glm::scale(tree,V(form.radiusX,form.height,form.radiusY)));
+            continue;
+        }
+        const float angle=p.center.y>0?0.f:tau*.5f;
+        model=glm::rotate(model,angle,up);
+        if(p.mesh==Planter)
+            for(int j=-2;j<=2;++j) {
+                auto shrub=glm::translate(model,V(.282f*j,0,.433f));
+                shrub=glm::rotate(shrub,tau*.25f,across);
+                shrub=glm::rotate(shrub,j*2.4f,V(0,1,0));
+                foliage.push_back(glm::scale(shrub,V(.168f,.23f,.168f)));
+            }
+        items[unsigned(p.mesh)].push_back(model);
+    }
+    for(unsigned i=0;i<trees.size();++i) {
+        if(trees[i].empty()) continue;
+        env::Foliage::batch(out,avenueTree(i),std::move(trees[i]),true,true,env::Stage::mature,
+            V(.79f+.049f*i,.99f-.035f*i,.81f-.034f*i));
+    }
+    if(!foliage.empty())
+        env::Foliage::batch(out,env::natureMesh(env::Element::shrub,true,1),std::move(foliage),true,true);
+    auto batch=[&](Model model,const Instances &group,const Material &mat,bool shadow=true) {
+        if(group.empty()) return;
+        model.mesh.finalize();
+        auto mesh=std::make_shared<Mesh>(std::move(model.mesh));
+        Draw draw{mesh,0,unsigned(mesh->indices.size()),true,shadow,glm::mat4(1),mat};
+        draw.instances=std::make_shared<Instances>(group);
+        out.push_back(std::move(draw));
+    };
+    const auto &atlas=env::cityAtlas();
+    Model rim,grate,mast,alloy,lens;
+    treePit(rim,grate);
+    lamp(mast,alloy,lens);
+    tag(rim,Map::limestone,V(2.4f));
+    tag(grate,Map::steel,V(9.f));
+    tag(mast,Map::steel,V(7.f));
+    tag(alloy,Map::steel,V(4.f));
+    batch(std::move(rim),items[unsigned(Tree)],atlas);
+    batch(std::move(grate),items[unsigned(Tree)],atlas);
+    const auto &lamps=items[unsigned(Lamp)];
+    batch(std::move(mast),lamps,atlas);
+    batch(std::move(alloy),lamps,atlas);
+    for(auto type:{Bench,Bins,Bollard,Cabinet,Planter})
+        batch(fixture(type),items[unsigned(type)],atlas);
+    // Extend the foundations to the lowest point on each footprint.
+    // Lamp lenses and light emitters retain a common height.
+    Model pads;
+    for(const auto &o:props) if(o.mesh!=Tree) {
+        auto pad=[&](double x,double w,double d) {
+            const auto z=o.seat.height-o.seat.embed*.5;
+            pads.box(V(x,o.center.y,z),V(w,d,o.seat.embed*.5+.001),V(.61f));
+        };
+        if(o.mesh==Bench) {
+            for(double side:{-1.,1.}) pad(o.center.x+side*.658,.10,.244);
+        } else if(o.mesh==Lamp || o.mesh==Bollard) {
+            pad(o.center.x,o.half.x*.71,o.half.y*.71);
+        } else pad(o.center.x,o.half.x*.97,o.half.y*.95);
+    }
+    if(!pads.mesh.indices.empty()) {
+        tag(pads,Map::limestone,V(1.));
+        batch(std::move(pads),Instances{glm::mat4(1)},atlas);
+    }
+    if(lamps.empty()) return std::nullopt;
+    Material light;
+    light.metallic=.04f;
+    light.roughness=.18f;
+    batch(std::move(lens),lamps,light,false);
+    return out.size()-1;
 }
 
 std::size_t appendStreetFixtures(std::vector<Draw> &out,std::span<const StreetProp> props) {
