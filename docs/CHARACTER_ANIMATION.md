@@ -25,12 +25,12 @@
 - [采样](../engine/animation/clip.cpp) 保持端点。STEP 取前键，LINEAR 使用向量线性插值或最短弧四元数球面插值，CUBICSPLINE 按相邻时间差缩放切线做 Hermite，旋转结果归一化。
 - [映射](../engine/animation/humanoid.cpp) 的目标皮肤沿用 OMG 13 或 45 关节顺序。原始 human 的平铺绑定中心转换成骨盆、颈头、双臂、双腿、手腕、手指的局部层级。外部源骨架允许不同排序、额外父节点和命名空间。至少需要骨盆、颈、头和两侧上臂、前臂、大腿、小腿、脚。应保留有明确长度的静止骨架。手和指骨没有通道时沿用局部绑定姿势。
 - 原生名字包括 `pelvis / neck / head / l-shoulder / l-elbow / l-upper-leg / l-knee / l-ankle / l-hand`，另一侧使用 `r-`。Mixamo 支持 `mixamorig:Hips / LeftArm / LeftForeArm / LeftUpLeg / LeftLeg / LeftFoot / LeftHand` 等，Humanoid 支持 `LeftUpperArm / LeftLowerArm / LeftUpperLeg / LeftLowerLeg` 等。Humanoid 的 Shoulder 是锁骨，随父链合成。外部库保留对应的解剖侧，静止骨盆至颈确定上轴，两髋确定横轴。采样后消去源绑定旋转，按目标与源骨向修正 A/T 姿，再转回目标局部旋转。外部异构骨架使用目标骨长并按腿长比换算骨盆起伏。需要移动关节中心的非刚性动画应在原生层级制作。人形绑定要求正缩放，样条缩放的 Bézier 控制值也须保持正值，骨盆与腿部的动画仅支持等比伸缩。不同片段的接触相位、动作速度和手指抓握仍需美术校对。
-- [动画图](../engine/animation/graph.cpp) 扣除平台速度后选相邻片段，共用一个归一化相位，按实际速度与混合步幅求频率，蹲起保持步相。状态转换默认 0.16 秒，从切换瞬间的混合姿态淡入，支持中途再切换。地表横移和后退时将采样的步幅转向实际移动方向，靠近补给箱时按插值盒体留出鞋尖距离。支撑区间按走、跑、冲刺从单侧半周期缩到 0.30 和 0.22 周期。
+- [动画图](../engine/animation/graph.cpp) 扣除平台速度后选相邻片段，共用一个归一化相位，按实际速度与混合步幅求频率，蹲起保持步相。状态转换默认 0.16 秒，从切换瞬间的混合姿态淡入，支持中途再切换。地表横移和后退时将采样的步幅转向实际移动方向，靠近补给箱时按插值盒体留出鞋尖距离。步行、慢跑、冲刺的单脚锁定时间分别占周期的 46%、25%、16.5%。起步从支撑中段开始，停步时释放拖后脚的锚点，回到待机姿态。
 - [Foot IK](../game/character/animation.cpp) 从已混合姿态计算脚底位置，探针验证支撑后再做锁脚、骨盆高度修正和两骨链求解。摆动、未知覆盖和离地时淡出。模型按体型适配肩部间距，用形变后绑定原点求 FK 与逆绑定矩阵，最终只发布 45 个 Z 向上矩阵。原资产的长发整束刚性绑定在头部，潜水时发梢会穿过衣物。载入时将后颈以下的刚性发片平滑过渡到躯干权重，不改已绘制的多骨权重。动作、IK 和渲染都不能写入控制器位姿。
 
 ## 默认包与重建
 
-参考动作来自 [Quaternius Universal Animation Library](https://quaternius.com/packs/universalanimationlibrary.html) 的 [KinemIQ v1.0 GLB 发布包](https://github.com/Kinemiq/free-game-animations/releases/tag/v1.0)，CC0 1.0。步行、慢跑、冲刺、蹲伏、跳跃和攀爬等参考该包的 66 骨关键帧，适配 OMG 骨长与步幅。站立、坐姿和水中片段由离线工具制作。默认素材没有真人动捕来源声明。
+参考动作来自 [Quaternius Universal Animation Library](https://quaternius.com/packs/universalanimationlibrary.html) 的 [KinemIQ v1.0 GLB 发布包](https://github.com/Kinemiq/free-game-animations/releases/tag/v1.0)，CC0 1.0。蹲伏、跳跃和攀爬等参考该包的 66 骨关键帧。普通步行、慢跑、冲刺已改为按角色腿长和支撑节拍重新编排的关键帧。站立、坐姿和水中片段也由离线工具制作。默认素材没有真人动捕来源声明。
 
 在仓库根目录用 Python 3.10 以上执行以下命令。首次运行下载并校验压缩包，已下载时可用 `--archive` 指定本地文件。预烘焙 GLB 随仓库交付，运行游戏不需要 Python 或网络。
 
@@ -40,3 +40,19 @@ ctest --test-dir build/dx12 -R "CharacterAnimationClip|CharacterSkinning|Charact
 ```
 
 [打包脚本](../tools/bake_character_animation.py) 固定 ZIP 的 SHA-256。成品校验值见 [SHA256SUMS](../assets/character/SHA256SUMS)。实机画面与性能记录见[角色控制器](CHARACTER_CONTROLLER.md)。
+
+## 直立步行与跑步验收
+
+地表默认巡航速度 1.35 m/s。步行时躯干保持直立，肩部绕竖轴小幅转动，左右手与对侧脚同时前摆。慢跑和冲刺分别带 5° 和 10° 的躯干前倾，配合屈肘、支撑压缩、蹬地和屈膝回收。工具将鞋踝轨迹、骨盆高度和上臂、肘部曲线离线采样成每周期 101 组 GLB 关键帧。替换动作时照常使用同名 GLB。运行时的脚底修正按周期释放，避免固定时长的淡出拖住快速离地的后脚。
+
+`9a6bffb` 的 Windows DX12 Release 测试通过 225/225 项。标准步行下颈部与骨盆前后距离的最大值从旧动作的 72.7 mm 降到 8.8 mm。慢跑髋部高度变化范围从 155.6 mm 降到 82.6 mm。平面、楼梯、坡道和旋转甲板支撑期脚底漂移 p95 不超过 0.0017 mm。另测按住前进进入地表、待机后起步、不同步相刹停和原有手部相交约束。数据见 `build/gait-old.xml` 与 `build/gait-start-qa-values.xml`。
+
+在同一 Planet 地表用固定侧视角采集普通走、慢走、慢跑和冲刺，每档 90 帧。下面命令指定的输出目录必须尚未存在。逐段查看侧面序列，检查躯干角度、摆臂、后脚离地及膝部回收，输出 `build/gait-upright/Planet-gait.mp4` 共 360 帧。60 fps 指模拟回放速率，不能作为实时性能数据。
+
+```powershell
+foreach ($case in "walk","walk_slow","jog","sprint") {
+    ./build/dx12/omg_runtime.exe --planet --planet-play --terrain-only --surface-replay $case `
+        --headless --frames 90 --size 960x600 --weather clear --hour 13.5 --weather-speed 0 `
+        --validation --capture-sequence "build/gait-review/$case"
+}
+```

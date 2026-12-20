@@ -2020,3 +2020,44 @@ evidence = "f2b0a4d 同一 Planet 接入，保留预览 CPU 读回。DX12 调试
 [task.gate.performance]
 result = "passed"
 evidence = "f2b0a4d 同站点 3 轮各 120 取后 100，稳态角色每帧 0 次重建和 0 B 顶点上传，2880 B 调色板。角色 CPU 对照 p95 28255.5 降至 48.1 µs。并发 GPU 负载下整帧 p95 为 72.73–349.83 ms，未复现历史帧时，详见 build/anim-summary.csv 和 docs/CHARACTER_CONTROLLER.md。"
+
+[[task]]
+id = "OMG-CHARACTER-008"
+title = "Planet 步态重制与连续帧验收"
+team = "Engine"
+owner = "character-animation-engineer"
+implementer = "character-animation-engineer"
+input = "2586943，地表步态和动画库"
+output = "重制走跑和冲刺、脚底接触与侧向实机回放"
+paths = ["engine/animation/humanoid.hpp", "game/runtime/main.cpp", "tests/planet_character.cpp", "docs/CHARACTER_CONTROLLER.md", "tools/bake_character_animation.py", "engine/animation/graph.cpp", "assets/character/animations/locomotion.glb", "assets/character/SHA256SUMS", "game/runtime/planet_surface.cpp", "game/character/animation.cpp", "tests/character_animation.cpp", "docs/CHARACTER_ANIMATION.md"]
+depends = ["OMG-CHARACTER-007"]
+acceptance = ["步态相位和姿态几何", "脚底漂移和运动连续性", "DX12 连续回放检查"]
+branch = "codex/omg-character-001"
+status = "Completed"
+candidate = "9a6bffbb159ddd5f3a2b071d7b6c7f2f90dabbac21e734bd1d49bae1aa549cc5"
+
+[task.gate.build]
+result = "passed"
+evidence = "9a6bffb Windows MSVC Release DX12，build/anim-gait-start.log。"
+
+[task.gate.test]
+result = "passed"
+by = "test-engineer"
+evidence = "9a6bffb 独立 Release CTest 225/225，含直立姿态、起步、停步、蒙皮矩阵和脚锁，build/gait-start-qa-results.txt。"
+
+[task.gate.review]
+result = "passed"
+by = "independent-code-reviewer"
+evidence = "9a6bffb 复核步态相位、起停、侧面回放及加载首帧前进，未发现阻断。"
+
+[task.gate.static]
+result = "passed"
+evidence = "9a6bffb git diff --check 通过，Khronos GLB Validator 0 错误 0 警告，build/gait-validator.json。"
+
+[task.gate.interface]
+result = "passed"
+evidence = "9a6bffb 默认 1.35 m/s，保留滚轮和 Shift。DX12 地表四档各 90 帧，目视复查侧面序列，build/gait-upright/Planet-gait.mp4。"
+
+[task.gate.performance]
+result = "not-applicable"
+evidence = "本次调整步态和动作观感，没有变更 GPU 布局或设定新帧时预算。离屏录制不用于实时性能比较。"
