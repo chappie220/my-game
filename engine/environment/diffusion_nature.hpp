@@ -26,8 +26,14 @@ struct Specimen {
     D position, normal;
     float scale, spread, lean, yaw;
     double radius;
+    unsigned variant;
+    float burial; // metres below the stitched contact, along the model Y axis
+    float priority; // lower ranks survive longer in the distant canopy
+    float tone;
     bool operator==(const Specimen &) const = default;
 };
 using Stand = std::vector<Specimen>;
-Stand diffusionNature(const planet::Definition &, const planet::Terrain &, planet::Tile patch, const Local &);
+Stand diffusionNature(const planet::Definition &, const planet::Terrain &, planet::Tile patch,
+                      const Local &, const Community & = {}, float maxPriority = 1.f,
+                      std::span<const planet::Lease> cover = {});
 } // namespace omg::env
