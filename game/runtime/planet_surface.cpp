@@ -68,7 +68,9 @@ void PlanetSurface::present(double alpha, double elapsed) {
     // Keep the pace replay at one viewing angle throughout a capture sequence.
     // The camera offset is never consumed by the movement controller.
     auto look = input_.yaw;
-    if (!config_.sequence.empty() && paceReplay(config_.surfaceReplay))
+    if (!config_.sequence.empty() && config_.surfaceReplay == "jump")
+        look = {2, -.47};
+    else if (!config_.sequence.empty() && paceReplay(config_.surfaceReplay))
         look = {2, -.16};
     cameraView_ = camera_.update(snapshot, scene, alpha, elapsed, {look, pitch_, mode});
     // Blend between the swimmer's eye and the flight eye above the
@@ -124,7 +126,9 @@ void PlanetSurface::present(double alpha, double elapsed) {
 void PlanetSurface::replayInputs(std::string_view name) {
     const bool hill = name == "hill", arm = name == "arm";
     const bool pace = paceReplay(name);
-    const unsigned ticks = name == "wade" ? 77 : name == "swim" ? 302 : name == "dive" ? 470 :
+    // Still captures show ascent. A sequence follows the same input through touchdown.
+    const bool fullJump = name == "jump" && !config_.sequence.empty();
+    const unsigned ticks = fullJump ? 178 : name == "wade" ? 77 : name == "swim" ? 302 : name == "dive" ? 470 :
                            name == "push" ? 164 : name == "jump" ? 111 : name == "mantle" ? 139 :
                            hill ? 58 : arm ? 32 : 90;
     pitch_ = arm ? -.092 : hill ? -.27 : name == "swim" ? -.25 : -.18;
@@ -167,7 +171,7 @@ void PlanetSurface::replayInputs(std::string_view name) {
     const auto &box = replay_->box;
     if (pace && std::abs(speed() - (input_.sprint ? p::LocomotionConfig{}.sprint : paceSpeed())) > .05)
         throw std::runtime_error(std::format("{} missed target pace at {:.3f} m/s", name, speed()));
-    const auto expected = name == "wade" ? "WADING" : name == "swim" ? "SWIMMING" :
+    const auto expected = fullJump ? "GROUNDED" : name == "wade" ? "WADING" : name == "swim" ? "SWIMMING" :
                           name == "dive" ? "UNDERWATER" : name == "jump" ? "AIRBORNE" :
                           name == "crouch" ? "CROUCH" : name == "mantle" ? "MANTLE" :
                           name == "sprint" ? "SPRINT" : "GROUNDED";
