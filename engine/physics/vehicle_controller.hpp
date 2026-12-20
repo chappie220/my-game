@@ -36,7 +36,8 @@ struct VehicleSnapshot {
     std::array<WheelState, maxWheels> wheels{};
     EngineFault fault{};
     RestartResult restart{};
-    float submergence{}, waterDepth{}, intakeDepth{}, exposure{}, thrust{};
+    float submergence{}, waterDepth{}, intakeDepth{}, thrust{};
+    double exposure{};
 };
 VehicleSnapshot interpolate(const VehicleSnapshot &, const VehicleSnapshot &, double alpha);
 struct Wrench {

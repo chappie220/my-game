@@ -48,7 +48,7 @@ struct Power {
     double torque, regen;
     float brake;
 };
-Power transmission(Vehicle &v, float dt, double speed) {
+Power transmission(Vehicle &v, float dt, double speed, bool braking) {
     auto &s = v.spec;
     auto &out = v.trial;
     const auto &d = s.drive;
@@ -68,7 +68,6 @@ Power transmission(Vehicle &v, float dt, double speed) {
     shaft /= driven;
     int gear = std::min(out.gear, int(d.gears)); // a gearbox exchange can reduce the number of gears
     const bool changing = v.input.reverse != (gear < 0);
-    const bool braking = changing && std::abs(speed) > .35;
     v.nextDelay = std::max(0.f, v.shiftDelay - dt);
     if (changing && !braking)
         gear = v.input.reverse ? -1 : 1;
@@ -196,9 +195,10 @@ void Vehicle::updateReach() {
 }
 std::optional<rigid::World::TrialMotion> solve(Vehicle &v, const rigid::State &body,
                                                const rigid::StaticView &view, V gravity,
-                                               RoadWeather weather, Wrench extra, float dt,
+                                               RoadWeather weather, Wrench extra, double fixedDelta,
                                                const WaterQuery *water, std::uint64_t tick) {
     const auto &s = v.spec;
+    const float dt = float(fixedDelta);
     const auto &pose = body.current;
     const glm::dmat3 axes = glm::mat3_cast(glm::normalize(glm::dquat(pose.rotation)));
     const auto inv = axes * glm::dmat3(v.inverse) * glm::transpose(axes);
@@ -221,6 +221,7 @@ std::optional<rigid::World::TrialMotion> solve(Vehicle &v, const rigid::State &b
     // Use this tick's actual suspension stroke for both displaced volume
     // and tire response, including the first tick after a wheel edit.
     std::array<std::optional<rigid::Hit>, maxWheels> hits;
+    bool grounded = false;
     for (unsigned i = 0; i < s.count; ++i) {
         const auto &w = s.wheels[i];
         auto &wheel = out.wheels[i];
@@ -235,17 +236,23 @@ std::optional<rigid::World::TrialMotion> solve(Vehicle &v, const rigid::State &b
         if (auto *hit = std::get_if<rigid::Hit>(&result);
             hit && glm::dot(hit->normal, axis) < -.25 && glm::dot(hit->normal, axes[2]) > .1) {
             hits[i] = *hit;
+            grounded = true;
             wheel.compression = float(w.travel - std::max(0., hit->distance - w.radius));
         }
     }
+    const double speed = glm::dot(axes[0], D(body.velocity));
+    // A floating jet can reverse against the current. With road contact,
+    // brake to a crawl before changing either drive's direction.
+    const bool hold = (grounded || !s.marine) && v.input.reverse != (out.gear < 0) && std::abs(speed) > .35;
+    DriveSplit drive{grounded, hold};
     if (water) {
         Wrench fluidForce;
-        if (fluid(v, body, *water, tick, gravity, fluidForce, dt) == Coverage::pending)
+        if (fluid(v, body, *water, tick, gravity, fluidForce, fixedDelta, drive) == Coverage::pending)
             return {};
         m.velocity += D(fluidForce.force) * (double(dt) / s.mass);
         m.spin += inv * D(fluidForce.torque) * double(dt);
     } else if (v.restartRequested || v.current.waterDepth > 0)
-        ignition(v, dt);
+        ignition(v, fixedDelta);
     if (!s.count) {
         out.reverseLights = v.input.reverse;
         out.gear = v.input.reverse ? -1 : 1;
@@ -254,12 +261,8 @@ std::optional<rigid::World::TrialMotion> solve(Vehicle &v, const rigid::State &b
             out.fault == EngineFault::none ? std::lerp(s.drive.idle, s.drive.redline, v.input.throttle) : 0;
         return rigid::World::TrialMotion{v.body, V(m.velocity), V(m.spin)};
     }
-    const double speed = glm::dot(axes[0], D(body.velocity));
-    auto power = transmission(v, dt, speed);
-    if (s.marine && out.thrust != 0) {
-        // Share the same drive demand during the shore transition.
-        power.torque *= 1. - std::min(1., double(out.submergence) * 2.);
-    }
+    auto power = transmission(v, dt, speed, drive.brakeForShift);
+    power.torque *= 1. - drive.pumpFraction;
     const double mu = (1. - .34 * weather.wetness) * (1. - .61 * weather.snow) * (1. - .86 * weather.glaze);
     std::array<Patch, maxWheels> patches{};
     for (unsigned i = 0; i < s.count; ++i) {

@@ -113,6 +113,43 @@ std::uint64_t digest(const v::VehicleSnapshot &s) {
     }
     return hash;
 }
+TEST(VehicleMedium, OneSecondExposureDoesNotCountPendingOrRoundLate) {
+    auto s = v::trailSuv();
+    s.buoyancy.floodSeconds = 1.f;
+    Basin t(s, 12., -6., 0.);
+    t.run(59);
+    ASSERT_EQ(t.state().fault, v::EngineFault::none);
+    ASSERT_NEAR(t.state().exposure, 59. / 60., 1.e-12);
+    t.pendingAt = 13;
+    for (unsigned i = 0; i < 600; ++i)
+        ASSERT_EQ(t.advance(), waitingForCoverage);
+    EXPECT_EQ(t.state().fault, v::EngineFault::none);
+    t.pendingAt = 0;
+    t.run(1);
+    EXPECT_NEAR(t.state().exposure, 1., 1.e-12);
+    EXPECT_EQ(t.state().fault, v::EngineFault::flooded);
+}
+TEST(VehicleMedium, AmphibianShiftsBothDrivesTogetherAgainstCurrent) {
+    auto s = v::amphibiousSuv();
+    Basin t(s, 0, -8, 0, 4);
+    t.flow = {4, 0, 0};
+    constexpr v::VehicleInput reverse{.throttle = .75f, .reverse = true};
+    t.run(1, reverse);
+    EXPECT_LT(t.state().thrust, 0);
+    EXPECT_EQ(t.state().gear, -1);
+    EXPECT_TRUE(t.state().reverseLights);
+    EXPECT_FALSE(t.state().brakeLights);
+    t.run(1, {.throttle = .6f});
+    EXPECT_GT(t.state().thrust, 0);
+    EXPECT_GT(t.state().gear, 0);
+    EXPECT_FALSE(t.state().reverseLights);
+    Basin shore(s, .56, 0, .605, 4);
+    shore.run(1, reverse);
+    EXPECT_EQ(shore.state().thrust, 0);
+    EXPECT_GT(shore.state().gear, 0);
+    EXPECT_TRUE(shore.state().brakeLights);
+    EXPECT_FALSE(shore.state().reverseLights);
+}
 TEST(VehicleMedium, LateWaterFailureFreezesFleetIncludingOtherImpulses) {
     auto boat = v::utilityBoat();
     Basin a(boat, 0, -8, 0), control(boat, 0, -8, 0);

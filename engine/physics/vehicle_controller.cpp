@@ -185,7 +185,8 @@ StepStatus VehicleSystem::advance(const rigid::Gravity &gravity, const rigid::St
             external.torque += a.torque;
         }
         const auto g = gravity.at(body->current.center, body->velocity);
-        auto motion = detail::solve(v, *body, view, g, weather, external, dt, water, x.world.revision());
+        auto motion = detail::solve(v, *body, view, g, weather, external, schedule.fixedDelta, water,
+                                    x.world.revision());
         if (motion)
             x.motions.push_back(*motion);
         else
@@ -231,7 +232,7 @@ VehicleSnapshot interpolate(const VehicleSnapshot &a, const VehicleSnapshot &b, 
     out.submergence = std::lerp(a.submergence, b.submergence, u);
     out.intakeDepth = std::lerp(a.intakeDepth, b.intakeDepth, u);
     out.waterDepth = std::lerp(a.waterDepth, b.waterDepth, u);
-    out.exposure = std::lerp(a.exposure, b.exposure, u);
+    out.exposure = std::lerp(a.exposure, b.exposure, alpha);
     out.thrust = std::lerp(a.thrust, b.thrust, u);
     for (unsigned i = 0; i < b.count; ++i) {
         const auto &l = a.wheels[i], &r = b.wheels[i];

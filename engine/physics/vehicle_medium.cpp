@@ -64,12 +64,14 @@ double tireVolume(const WheelSpec &w) {
 }
 } // namespace
 
-void ignition(Vehicle &v, float dt) {
+void ignition(Vehicle &v, double dt) {
     auto &out = v.trial;
     const auto &spec = v.spec.buoyancy;
     const bool submerged = out.intakeDepth > spec.floodDepth;
     out.exposure = submerged ? out.exposure + dt : 0.f;
-    if (submerged && out.exposure >= spec.floodSeconds)
+    // Accumulate in simulation time. Round only at comparison to the
+    // precision of the authored threshold, including exact tick multiples.
+    if (submerged && float(out.exposure) >= spec.floodSeconds)
         out.fault = v.spec.drive.type == Drive::electric ? EngineFault::isolated : EngineFault::flooded;
     if (v.restartRequested) {
         if (out.intakeDepth > 0)
@@ -82,7 +84,7 @@ void ignition(Vehicle &v, float dt) {
 }
 
 Coverage fluid(Vehicle &v, const rigid::State &body, const WaterQuery &water, std::uint64_t tick, V gravity,
-               Wrench &external, float dt) {
+               Wrench &external, double dt, DriveSplit &drive) {
     auto &out = v.trial;
     const auto &s = v.spec;
     const auto &b = s.buoyancy;
@@ -148,8 +150,11 @@ Coverage fluid(Vehicle &v, const rigid::State &body, const WaterQuery &water, st
             const double feed = tire(wet->depth, pump.radius).fraction;
             const double angle = pump.steerAngle * v.input.steer;
             const double direction = v.input.reverse ? -pump.reverseFraction : 1.;
-            const double demand = out.fault == EngineFault::none && !v.input.brake ? v.input.throttle : 0.;
-            out.thrust = float(direction * feed * pump.thrust * demand);
+            drive.pumpFraction = feed * (drive.onRoad ? std::min(1., 2. * out.submergence) : 1.);
+            const double demand = out.fault == EngineFault::none && !v.input.brake && !drive.brakeForShift
+                                      ? v.input.throttle
+                                      : 0.;
+            out.thrust = float(direction * drive.pumpFraction * pump.thrust * demand);
             const D nozzle = axes * D(std::cos(angle), -std::sin(angle), 0);
             const D blade = axes * D(std::sin(angle), std::cos(angle), 0);
             const double side = glm::dot(blade, f.relative(r, *wet));
