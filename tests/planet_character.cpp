@@ -99,6 +99,57 @@ TEST(PlanetCharacter, InputBetweenTicksAndContinuousFlightHandoff) {
     EXPECT_LT(play.camera().arm, .025);
 }
 
+TEST(CharacterSkinning, PlanetRetainsBindMeshesWhileMovingAndSwitchingPerspective) {
+    Zone zone(meadow, 0);
+    omg::RuntimeConfig config;
+    config.characterAsset = OMG_TEST_CHARACTER_GLB;
+    PlanetSurface play(zone.def, zone.stream, zone.floor(), zone.front, config, {}, true, 0, false);
+    omg::InputState keys;
+    keys.setFocus(true);
+    omg::FrameClock clock;
+    omg::Frame frame;
+    const auto render = [&] {
+        play.update(zone.stream, keys, clock.advance(1./60));
+        keys.beginFrame();
+        frame.draws.clear();
+        frame.residentMeshes.clear();
+        frame.joints.clear();
+        play.draw(frame, 1120, 720);
+    };
+    render();
+    const auto pinned = frame.residentMeshes;
+    ASSERT_FALSE(pinned.empty());
+    EXPECT_EQ(play.takeMeshBuilds(), pinned.size());
+    const auto rest = frame.joints;
+    ASSERT_EQ(rest.size(), 45u);
+    keys.apply(omg::ButtonEvent{omg::Key::s, true});
+    for (int i = 0; i < 30; ++i) {
+        render();
+        EXPECT_EQ(frame.residentMeshes, pinned);
+        EXPECT_EQ(frame.joints.size(), rest.size());
+        for (const auto &draw : frame.draws) {
+            if (draw.mesh->skin.empty()) continue;
+            EXPECT_EQ(draw.jointOffset, 0u);
+            EXPECT_EQ(draw.jointCount, 45u);
+            EXPECT_EQ(draw.castsShadow, !draw.strandFringe);
+        }
+    }
+    EXPECT_GT(play.walked(), .5);
+    EXPECT_NE(frame.joints, rest);
+    keys.apply(omg::ButtonEvent{omg::Key::s, false});
+    keys.apply(omg::ButtonEvent{omg::Key::v, true});
+    for (int i = 0; i < 32; ++i) render();
+    EXPECT_TRUE(frame.joints.empty());
+    EXPECT_EQ(frame.residentMeshes, pinned);
+    keys.apply(omg::ButtonEvent{omg::Key::v, false});
+    render();
+    keys.apply(omg::ButtonEvent{omg::Key::v, true});
+    for (int i = 0; i < 12; ++i) render();
+    EXPECT_EQ(frame.residentMeshes, pinned);
+    EXPECT_EQ(frame.joints.size(), rest.size());
+    EXPECT_EQ(play.takeMeshBuilds(), 0u);
+}
+
 TEST(PlanetCharacter, OceanTakeoffUsesFreeSurfaceInsteadOfSeabed) {
     const D shore = unitDirection({.781598263005491, -.083908587027065, -.618112857243660});
     const auto axes = Tangent::at(shore).axes;

@@ -1,7 +1,7 @@
 #include "game/runtime/planet_surface.hpp"
 #include "game/runtime/planet_water.hpp"
 #include "engine/planet/coordinates.hpp"
-#include "engine/renderer/render_world.hpp"
+#include <chrono>
 
 #include <algorithm>
 #include <cmath>
@@ -32,7 +32,14 @@ SurfaceSite replaySite(std::string_view name) {
 PlanetSurface::PlanetSurface(const Definition &def, const TileStream &stream, const Hit &ground,
                              D facing, const RuntimeConfig &config, c::Profile profile, bool third, double pitch, bool arriving)
     : config_(config), sim_(def, stream, ground, facing), profile_(profile), model_(config.characterAsset),
-      driver_(model_.legs(profile_)), camera_({.length = 4.15}), third_(third), arriving_(arriving), pitch_(pitch), definition_(def) {}
+      driver_(model_.legs(profile_)), camera_({.length = 4.15}), third_(third), arriving_(arriving), pitch_(pitch), definition_(def) {
+    // Appearance is fixed for the lifetime of this surface session.
+    for (auto &part : model_.bind(profile_)) {
+        const bool strands = part.surfaceTag == 6 && part.material.alphaCutoff > 0.f;
+        body_.push_back({std::make_shared<const Mesh>(std::move(part.mesh)), std::move(part.material), strands});
+        ++meshBuilds_;
+    }
+}
 
 void PlanetSurface::tick() {
     status_ = sim_.step(input_);
@@ -238,23 +245,34 @@ std::shared_ptr<const Mesh> PlanetSurface::terrainMesh(const Lease &tile) {
 void PlanetSurface::draw(Frame &frame, unsigned width, unsigned height) {
     for (std::size_t i = 0; i < count_; ++i)
         drawCargo(frame, indices_[i], cargo_[i], cameraView_.eye);
+    // Retain the same vertex allocations through first-person and arm occlusion.
+    for (const auto &part : body_)
+        frame.residentMeshes.push_back(part.mesh);
+    jointMicros_ = 0;
     if (cameraView_.arm > .65) {
-        if (skinned_ != animation_.pose) {
-            meshes_ = xiangzhou::avatar(model_, profile_, animation_.pose);
-            skinned_ = animation_.pose;
-        }
+        using Clock = std::chrono::steady_clock;
+        const auto start = Clock::now();
+        const auto palette = model_.joints(profile_, animation_.pose);
+        jointMicros_ = std::chrono::duration<double, std::micro>(Clock::now() - start).count();
+        const auto offset = static_cast<std::uint32_t>(frame.joints.size());
+        frame.joints.insert(frame.joints.end(), palette.begin(), palette.end());
         const glm::mat4 model{{glm::cross(sample_.forward, sample_.up), 0}, {sample_.forward, 0},
                               {sample_.up, 0}, {relativeFloat(sample_.foot, cameraView_.eye), 1}};
-        for (const auto &part : meshes_.parts) {
-            const auto first = frame.draws.size();
-            submitInstance(frame, {part.mesh, {}}, model, {&part.material, 1});
-            if (!part.strands) continue;
-            const auto end = frame.draws.size();
-            for (auto i = first; i < end; ++i) {
-                auto fringe = frame.draws[i];
-                fringe.strandFringe = true;
-                fringe.castsShadow = false;
-                frame.draws.push_back(std::move(fringe));
+        // The local player is the camera subject. Bind-pose subset bounds
+        // cannot cull animated limbs, hair tips or their cast shadows.
+        for (const auto &part : body_) {
+            ++frame.visible;
+            for (const auto &subset : part.mesh->subsets) {
+                Draw draw{part.mesh, subset.first, subset.count, true, frame.shadows, model, part.material};
+                draw.jointCount = part.mesh->jointCount;
+                if (draw.jointCount)
+                    draw.jointOffset = offset;
+                frame.draws.push_back(draw);
+                if (part.strands) {
+                    draw.strandFringe = true;
+                    draw.castsShadow = false;
+                    frame.draws.push_back(std::move(draw));
+                }
             }
         }
     }

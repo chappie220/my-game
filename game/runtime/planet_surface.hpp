@@ -6,7 +6,8 @@
 #include "game/character/camera.hpp"
 #include "game/runtime/planet_physics.hpp"
 #include "game/runtime/runtime.hpp"
-#include "game/xiangzhou/presentation.hpp"
+#include <map>
+#include <utility>
 
 namespace omg::planet {
 struct SurfaceSite {
@@ -29,6 +30,8 @@ class PlanetSurface {
     bool thirdPerson() const { return third_; }
     double pitch() const { return pitch_; }
     double speed() const { return animation_.speed; }
+    double jointMicros() const { return jointMicros_; }
+    unsigned takeMeshBuilds() { return std::exchange(meshBuilds_, 0); }
     double walked() const { return sim_.walked(); }
 
   private:
@@ -50,8 +53,14 @@ class PlanetSurface {
     float eyeDepth_{};
     std::map<Patch, std::pair<std::uint64_t, std::shared_ptr<const Mesh>>> beds_;
     std::uint64_t terrainEpoch_{};
-    std::optional<character::Pose> skinned_;
-    xiangzhou::AvatarMeshes meshes_;
+    struct ResidentPart {
+        std::shared_ptr<const Mesh> mesh;
+        Material material;
+        bool strands;
+    };
+    std::vector<ResidentPart> body_;
+    unsigned meshBuilds_{};
+    double jointMicros_{};
     std::string_view label_;
     unsigned hudWidth_{}, hudHeight_{};
     bool hudThird_{};

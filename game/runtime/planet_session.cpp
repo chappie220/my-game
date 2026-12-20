@@ -164,7 +164,8 @@ Session::Session(const RuntimeConfig &c, ResourceManager &catalog, Scene &scene,
           "uploads,mesh_bytes,cache_"
           "bytes,visible,resident,generated,generation_ms,mesh_ms,collision_ms,"
           "latency_ms,cancelled,"
-          "evicted,hits,face,altitude,walk_m,lod,canopy,secondary,shrub,fern,boulder,log,rock");
+          "evicted,hits,face,altitude,walk_m,lod,canopy,secondary,shrub,fern,boulder,log,rock,"
+          "joint_us,skin_mesh_builds,skin_upload_bytes,palette_bytes");
   if (!c.tileLog.empty())
     logFile(events_, c.tileLog.string() + ".events.csv",
             "frame,epoch,tile,stitch,state,priority,error");
@@ -431,6 +432,7 @@ void Session::updateDistrict(Frame &frame, Scene &scene, const Window &window,
 
 void Session::update(Frame &frame, Scene &scene, const Window &window,
                      const FrameTiming &time, unsigned index) {
+  frame.joints.clear();
   natureVisible_ = {};
   const bool replay = config_.route == "unified-handoff";
   if (ready_) {
@@ -740,6 +742,9 @@ void Session::submitted(const RenderStats &gpu, const Frame &,
         stats_ << i << ':' << levels[i] << '|';
     for (auto count : natureVisible_)
       stats_ << ',' << count;
+    stats_ << ',' << (surface_ ? surface_->jointMicros() : 0.)
+           << ',' << (surface_ ? surface_->takeMeshBuilds() : 0u)
+           << ',' << gpu.skinUploadBytes << ',' << gpu.paletteBytes;
     stats_ << '\n';
   }
   if (tiles_.is_open() && loggedEpoch_ != s.epoch) {
