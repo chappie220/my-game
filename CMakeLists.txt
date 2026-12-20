@@ -113,13 +113,14 @@ set(shader_sources debug/triangle.vert debug/triangle.frag material/mesh.vert
     shadow/shadow.vert shadow/coverage.frag shadow/shadow_cutout.frag postprocess/tone.vert postprocess/tone.frag
     postprocess/walk_tone.frag)
 set(shader_dependencies ${shader_sources} material/facade.glsl material/weather_surface.glsl
-    material/wind.glsl postprocess/puddle.glsl postprocess/windshield.glsl common/scene.glsl common/draw.glsl common/coverage.glsl
+    common/skinning.glsl material/wind.glsl postprocess/puddle.glsl postprocess/windshield.glsl common/scene.glsl common/draw.glsl common/coverage.glsl
     common/cutout.glsl common/film.glsl common/walk_coverage.glsl lighting/brdf.glsl lighting/atmosphere.glsl
     lighting/clouds.glsl lighting/celestial.glsl shadow/filter.glsl)
 list(TRANSFORM shader_dependencies PREPEND "shaders/")
 set(shader_outputs "${OMG_SHADER_DIR}/manifest.json" "${OMG_SHADER_DIR}/transition.frag.spv"
     "${OMG_SHADER_DIR}/home_transition.frag.spv" "${OMG_SHADER_DIR}/mesh_cutout.frag.spv"
-    "${OMG_SHADER_DIR}/shadow_cutout.vert.spv")
+    "${OMG_SHADER_DIR}/shadow_cutout.vert.spv" "${OMG_SHADER_DIR}/mesh_skin.vert.spv"
+    "${OMG_SHADER_DIR}/shadow_skin.vert.spv" "${OMG_SHADER_DIR}/shadow_cutout_skin.vert.spv")
 foreach(shader IN LISTS shader_sources)
   get_filename_component(name "${shader}" NAME)
   list(APPEND shader_outputs "${OMG_SHADER_DIR}/${name}.spv")

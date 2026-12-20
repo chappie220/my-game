@@ -30,6 +30,15 @@ CONTRACT = {
 }
 
 
+SKINNED = {"mesh_skin.vert": "material/mesh.vert",
+           "shadow_skin.vert": "shadow/shadow.vert",
+           "shadow_cutout_skin.vert": "shadow/shadow.vert"}
+for variant in SKINNED:
+    inputs, outputs, bindings, push = CONTRACT[variant.replace("_skin", "")]
+    attributes = dict(inputs) if isinstance(inputs, dict) else dict(enumerate(inputs))
+    CONTRACT[variant] = (attributes | {10: "uvec4", 11: 4}, outputs, [*bindings, 9], push)
+
+
 def reflect(name, assembly):
     """Read only the subset of SPIR-V types supported by our pipeline layout."""
     decorations = defaultdict(dict)
@@ -101,7 +110,14 @@ def reflect(name, assembly):
         attrs = decorations[ident]
         if storage in io:
             if "Location" in attrs:
-                io[storage][int(attrs["Location"][0])] = vector(t)
+                location = int(attrs["Location"][0])
+                if name in SKINNED and storage == "Input" and location == 10:
+                    v = ops[t]
+                    require(v[0] == "OpTypeVector" and v[2] == "4" and
+                            ops[v[1]] == ["OpTypeInt", "32", "0"], "unsigned joint indices")
+                    io[storage][location] = "uvec4"
+                else:
+                    io[storage][location] = vector(t)
         elif storage == "PushConstant":
             block(t, [0, 64, 80, 96, 112], matrices=1, packed=True)
             push = True
@@ -113,6 +129,17 @@ def reflect(name, assembly):
                 require(storage == "Uniform", "scene uniform")
                 block(t, [0, 64, 128, 144, 160, 176, 192, 208, 224, 240, 256, 272, 288, 304, 320, 336, 352, 368, 1392],
                       matrices=2, scene=True)
+            elif binding == 9:
+                layout = members[t, 0]
+                require(storage == "StorageBuffer" and ops[t][0] == "OpTypeStruct" and
+                        len(ops[t]) == 2 and layout.get("Offset") == ["0"] and "NonWritable" in layout
+                        and "ColMajor" in layout and layout.get("MatrixStride") == ["16"], "skin palette")
+                array = ops[t][1]
+                require(ops[array][0] == "OpTypeRuntimeArray" and
+                        decorations[array].get("ArrayStride") == ["64"], "joint stride")
+                matrix = ops[ops[array][1]]
+                require(matrix[0] == "OpTypeMatrix" and matrix[2] == "4" and
+                        vector(matrix[1]) == 4, "joint mat4")
             elif binding == 5:
                 block_type = ops[t]
                 require(storage == "StorageBuffer" and block_type[0] == "OpTypeStruct" and
@@ -140,16 +167,21 @@ def build(output, compiler, validator, disassembler, radius, *sources):
     out.mkdir(exist_ok=True)
     target = "--target-env=vulkan1.3"
     version = subprocess.check_output([compiler, "--version"], text=True).strip()
-    manifest = {"abi": 19, "compiler": version, "target": target, "modules": {}}
+    manifest = {"abi": 20, "compiler": version, "target": target, "modules": {}}
     with TemporaryDirectory(dir=out) as temp:
         transitions = {"transition.frag": "material/mesh.frag",
                        "home_transition.frag": "material/home.frag"}
         cutouts = {"mesh_cutout.frag": "material/mesh.frag",
                    "shadow_cutout.vert": "shadow/shadow.vert"}
-        for source in (*sources, *transitions, *cutouts):
+        for source in (*sources, *transitions, *cutouts, *SKINNED):
             name = Path(source).name
             flags = [target, "-I."]
-            if name in transitions:
+            if name in SKINNED:
+                source = SKINNED[name]
+                flags.append("-DOMG_SKIN")
+                if name == "shadow_cutout_skin.vert":
+                    flags.append("-DOMG_ALPHA_CUTOUT")
+            elif name in transitions:
                 # Keep discard out of the full-coverage pipeline for early Z.
                 source = transitions[name]
                 flags.append("-DOMG_TRANSITION")

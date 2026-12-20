@@ -1,6 +1,7 @@
 #version 450
 #include "common/scene.glsl"
 #include "common/draw.glsl"
+#include "common/skinning.glsl"
 #include "material/wind.glsl"
 
 layout(location = 0) in vec3 position;
@@ -25,9 +26,20 @@ layout(location = 6) out vec2 surfaceData;
 
 void main() {
     mat4 model = gl_InstanceIndex == 0 ? drawData.model : drawData.model * mat4(instance0, instance1, instance2, instance3);
-    vec4 relative = model * vec4(position, 1);
-    relative.xyz += plantMotion(model,position,legacyMetalRough);
+#ifdef OMG_SKIN
+    mat4 skin = skinMatrix();
+    vec3 local = (skin * vec4(position, 1)).xyz;
+#else
+    vec3 local = position;
+#endif
+    vec4 relative = model * vec4(local, 1);
+    relative.xyz += plantMotion(model,local,legacyMetalRough);
     mat3 basis = mat3(model);
+#ifdef OMG_SKIN
+    // The inverse transpose of the product handles both blended joints
+    // and non-uniform instance transforms with a single inverse.
+    basis *= mat3(skin);
+#endif
     world = relative.xyz;
     n = transpose(inverse(basis)) * normal;
     t = vec4(basis * tangent.xyz, tangent.w * sign(determinant(basis)));
