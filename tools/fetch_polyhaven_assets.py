@@ -2,7 +2,7 @@
 """Offline Planet material cooker. --verify uses only the standard library.
 
 Baking: Pillow 11.3.0, NumPy 2.3.2, Python 3.13. No dependencies in the game.
-Only the 16 explicitly pinned assets are requested. Run from any directory.
+Only the explicitly pinned assets are requested. Run from any directory.
 """
 import argparse
 import hashlib
@@ -20,6 +20,8 @@ OUTPUT = BASE / "assets/textures/polyhaven"
 API = "https://api.polyhaven.com/files/"
 PNG = ("albedo.png", "normal.png", "orm.png")
 USER_AGENT = "OhMyGame/1.0 (offline Planet texture cooker)"
+TERRAIN = {"meadow", "forest", "shore", "scree", "loam", "cliff", "snow", "wetSand"}
+SOLIDS = {"coniferBark", "deciduousBark", "decay", "rings", "granite", "mossy", "coastal"}
 CARDS = {"pine", "broadleaf", "sprig", "frond", "grass"}
 
 
@@ -45,7 +47,8 @@ def load(record, cache, offline):
     entries = json.loads(fetch(cache / (name + ".json"), API + name, offline))
     images = {}
     for channel, sha in record["files"].items():
-        f = entries[channel][f"{size // 1024}k"]["jpg"]
+        height = channel == "Displacement"
+        f = entries[channel][f"{size // 1024}k"]["png" if height else "jpg"]
         url = urlsplit(f["url"])
         if url.scheme != "https" or url.hostname != "dl.polyhaven.org":
             raise ValueError(f"unexpected Poly Haven source: {url}")
@@ -53,11 +56,16 @@ def load(record, cache, offline):
         data = fetch(file, f["url"], offline)
         if len(data) != f["size"] or hashlib.sha256(data).hexdigest() != sha:
             raise ValueError(f"source differs from lock, inspect and refresh {file}")
-        with Image.open(file, formats=("JPEG",)) as image:
+        with Image.open(file, formats=("PNG" if height else "JPEG",)) as image:
             if image.size != (size, size):
                 raise ValueError(f"incorrect dimensions: {file}")
             key = channel.lower()
-            if key.endswith("alpha"):
+            if height:
+                # Coast and snow supply replicated grey RGB or grey+alpha.
+                if image.mode not in ("I;16", "RGB", "RGBA"):
+                    raise ValueError(f"unexpected displacement format: {file}")
+                images["height"] = image.copy() if image.mode == "I;16" else image.getchannel("R")
+            elif key.endswith("alpha"):
                 images["alpha"] = image.convert("L")
             else:
                 if image.mode != "RGB":
@@ -186,10 +194,20 @@ def bake(name, record, source, dest):
         raise ValueError(f"{name}: degenerate tangent normal")
     rgb[:, :, 3:6] = 127.5 * (1 + n / length)
     rgb[:, :, 8] = 0  # remove JPEG chroma leakage from dielectric metalness
+    # The same change of image basis applies to height. Normalize each scan's
+    # relative relief independently so outliers cannot dominate blend weights.
+    relief = 255
+    if name in TERRAIN:
+        height = np.asarray(source["height"], dtype=float)[::-1]
+        low, high = np.percentile(height, [1, 99])
+        if high <= low:
+            raise ValueError(f"{name}: displacement has no usable range")
+        relief = Image.fromarray(byte((height - low) * (255. / (high - low))))
     dest.mkdir()
+    fourth_channel = (Image.fromarray(alpha), 255, relief)
     for i, filename in enumerate(PNG):
         im = Image.fromarray(byte(rgb[:, :, 3*i:3*i+3]))
-        im.putalpha(Image.fromarray(alpha) if i == 0 else 255)
+        im.putalpha(fourth_channel[i])
         chunks = PngImagePlugin.PngInfo()
         if i == 0:
             chunks.add(b"sRGB", b"\0")
@@ -204,7 +222,7 @@ def provenance(lock):
         "# Planet 自然材质来源",
         "",
         "全部源图来自 [Poly Haven](https://polyhaven.com/)，适用 [CC0](https://polyhaven.com/license)。",
-        "离线工具 fetch_polyhaven_assets.py v1 用官方文件 API 获取 JPEG。sources.json 固定频道和原文件 SHA-256。",
+        "离线工具 fetch_polyhaven_assets.py v2 用[官方文件 API](https://polyhaven.com/our-api) 获取 JPEG 和位移 PNG。sources.json 固定输入通道和原文件 SHA-256。",
         "输入列为本次实际下载的正方形图边长，最大列为来源资产公布的最大边长，单位均为像素。",
         "",
         "|目录|Poly Haven ID|作者|最大|输入|输出|许可|",
@@ -218,6 +236,9 @@ def provenance(lock):
         "",
         "产物采用 RGBA8。albedo 为 sRGB，normal 和 orm 为线性。三图同时翻行以让 GL 法线 +Y 对应增加的 V。",
         "法线经单位化。ARM 保留 AO 和粗糙度，非金属蓝通道去除有损压缩串色。",
+        "地表八组 " + "、".join(sorted(TERRAIN)) + " 的 orm.a 存储同向的相对高度。"
+        "将 Displacement 的第 1 至 99 百分位线性映射到 0–255，高处更亮，仅用于材质混合。"
+        "其余 orm.a 恒为 255。",
         "五张植物卡从模型图集裁取枝、叶或草簇，按根部定位重新拼接，旋转时同步变换切线空间法线，"
         "根部加深遮蔽，限制湿亮反光。rings 取枯木断口局部，裁出 164×164 后放大。",
         "",
@@ -268,11 +289,14 @@ def main():
     args = parser.parse_args()
     sources = OUTPUT / "sources.json"
     lock = json.loads(sources.read_bytes())
-    if len(lock) != 16 or not CARDS.issubset(lock):
+    if lock.keys() != TERRAIN | SOLIDS | CARDS:
         raise ValueError("incomplete Poly Haven lock")
     for name, record in lock.items():
         if not re.fullmatch("[A-Za-z]+", name) or not re.fullmatch("[a-z0-9_]+", record["id"]):
             raise ValueError("invalid Poly Haven material name or source ID")
+        if name in TERRAIN and (record["input"] != 1024 or record["side"] != 1024 or
+                                record["files"].keys() != {"Diffuse", "nor_gl", "arm", "Displacement"}):
+            raise ValueError(f"{name}: invalid Planet terrain inputs")
         if record["side"] not in (512, 1024) or record["input"] not in (1024, 2048, 4096):
             raise ValueError("resolution outside Planet budget")
     if args.verify:
@@ -280,7 +304,7 @@ def main():
             raise ValueError("Poly Haven manifest mismatch")
         if (OUTPUT / "PROVENANCE.md").read_text("utf-8") != provenance(lock):
             raise ValueError("Poly Haven credits mismatch")
-        print("Poly Haven: verified 16 materials, 48 PNGs, provenance and input lock")
+        print(f"Poly Haven: verified {len(lock)} materials, {len(lock)*len(PNG)} PNGs, provenance and input lock")
         return
 
     args.cache.mkdir(parents=True, exist_ok=True)

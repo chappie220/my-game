@@ -1,7 +1,7 @@
 # Planet 自然材质来源
 
 全部源图来自 [Poly Haven](https://polyhaven.com/)，适用 [CC0](https://polyhaven.com/license)。
-离线工具 fetch_polyhaven_assets.py v1 用官方文件 API 获取 JPEG。sources.json 固定频道和原文件 SHA-256。
+离线工具 fetch_polyhaven_assets.py v2 用[官方文件 API](https://polyhaven.com/our-api) 获取 JPEG 和位移 PNG。sources.json 固定输入通道和原文件 SHA-256。
 输入列为本次实际下载的正方形图边长，最大列为来源资产公布的最大边长，单位均为像素。
 
 |目录|Poly Haven ID|作者|最大|输入|输出|许可|
@@ -22,9 +22,14 @@
 |sprig|[shrub_01](https://polyhaven.com/a/shrub_01)|Rico Cilliers|4096|1024|512|CC0|
 |frond|[fern_02](https://polyhaven.com/a/fern_02)|Rob Tuytel, Rico Cilliers|8192|1024|512|CC0|
 |grass|[grass_medium_01](https://polyhaven.com/a/grass_medium_01)|Rob Tuytel, Rico Cilliers|8192|4096|512|CC0|
+|loam|[brown_mud_dry](https://polyhaven.com/a/brown_mud_dry)|Rob Tuytel|8192|1024|1024|CC0|
+|cliff|[cliff_side](https://polyhaven.com/a/cliff_side)|James Ray Cock, Jenelle van Heerden, Dario Barresi|16384|1024|1024|CC0|
+|snow|[snow_02](https://polyhaven.com/a/snow_02)|Rob Tuytel|8192|1024|1024|CC0|
+|wetSand|[damp_beach_sand](https://polyhaven.com/a/damp_beach_sand)|Dimitrios Savva|8192|1024|1024|CC0|
 
 产物采用 RGBA8。albedo 为 sRGB，normal 和 orm 为线性。三图同时翻行以让 GL 法线 +Y 对应增加的 V。
 法线经单位化。ARM 保留 AO 和粗糙度，非金属蓝通道去除有损压缩串色。
+地表八组 cliff、forest、loam、meadow、scree、shore、snow、wetSand 的 orm.a 存储同向的相对高度。将 Displacement 的第 1 至 99 百分位线性映射到 0–255，高处更亮，仅用于材质混合。其余 orm.a 恒为 255。
 五张植物卡从模型图集裁取枝、叶或草簇，按根部定位重新拼接，旋转时同步变换切线空间法线，根部加深遮蔽，限制湿亮反光。rings 取枯木断口局部，裁出 164×164 后放大。
 
 离线复验运行 python tools/fetch_polyhaven_assets.py --verify。首次重烘移除 --verify，已有原图缓存可指定 --offline。

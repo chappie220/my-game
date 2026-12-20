@@ -110,7 +110,8 @@
     "files": {
       "Diffuse": "a79cc5ed65af0f80261b39a383b64a8c5272c5144d724deb43dbc29f0e4cd19b",
       "nor_gl": "7000e2ccd479bb7b66dcdf4faef7b47554324566886314ca620cbf03e274e826",
-      "arm": "b8c13e5972827dda6465fc98bbb8b3a0e67215bf8e864c729072fc9c1cc502ef"
+      "arm": "b8c13e5972827dda6465fc98bbb8b3a0e67215bf8e864c729072fc9c1cc502ef",
+      "Displacement": "919a6fe7abe0cc966b3f8f6a3f529b13326ea91fa1d172f6e22497dc358b48d8"
     }
   },
   "forest": {
@@ -124,7 +125,8 @@
     "files": {
       "Diffuse": "2bac85cdc76927fa7dc311037bbbc4dfa2633ea56eb0a24c9cabe163a68c9aa5",
       "nor_gl": "cf6a40ab24f44d3e891a92a1c252416ed1192af54ac92a5704bdfbda0805e290",
-      "arm": "af70dcaa5f6c8770504132b5a3c25e9b9b5b431148c8796226492c8fff2bd6eb"
+      "arm": "af70dcaa5f6c8770504132b5a3c25e9b9b5b431148c8796226492c8fff2bd6eb",
+      "Displacement": "c5d626de38deda9fcbdb00f53f1898698bef11d264b8a2bdeb4fdcd42d399e90"
     }
   },
   "shore": {
@@ -138,7 +140,8 @@
     "files": {
       "Diffuse": "6854bc49936d7b2971b579095c21342ad2c8fd1495aa3382b840335202964f53",
       "nor_gl": "285a9b5c7f39215a1446c51a69d81228a01277ebafc48b9aeebd115066b4f796",
-      "arm": "0c60c9adbb04aa5bd7e12e308e1463d6c0a43159cc6ce3cf7965aa1ffe31a4f8"
+      "arm": "0c60c9adbb04aa5bd7e12e308e1463d6c0a43159cc6ce3cf7965aa1ffe31a4f8",
+      "Displacement": "4343d2dc8e722864c66723c20d6fd913bd750f5698e5e3557d083476fa13cf87"
     }
   },
   "scree": {
@@ -152,7 +155,8 @@
     "files": {
       "Diffuse": "0e4ecfdde26be06d79356e883e69267fe757f24be0f94af932e53a4b583bded1",
       "nor_gl": "8c3dfad18e97ad8369c9c6832cae34671bb5d44f86f65f3b068a33b475eca1e1",
-      "arm": "5be203cd3c000598415a064e997a1781a73385575dc07dbc3f1596fbb6866701"
+      "arm": "5be203cd3c000598415a064e997a1781a73385575dc07dbc3f1596fbb6866701",
+      "Displacement": "50b3696ca17d69fca1355a4b03fc8afc9ff4aae2077aaac8db08718dd22c8c2d"
     }
   },
   "pine": {
@@ -231,6 +235,68 @@
       "nor_gl": "fc89808178d9119d61916c1815caa94a7f0f7690c881be665e11282fd7c86007",
       "arm": "dbd3159795534ad228a85850951ae5ca45dc70f29c4b47244e2c18d9dfe81ad0",
       "Alpha": "d36351e8cf04c0690bd2a727001016398df21d5e49e6ed80e6861baed7475cb0"
+    }
+  },
+  "loam": {
+    "id": "brown_mud_dry",
+    "authors": [
+      "Rob Tuytel"
+    ],
+    "max": 8192,
+    "side": 1024,
+    "input": 1024,
+    "files": {
+      "Diffuse": "a56281b644de614787340f3db45e28d2f72ec32fc19a442f99002bae0ab11398",
+      "nor_gl": "4dd82ecb3e810d4de49d34c7d6cc30152129434a58b3bd786bc9952bc8874877",
+      "arm": "4521708cf2976046be3c8f968c5e64e32aa269f5fb9d04b2360269f9f49b9861",
+      "Displacement": "8097421e9ab89d9cfcdfee1049c3a6959987b43dfd97948e43ebe3ccdb40ed49"
+    }
+  },
+  "cliff": {
+    "id": "cliff_side",
+    "authors": [
+      "James Ray Cock",
+      "Jenelle van Heerden",
+      "Dario Barresi"
+    ],
+    "max": 16384,
+    "side": 1024,
+    "input": 1024,
+    "files": {
+      "Diffuse": "5c6858541108fc34e5726ecf4d8d942d6301155c489e7341619260f2909570c5",
+      "nor_gl": "28583860810a7d6d8ffddeaaff463408fc580338fd5a92c67b058207e75375a3",
+      "arm": "6ec77eadb99d00a0a0e68ae40b09e4cc4931941ada1114e5a4d9dd94e8a046dd",
+      "Displacement": "2861630bab9f8a17014915ff624be83281185b04ff3f4b64a123db60d5e160d3"
+    }
+  },
+  "snow": {
+    "id": "snow_02",
+    "authors": [
+      "Rob Tuytel"
+    ],
+    "max": 8192,
+    "side": 1024,
+    "input": 1024,
+    "files": {
+      "Diffuse": "523a4e69c90b96d787dd69b897f29a2b3761a017024405c60aa630d1e8e9009a",
+      "nor_gl": "9495ec680616b8340e2cbecbd151bff84c690cfad4209e90cc98d2d0ba81f810",
+      "arm": "1bf5380767702c1ea758f60585c1db1d655d99a2468d359b55d654e6272cc633",
+      "Displacement": "7ea857f5b1f4c3f4cf99471fbd9e4b5885d25e5e79296a9d9aedd39bbf7035c4"
+    }
+  },
+  "wetSand": {
+    "id": "damp_beach_sand",
+    "authors": [
+      "Dimitrios Savva"
+    ],
+    "max": 8192,
+    "side": 1024,
+    "input": 1024,
+    "files": {
+      "Diffuse": "99420d879aa16e6f262a83048bca7cd022e2b41533916d21cb5ccb97b1d3ff0c",
+      "nor_gl": "91e167ebe090703dc05861c296fa897e9e3ddb53227f108e29cc46688bf248b2",
+      "arm": "d9af73684e9cff8299105620e1bbd420071b657e2a913dd5134731a7372c5b87",
+      "Displacement": "28e363ef148b0ab56efaa4bd737685ee3712d575fb5ad2269c2c33a3c458acbe"
     }
   }
 }
