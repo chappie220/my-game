@@ -275,7 +275,7 @@ def water(bind, name, t):
         if resting:
             pull, spread = -.65+.16*math.sin(phase), .8+.2*math.cos(phase)
         else:
-            pull = -.26 - 1.27*math.cos(phase)
+            pull = -.40 - 1.66*math.cos(phase)
             spread = .24 + .83*max(0., -math.sin(phase))
         arm = compose(rot(X, pull), rot(Z, s*(spread-.75)))
         q[j] = compose(inv(q[0]), arm)
@@ -286,7 +286,7 @@ def water(bind, name, t):
         q[j+2] = compose(inv(q[0]), compose(rot(X, hip+.18*math.sin(kick)), rot(Z, -.055*s)))
         q[j+3] = rot(X, (.56 if resting else .26)+.14*math.cos(kick))
         q[j+4] = rot(X, .39)
-    level = {"swim_idle": -.055, "swim": .17, "dive": .04}[name]
+    level = {"swim_idle": -.055, "swim": .24, "dive": .04}[name]
     return add(bind[0], (0, level+.015*math.sin(wave*2), 0)), q
 
 
