@@ -1,0 +1,74 @@
+#pragma once
+#include "engine/physics/static_stream.hpp"
+#include "engine/physics/vehicle_spec.hpp"
+#include <variant>
+
+namespace omg::physics::vehicle {
+using VehicleHandle = Handle<struct VehicleTag>;
+using StepStatus = rigid::Status;
+struct VehicleInput {
+    float throttle{}, brake{}, steer{};
+    bool handbrake{}, reverse{}, abs=true, tcs=true;
+};
+struct RoadWeather {
+    float wetness{}, snow{}, glaze{};
+    glm::vec3 wind{};
+};
+enum class WheelContactState { airborne, rolling, limited };
+struct WheelState {
+    WheelContactState contact{};
+    float compression{}, steer{}, omega{}, roll{}, slip{}, slipAngle{}, load{}, friction{};
+    bool absActive{}, tcsActive{};
+};
+struct VehicleSnapshot {
+    Pose pose{};
+    glm::vec3 velocity{}, spin{};
+    float rpm{};
+    int gear=1;
+    bool brakeLights{}, reverseLights{};
+    unsigned count{};
+    std::array<WheelState,maxWheels> wheels{};
+};
+VehicleSnapshot interpolate(const VehicleSnapshot &,const VehicleSnapshot &,double alpha);
+struct Wrench { glm::vec3 force{}, torque{}; };
+struct ForceModule {
+    const void *context;
+    Wrench (*evaluate)(const void *, VehicleHandle, const VehicleSnapshot &, float dt);
+};
+struct Spawn { BodyId id; VehicleSpec spec; Pose pose; glm::vec3 velocity{}; };
+struct Destroy {};
+struct TuneWheel { unsigned index; WheelSpec spec; };
+struct ApplyImpulse { glm::vec3 impulse; glm::dvec3 point; };
+using Action = std::variant<Spawn,Destroy,VehicleInput,TuneWheel,DrivetrainSpec,ApplyImpulse>;
+enum class CommandStatus { applied, staleHandle, capacity };
+struct Command {
+    VehicleHandle target;
+    Action action;
+    CommandStatus status{};
+};
+class VehicleCommandBuffer {
+    std::vector<Command> commands_;
+  public:
+    explicit VehicleCommandBuffer(std::size_t capacity);
+    Command &push(VehicleHandle, Action);
+    std::span<Command> commands() { return commands_; }
+    void clear() { commands_.clear(); }
+};
+class VehicleSystem {
+  public:
+    explicit VehicleSystem(rigid::World &);
+    ~VehicleSystem();
+    // Membership edits run between fixed steps. Spawn writes its new handle into target.
+    void consume(VehicleCommandBuffer &);
+    VehicleHandle spawn(const Spawn &);
+    CommandStatus setInput(VehicleHandle,VehicleInput);
+    void attach(ForceModule);
+    const VehicleSnapshot &current(VehicleHandle) const;
+    const VehicleSnapshot &previous(VehicleHandle) const;
+    rigid::BodyHandle chassis(VehicleHandle) const;
+    [[nodiscard]] StepStatus step(const rigid::Gravity &,const rigid::StaticView &, RoadWeather = {});
+  private:
+    struct Impl;
+    std::unique_ptr<Impl> impl_;
+};
+} // namespace omg::physics::vehicle
