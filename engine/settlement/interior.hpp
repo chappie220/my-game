@@ -152,6 +152,8 @@ struct Plan {
   // Static blockers, including walls across window openings and railings.
   // Walkable boxes represent full slabs, entrance steps, treads and landings.
   std::vector<Box> barriers, surfaces;
+  unsigned storefront{}; // Index into the Planet retail schedule, shared by fascia and fitout.
+  bool planetary{};
   Vec world(Vec p) const { return origin + Vec(x * p.x + y * p.y, p.z); }
   Vec local(Vec p) const {
     auto d = p - origin;

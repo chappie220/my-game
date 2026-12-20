@@ -1,5 +1,6 @@
 #include "game/gameplay/neighborhood.hpp"
 #include "engine/environment/world.hpp"
+#include "engine/settlement/city_style.hpp"
 #include "engine/planet/coordinates.hpp"
 #include "game/runtime/home_garden.hpp"
 #include <algorithm>
@@ -14,8 +15,8 @@ Point horizontal(double yaw) { return {std::cos(yaw), std::sin(yaw)}; }
 } // namespace
 
 Neighborhood::Neighborhood(const Snapshot &snapshot, const Mesh &paths,
-                           std::function<bool(Vec)> streetClear)
-    : s_(snapshot), ground_(snapshot, paths), streetClear_(std::move(streetClear)) {
+                           std::function<bool(Vec)> streetClear, std::optional<Id> place)
+    : s_(snapshot), ground_(snapshot, paths), streetClear_(std::move(streetClear)), planetPlace_(place) {
   for (auto &b : s_.buildings) {
     auto &f = b.footprint;
     auto u = f[1] - f[0], v = f[3] - f[0];
@@ -28,7 +29,7 @@ Neighborhood::Neighborhood(const Snapshot &snapshot, const Config &cfg,
                            const Mesh &paths, std::string key,
                            std::optional<Id> start, std::filesystem::path slot,
                            double hour)
-    : Neighborhood(snapshot, paths, {}) {
+    : Neighborhood(snapshot, paths, {}, std::nullopt) {
   key_ = std::format("home/1/{}/{}", key, hour);
   slot_ = std::move(slot);
   startHour_ = hour;
@@ -125,9 +126,12 @@ Residence &Neighborhood::residence(Id id) {
     auto &lot = lots_.at(id);
     auto &b = *lot.building;
     auto &p = it->second.plan;
-    if (auto plan = layout(b, s_.utilities, std::cref(*s_.grid)))
+    if (auto plan = layout(b, s_.utilities, std::cref(*s_.grid))) {
       p = std::move(*plan);
-    else {
+      p.planetary = planetPlace_.has_value();
+      if (p.planetary && b.use == Use::Shop)
+        p.storefront = cityStyle(*planetPlace_, id, Program::shop).rhythm;
+    } else {
       // Unfitted shells still obstruct the player.
       p.x = lot.x;
       p.y = lot.y;

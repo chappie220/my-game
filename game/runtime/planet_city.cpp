@@ -48,7 +48,7 @@ PlanetCity::PlanetCity(const XiangzhouSite& site,city::Lease source,city::Id pla
     if(!paths_->indices.empty()) roam.finishApproaches(*paths_);
     homes_.emplace(s,*paths_,[this,clear=std::move(streetClear)](D target){
         return clear(roam.local(city::Point(target),target.z));
-    });
+    },place);
     auto insetAt=[](Point p) { return std::min({p.x+66.,85.-p.x,47.-std::abs(p.y)}); };
     auto cutDepth=[](double inset) {
         return .065+.12*glm::smoothstep(0.,3.,inset);
@@ -119,6 +119,14 @@ void PlanetCity::draw(Frame& f,double seconds) {
     for(size_t i=nearStart;i<f.draws.size();++i)
         if(f.draws[i].material.model==Material::Model::Standard)
             f.draws[i].material=env::cityAtlas();
+        else if(f.draws[i].material.model==Material::Model::Interior) {
+            auto &mat=f.draws[i].material;
+            const auto &scan=env::interiorAtlas();
+            mat.albedoMap=scan.albedoMap;
+            mat.normalMap=scan.normalMap;
+            mat.ormMap=scan.ormMap;
+            mat.normalScale=scan.normalScale;
+        }
     for(auto& l:f.lights) {
         l.positionRange={V(local_*glm::vec4(V(l.positionRange),1)),l.positionRange.w};
         l.directionOuter={glm::mat3(local_)*V(l.directionOuter),l.directionOuter.w};
@@ -184,7 +192,7 @@ void PlanetCity::capture(planet::DistrictState& d) const {
 void PlanetCity::restore(const planet::DistrictState& d,env::Outdoor outside) {
     auto id=d.building.value();
     if(!homes_->lots().contains(id) || d.air) throw std::invalid_argument("unknown home in slot");
-    const auto& plan=homes_->residence(id).plan;
+    const auto& plan=floorPlan(id);
     city::home::State state;
     state.lights.assign(plan.rooms.size(),plan.powered);
     state.air=d.rooms;
@@ -223,7 +231,7 @@ std::optional<StreetShot> PlanetCity::visitHome(env::Outdoor outside,std::string
         if(!site.empty()) {
             if(id!=stop->address) continue;
         } else if(lot.building->use!=city::Use::Apartment && lot.building->use!=city::Use::House) continue;
-        const auto& plan=homes_->residence(id).plan;
+        const auto& plan=floorPlan(id);
         if(plan.levels.empty()) continue;
         const auto x=plan.doors.front().closed.center().x;
         auto local=[&](D q) {

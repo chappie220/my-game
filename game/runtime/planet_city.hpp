@@ -43,6 +43,7 @@ public:
     double opening() const;
     bool leaving() const;
     void depart() { visiting_=false; }
+    const city::home::Plan &floorPlan(city::Id id) { return homes_->residence(id).plan; }
     const auto& homes() const { return *homes_; }
     const env::Room* room();
     void capture(planet::DistrictState&) const;

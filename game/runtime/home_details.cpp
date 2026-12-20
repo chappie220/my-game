@@ -1,6 +1,7 @@
 #include "engine/settlement/furnishing_items.hpp"
 #include "game/runtime/home_joinery.hpp"
 #include "game/runtime/home_mesh.hpp"
+#include "game/runtime/home_hud_font.hpp"
 
 namespace omg::city::home {
 namespace {
@@ -320,7 +321,7 @@ void corridor(const Maker &base, const Plan &p, const Room &hall) {
   auto &level = p.levels[hall.floor];
   auto [a, b] = hall.clear;
   auto limit = p.stairs.empty() ? b.y : p.stairs.front().well.lo.y;
-  if (limit - a.y > 2.90)
+  if (!p.planetary && limit - a.y > 2.90)
     runner(base.at({(a.x + b.x) * .5, (a.y + limit) * .5, a.z}),
            limit - a.y - 1.1, p.building);
   bool signedFloor{}, framed{};
@@ -377,6 +378,29 @@ std::optional<Vec> detail::appendEntrance(Mesh &fittings, const Plan &plan,
   Fitout result;
   result.mesh = std::move(fittings);
   auto sconce = portal(Maker{result}, plan, building, reduced);
+  if (plan.planetary && building.use == Use::Shop) {
+    // The surveyed shop has one canopy and a single operator for both wings.
+    constexpr std::u32string_view labels[][3]{
+        {U"BEAN AND LEAF", U"PECAN BAKERY", U"WILLOW TEA"},
+        {U"GROVE MARKET", U"FRESH GROCERY", U"HARVEST MART"},
+        {U"LINDEN BOOKS", U"MAPLE BOOKS", U"FIELD BOOKS"},
+        {U"RIVER CLINIC", U"CEDAR PHARMACY", U"SAGE PHARMACY"}};
+    constexpr glm::vec3 ink[]{{.24,.043,.027},{.022,.103,.092},{.18,.087,.041},{.05,.083,.18}};
+    auto label = labels[plan.storefront][building.designKey() % 3];
+    const auto &door = plan.doors.front().closed;
+    auto board = Maker{result}.at({door.center().x,-.90,door.hi.z+.206});
+    auto width = door.size().x + 1.31;
+    board.box({}, {width,.044,.222}, {ink[plan.storefront], Finish::Lacquer,.44f});
+    double pitch = std::min(.024,width/(6.*label.size()+4.));
+    for (size_t i=0; i<label.size(); ++i) {
+      auto glyph = hud::bitmap(label[i],7);
+      for (int y=0; y<glyph.height; ++y)
+        for (int x=0; x<glyph.width; ++x)
+          if (glyph.coverage[y*glyph.width+x])
+            board.panel({(6.*(double(i)-.5*label.size())+x+.5)*pitch,-.024,(3.-y)*pitch},
+                        X*pitch,Z*pitch,{{.91,.81,.60},Finish::Ceramic,.47f});
+    }
+  }
   fittings = std::move(result.mesh);
   return sconce;
 }
