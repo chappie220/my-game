@@ -18,13 +18,14 @@ SurfaceSite replaySite(std::string_view);
 class PlanetSurface {
   public:
     PlanetSurface(const Definition &, const TileStream &, const Hit &, glm::dvec3 facing,
-                  const RuntimeConfig &, character::Profile, bool third, double pitch);
+                  const RuntimeConfig &, character::Profile, bool third, double pitch, bool arriving);
     void update(const TileStream &, const InputState &, const FrameTiming &);
     void draw(Frame &, unsigned width, unsigned height);
     float eyeDepth() const { return eyeDepth_; }
     std::shared_ptr<const Mesh> terrainMesh(const Lease &);
     const character::CameraView &camera() const { return cameraView_; }
     const physics::CharacterPose &pose() const { return sim_.current(); }
+    std::optional<double> takeoff() const;
     bool thirdPerson() const { return third_; }
     double pitch() const { return pitch_; }
     double speed() const { return animation_.speed; }
@@ -42,7 +43,8 @@ class PlanetSurface {
     physics::CharacterPose sample_;
     physics::CharacterStepStatus status_{physics::CharacterStepStatus::advanced};
     SurfaceInput input_;
-    bool third_;
+    bool third_, arriving_;
+    std::optional<double> ascent_;
     double pitch_;
     const Definition &definition_;
     float eyeDepth_{};

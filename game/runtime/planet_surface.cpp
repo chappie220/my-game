@@ -30,9 +30,9 @@ SurfaceSite replaySite(std::string_view name) {
 }
 
 PlanetSurface::PlanetSurface(const Definition &def, const TileStream &stream, const Hit &ground,
-                             D facing, const RuntimeConfig &config, c::Profile profile, bool third, double pitch)
+                             D facing, const RuntimeConfig &config, c::Profile profile, bool third, double pitch, bool arriving)
     : config_(config), sim_(def, stream, ground, facing), profile_(profile), model_(config.characterAsset),
-      driver_(model_.legs(profile_)), camera_({.length = 4.15}), third_(third), pitch_(pitch), definition_(def) {}
+      driver_(model_.legs(profile_)), camera_({.length = 4.15}), third_(third), arriving_(arriving), pitch_(pitch), definition_(def) {}
 
 void PlanetSurface::tick() {
     status_ = sim_.step(input_);
@@ -46,7 +46,8 @@ void PlanetSurface::present(double alpha, double elapsed) {
     auto lease = std::get<p::CharacterExchange::Lease>(sim_.acquire());
     const auto &snapshot = lease.snapshot();
     const auto scene = sim_.view();
-    const auto mode = third_ ? c::Perspective::third : c::Perspective::first;
+    const auto mode = third_ && !arriving_ && !ascent_ ? c::Perspective::third : c::Perspective::first;
+    arriving_ = false;
     cameraView_ = camera_.update(snapshot, scene, alpha, elapsed, {input_.yaw, pitch_, mode});
     const auto water = waterAt(definition_, scene, cameraView_.eye,
                                glm::vec3(unitDirection(cameraView_.eye)), .09f);
@@ -101,6 +102,11 @@ void PlanetSurface::replayInputs(std::string_view name) {
         box ? glm::distance(*box, cargo_[0].center) : 0., animation_.feet[0].weight, animation_.feet[1].weight);
 }
 
+std::optional<double> PlanetSurface::takeoff() const {
+    // Hand the eye to flight only after the spring arm has retracted.
+    return cameraView_.arm < .025 ? ascent_ : std::nullopt;
+}
+
 void PlanetSurface::update(const TileStream &stream, const InputState &keys, const FrameTiming &time) {
     sim_.sync(stream);
     if (terrainEpoch_ != stream.stats().epoch) {
@@ -115,6 +121,13 @@ void PlanetSurface::update(const TileStream &stream, const InputState &keys, con
         if (!sim_.committed().tick)
             replayInputs(config_.surfaceReplay);
         return;
+    }
+    if (keys.button(Key::o).pressed)
+        ascent_ = 65.;
+    else if (const auto wheel = keys.mouseWheel().y; wheel != 0) {
+        const double goal = std::min(3.e7, ascent_.value_or(1.75) * std::exp(-.25 * wheel));
+        if (goal > 2.) ascent_ = goal;
+        else ascent_.reset();
     }
     const auto down = [&](Key k) { return keys.button(k).down; };
     const auto move = keys.mouseMotion();

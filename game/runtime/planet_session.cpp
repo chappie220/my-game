@@ -274,7 +274,7 @@ bool Session::prepareDistrict(const city::Lease& lease) {
       return false;
     }
     if (district_) {
-      if (slot_) district_->capture(*slot_);
+      if (slot_ && mode_ == Mode::GroundedDistrict) district_->capture(*slot_);
       district_->finish();
     }
     anchor_ = walk::makeAnchor(def_, survey, *site);
@@ -348,6 +348,7 @@ bool Session::land(Frame &frame, const city::Lease &lease, unsigned index) {
 }
 
 void Session::takeoff(Frame &frame, unsigned index) {
+  if (slot_) district_->capture(*slot_);
   district_->leaveDistrict();
   syncPlayer(65.);
   pitch_ = .22;
@@ -447,14 +448,10 @@ void Session::update(Frame &frame, Scene &scene, const Window &window,
   }
   const bool wasGrounded = state_.altitude <= 2.;
   const auto &input = window.input();
-  const bool launch = input.button(Key::o).pressed || input.mouseWheel().y < 0;
-  const bool destination = civilization_ && (input.button(Key::enter).pressed ||
-                         input.button(Key::g).pressed || input.button(Key::c).pressed);
-  if (surface_ && (launch || destination)) {
+  if (surface_ && surface_->takeoff()) {
+    desiredHeight_ = surface_->takeoff();
     surface_.reset();
     frame.overlay.reset();
-    if (launch)
-      desiredHeight_ = input.button(Key::o).pressed ? 65. : state_.altitude;
   }
   if (ready_ && !landing_ && !surface_)
     navigate(window, time, index);
@@ -474,6 +471,10 @@ void Session::update(Frame &frame, Scene &scene, const Window &window,
   const bool coastalReplay=config_.route=="land-coast";
   bool published = !civilization_ ||
                    civilization_->update(camera, window, index, time.elapsed, globePresented_, bool(surface_));
+  if (surface_ && civilization_ && (civilization_->travelling() || civilization_->jumped())) {
+    frame.overlay.reset();
+    surface_.reset();
+  }
   state_.up = camera.up;
   state_.altitude = camera.altitude;
   state_.heading = camera.heading;
@@ -548,11 +549,11 @@ void Session::update(Frame &frame, Scene &scene, const Window &window,
       throw std::runtime_error("hole in active collision cover");
     if (!surface_ && playable(config_) && ready_ && !landing_ && altitude <= 2. &&
         (!desiredHeight_ || *desiredHeight_ <= 2.) && footing_->patch.tile.level >= 18 &&
-        !destination && !(civilization_ && civilization_->travelling())) {
+        !(civilization_ && civilization_->travelling())) {
       desiredHeight_.reset();
       const auto profile = slot_ ? slot_->profile : character::randomize(def_.seed);
       const bool third = slot_ && state_.revision ? slot_->thirdPerson : config_.surfacePlay;
-      surface_ = std::make_unique<PlanetSurface>(def_, stream_, *hit, facing, config_, profile, third, -dip);
+      surface_ = std::make_unique<PlanetSurface>(def_, stream_, *hit, facing, config_, profile, third, -dip, presented_);
     }
     if (!surface_)
       scene.transform(player_).position = hit->position;
@@ -627,7 +628,10 @@ void Session::draw(Frame &frame, D eye, D forward) {
   frame.visible = frame.culled = 0;
   frame.eyeWorld = {};
   frame.materialOrigin = glm::vec3(glm::mod(eye, D{65536.}));
-  frame.altitude = float(glm::length(eye) - def_.radius);
+  // The atmospheric column ends at the free surface. The tone pass
+  // integrates the remaining submerged segment separately.
+  const double wetPath = surface_ ? surface_->eyeDepth() : 0.;
+  frame.altitude = float(std::max(0., glm::length(eye) - def_.radius + wetPath));
   const D up = state_.up;
   const auto north = glm::cross(up, east_);
   if (!landing_)
@@ -781,7 +785,7 @@ void Session::finish() {
       slot_->hour=environment_->hour();
       slot_->weather=environment_->weatherState();
       slot_->grounded=mode_==Mode::GroundedDistrict;
-      if (district_) district_->capture(*slot_);
+      if (district_ && mode_ == Mode::GroundedDistrict) district_->capture(*slot_);
       saveWorld(config_.worldSave,def_,*slot_);
       state_.revision=slot_->expedition.revision;
       std::clog << std::format("[WorldSave] saved revision={} grounded={} hour={}\n",
