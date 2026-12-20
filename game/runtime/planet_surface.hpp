@@ -32,7 +32,7 @@ class PlanetSurface {
     double speed() const { return animation_.speed; }
     float paceSpeed() const { return input_.paceSpeed; }
     struct Work {
-        double jointMicros{};
+        double jointMicros{}, animationMicros{};
         unsigned meshBuilds{}, hudBuilds{}, bedBuilds{};
     };
     Work takeWork() { return std::exchange(work_, Work{}); }

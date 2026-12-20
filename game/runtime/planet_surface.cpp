@@ -32,7 +32,7 @@ SurfaceSite replaySite(std::string_view name) {
 PlanetSurface::PlanetSurface(const Definition &def, const TileStream &stream, const Hit &ground,
                              D facing, const RuntimeConfig &config, c::Profile profile, bool third, double pitch, bool arriving)
     : config_(config), sim_(def, stream, ground, facing), profile_(profile), model_(config.characterAsset),
-      driver_(model_.legs(profile_)), camera_({.length = 4.15}), third_(third), arriving_(arriving), pitch_(pitch), definition_(def) {
+      driver_(model_.legs(profile_), model_.motions()), camera_({.length = 4.15}), third_(third), arriving_(arriving), pitch_(pitch), definition_(def) {
     // Appearance is fixed for the lifetime of this surface session.
     for (auto &part : model_.bind(profile_)) {
         const bool strands = part.surfaceTag == 6 && part.material.alphaCutoff > 0.f;
@@ -89,13 +89,27 @@ void PlanetSurface::present(double alpha, double elapsed) {
     else if (std::holds_alternative<p::Dry>(water))
         eyeDepth_ = 0;
     // Pending retains the last verified optical medium.
-    animation_ = driver_.update(snapshot, scene, alpha, elapsed);
     sample_ = snapshot.sample(alpha);
     const auto bodies = sim_.world().snapshot();
     count_ = bodies.bodies.size();
     bodies.interpolate(alpha, std::span(cargo_).first(count_));
     for (std::size_t i = 0; i < count_; ++i)
         indices_[i] = unsigned(bodies.bodies[i].id - 1);
+    // Use the same interpolated OBBs as the draw. The nearest point at
+    // shin height limits the stride while the controller pushes the load.
+    std::optional<float> clearance;
+    for (std::size_t i = 0; i < count_; ++i) {
+        const auto half = crateHalf[indices_[i]];
+        const auto q = cargo_[i].rotation;
+        const auto origin = glm::conjugate(q) * (glm::vec3(sample_.foot - cargo_[i].center) + .3f * sample_.up);
+        const auto delta = q * (glm::clamp(origin, -half, half) - origin);
+        const float gap = glm::dot(delta, sample_.forward);
+        if (gap > 0 && glm::length(delta - sample_.forward * gap) < .24f && (!clearance || gap < *clearance))
+            clearance = gap;
+    }
+    const auto start = std::chrono::steady_clock::now();
+    animation_ = driver_.update(snapshot, scene, alpha, elapsed, clearance);
+    work_.animationMicros += std::chrono::duration<double, std::micro>(std::chrono::steady_clock::now() - start).count();
 }
 
 // A still capture needs the terminal pose on the first ready frame.
@@ -175,6 +189,13 @@ void PlanetSurface::update(const TileStream &stream, const InputState &keys, con
     if (!config_.surfaceReplay.empty()) {
         replayInputs(config_.surfaceReplay);
         return;
+    }
+    if (keys.button(Key::r).pressed) {
+        try {
+            driver_.replace(model_.reloadMotions());
+        } catch (const std::runtime_error &error) {
+            std::cerr << "[PlanetCharacter] Animation reload rejected: " << error.what() << '\n';
+        }
     }
     if (keys.button(Key::o).pressed)
         ascent_ = 65.;
