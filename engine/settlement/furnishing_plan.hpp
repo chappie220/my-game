@@ -67,6 +67,7 @@ struct Constraints {
   const Room &room;
   std::vector<Box> keepFree, open, stairs;
   std::vector<Vec> windows, entries;
+  std::optional<Door> wingDoor;
   Id seed;
   double end;
 
@@ -87,8 +88,8 @@ struct Constraints {
         Box b = w.opening;
         b.lo[u] -= .09;
         b.hi[u] += .09;
-        b.lo[v] -= .46;
-        b.hi[v] += .46;
+        b.lo[v] -= .70;
+        b.hi[v] += .70;
         b.lo.z -= .045;
         b.hi.z = hi.z;
         keepFree.push_back(b);
@@ -100,6 +101,8 @@ struct Constraints {
       if (d.to == r.id || d.from == r.id) {
         unsigned u = d.from ? 1 : 0, v = 1 - u;
         Box b = d.passage();
+        if (d.from && d.to == r.id)
+          wingDoor = d;
         auto goal = b.center();
         goal.z = lo.z;
         goal[v] = goal[v] < room.clear.center()[v] ? lo[v] + .32 : hi[v] - .32;
@@ -158,7 +161,9 @@ struct Constraints {
   // A rectilinear decomposition of free configuration space. Neighbour
   // segments never cross an inflated rectangle: every face is a grid line.
   // Use square Minkowski expansion (conservative for the circular capsule).
-  bool connected(const Arrangement &a, double radius) const {
+  enum class Leaf { Open, Shut };
+  bool connected(const Arrangement &a, double radius,
+                 Leaf leaf = Leaf::Open) const {
     const auto z = room.clear.lo.z;
     Point lo = Point(room.clear.lo) + radius,
           hi = Point(room.clear.hi) - radius;
@@ -183,8 +188,9 @@ struct Constraints {
     };
     // A lever projects into the .81 m doorway. Use the actual body radius
     // there, even when the main circulation aisle is .75 m wide.
-    for (auto &b : open)
-      exclude(b, bodyRadius + .006);
+    if (leaf == Leaf::Open)
+      for (auto &b : open)
+        exclude(b, bodyRadius + .006);
     for (auto &item : a.list)
       if (item.mount != Mount::Mat && item.bounds.lo.z < z + bodyHeight)
         exclude(item.bounds, radius);
@@ -240,10 +246,28 @@ struct Constraints {
       if (iy + 1 < ny)
         queue.push_back(k + nx);
     }
-    return seen[index(*a.goal)] == 2 &&
-           std::ranges::all_of(
-               entries, [&](Vec e) { return seen[index(in(e))] == 2; }) &&
-           std::ranges::all_of(reach, [](double d) { return d < 1.8; });
+    if (seen[index(*a.goal)] != 2 || !std::ranges::all_of(entries, [&](Vec e) {
+          return seen[index(in(e))] == 2;
+        }))
+      return false;
+    if (std::ranges::all_of(reach, [](double d) { return d < 1.8; }))
+      return true;
+
+    // In a narrow wing the open leaf can divide the room in two. Verify
+    // a reachable latch position clear of the entire swing, then require
+    // access to all windows after shutting the door from inside.
+    if (leaf == Leaf::Shut || !wingDoor)
+      return false;
+    const auto &door = *wingDoor;
+    auto handle = door.rotate(Point(door.spindle()), 1.);
+    for (size_t k = 0; k < seen.size(); ++k) {
+      if (seen[k] != 2)
+        continue;
+      Point q{ticks[0][k % nx], ticks[1][k / nx]};
+      if (glm::distance(q, handle) < 1.65 && doorClear(door, 1., 0., Vec(q, z)))
+        return connected(a, radius, Leaf::Shut);
+    }
+    return false;
   }
 };
 
@@ -344,11 +368,14 @@ struct Layout {
         return false;
       target(c, d - 1.38);
       if (variant == 0 && !put(Unit::Media, c, .28, {1.46, .406, 1.31}, -X))
-        put(Unit::Media, c, .697, {1.46, .406, 1.31}, -X);
+        return false;
       if (variant == 1) {
         for (double s : {-1., 1.})
-          if (put(Unit::Lounge, c + s * 1.21, d - 1.82, {.91, .87, .89}, s * Y))
+          if (put(Unit::Lounge, c + s * 1.21, d - 1.82, {.91, .87, .89},
+                  -s * Y))
             break;
+        if (a.list.size() == 1)
+          return false;
       }
       if (variant == 2 && !addTable(c, 1.13))
         return false;
@@ -368,12 +395,13 @@ struct Layout {
       for (double s : {-1., 1.})
         put(Unit::Nightstand, c + s * (width * .5 + .32), d - .35,
             {.49, .45, .88});
-      if (variant == 0)
-        put(Unit::Locker, c, .353, {1.33, .54, 2.01}, -X);
-      if (variant == 1)
-        put(Unit::Ottoman, c, d - 2.54, {1.01, .42, .45});
-      if (variant == 2 && put(Unit::Desk, c, .452, {1.42, .73, 1.39}, -X))
-        put(Unit::Seat, c, 1.166, {.5, .556, .902}, -X);
+      if (variant == 0 && !put(Unit::Locker, c, .353, {1.33, .54, 2.01}, -X))
+        return false;
+      if (variant == 1 && !put(Unit::Ottoman, c, d - 2.54, {1.01, .42, .45}))
+        return false;
+      if (variant == 2 && (!put(Unit::Desk, c, .452, {1.42, .73, 1.39}, -X) ||
+                           !put(Unit::Seat, c, 1.166, {.5, .556, .902}, -X)))
+        return false;
       art();
       rug(d - 1.97, width + .65, 1.14);
       break;
@@ -386,13 +414,14 @@ struct Layout {
       if (variant == 1) {
         double side = c < w * .5 ? 1. : -1.;
         if (!put(Unit::Return, c + side * (width * .5 + .355), d - 1.,
-                 {1.86, .65, .91}, side * Y))
+                 {1.86, .65, .91}, -side * Y))
           return false;
       }
       if (variant == 2 && !put(Unit::Island, c, d - 2.32, {1.66, .74, .94}))
         return false;
-      if (variant == 0 && !addTable(c, d - 2.58))
-        addTable(w * .5, d * .37);
+      if (variant != 2 && !addTable(c, d - 2.75) &&
+          !addTable(w * .5, d * .37) && variant == 0)
+        return false;
       for (double s : {-1., 1.})
         if (put(Unit::Fridge, c + s * (width * .5 + .381), d - .444,
                 {.665, .71, 1.91}))
@@ -431,6 +460,13 @@ struct Layout {
                 {.94, .42, 1.71}))
           break;
       put(Unit::Library, c, .297, {.94, .42, 1.71}, -X);
+      if (w > 4.2 && d > 3.8) {
+        for (double u : {w - 1.24, 1.24})
+          if (put(Unit::Lounge, u, 1.21, {.99, .87, .89}, -X)) {
+            rug(1.55, 1.72, 1.35);
+            break;
+          }
+      }
       plant();
       break;
     }
@@ -447,10 +483,12 @@ struct Layout {
       if (!loo)
         return false;
       if (variant) {
-        if (!put(Unit::Shower, c, .607, {1., 1., 2.05}, -X))
-          put(Unit::Shower, c, 1.017, {1., 1., 2.05}, -X);
-      } else if (!put(Unit::Tub, c, .543, {1.71, .905, .88}, -X))
-        put(Unit::Tub, c, .972, {1.71, .905, .88}, -X);
+        if (!put(Unit::Shower, c, .607, {1., 1., 2.05}, -X) &&
+            !put(Unit::Shower, c, 1.017, {1., 1., 2.05}, -X))
+          return false;
+      } else if (!put(Unit::Tub, c, .543, {1.71, .905, .88}, -X) &&
+                 !put(Unit::Tub, c, .972, {1.71, .905, .88}, -X))
+        return false;
       put(Unit::Art, c, d - .018, {.84, .036, .66}, X, Mount::Wall, 1.22);
       break;
     }
@@ -463,7 +501,7 @@ struct Layout {
         put(stock, c + offset, d - .30, {.94, .42, 1.71});
       if (a.list.size() == 1)
         for (double s : {-1., 1.})
-          if (put(stock, c + s * 1.19, d - 1.43, {.94, .42, .94}, s * Y))
+          if (put(stock, c + s * 1.19, d - 1.43, {.94, .42, .94}, -s * Y))
             break;
       if (a.list.size() == 1 && !put(stock, c, d - .78, {.94, .42, 1.71}))
         return false;

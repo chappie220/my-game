@@ -106,10 +106,8 @@ inline void bathFixture(const Maker &m, Unit type, Paint timber) {
       m.box({0, -.291, z}, {.149, .033, .015}, brass);
     }
     m.soft({0, 0, .759}, {.852, .598, .052}, .04, porcelain);
-    tabletop(m, .785, [](auto t) {
-      basin(t.at({0, -.039, 0}));
-      tap(t.at({0, .231, 0}), brass);
-    });
+    tabletop(m, .785, [](auto t) { basin(t.at({0, -.039, -.001})); });
+    tabletop(m, .785, [](auto t) { tap(t.at({0, .231, 0}), brass); });
   } else if (type == Unit::Shower) {
     m.soft({0, 0, .038}, {.99, .99, .076}, .037, porcelain);
     m.turn({0, 0, .076}, {{.052, 0}, {.052, .004}}, steel);
@@ -155,8 +153,9 @@ inline void cabinet(const Maker &m, const Item &unit, Paint timber) {
   auto body = unit.type == Unit::Fridge
                   ? Paint{steel.color, Finish::Brushed, .335f}
                   : timber;
-  m.box({0, .03, height * .5}, {width - .02, depth - .08, height}, body);
   bool stone = unit.type == Unit::Island || unit.type == Unit::Return;
+  const double carcass = height - (stone ? .044 : 0.);
+  m.box({0, .03, carcass * .5}, {width - .02, depth - .08, carcass}, body);
   if (stone)
     m.box({0, 0, height - .022}, {width, depth, .044}, porcelain);
   int n = std::max(1, int(width / .43));
@@ -190,7 +189,15 @@ inline void make(const Maker &m, const Item &u, Id seed, Purpose purpose,
     bed(m.at(Y * 1.061), w, cloth);
     break;
   case Unit::Runner:
-    rug(m, w, d, theme == 0 ? cloth : accent);
+    if (purpose == Purpose::Bedroom) {
+      m.box({0, 0, .006}, {w, d, .012}, {accent.color, Finish::Rug, .86f});
+      for (double side : {-1., 1.})
+        for (double inset : {.055, .086, .143})
+          m.panel({side * (w * .5 - inset), 0, .0126}, X * .017, Y * d,
+                  {cloth.color, Finish::Rug, .82f});
+    } else {
+      rug(m, w, d, theme == 0 ? cloth : accent);
+    }
     break;
   case Unit::Mat:
     m.box({0, 0, .006}, {w, d, .012}, {{.304, .218, .129}, Finish::Coir, .93f});
@@ -200,6 +207,19 @@ inline void make(const Maker &m, const Item &u, Id seed, Purpose purpose,
       auto mirror = m.at({0, .018, 0}, X, -Y);
       mirror.turn({}, {{.324, 0}, {.324, .026}}, brass, 24);
       mirror.turn(Z * .026, {{.304, 0}, {.304, .005}}, steel, 24);
+    } else if (purpose == Purpose::Bedroom) {
+      // A pair of inset botanical panels over the headboard.
+      for (double side : {-1., 1.}) {
+        auto panel = m.at({side * .192, .004, 0});
+        panel.box({}, {.343, .028, .493}, timber);
+        panel.panel({0, -.0145, 0}, X * .307, Z * .457, pulp);
+        panel.panel({0, -.015, 0}, X * .008, Z * .328, brass);
+        for (int i = 0; i < 5; ++i) {
+          double s = i % 2 ? side : -side;
+          auto leaf = panel.at({s * .047, -.0155, -.112 + i * .054}, X, -Y);
+          leaf.turn({}, {{.042, 0}, {.042, .001}}, i % 2 ? cloth : accent, 12);
+        }
+      }
     } else
       print(m.at({0, .004, 0}), seed);
     break;
@@ -211,8 +231,8 @@ inline void make(const Maker &m, const Item &u, Id seed, Purpose purpose,
     m.soft({0, 0, .381}, {1.06, .535, .046}, .104, timber);
     tabletop(m, .404, [&](auto t) {
       journal(t.at({-.249, .023, 0}, glm::normalize(Vec{1, .25, 0})), cloth);
-      tea(t.at({.221, .024, 0}));
     });
+    tabletop(m, .404, [](auto t) { tea(t.at({.221, .024, 0})); });
     break;
   case Unit::Nightstand:
     legs(m, .39, .343, .266, walnut);
@@ -297,8 +317,8 @@ inline void make(const Maker &m, const Item &u, Id seed, Purpose purpose,
     tabletop(m, .932, [&](auto t) {
       t.soft({-.283, 0, .057}, {.344, .291, .114}, .036, iron);
       t.tilted({-.283, -.113, .184}, .275).box({}, {.312, .037, .182}, ink);
-      plant(t.at({.426, .042, 0}), .27, seed);
     });
+    tabletop(m, .932, [&](auto t) { plant(t.at({.426, .042, 0}), .27, seed); });
     break;
   case Unit::Kiosk:
     m.box({0, 0, .245}, {w, d, .49}, timber);
@@ -369,6 +389,24 @@ inline Fitout fit(const Plan &plan, const Room &room) {
   for (auto &v : out.mesh.vertices)
     if (v.metalRough.x == finish(Finish::Oak, 0).x && v.albedo == walnut.color)
       v.metalRough.x = finish(Finish::Walnut, 0).x;
+  // Glass shares the room vertex buffer. Keep the transparent index range
+  // separate so the interior depth and shadow passes only see solid parts.
+  if (room.purpose == Purpose::Bath) {
+    auto &mesh = out.mesh;
+    std::vector<unsigned> screens;
+    auto split = std::remove_if(
+        mesh.indices.begin(), mesh.indices.end(), [&](unsigned i) {
+          if (mesh.vertices[i].metalRough.x != finish(Finish::ReededGlass, 0).x)
+            return false;
+          screens.push_back(i);
+          return true;
+        });
+    if (!screens.empty()) {
+      auto count = unsigned(split - mesh.indices.begin());
+      mesh.subsets = {{0, count, 0}, {count, unsigned(screens.size()), 1}};
+      std::copy(screens.begin(), screens.end(), split);
+    }
+  }
   out.mesh.finalize();
   out.mesh.vertices.shrink_to_fit();
   out.mesh.indices.shrink_to_fit();
