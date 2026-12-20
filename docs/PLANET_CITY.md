@@ -1,6 +1,12 @@
 # Planet 落地城市 · 生成 Phase 3–4
 
-城际交通见 [Milestone B1 · 大陆路网与落地接驳](CONTINENTAL_HIGHWAYS.md)，含两颗星球的连通审计、三座城市的出城口、实机机位和帧时。
+城际交通见 [Milestone B1–B2 · 大陆路网与实体路页](CONTINENTAL_HIGHWAYS.md)，含两颗星球的连通审计、三座城市的出城口、实机机位和帧时。
+
+## B2 城市边界与高速
+
+落地时由 `PlanetCity` 确认出口、既有路面和接驳方向。生成引道时让出建筑和已选引道的净距，随后按实际接点截断城际主线。地表和城区以同一份 `HighwayAtlas` 为依据。城区 Walker 沿实际出城方向通过共用路口后，下一帧由地表角色控制器接管。街道三角面延伸到接驳页的碰撞范围，城市路网、道路开口和引道仍使用同一套 Poly Haven 城市图集。该交接面向步行，未扩展跨城车辆驾驶。
+
+候选 `5de249f` 的三个地区共 22 个出口、2,803 个引道桩，最大接缝误差 0.0133712 mm，最大引道纵坡 3.64635%。既有 203、223、178 栋测绘内饰全部保留。独立复测见 `build/b2-qa-5de249f.log`。同机位图片位于 `build/planet-highway-b1-captures/city_interchange_link.png` 与 `build/planet-highway-b2-captures/city_portal_aerial.png`。
 
 ## 范围和可复现入口
 
