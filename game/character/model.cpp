@@ -91,6 +91,20 @@ void poseHand(Rig& rig,unsigned elbow,
     }
 }
 
+// Wrist and finger angles depend only on grip (seat, stride and gait
+// weight). Cache the exact relaxed chain relative to each elbow. Turning,
+// IK and arm motion still move all 32 joints through their posed parents.
+void bindHands(std::span<const vec3> bind,std::span<mat4> relaxed) {
+    std::array<mat4,fullRig> local;
+    Rig rig{bind,local,{}};
+    for(unsigned side=0;side<2;++side) {
+        const auto elbow=side==0?4u:9u;
+        rig.root(elbow,glm::quat(1,0,0,0),0);
+        poseHand(rig,elbow,bodyJoints+side*handJoints,side==0?1.f:-1.f,0,1,Pose{});
+    }
+    std::copy_n(local.begin()+bodyJoints,relaxed.size(),relaxed.begin());
+}
+
 void origins(const GltfCharacter& model,const Profile& profile,std::span<vec3> bind) {
     std::ranges::copy(model.jointOrigins,bind.begin());
     for(const auto& [name,deltas]:model.jointMorphs) {
@@ -99,7 +113,8 @@ void origins(const GltfCharacter& model,const Profile& profile,std::span<vec3> b
     }
 }
 
-void articulate(std::span<const vec3> bind,const Profile& profile,const Pose& pose,std::span<mat4> m) {
+void articulate(std::span<const vec3> bind,const Profile& profile,const Pose& pose,std::span<mat4> m,
+                std::span<const mat4> relaxed={}) {
     if(bind.empty()) return;
     Rig rig{bind,m,{}};
     using glm::angleAxis;
@@ -145,8 +160,15 @@ void articulate(std::span<const vec3> bind,const Profile& profile,const Pose& po
         rig.child(i,0,shoulder);
         rig.child(i+1,i,angleAxis(pose.seated?-.38f:elbow,x)
             *angleAxis(-sign*(.10f-.032f*idle),z)*angleAxis(.14f*sign,y));
-        if(bind.size()==fullRig)
-            poseHand(rig,i+1,bodyJoints+(i==3?0:handJoints),sign,swing,idle,pose);
+        if(bind.size()==fullRig) {
+            const auto wrist=bodyJoints+(i==3?0:handJoints);
+            if(!relaxed.empty() && !pose.seated && pose.gait_weight==0) {
+                for(unsigned j=wrist;j<wrist+handJoints;++j)
+                    m[j]=m[i+1]*relaxed[j-bodyJoints];
+            } else {
+                poseHand(rig,i+1,wrist,sign,swing,idle,pose);
+            }
+        }
         if(pose.motion) {
             const auto& leg=pose.motion->legs[i==3?0:1];
             rig.root(i+2,leg.hip,pelvis);
@@ -206,6 +228,7 @@ Model::Model(const std::filesystem::path& overridePath) {
         throw std::runtime_error("expected OMG 13- or 45-joint character rig");
     rigOrigins.resize(asset.jointOrigins.size());
     matrices.resize(rigOrigins.size());
+    if(rigOrigins.size()==fullRig) relaxedHands.resize(2*handJoints);
     for(const auto& part:asset.primitives)
         if(part.jointCount && asset.jointOrigins.empty())
             throw std::runtime_error("missing character skin bind origins");
@@ -223,9 +246,10 @@ std::span<const mat4> Model::joints(const Profile& profile,const Pose& pose) {
     assert(valid(profile));
     if(rigProfile!=profile) {
         origins(asset,profile,rigOrigins);
+        if(!relaxedHands.empty()) bindHands(rigOrigins,relaxedHands);
         rigProfile=profile;
     }
-    articulate(rigOrigins,profile,pose,matrices);
+    articulate(rigOrigins,profile,pose,matrices,relaxedHands);
     // Conjugate by the glTF-to-character basis R = R^-1, including translation.
     auto rotate=[](glm::vec4 v) { return glm::vec4(-v.x,v.z,v.y,v.w); };
     for(auto& m:matrices)

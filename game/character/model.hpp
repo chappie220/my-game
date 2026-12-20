@@ -22,6 +22,6 @@ private:
     GltfCharacter asset;
     std::optional<Profile> rigProfile;
     std::vector<glm::vec3> rigOrigins;
-    std::vector<glm::mat4> matrices;
+    std::vector<glm::mat4> matrices, relaxedHands;
 };
 } // namespace omg::character
