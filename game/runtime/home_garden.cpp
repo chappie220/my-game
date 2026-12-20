@@ -287,11 +287,19 @@ Fitout garden(const Plan &p, const Building &b, const Parcel &parcel,
     court.bayHi = glm::max(court.bayHi, local(q));
   }
   double toe = 0.;
-  for (auto &t : p.surfaces)
+  auto door = local(b.entrance);
+  double clearLo = std::min({access.x, court.start.x, door.x}) - 1.19;
+  double clearHi = std::max({access.x, court.start.x, door.x}) + 1.19;
+  for (const auto &t : p.surfaces) {
+    if (t.lo.y >= 0.) continue;
     toe = std::min(toe, t.lo.y);
+    // Industrial jambs and their treads extend beyond the pedestrian strip.
+    // Keep the same side clearance as the original residential nosing.
+    clearLo = std::min(clearLo, t.lo.x - .14);
+    clearHi = std::max(clearHi, t.hi.x + .14);
+  }
   Fitout out;
   Builder m{out.mesh};
-  auto door = local(b.entrance);
   if (!(access.y < -1. && door.x > 1. && court.start.y < -.20))
     return out;
   // A typical two-bed frontage has 17k vertices. Reserve both buffers
@@ -300,8 +308,6 @@ Fitout garden(const Plan &p, const Building &b, const Parcel &parcel,
   out.mesh.indices.reserve(39600);
   pavers(m, court, door, toe);
   double depth = std::min(2.68, -access.y - .13);
-  const auto clearLo = std::min({access.x, court.start.x, door.x}) - 1.19;
-  const auto clearHi = std::max({access.x, court.start.x, door.x}) + 1.19;
   const auto facade = local(b.footprint[1]).x;
   auto key = derive(b.designKey(), 989);
   bool house = b.use == Use::House || b.use == Use::Apartment;

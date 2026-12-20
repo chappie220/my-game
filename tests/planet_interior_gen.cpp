@@ -4,6 +4,7 @@
 #include "game/runtime/city_maps.hpp"
 #include "game/runtime/nature_maps.hpp"
 #include "game/runtime/planet_city.hpp"
+#include "game/runtime/home_garden.hpp"
 #include <cstring>
 #include <gtest/gtest.h>
 #include <iostream>
@@ -318,6 +319,13 @@ void audit(const walkable::XiangzhouSite &site, const city::Lease &lease,
     auto env = city::envelope(b, survey.utilities);
     ASSERT_NO_FATAL_FAILURE(coverage[unsigned(b.use)].inspect(b, env, p));
     courts += p.levels.front().court.has_value();
+    const auto &lot=*std::ranges::find(survey.parcels,b.parcel,&city::Parcel::id);
+    auto frontage=garden(p,b,lot,*survey.grid,296.15,survey.site.wetness);
+    for (const auto &step:p.surfaces) {
+      if (step.lo.y>=0.) continue;
+      for (const auto &box:frontage.obstacles)
+        ASSERT_FALSE(intersects(box,step)) << "frontage intersects entry stair";
+    }
     auto replay = p;
     std::ranges::reverse(replay.windows);
     std::ranges::reverse(replay.doors);
