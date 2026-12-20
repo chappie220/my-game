@@ -624,15 +624,42 @@ std::shared_ptr<const Mesh> sedgeMesh(unsigned variant, bool fine) {
     auto mesh = std::make_shared<Mesh>();
     Model m{*mesh};
     const auto &habit = shrubs[variant];
-    const unsigned count = fine ? 2+habit.limbs/4 : 2;
-    for (unsigned i=0; i<count; ++i) {
-        const V r = radial(i*tau/count + habit.azimuth);
-        const V swing = .126f*habit.width*r + V(.57f*habit.lean,0,0);
-        const V tip = swing + (.32f+.052f*(i%3))*habit.height*up;
-        const V tint = variant==5 ? V(1.18f,.82f,.51f) : V(.88f,.89f,.72f);
-        spray(m,Surface::grass,fine?2:1,-.032f*up+.043f*r,tip,.48f*habit.width,
-              .055f,.12f*i,.72f,glm::normalize(r+up),tint);
+    // Fine tufts have real tapered blades radiating out of the crown.
+    // Sample streaks of the dense basal region of the scanned grass chart.
+    const unsigned blades = fine ? 18 : 5;
+    for (unsigned i = 0; i < blades; ++i) {
+        const float a = i*phyllotaxis + habit.azimuth;
+        const float reach = std::sqrt((i+.5f)/blades);
+        const V dir = radial(a);
+        const V side = glm::cross(up,dir);
+        const V origin = reach*.17f*habit.width*dir-.018f*up;
+        const V rise = up*(.31f+.095f*std::sin(a*8)-.12f*reach)*habit.height;
+        const V bow = dir*(.09f+.15f*reach)*habit.width;
+        const V mid = origin+.68f*rise+.25f*bow;
+        const V tip = origin+rise+bow;
+        const float u = .28f+.4f*std::abs(std::cos(a*6));
+        const V n = glm::normalize(glm::cross(side,tip-origin));
+        const auto start = m.next();
+        auto point = [&](V p,float s,float v) {
+            const V tint=glm::mix(V(.66f,.75f,.4f),V(2.2f,2.75f,1.8f),v);
+            m.mesh.vertices.push_back({p,n,tint,{-.25f-.75f*v,.875f},
+                                       {u+.008f*s,.04f+.23f*v},{side,1}});
+        };
+        point(origin-.011f*side,-1,0);
+        point(origin+.011f*side,1,0);
+        point(mid-.007f*side,-1,.65f);
+        point(mid+.007f*side,1,.65f);
+        point(tip,0,1);
+        m.quad(Surface::grass,start,start+1,start+2,start+3);
+        auto &out=m.indices[unsigned(Surface::grass)];
+        out.insert(out.end(),{start+2,start+3,start+4});
     }
+    const V r = radial(habit.azimuth);
+    const V swing = .13f*habit.width*r + V(.42f*habit.lean,0,0);
+    const V tip = swing + .31f*habit.height*up;
+    const V tint = variant==5 ? V(2.1f,1.4f,.83f) : V(1.4f,1.78f,1.29f);
+    spray(m,Surface::grass,fine?2:1,-.039f*up+.026f*r,tip,.54f*habit.width,
+          .022f,0,.14f,glm::normalize(r+up),tint);
     m.publish();
     return mesh;
 }
