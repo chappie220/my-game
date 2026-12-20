@@ -110,10 +110,12 @@ if(BUILD_TESTING)
     game/settlement/xiangzhou_site.cpp game/settlement/walkable_plan.cpp game/settlement/walkable_walk.cpp)
   target_link_libraries(omg_planet_roam_tests PRIVATE omg_highrise_play omg_settlement GTest::gtest_main)
   add_test(NAME planet.roam COMMAND omg_planet_roam_tests)
-  add_executable(omg_planet_city_tests tests/planet_city_props.cpp tests/planet_city_style.cpp tests/planet_city_maps.cpp
+  add_executable(omg_planet_city_tests tests/planet_interior_gen.cpp
+    game/runtime/planet_city.cpp game/runtime/verge.cpp game/runtime/street_furniture.cpp
+    tests/planet_city_props.cpp tests/planet_city_style.cpp tests/planet_city_maps.cpp
     game/settlement/planet_roam.cpp game/settlement/walkable_props.cpp game/runtime/tree_pits.cpp
     game/settlement/xiangzhou_site.cpp game/settlement/walkable_plan.cpp game/settlement/walkable_facade.cpp)
-  target_link_libraries(omg_planet_city_tests PRIVATE omg_highrise_play omg_settlement omg_nature GTest::gtest_main)
+  target_link_libraries(omg_planet_city_tests PRIVATE omg_survey_render omg_highrise_play omg_settlement omg_nature GTest::gtest_main)
   gtest_discover_tests(omg_planet_city_tests DISCOVERY_MODE PRE_TEST)
   add_test(NAME PlanetCityGen.Provenance COMMAND Python3::Interpreter
            "${PROJECT_SOURCE_DIR}/tools/fetch_polyhaven_assets.py" --verify)

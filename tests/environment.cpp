@@ -4,7 +4,11 @@
 #include <fstream>
 #include <numbers>
 #include <numeric>
+#ifdef _WIN32
+#include <process.h>
+#else
 #include <unistd.h>
+#endif
 namespace omg::env {
 namespace {
 TEST(Environment, FractionalStepsReachSameBoundary) {

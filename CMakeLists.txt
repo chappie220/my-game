@@ -237,11 +237,14 @@ target_link_libraries(omg_nature PUBLIC omg_environment_core glm::glm PRIVATE PN
 target_compile_definitions(omg_nature PRIVATE OMG_POLYHAVEN_DIR="${PROJECT_SOURCE_DIR}/assets/textures/polyhaven")
 target_compile_options(omg_nature PRIVATE ${omg_precise})
 set_source_files_properties(game/runtime/nature_textures.cpp game/runtime/surface_maps.cpp game/runtime/verge.cpp PROPERTIES COMPILE_OPTIONS "$<$<CONFIG:Release>:${omg_optimize}>")
-add_executable(omg_runtime game/runtime/metro_geometry.cpp game/runtime/metro_surface.cpp game/runtime/metro_camera.cpp game/runtime/metro_view.cpp
+add_library(omg_survey_render STATIC game/runtime/metro_geometry.cpp game/runtime/metro_surface.cpp game/runtime/metro_camera.cpp game/runtime/metro_view.cpp
     game/runtime/metro_display.cpp game/runtime/metro_streetscape.cpp game/runtime/metro_yards.cpp game/runtime/metro_world.cpp
     game/runtime/metro_groves.cpp
-    game/runtime/civilization_overlay.cpp game/runtime/civilization_session.cpp game/runtime/crossing.cpp game/runtime/cultivation.cpp game/runtime/settlement_landscape.cpp game/runtime/settlement_pages.cpp game/runtime/settlement_view.cpp game/runtime/environment_view.cpp game/runtime/planet_session.cpp game/runtime/main.cpp game/runtime/runtime.cpp game/runtime/window_check.cpp)
-target_link_libraries(omg_runtime PRIVATE omg_nature omg_platform omg_rhi omg_home glm::glm)
+    game/runtime/crossing.cpp game/runtime/cultivation.cpp game/runtime/settlement_landscape.cpp
+    game/runtime/settlement_pages.cpp game/runtime/settlement_view.cpp)
+target_link_libraries(omg_survey_render PUBLIC omg_home omg_nature omg_platform)
+add_executable(omg_runtime game/runtime/civilization_overlay.cpp game/runtime/civilization_session.cpp game/runtime/environment_view.cpp game/runtime/planet_session.cpp game/runtime/main.cpp game/runtime/runtime.cpp game/runtime/window_check.cpp)
+target_link_libraries(omg_runtime PRIVATE omg_survey_render omg_rhi glm::glm)
 set_property(SOURCE game/runtime/runtime.cpp APPEND PROPERTY COMPILE_DEFINITIONS OMG_RHI_NAME="${OMG_RHI}")
 include(game/hillside/targets.cmake)
 include(game/highrise/targets.cmake)
