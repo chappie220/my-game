@@ -4,6 +4,7 @@
 #include "engine/planet/coordinates.hpp"
 #include "engine/terrain/collision.hpp"
 
+#include <algorithm>
 #include <chrono>
 #include <gtest/gtest.h>
 #include <thread>
@@ -127,12 +128,18 @@ TEST(CharacterSkinning, PlanetRetainsBindMeshesWhileMovingAndSwitchingPerspectiv
         render();
         EXPECT_EQ(frame.residentMeshes, pinned);
         EXPECT_EQ(frame.joints.size(), rest.size());
+        unsigned cores = 0, fringes = 0;
         for (const auto &draw : frame.draws) {
             if (draw.mesh->skin.empty()) continue;
+            EXPECT_NE(std::ranges::find(pinned, draw.mesh), pinned.end());
+            if (draw.strandFringe) ++fringes;
+            else ++cores;
             EXPECT_EQ(draw.jointOffset, 0u);
             EXPECT_EQ(draw.jointCount, 45u);
             EXPECT_EQ(draw.castsShadow, !draw.strandFringe);
         }
+        EXPECT_EQ(cores, pinned.size());
+        EXPECT_GT(fringes, 0u);
     }
     EXPECT_GT(play.walked(), .5);
     EXPECT_NE(frame.joints, rest);

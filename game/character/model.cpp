@@ -2,7 +2,7 @@
 #include <algorithm>
 #include <cassert>
 #include <cmath>
-#include <glm/ext/matrix_transform.hpp>
+#include <glm/ext/quaternion_trigonometric.hpp>
 
 namespace omg::character {
 namespace {
@@ -29,10 +29,6 @@ float weight(const Profile& profile, std::string_view name) {
     return 0.f;
 }
 
-mat4 around(vec3 origin,float angle,vec3 axis) {
-    return glm::translate(glm::rotate(glm::translate(mat4(1),origin),angle,axis),-origin);
-}
-
 // The original 13 body joints are followed by a wrist and 3 joints for each
 // of thumb, index, middle, ring and little finger, first left then right.
 constexpr unsigned bodyJoints=13, handJoints=16, fullRig=bodyJoints+2*handJoints;
@@ -44,8 +40,32 @@ vec3 jointAxis(vec3 a,vec3 b) {
     return axis/length;
 }
 
-void poseHand(std::span<mat4> m,std::span<const vec3> bind,unsigned elbow,
+// Forward kinematics in bind space. A joint centre follows the parent,
+// while its orientation also includes its own rotation. This avoids
+// forming T(p) R T(-p) and multiplying full 4x4 matrices for every pivot.
+struct Rig {
+    std::span<const vec3> bind;
+    std::span<mat4> m;
+    std::array<glm::quat,fullRig> rotations;
+
+    void place(unsigned index,glm::quat orientation,vec3 centre) {
+        rotations[index]=orientation;
+        auto& joint=m[index];
+        joint=glm::mat4_cast(orientation);
+        joint[3]=glm::vec4(centre-glm::mat3(joint)*bind[index],1.f);
+    }
+    void root(unsigned index,glm::quat rotation,float pelvis) {
+        place(index,rotation,bind[index]+vec3(0,pelvis,0));
+    }
+    void child(unsigned index,unsigned parent,glm::quat local) {
+        const vec3 centre=vec3(m[parent]*glm::vec4(bind[index],1.f));
+        place(index,rotations[parent]*local,centre);
+    }
+};
+
+void poseHand(Rig& rig,unsigned elbow,
               unsigned wrist,float sign,float swing,float idle,const Pose& pose) {
+    const auto bind=rig.bind;
     const auto origin=bind[wrist];
     const auto index=bind[wrist+4], little=bind[wrist+13];
     // Derive axes in morphed bind space. Both palms face inward, so only
@@ -54,21 +74,20 @@ void poseHand(std::span<mat4> m,std::span<const vec3> bind,unsigned elbow,
     const auto bend=jointAxis(bind[wrist+7]-origin,palm);
     // Let the wrist straighten at rest while retaining the finger cascade.
     const float flex=pose.seated?.14f:.07f+.06f*swing-idle*(.065f+.018f*sign);
-    m[wrist]=m[elbow]*around(origin,flex,bend);
+    rig.child(wrist,elbow,glm::angleAxis(flex,bend));
 
     // Relaxed grip deepens towards the little finger. The thumb opposes
     // the fingers instead of rotating about their knuckle axis.
     constexpr float curl[]{.42f,.72f,.86f,1.f,1.06f};
-    constexpr float radians[]{.19f,.36f,.19f};
     for(unsigned digit=0;digit<5;++digit) {
         const unsigned root=wrist+1+digit*3;
         const auto direction=bind[root+1]-bind[root];
         const auto axis=jointAxis(direction,digit==0?index-bind[root]:palm);
         const float grip=curl[digit]*(pose.seated?1.55f:1.f+.16f*pose.gait_weight+.08f*swing);
-        for(unsigned k=0;k<3;++k) {
-            const unsigned joint=root+k;
-            m[joint]=m[k==0?wrist:joint-1]*around(bind[joint],grip*radians[k],axis);
-        }
+        const auto flexion=glm::angleAxis(.19f*grip,axis);
+        rig.child(root,wrist,flexion);
+        rig.child(root+1,root,glm::angleAxis(.36f*grip,axis));
+        rig.child(root+2,root+1,flexion);
     }
 }
 
@@ -80,33 +99,34 @@ void origins(const GltfCharacter& model,const Profile& profile,std::span<vec3> b
     }
 }
 
-mat4 pivot(vec3 origin,glm::quat q) {
-    return glm::translate(glm::translate(mat4(1),origin)*glm::mat4_cast(q),-origin);
-}
-
 void articulate(std::span<const vec3> bind,const Profile& profile,const Pose& pose,std::span<mat4> m) {
     if(bind.empty()) return;
-    const vec3 x{1,0,0},y{0,1,0},z{0,0,1};
-    const float stride=std::sin(pose.gait_phase)*pose.gait_weight;
+    Rig rig{bind,m,{}};
+    using glm::angleAxis;
+    constexpr vec3 x{1,0,0},y{0,1,0},z{0,0,1};
+    const float cycle=std::sin(pose.gait_phase);
+    const float stride=cycle*pose.gait_weight;
     // The torso is one rigid channel from pelvis to clavicles. Lean from
     // the hips with both feet planted and counter-tilt at the neck.
     const float idle=pose.seated || bind.size()!=fullRig ? 0.f : 1.f-pose.gait_weight;
-    m[0]=around(bind[0],.021f*idle,z);
+    auto torso=angleAxis(.021f*idle,z);
     // Keep the shoulders near the waterline as the legs trail behind.
     const float pelvis=pose.motion ? pose.motion->pelvis+.12f*pose.motion->swim : 0.f;
     if(pose.motion) {
         const auto& a=*pose.motion;
         const float lean=.47f*a.crouch+.52f*a.swim+.18f*a.climb-.13f*a.slide+.05f*a.air;
-        m[0]=glm::translate(mat4(1),y*pelvis)*m[0]*around(bind[0],lean,x)*around(bind[0],.16f*a.turn,y);
+        torso=torso*angleAxis(lean,x)*angleAxis(.16f*a.turn,y);
     }
-    m[1]=m[0]*around(bind[1],-.034f*idle,z)*around(bind[1],stride*.045f,y);
-    m[2]=m[1]*around(bind[2],-.023f*stride,y)*around(bind[2],.013f*idle,x);
-    if(pose.motion) m[2]=m[2]*around(bind[2],-.42f*pose.motion->swim,x);
+    rig.root(0,torso,pelvis);
+    rig.child(1,0,angleAxis(-.034f*idle,z)*angleAxis(stride*.045f,y));
+    const float headPitch=.013f*idle-(pose.motion?.42f*pose.motion->swim:0.f);
+    rig.child(2,1,angleAxis(-.023f*stride,y)*angleAxis(headPitch,x));
     // Keep curled tips clear of denim as shoulder span, arm length and
     // thigh volume change. Preserve the body-only rig's original arm angles.
+    const auto shape=[&](Field f) { return profile.values[unsigned(f)]*.1f; };
     const float armDrop=bind.size()==fullRig ?
-        .44f+.114f*idle+std::min(.06f,.05f*weight(profile,"gender")+.04f*weight(profile,"shoulders")
-                           +.02f*weight(profile,"height")-.02f*weight(profile,"build")) : .58f;
+        .44f+.114f*idle+std::min(.06f,.05f*shape(gender)+.04f*shape(shoulders)
+                           +.02f*shape(height)-.02f*shape(build)) : .58f;
     for(unsigned i:{3u,8u}) {
         const float sign=i==3?1.f:-1.f;
         const float swing=sign*stride;
@@ -115,30 +135,28 @@ void articulate(std::span<const vec3> bind,const Profile& profile,const Pose& po
         // flexion at rest to let the hands hang just ahead of the thighs.
         const float pitch=swing*.31f+idle*(.035f+.03f*sign);
         const float elbow=.49f-.18f*pose.gait_weight-idle*(.255f+.02f*sign);
-        m[i]=m[0]*around(bind[i],pose.seated?-.65f:pitch,x)
-            *around(bind[i],-sign*(pose.seated?.73f:armDrop),z);
+        auto shoulder=angleAxis(pose.seated?-.65f:pitch,x)*angleAxis(-sign*(pose.seated?.73f:armDrop),z);
         if(pose.motion) {
             const auto& a=*pose.motion;
-            const float pull=sign*std::sin(pose.gait_phase);
-            m[i]=m[i]*around(bind[i],-2.2f*a.climb-(1.84f+.66f*pull)*a.swim+.7f*sign*a.air,x)
-                     *around(bind[i],sign*(.17f*a.swim+.25f*a.air),z);
+            const float pull=sign*cycle;
+            shoulder=shoulder*angleAxis(-2.2f*a.climb-(1.84f+.66f*pull)*a.swim+.7f*sign*a.air,x)
+                             *angleAxis(sign*(.17f*a.swim+.25f*a.air),z);
         }
-        m[i+1]=m[i]*around(bind[i+1],pose.seated?-.38f:elbow,x)
-            *around(bind[i+1],-sign*(.10f-.032f*idle),z)
-            *around(bind[i+1],.14f*sign,y);
+        rig.child(i,0,shoulder);
+        rig.child(i+1,i,angleAxis(pose.seated?-.38f:elbow,x)
+            *angleAxis(-sign*(.10f-.032f*idle),z)*angleAxis(.14f*sign,y));
         if(bind.size()==fullRig)
-            poseHand(m,bind,i+1,bodyJoints+(i==3?0:handJoints),sign,swing,idle,pose);
+            poseHand(rig,i+1,bodyJoints+(i==3?0:handJoints),sign,swing,idle,pose);
         if(pose.motion) {
             const auto& leg=pose.motion->legs[i==3?0:1];
-            m[i+2]=glm::translate(mat4(1),y*pelvis)*pivot(bind[i+2],leg.hip);
-            m[i+3]=m[i+2]*pivot(bind[i+3],leg.knee);
-            m[i+4]=m[i+3]*pivot(bind[i+4],leg.ankle);
+            rig.root(i+2,leg.hip,pelvis);
+            rig.child(i+3,i+2,leg.knee);
+            rig.child(i+4,i+3,leg.ankle);
             continue;
         }
-        m[i+2]=around(bind[i+2],pose.seated?-1.43f:-.41f*swing-.15f*lift,x)
-            *around(bind[i+2],-sign*.064f,z);
-        m[i+3]=m[i+2]*around(bind[i+3],pose.seated?1.17f:.58f*lift,x);
-        m[i+4]=m[i+3]*around(bind[i+4],pose.seated?.25f:.29f*swing-.2f*lift,x);
+        rig.root(i+2,angleAxis(pose.seated?-1.43f:-.41f*swing-.15f*lift,x)*angleAxis(-sign*.064f,z),0);
+        rig.child(i+3,i+2,angleAxis(pose.seated?1.17f:.58f*lift,x));
+        rig.child(i+4,i+3,angleAxis(pose.seated?.25f:.29f*swing-.2f*lift,x));
     }
 }
 
@@ -209,8 +227,9 @@ std::span<const mat4> Model::joints(const Profile& profile,const Pose& pose) {
     }
     articulate(rigOrigins,profile,pose,matrices);
     // Conjugate by the glTF-to-character basis R = R^-1, including translation.
-    constexpr mat4 R{{-1,0,0,0},{0,0,1,0},{0,1,0,0},{0,0,0,1}};
-    for(auto& m:matrices) m=R*m*R;
+    auto rotate=[](glm::vec4 v) { return glm::vec4(-v.x,v.z,v.y,v.w); };
+    for(auto& m:matrices)
+        m={-rotate(m[0]),rotate(m[2]),rotate(m[1]),rotate(m[3])};
     return matrices;
 }
 
