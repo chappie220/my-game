@@ -3,6 +3,8 @@
 #include <algorithm>
 #include <cassert>
 #include <cmath>
+#include <utility>
+#include <optional>
 
 namespace omg::settlement::walkable {
 namespace {
@@ -112,7 +114,7 @@ struct Wall {
         panel(F::Trim,lo,hi,3.31,3.37,-.63,.63);
     }
 
-    void balcony(double x,double half,double z,double top,double setback) const {
+    void balcony(double x,double half,double z,double top,double setback,double reach=1.21) const {
         const double lo=x-half,hi=x+half,head=top-.30;
         panel(F::Masonry,lo,hi,head,top);
         for(double jamb:{lo,hi-.07})
@@ -126,9 +128,9 @@ struct Wall {
             panel(F::Trim,x+.105,x+.143,z+h,z+h+.038,.016,.134);
 
         // The shopfront below the first slab projects 10 cm past the tower.
-        panel(F::Stone,lo-.20,hi+.20,z-.18,z,-1.21,1.21-setback);
-        panel(F::Stone,lo-.20,hi+.20,z-.20,z-.18,-1.19,.055);
-        city::balconyGuard(lo-.20,hi+.20,1.21,[&](const city::GuardMember &m) {
+        panel(F::Stone,lo-.20,hi+.20,z-.18,z,-reach,reach-setback);
+        panel(F::Stone,lo-.20,hi+.20,z-.20,z-.18,.02-reach,.055);
+        city::balconyGuard(lo-.20,hi+.20,reach,[&](const city::GuardMember &m) {
             panel(F::Trim,m.left,m.right,z+m.base,z+m.top,-m.front,m.front-m.back);
         });
     }
@@ -162,9 +164,7 @@ void apartmentFront(Wall wall,double z,double top,double setback) {
     wall.panel(F::Masonry,last,15.6,z,top);
 }
 
-void tower(Parts& parts,const Parcel& p) {
-    const bool mixed=p.kind==Kind::MixedUse;
-    const double floor0=mixed?3.6:3.78, height=mixed?2.97:3.05;
+void podium(Parts& parts,bool mixed,double floor0,int curtainBays=6) {
     const Wall ground{parts,-11.};
     if(mixed) {
         const Wall shops{parts,-11.,false,F::Storefront};
@@ -176,8 +176,8 @@ void tower(Parts& parts,const Parcel& p) {
     } else {
         ground.door(0,1.20,2.82);
         ground.panel(F::Stone,-1.20,1.20,2.82,floor0);
-        ground.curtain(-15.60,-1.20,0,floor0,6);
-        ground.curtain(1.20,15.60,0,floor0,6);
+        ground.curtain(-15.60,-1.20,0,floor0,curtainBays);
+        ground.curtain(1.20,15.60,0,floor0,curtainBays);
         ground.panel(F::Trim,-5.4,5.4,2.86,3.03,-2.30,2.30);
         ground.panel(F::OfficeSign,-2.86,2.86,3.03,3.55,-2.34,.076);
     }
@@ -186,6 +186,12 @@ void tower(Parts& parts,const Parcel& p) {
     for(double x:{-15.6,15.6})
         Wall{parts,x,true,baseGlass}.row(F::Stone,-10.8,10.8,0,floor0,6,1.04);
 
+}
+
+void tower(Parts& parts,const Parcel& p) {
+    const bool mixed=p.kind==Kind::MixedUse;
+    const double floor0=mixed?3.6:3.78, height=mixed?2.97:3.05;
+    podium(parts,mixed,floor0);
     for(int i=1;i<p.floors;++i) {
         const double z=floor0+height*(i-1);
         const Wall front{parts,-10.9}, rear{parts,10.9};
@@ -210,7 +216,7 @@ void tower(Parts& parts,const Parcel& p) {
     box(parts,F::Roof,-4.,4.,.8,7.05,top+1.54,top+1.72);
 }
 
-void house(Parts& parts,const Parcel& p) {
+void house(Parts& parts,const Parcel& p,const std::optional<city::CityStyle> &style={}) {
     const auto s=p.seed;
     const double w=(11.+.05*double(s%10))*.5,d=(9.25+.05*double((s*17)%6))*.5;
     const double e=(s%2?1.:-1.)*(s%7==0?3.45:.9+.08*double((s*7)%10));
@@ -218,8 +224,15 @@ void house(Parts& parts,const Parcel& p) {
     const auto wall=p.style=="rural_cabin"?F::Wood:F::Masonry;
     box(parts,F::Stone,-w,w,-d,d,-.42,0);
     const Wall front{parts,-d};
-    front.row(wall,-w,e-.68,0,2.85,1,1.02);
-    front.row(wall,e+.68,w,0,2.85,1,1.02);
+    // Keep the entrance exactly aligned to the occupied house program.
+    auto wing=[&](double lo,double hi) {
+        const int bays=style?std::max(1,int(std::round((hi-lo)/style->bay))):1;
+        const double sill=style?.74+.13*style->rhythm:1.02;
+        front.row(wall,lo,hi,0,2.85,bays,sill);
+        if(style) front.panel(F::Stone,lo,hi,0,.37,-.06,.06);
+    };
+    wing(-w,e-.68);
+    wing(e+.68,w);
     front.door(e,.68,2.30);
     front.panel(wall,e-.68,e+.68,2.30,2.85);
     box(parts,F::Roof,-w,w,-d,d,2.85,3.05);
@@ -229,8 +242,31 @@ void house(Parts& parts,const Parcel& p) {
         for(double x:{-w,w})
             Wall{parts,x,true}.row(wall,y+thickness,d-thickness,z,z+2.85,2,.98);
     }
-    Wall{parts,d-u}.row(wall,-w,w,3.05,5.90,3,.86);
+    const auto upper=style && style->rhythm%2 ? F::Wood : wall;
+    Wall{parts,d-u}.row(upper,-w,w,3.05,5.90,style ? int(2+style->rhythm) : 3,.86);
+    if(style) {
+        const double half=1.03+.17*style->rhythm;
+        const double reach=.70+.22*style->crown;
+        front.panel(F::Trim,e-half,e+half,2.47,2.57,-reach,reach);
+        for(double side:{-1.,1.}) {
+            const auto x=e+side*.78;
+            front.panel(F::Wood,x-.06,x+.06,2.33,2.47,-reach*.83,reach*.83);
+        }
+    }
     box(parts,F::Roof,-w-.12,w+.12,d-u-.16,d+.16,5.90,6.08);
+    if (style) {
+        const double cap=6.08+.12*(1+style->crown);
+        box(parts,F::Stone,-w,w,d-u,d-u+.18,6.08,cap);
+        if (style->crown%2) {
+            box(parts,F::Stone,-w+.7,-w+1.4,d-1.1,d-.4,6.08,7.02);
+            box(parts,F::Trim,-w+.62,-w+1.48,d-1.18,d-.32,7.02,7.15);
+        }
+        if(style->balcony%2) {
+            front.panel(F::Wood,-w,w,3.05,3.83,.04,.11);
+            front.panel(F::Stone,-w,w,3.83,3.94,.015,.16);
+            return;
+        }
+    }
     front.panel(F::Trim,-w,w,3.96,4.02,.04,.06);
     for(int k=-6;k<=6;++k)
         front.panel(F::Trim,k*w/6.4-.024,k*w/6.4+.024,3.05,3.96,.05,.04);
@@ -249,6 +285,170 @@ std::vector<FacadePart> exterior(const Parcel &p) {
         house(parts,p);
     } else {
         tower(parts,p);
+    }
+    return parts;
+}
+
+city::CityStyle facadeStyle(const Parcel &p,city::Id place) {
+    using P=city::Program;
+    switch(p.kind) {
+        case Kind::HillsideHouse: return city::cityStyle(place,p.id,P::house);
+        case Kind::MixedUse: return city::cityStyle(place,p.id,P::apartment);
+        case Kind::HighRise: return city::cityStyle(place,p.id,P::office);
+        case Kind::Store:
+        case Kind::Cafe: return city::cityStyle(place,p.id,P::shop);
+    }
+    std::unreachable();
+}
+
+city::Lettering lettering(const Parcel &p,city::Id place,Finish sign) {
+    constexpr std::u32string_view names[][4]{
+        {U"BEAN AND LEAF",U"PECAN BAKERY",U"WILLOW TEA",U"ROAST HOUSE"},
+        {U"MARIGOLD CAFE",U"BAY KITCHEN",U"FERN BISTRO",U"LOTUS DINER"},
+        {U"STEAM TEA",U"ORCHARD BAKE",U"OLIVE CAFE",U"CLOUD COFFEE"},
+        {U"LINDEN BOOKS",U"CEDAR PHARMACY",U"FRESH GROCERY",U"LAVENDER FLORIST"},
+        {U"GROVE MARKET",U"RIVER CLINIC",U"PEARL DESIGN",U"FIELD GOODS"},
+        {U"HARVEST MART",U"IRIS FLOWERS",U"MAPLE BOOKS",U"SAGE PHARMACY"},
+        {U"THE TERRACES",U"RIVER COURT",U"ALDER HOUSE",U"THE PINES"},
+        {U"HAVEN COURT",U"OAK RESIDENCE",U"LAUREL HOUSE",U"THE GARDENS"},
+        {U"CIVIC DESIGN",U"VERTEX PLAZA",U"ASH STUDIO",U"DELTA OFFICES"}
+    };
+    constexpr glm::vec3 colors[]{
+        {.24f,.043f,.027f}, {.022f,.103f,.092f}, {.05f,.083f,.18f}, {.13f,.047f,.083f},
+        {.18f,.087f,.041f}, {.029f,.06f,.067f}, {.081f,.138f,.049f}, {.025f,.119f,.184f}
+    };
+    // Separate retail collections for freestanding, arterial and local bays.
+    const unsigned district=p.kind!=Kind::MixedUse ? 0u : p.origin.y>0 ? 1u : 2u;
+    const auto row=[&]() -> unsigned {
+        if(sign==F::CafeSign) return district;
+        if(sign==F::StoreSign) return district+3;
+        if(sign==F::ResidenceSign) return district+5;
+        assert(sign==F::OfficeSign);
+        return 8;
+    }();
+    const auto key=city::derive(place,1280+row,p.id);
+    return {names[row][key%4],colors[(key>>9)%8]};
+}
+
+namespace {
+void shade(Parts &parts,double plane,double lo,double hi,unsigned rhythm) {
+    const Wall wall{parts,plane};
+    const auto start=parts.size();
+    const double reach=.78+.19*rhythm;
+    wall.panel(F::Wood,lo,hi,2.55,2.60,-reach,reach);
+    wall.panel(F::Trim,lo,hi,2.47,2.60,-reach-.05,.05);
+    const int bays=int((hi-lo)/(.48+.1*rhythm));
+    for(int k=0;k<=bays;++k) {
+        const auto x=lo+(hi-lo-.048)*k/bays;
+        wall.panel(F::Trim,x,x+.048,2.51,2.55,-reach,reach);
+    }
+    for(auto i=start;i<parts.size();++i) parts[i].awning=true;
+}
+
+// Louvres, recessed doorways and cantilevered slabs track the same bay pitch.
+void residential(Wall wall,const city::CityStyle &s,int floor,double z,double top) {
+    const int count=int(std::round(31.2/s.bay));
+    const double pitch=31.2/count;
+    double last=-15.6;
+    for(int j=0;j<count;++j) {
+        const bool end=j==0 || j==count-1;
+        const bool deck=s.balcony==0 ? (j+floor)%3==0 :
+                        s.balcony==1 ? end : s.balcony==2 && (j%3==1);
+        const double x=-15.6+(j+.5)*pitch;
+        const double half=pitch*(deck?.35:.23+.04*s.rhythm);
+        wall.panel(F::Masonry,last,x-half,z,top);
+        if(deck) {
+            const bool inset=s.balcony==1;
+            Wall bay=wall;
+            if(inset) {
+                bay.plane+=.69;
+                for(double side:{-1.,1.}) {
+                    const double a=x+side*(half+.077);
+                    wall.panel(F::Stone,a-.077,a+.077,z,top,.2,.69);
+                }
+            }
+            bay.balcony(x,half,z,top,floor==1?.1:0.,inset?1.03:1.21);
+        } else {
+            wall.bay(F::Masonry,x-half,x+half,z,top,z+.73+.12*s.rhythm);
+            if(s.rhythm==1 || (s.rhythm==2 && end))
+                wall.panel(F::Wood,x-half-.17,x-half-.05,z,top,-.34,.34);
+        }
+        last=x+half;
+    }
+    wall.panel(F::Masonry,last,15.6,z,top);
+    if(s.balcony==3)
+        wall.panel(F::Stone,-15.6,15.6,z-.13,z,-.82,.72);
+}
+
+void rooftop(Parts &parts,const city::CityStyle &s,double x,double y,double z) {
+    roof(parts,x,y,z,.23+.12*s.crown);
+    const double base=z+.20;
+    const double side=s.key&1 ? 1. : -1.;
+    const double cx=side*x*.39;
+    const double cy=s.crown<2 ? y*.39 : -y*.39;
+    if(x>8) {
+        // Stair headhouse with shade strip, separate from condenser bank.
+        box(parts,F::Stone,cx-3,cx+3,cy-2,cy+2,base,base+1.49);
+        box(parts,F::Roof,cx-3.15,cx+3.15,cy-2.13,cy+2.13,base+1.49,base+1.63);
+        for(int i=-2;i<=2;++i)
+            box(parts,F::Trim,cx+i-.38,cx+i+.38,cy-2.06,cy-2.,base+.84,base+1.28);
+    }
+    const unsigned count=x>8 ? 2+s.crown : 1;
+    for(unsigned i=0;i<count;++i) {
+        double a=-cx-.71,b=(double(i)-.5*(count-1))*1.74;
+        box(parts,F::Stone,a,a+1.42,b-.69,b+.69,base,base+.54);
+        for(int k=0;k<6;++k)
+            box(parts,F::Trim,a+.12,a+1.30,b-.57+.21*k,b-.47+.21*k,base+.54,base+.60);
+    }
+    if(x>8 && s.rhythm%2) {
+        box(parts,F::Trim,-3.,3.,-cy-.86,-cy+.86,base,base+.22);
+        for(int i=-2;i<=2;++i)
+            box(parts,F::Window,1.14*i-.53,1.14*i+.53,-cy-.72,-cy+.72,base+.22,base+.29);
+    }
+}
+}
+
+std::vector<FacadePart> exterior(const Parcel &p,city::Id place) {
+    Parts parts;
+    const auto s=facadeStyle(p,place);
+    if(p.kind==Kind::HillsideHouse) {
+        house(parts,p,s);
+    } else if(p.kind==Kind::Cafe || p.kind==Kind::Store) {
+        Wall{parts,-3.9,false,F::Storefront}.storefront(-4.8,4.8,-.60,.75,p.kind==Kind::Cafe?F::CafeSign:F::StoreSign,3.52);
+        Wall{parts,3.9,false,F::Storefront}.row(F::Masonry,-4.8,4.8,0,3.52,int(2+s.rhythm),1.12);
+        for(double x:{-4.8,4.8})
+            Wall{parts,x,true,F::Storefront}.row(F::Masonry,-3.7,3.7,0,3.52,int(2+s.rhythm%2),.96);
+        shade(parts,-3.9,-4.48,4.48,s.rhythm);
+        rooftop(parts,s,4.8,3.9,3.52);
+    } else {
+        const bool mixed=p.kind==Kind::MixedUse;
+        const double lobby=mixed?3.6:3.78,h=mixed?2.97:3.05;
+        podium(parts,mixed,lobby,int(std::round(14.4/s.bay)));
+        if(mixed) {
+            shade(parts,-11.,-14.76,-5.46,s.rhythm);
+            shade(parts,-11.,5.46,14.76,(s.rhythm+2)%4);
+        }
+        for(int i=1;i<p.floors;++i) {
+            const double z=lobby+h*(i-1);
+            if(mixed) residential({parts,-10.9},s,i,z,z+h);
+            for(int face=mixed?1:0;face<4;++face) {
+                const bool side=face>=2;
+                const Wall wall{parts,(face%2?1.:-1.)*(side?15.6:10.9),side};
+                const double span=side?10.7:15.6;
+                const int bays=int(std::round(2*span/s.bay));
+                if(mixed || s.rhythm==2)
+                    wall.row(F::Masonry,-span,span,z,z+h,bays,.67+.12*s.rhythm);
+                else {
+                    wall.curtain(-span,span,z,z+h,bays);
+                    for(int k=1;k<bays;k+=1+int(s.rhythm)) {
+                        const double x=-span+2*span*k/bays;
+                        wall.panel(F::Trim,x-.066,x+.066,z+.36,z+h-.16,-.27,.34);
+                    }
+                }
+            }
+            ring(parts,F::Stone,15.695,10.995,mixed?z-.145:z+.025,.12,.095);
+        }
+        rooftop(parts,s,15.6,10.9,lobby+h*(p.floors-1));
     }
     return parts;
 }

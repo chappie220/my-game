@@ -1,6 +1,7 @@
 #include "engine/settlement/balcony.hpp"
 #include "engine/settlement/building_profile.hpp"
 #include "engine/settlement/envelope.hpp"
+#include "engine/settlement/city_style.hpp"
 #include "engine/settlement/glazing.hpp"
 #include <algorithm>
 #include <array>
@@ -15,7 +16,7 @@ double balconyDepth(const Building &b) {
 namespace {
 using D = glm::dvec3;
 using V = glm::vec3;
-struct Program {
+struct LotProgram {
   Use use;
   double width, depth, storey;
   unsigned floors;
@@ -43,7 +44,7 @@ Use standardUse(const Parcel &p, Kind kind) {
 }
 // Lot coverage leaves a continuous unbuilt share for the forecourt, loading
 // and communal space. The cohort shares a height band and finish.
-Program program(const Parcel &p, Kind kind) {
+LotProgram program(const Parcel &p, Kind kind) {
   const double intensity = std::clamp(p.intensity, 0., 1.);
   const auto levels = [&](unsigned n) {
     return unsigned(std::round(n * intensity));
@@ -150,7 +151,7 @@ Program program(const Parcel &p, Kind kind) {
   case Form::Park:
     throw std::invalid_argument("building in public open space");
   }
-  constexpr Program types[] = {
+  constexpr LotProgram types[] = {
       {Use::House, 11, 13, 3.1, 2, Roof::Gable, 3.5, .65},
       {Use::Apartment, 14, 17, 3.2, 4, Roof::Flat, 3.5, .6},
       {Use::Shop, 15, 15, 3.8, 2, Roof::Flat, 3.5, .68},
@@ -170,7 +171,7 @@ struct Choice {
 };
 // A frontage-parallel rectangle fits iff both end sections satisfy every
 // inward half-plane. The door must project back onto the usable street edge.
-Polygon fit(const Parcel &lot, const Program &spec, Point u, Point v,
+Polygon fit(const Parcel &lot, const LotProgram &spec, Point u, Point v,
             double front, Choice choice, double width) {
   double best = 0;
   Polygon result;
@@ -1045,7 +1046,8 @@ struct Wall {
   }
 };
 // Every output traverses the same profile. A capture skips mesh allocation.
-void emit(const Building &b,bool detailed,Envelope *capture,Mesh &mesh,bool proxy=false,bool cap=false) {
+void emit(const Building &b,bool detailed,Envelope *capture,Mesh &mesh,bool proxy=false,bool cap=false,
+          const std::optional<CityStyle> &city={}) {
   if (b.footprint.size() != 4 || !b.floors ||
       !(b.height > 0 && b.foundation > 0))
     throw std::invalid_argument("invalid building envelope");
@@ -1137,9 +1139,49 @@ void emit(const Building &b,bool detailed,Envelope *capture,Mesh &mesh,bool prox
     } else {
       shell.quad(edge[0], edge[1], edge[2], edge[3], covering);
     }
-    if (roofHeight > 0 && (!proxy || detailed))
-      equipment(shell, court ? inset(p, .03, .69, .08, .08) : p, roofHeight,
-                profile.seed, b.facade);
+    if (roofHeight > 0 && (!proxy || detailed)) {
+      const auto support = court ? inset(p, .03, .69, .08, .08) : p;
+      if (city) {
+        // The survey owns gross height and terrace boundaries. Keep the
+        // mechanical storey entirely inside its existing allowance.
+        const auto rim = inset(p,.018,.018,.018,.018);
+        const double parapet = roofHeight * (.19 + .07 * city->crown);
+        auto raised = p, coping = rim;
+        for (unsigned i=0; i<4; ++i) {
+          raised[i] += parapet*up;
+          coping[i] += parapet*up;
+        }
+        for (unsigned i=0; i<4; ++i) {
+          const auto j = (i+1)%4;
+          shell.quad(p[i],p[j],raised[j],raised[i],b.facade,cladding);
+          shell.quad(rim[j],rim[i],coping[i],coping[j],stone,stoneFinish);
+          shell.quad(raised[i],raised[j],coping[j],coping[i],iron,metal);
+        }
+        const auto core = inset(support, .02, .39, .02, .02);
+        equipment(shell, core, roofHeight, city->key, b.facade);
+        const unsigned units = 1 + city->crown;
+        for (unsigned i = 0; i < units; ++i) {
+          const double a = .1 + .8*i/units, d =  .53/units;
+          auto bank = inset(support,.67,.12,a,1.-a-d);
+          const auto lift = roofHeight * .41 * up;
+          for (unsigned k=0; k<4; ++k) {
+            const auto j = (k+1)%4;
+            shell.quad(bank[k],bank[j],bank[j]+lift,bank[k]+lift,slate,metal);
+          }
+          for (auto &v:bank) v+=lift;
+          shell.quad(bank[0],bank[1],bank[2],bank[3],stone,stoneFinish);
+          for (unsigned k=0; k<4; ++k) {
+            auto fin = inset(bank,.08,.08,.10+.20*k,.82-.20*k);
+            const auto lip = .04*up;
+            shell.quad(fin[0],fin[1],fin[1]+lip,fin[0]+lip,iron,metal);
+            shell.quad(fin[3]+lip,fin[2]+lip,fin[2],fin[3],iron,metal);
+            shell.quad(fin[0]+lip,fin[1]+lip,fin[2]+lip,fin[3]+lip,iron,metal);
+          }
+        }
+      } else {
+        equipment(shell, support, roofHeight, profile.seed, b.facade);
+      }
+    }
   } else {
     D axis = glm::normalize(p[3] - p[0]);
     double hip = b.roof == Roof::Hip ? std::min(depth * .32, width * .36) : 0.;
@@ -1159,6 +1201,55 @@ Mesh buildingMesh(const Building &b, bool detailed) {
   mesh.finalize();
   return mesh;
 }
+namespace {
+CityStyle finishSchedule(const Building &b, Id place) {
+  constexpr Program uses[]{Program::house, Program::apartment, Program::shop,
+                           Program::office, Program::factory, Program::civic};
+  return cityStyle(place,b.id,uses[unsigned(b.use)]);
+}
+
+void finishSurvey(Mesh &mesh, const Building &b, const CityStyle &style) {
+  const V vertical(0,0,1);
+  const V origin(b.footprint.front(),b.base);
+  const V eave(glm::normalize(b.footprint[1]-b.footprint.front()),0);
+  for (auto &v:mesh.vertices) {
+    const auto surface = v.metalRough;
+    // Glazing and projected porch lights carry their own BRDF and UVs.
+    if (surface.y<0 || surface.x<0) continue;
+    const V relative = v.position-origin;
+    unsigned slot = style.wall;
+    if (surface == metal) slot=9;
+    else if (surface == stoneFinish) slot=style.podium;
+    else if (surface == brick) slot=3+(style.key&1);
+    else if (surface.y==.65f && v.normal.z>.25f) slot=b.roof==Roof::Flat ? 10u : 11u;
+    else if (surface.y==.65f && v.albedo==wood) slot=8;
+    else if (surface.y==.65f && v.albedo==stone) slot=style.podium;
+    // Use a single metre origin for every reveal and pier, independent of
+    // triangle splitting. The chart follows the eave on a horizontal cap.
+    const auto tangent = std::abs(v.normal.z)>.999f ?
+        glm::normalize(eave-v.normal*glm::dot(v.normal,eave)) :
+        glm::normalize(glm::cross(vertical,v.normal));
+    v.tangent={tangent,1};
+    v.uv={glm::dot(relative,tangent),glm::dot(relative,glm::cross(v.normal,tangent))};
+    v.metalRough={std::max(0.f,relative.z),float(33+slot)};
+    v.albedo=slot==9 ? glm::mix(V(.61f),V(.93f),v.albedo) : style.tint;
+  }
+}
+}
+
+Mesh buildingMesh(const Building &b, bool detailed, Id place) {
+  Mesh mesh;
+  const auto style=finishSchedule(b,place);
+  emit(b,detailed,nullptr,mesh,false,false,style);
+  finishSurvey(mesh,b,style);
+  mesh.finalize();
+  return mesh;
+}
+
+void finishBuildingMesh(Mesh &mesh, const Building &b, Id place) {
+  finishSurvey(mesh,b,finishSchedule(b,place));
+}
+
 Mesh buildingCover(const Building &b) {
   Mesh mesh;
   emit(b,true,nullptr,mesh,false,true);
