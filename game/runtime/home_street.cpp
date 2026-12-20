@@ -167,6 +167,10 @@ void detail::streetWindow(Mesh &mesh, const Plan &p, Use use, size_t index,
   if (room == p.rooms.end() || w.wall >= 4)
     throw std::invalid_argument("invalid street window");
   const bool patio = box.lo.z < room->clear.lo.z + .001;
+  const auto features = modeledFrame | (patio ? patioGlass : 0);
+  const auto coating = p.planetary
+      ? surveyedGlass(use, box.lo.z - room->clear.lo.z, 2, features)
+      : glassTag(use, 2, features);
   double reach = std::abs(room->clear.center()[v] - depth);
   double light = state.lit(p, w.room) ? .14 / (3. + reach * reach) : 0.;
   Builder m{mesh};
@@ -182,7 +186,7 @@ void detail::streetWindow(Mesh &mesh, const Plan &p, Use use, size_t index,
       if (reflective) {
         const double along = (vertex.position[u]-area.lo[u])/area.size()[u];
         vertex.uv = {w.wall < 2 ? along : 1.-along, z};
-        vertex.metalRough = {-1.f - glow, glassTag(use,2,modeledFrame | (patio ? patioGlass : 0))};
+        vertex.metalRough = {-1.f - glow, coating};
       } else
         vertex.metalRough = {-1.f - glow * 6.f, 1.4f};
     }

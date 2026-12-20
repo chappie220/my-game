@@ -122,7 +122,7 @@ void layOutWindows(Envelope &e, const Building &b) {
                  n * (e.wallThickness * .5);
         };
         const bool vent = b.use != Use::Factory;
-        e.windows.push_back({derive(floor.id, 961 + side, ++bay),
+        e.windows.push_back({derive(floor.id, 1297 + side, ++bay),
                              k,
                              side,
                              {point(x, sill), point(x + width, sill),
@@ -149,12 +149,13 @@ void layOutWindows(Envelope &e, const Building &b) {
                                                     : .74;
         double head = height - (display ? .59 : service ? .48 : .34);
         const auto variation = .018 * double((key >> 6) % 4);
-        double share = display   ? .72
-                       : hall    ? .43
-                       : service ? .31
-                       : bath    ? .45
-                       : office  ? (main ? .64 : .57)
-                                 : (main ? .473 : .49) + variation;
+        double share = display               ? .72
+                       : hall                ? .43
+                       : service             ? .31
+                       : bath                ? .45
+                       : office              ? (main ? .64 : .57)
+                       : b.use == Use::House ? (main ? .506 : .512) + variation
+                                             : (main ? .473 : .49) + variation;
         if (!purpose && residential)
           share = main ? .41 : .37;
         int count = service || hall || bath ? 1
@@ -207,8 +208,7 @@ void layOutWindows(Envelope &e, const Building &b) {
           if (room.purpose == Purpose::Hall)
             continue;
           const bool fullDepth = box.size().y > level.size().y - .01;
-          if (!fullDepth && box.lo.y < level.lo.y + .01 &&
-              (b.use != Use::House || (key & 1)))
+          if (!fullDepth && box.lo.y < level.lo.y + .01)
             continue;
           if (fullDepth && (key & 1) && !office)
             continue;

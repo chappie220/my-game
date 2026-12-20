@@ -897,6 +897,8 @@ struct Wall {
       panel(0, 0, length, levels * storey, b.facade);
       return;
     }
+    if (near && !wall && !level && (b.use == Use::Shop || b.use == Use::Office))
+      awning(b, length, storey, streetBays(b, length, true, seed), seed, detailed);
     std::vector<const Opening *> cuts;
     for (unsigned k = 0; k < levels; ++k) {
       const double y = k * storey;
@@ -926,7 +928,8 @@ struct Wall {
         if (!door)
           panel(x, y, width, sill, b.facade);
         panel(x, y + head, width, storey - head, b.facade);
-        auto finish = door ? glm::vec2(0, .65f) : glassFinish(b, seed);
+        const auto tag = surveyedGlass(b.use, sill, unsigned((seed >> 17) & 3));
+        const auto finish = door ? glm::vec2(0, .65f) : glm::vec2(-1.f, tag);
         // The shader supplies the optical frame for unrecessed proxies.
         if (!near) {
           panel(x, y + (door ? 0. : sill), width, head - (door ? 0. : sill),
@@ -934,12 +937,12 @@ struct Wall {
         } else {
           shell.quad(pane[0], pane[1], pane[2], pane[3], door ? wood : glass,
                      finish);
-          recess(pane, depth);
+          recess(pane, door ? glm::dot(origin - pane[0], out) : depth);
           if (door) {
             relief(x - .19, y + head, width + .38, .105, slate, .72);
           } else {
             relief(x - .064, y + sill - .076, width + .128, .076, trim, .09,
-                   stoneFinish);
+                   cladding);
           }
         }
         last = x + width;
@@ -993,6 +996,60 @@ struct Wall {
                stoneFinish);
     }
   }
+  static int streetBays(const Building &b, double length, bool front, Id seed) {
+    bool retail = b.use == Use::Shop || b.use == Use::Office;
+    bool row = b.roof == Roof::Flat && b.floors < 5;
+    double bayWidth = retail ? 3.6
+                      : row  ? 2.5 + .31 * double((seed >> 6) % 5)
+                             : 3.2;
+    if (b.style)
+      bayWidth *= 1. + .28 * b.style->insulation - .12 * b.style->shade;
+    int count = std::max(1, int(length / bayWidth));
+    if (front && count % 2 == 0)
+      ++count;
+    return count;
+  }
+  void awning(const Building &b, double length, double storey, int count, Id seed, bool detailed) {
+    constexpr V canvas[] = {{.59, .09, .04},
+                            {.06, .28, .27},
+                            {.76, .45, .16},
+                            slate,
+                            {.15, .23, .32}};
+    V canopy = b.use == Use::Office
+                   ? slate
+                   : canvas[(seed >> 12) % std::size(canvas)];
+    int bays = b.use == Use::Shop && (seed & 64) ? count : 1;
+    double pitch = length / bays;
+    for (int j = 0; j < bays; ++j) {
+      double depth = (bays == 1 || j == bays / 2) ? 1.07 : .62;
+      if (b.use == Use::Shop && (seed & 128)) {
+        // A pitched shop awning, with folded valance and side cheeks.
+        double eave = storey - .85;
+        auto a = point(j * pitch + .12, eave, depth);
+        auto uSpan = (pitch - .24) * u;
+        auto c = point(j * pitch + .12, eave + .60);
+        shell.quad(a, a + uSpan, c + uSpan, c, canopy);
+        shell.face(a, c, c - .60 * up, canopy);
+        shell.face(a + uSpan, c + uSpan - .60 * up, c + uSpan, canopy);
+        panel(j * pitch + .12, eave - .17, pitch - .24, .17, canopy, depth);
+        if (detailed) {
+          int stripes = std::max(1, int(pitch / .72));
+          for (int k = 0; k < stripes; ++k) {
+            auto offset = uSpan * ((k + .25) / stripes) + .012 * up;
+            auto strip = uSpan * (.32 / stripes);
+            shell.quad(a + offset, a + offset + strip, c + offset + strip,
+                       c + offset, trim);
+          }
+        }
+      } else {
+        relief(j * pitch + .12, storey - .72, pitch - .24, .39, canopy,
+               depth);
+        if (detailed)
+          panel(j * pitch + .12, storey - .72, pitch - .24, .082, trim,
+                depth + .018);
+      }
+    }
+  }
   // At street level, shopfront widths follow the actual frontage,
   // preserving a central entrance even with split awnings.
   void facade(const Building &b, double length, double storey, unsigned levels,
@@ -1005,15 +1062,7 @@ struct Wall {
           balcony && double(derive(b.designKey(), 965, side) >> 11) * 0x1p-53 <
                          b.style->balcony;
     bool retail = b.use == Use::Shop || b.use == Use::Office;
-    bool row = b.roof == Roof::Flat && b.floors < 5;
-    double bayWidth = retail ? 3.6
-                      : row  ? 2.5 + .31 * double((seed >> 6) % 5)
-                             : 3.2;
-    if (b.style)
-      bayWidth *= 1. + .28 * b.style->insulation - .12 * b.style->shade;
-    int count = std::max(1, int(length / bayWidth));
-    if (front && count % 2 == 0)
-      ++count;
+    int count = streetBays(b, length, front, seed);
     auto layout = windowBand(b, length, out.y, seed);
     if (shell.proxy) {
       // One quad per facade tier. Match the exact bays and floor pitch
@@ -1049,47 +1098,8 @@ struct Wall {
         relief(0, 0, length, .29, stone, .045, stoneFinish);
       }
     }
-    if (front && retail && ground) {
-      constexpr V canvas[] = {{.59, .09, .04},
-                              {.06, .28, .27},
-                              {.76, .45, .16},
-                              slate,
-                              {.15, .23, .32}};
-      V canopy = b.use == Use::Office
-                     ? slate
-                     : canvas[(seed >> 12) % std::size(canvas)];
-      int bays = b.use == Use::Shop && (seed & 64) ? count : 1;
-      double pitch = length / bays;
-      for (int j = 0; j < bays; ++j) {
-        double depth = (bays == 1 || j == bays / 2) ? 1.07 : .62;
-        if (b.use == Use::Shop && (seed & 128)) {
-          // A pitched shop awning, with folded valance and side cheeks.
-          double eave = storey - .85;
-          auto a = point(j * pitch + .12, eave, depth);
-          auto uSpan = (pitch - .24) * u;
-          auto c = point(j * pitch + .12, eave + .60);
-          shell.quad(a, a + uSpan, c + uSpan, c, canopy);
-          shell.face(a, c, c - .60 * up, canopy);
-          shell.face(a + uSpan, c + uSpan - .60 * up, c + uSpan, canopy);
-          panel(j * pitch + .12, eave - .17, pitch - .24, .17, canopy, depth);
-          if (detailed) {
-            int stripes = std::max(1, int(pitch / .72));
-            for (int k = 0; k < stripes; ++k) {
-              auto offset = uSpan * ((k + .25) / stripes) + .012 * up;
-              auto strip = uSpan * (.32 / stripes);
-              shell.quad(a + offset, a + offset + strip, c + offset + strip,
-                         c + offset, trim);
-            }
-          }
-        } else {
-          relief(j * pitch + .12, storey - .72, pitch - .24, .39, canopy,
-                 depth);
-          if (detailed)
-            panel(j * pitch + .12, storey - .72, pitch - .24, .082, trim,
-                  depth + .018);
-        }
-      }
-    }
+    if (front && retail && ground)
+      awning(b, length, storey, count, seed, detailed);
     unsigned closeFloors =
         detailed && ground ? (b.floors >= 5 || balcony || retail ? 1 : levels)
                            : 0;
@@ -1179,11 +1189,13 @@ void emit(const Building &b,bool detailed,Envelope *capture,Mesh &mesh,bool prox
         wall.surveyed(b,*survey,glm::length(edge),storey,end-start,detailed,profile.seed);
       } else if (b.walls) {
         if (!i && !part) {
-          double left=(glm::length(edge)-Wall::doorWidth)*.5;
-          double right=left+Wall::doorWidth;
-          double depth=-capture->wallThickness*.5;
-          wall.opening(b,0,0,{wall.point(left,0,depth),wall.point(right,0,depth),
-                              wall.point(right,2.37,depth),wall.point(left,2.37,depth)},true);
+          // Preserve the original door ID and exact local frame. Saved
+          // thermal volumes depend on bit-identical partition coordinates.
+          double length = glm::length(edge);
+          int count = Wall::streetBays(b, length, true, profile.seed);
+          double span = length / count;
+          wall.bay(span * (count / 2), 0, span, storey, true, b.facade,
+                   profile.seed, false, b, 0, unsigned(count / 2));
         }
       } else {
         wall.facade(b, glm::length(edge), storey, end - start, i, !part, detailed,

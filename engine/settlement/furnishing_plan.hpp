@@ -399,7 +399,10 @@ struct Layout {
         return false;
       if (variant == 1 && !put(Unit::Ottoman, c, d - 2.54, {1.01, .42, .45}))
         return false;
-      if (variant == 2 && (!put(Unit::Desk, c, .452, {1.42, .73, 1.39}, -X) ||
+      // Keep a walkable aisle between the footboard and the pulled-out chair.
+      const double freeDepth = d - (1.155 + 2.13 / 2) - (1.166 + .556 / 2);
+      if (variant == 2 && (freeDepth < .75 ||
+                           !put(Unit::Desk, c, .452, {1.42, .73, 1.39}, -X) ||
                            !put(Unit::Seat, c, 1.166, {.5, .556, .902}, -X)))
         return false;
       art();

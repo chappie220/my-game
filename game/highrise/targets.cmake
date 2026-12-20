@@ -1,7 +1,7 @@
 add_library(omg_highrise_core STATIC
   game/highrise/scene.cpp game/highrise/apartment.cpp game/highrise/clusters.cpp
   game/highrise/mixed_ground.cpp game/highrise/mixed_upper.cpp)
-target_link_libraries(omg_highrise_core PUBLIC omg_hillside_core)
+target_link_libraries(omg_highrise_core PUBLIC omg_hillside_core PRIVATE glm::glm)
 target_compile_options(omg_highrise_core PRIVATE ${omg_precise} ${omg_debug_opt})
 
 add_library(omg_highrise_play STATIC game/highrise/motion.cpp game/highrise/motion_route.cpp)
