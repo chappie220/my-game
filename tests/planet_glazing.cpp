@@ -68,9 +68,12 @@ struct Totals {
 // flush with the wall, the fitted pane sits midway into its reveal.
 void checkGeometry(const omg::Mesh &m, const Envelope &e, bool proxy) {
   std::vector<glm::dvec3> panes;
+  std::vector<unsigned> tags;
   for (const auto &v : m.vertices)
-    if (v.metalRough.y < 0)
+    if (v.metalRough.y < 0) {
       panes.push_back(v.position);
+      tags.push_back(unsigned(-v.metalRough.y - 1.f));
+    }
   ASSERT_EQ(panes.size(), e.windows.size() * 4);
   std::vector<bool> matched(e.windows.size());
   for (size_t i = 0; i < panes.size(); i += 4) {
@@ -82,6 +85,10 @@ void checkGeometry(const omg::Mesh &m, const Envelope &e, bool proxy) {
       return true;
     });
     ASSERT_NE(found, e.windows.end());
+    if (tags[i] & 32u) {
+      EXPECT_EQ(found->floor, 0u);
+      EXPECT_LT(found->corners.front().z - e.floors[0].base, .60);
+    }
     auto index = found - e.windows.begin();
     EXPECT_FALSE(matched[index]);
     matched[index] = true;
@@ -133,6 +140,42 @@ bool alley(const Building &b, unsigned side,
           return true;
       }
   return false;
+}
+
+TEST(PlanetGlazing, CrossStreetExposure) {
+  // Exercise the classifier in isolation on an actual commercial footprint.
+  // Keep the edge geometry fixed while varying public access and setback.
+  auto world = planSettlements({});
+  auto place = std::ranges::max_element(world.places, {}, &Place::residents);
+  Request request{};
+  request.config = world.local(place->id);
+  request.deferPavement = true;
+  auto survey = generate(request);
+  auto shop = *std::ranges::find(survey.buildings, Use::Shop, &Building::use);
+  auto a = shop.footprint[1], b = shop.footprint[2];
+  auto along = glm::normalize(b - a);
+  Point offset = Point(along.y, -along.x) * 7.;
+  Graph roads;
+  auto lot = *std::ranges::find(survey.parcels, shop.parcel, &Parcel::id);
+  roads.edges.push_back(survey.graph.edges[lot.edge]);
+  lot.edge = 0;
+  roads.edges.push_back(
+      {2, 0, 1, Road::Local, 10., .1, {a + offset, b + offset}});
+  auto classify = [&] {
+    classifyFacades({&shop, 1}, roads, {&lot, 1});
+    auto env = envelope(shop, survey.utilities);
+    return std::ranges::any_of(env.windows, [&](auto &w) {
+      return w.wall == 1 && w.corners[0].z - shop.base < .6;
+    });
+  };
+  EXPECT_TRUE(classify());
+  EXPECT_EQ((*shop.walls)[1], WallRole::StreetSide);
+  roads.edges.back().road = Road::Service;
+  EXPECT_FALSE(classify());
+  roads.edges.back().road = Road::Local;
+  for (auto &q : roads.edges.back().line)
+    q += 3. * offset;
+  EXPECT_FALSE(classify());
 }
 
 TEST(PlanetGlazing, Survey) {
@@ -192,6 +235,7 @@ TEST(PlanetGlazing, Survey) {
       }
     }
     for (auto &w : env.windows) {
+      EXPECT_NE(w.id, env.entrance.id);
       auto role = walls[w.wall];
       auto sill = w.corners[0].z - env.floors[w.floor].base;
       if (sill < .60 &&
@@ -229,7 +273,10 @@ TEST(PlanetGlazing, Survey) {
   EXPECT_GE(entered, 160u);
   EXPECT_GT(neighbors, 0u);
   EXPECT_GT(sparse, 0u);
-  EXPECT_GT(corners, 0u);
+  EXPECT_GT(blank, neighbors);
+  // With this seed no surveyed side faces a public cross street.
+  EXPECT_EQ(corners, 0u);
+  EXPECT_EQ(total.lowSide, 0u);
   EXPECT_EQ(displayViolations, 0u);
   EXPECT_EQ(total.dark, 0u);
   EXPECT_LT(total.three * 5, total.rooms);
@@ -246,5 +293,57 @@ TEST(PlanetGlazing, Survey) {
       EXPECT_LE(u.width / u.front, .44);
     }
   }
+}
+TEST(PlanetGlazing, SurveySaveMigration) {
+  auto world = planSettlements({});
+  auto place = std::ranges::max_element(world.places, {}, &Place::residents);
+  Request request{};
+  request.config = world.local(place->id);
+  request.deferPavement = true;
+  request.planetFacades = true;
+  auto lease = std::make_shared<Snapshot>(generate(request));
+  const auto seed = world.config.world.seed;
+  auto site = walkable::trySelectPlayableSite(*lease, seed).value();
+  std::vector<walkable::StreetProp> props;
+  walkable::PlanetCity district(site, lease, place->id, seed, props,
+                                [](walkable::Point) { return true; });
+  ASSERT_TRUE(district.visitHome({}, "living_room"));
+  omg::planet::DistrictState save;
+  district.capture(save);
+  const auto &survey = district.weatherSurvey();
+  auto old =
+      *std::ranges::find(survey.buildings, *save.building, &Building::id);
+  old.walls.reset();
+  auto prior = layout(old, survey.utilities, std::cref(*survey.grid)).value();
+  const auto &now = district.floorPlan(old.id);
+  auto match = std::ranges::find_if(prior.windows, [&](auto &w) {
+    return w.operable && std::ranges::any_of(now.windows, [&](auto &n) {
+             return n.room == w.room && n.wall == w.wall;
+           });
+  });
+  ASSERT_NE(match, prior.windows.end());
+  auto legacy = save;
+  legacy.layout = site.surveyLayout;
+  ASSERT_NO_THROW(legacy.rooms = initial(prior, {}).air);
+  legacy.windows.assign(prior.windows.size(), 0.);
+  legacy.windows[match - prior.windows.begin()] = 1.;
+  ASSERT_NO_THROW(district.restore(legacy, {}));
+  omg::planet::DistrictState migrated;
+  district.capture(migrated);
+  EXPECT_EQ(migrated.layout, save.layout);
+  EXPECT_EQ(std::ranges::count(migrated.windows, 1.), 1);
+  for (size_t i = 0; i < now.windows.size(); ++i)
+    if (migrated.windows[i]) {
+      EXPECT_EQ(now.windows[i].wall, match->wall);
+      EXPECT_EQ(now.windows[i].room, match->room);
+    }
+  for (size_t i = 0; i < now.rooms.size(); ++i)
+    EXPECT_EQ(migrated.rooms[i].glazing, save.rooms[i].glazing);
+  ASSERT_NO_THROW(district.restore(migrated, {}));
+  omg::planet::DistrictState again;
+  district.capture(again);
+  EXPECT_EQ(again.windows, migrated.windows);
+  migrated.windows.pop_back();
+  EXPECT_THROW(district.restore(migrated, {}), std::invalid_argument);
 }
 } // namespace

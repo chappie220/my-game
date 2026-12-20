@@ -1555,7 +1555,9 @@ void View::restore(const planet::WorldSave& save,env::Outdoor outside) {
     if(!s.quests.restore(save.quests)) throw std::logic_error("invalid verified quests");
     if(!save.district) return;
     const auto& d=*save.district;
-    if(d.layout!=s.site->surveyLayout || glm::distance(d.surveyUp,s.anchor->localToPlanetBasis()[2])>1.e-10)
+    // Surveyed interiors validate their versioned layout in PlanetCity.
+    if((d.rooms.empty() && d.layout!=s.site->surveyLayout) ||
+       glm::distance(d.surveyUp,s.anchor->localToPlanetBasis()[2])>1.e-10)
         throw std::invalid_argument("world slot does not match surveyed layout");
     s.cars=d.cars;
     for(unsigned i=0;i<s.cars.size();++i) {

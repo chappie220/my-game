@@ -181,6 +181,9 @@ void PlanetCity::capture(planet::DistrictState& d) const {
     d.feet=vector(feet());
     d.facing=vector(facing());
     d.building=homes_->nearby();
+    // Window vectors are positional. Include the aperture revision in the
+    // district layout fingerprint only for surveyed indoor saves.
+    d.layout=city::derive(site_.surveyLayout, 1296, 1);
     d.floor=floor();
     const auto& s=homes_->session().homes.at(*d.building);
     d.rooms=s.air;
@@ -205,7 +208,40 @@ void PlanetCity::restore(const planet::DistrictState& d,env::Outdoor outside) {
         state.doors.push_back(door.progress);
         state.targetDegrees.push_back(degrees);
     }
-    for(double w:d.windows) state.windows.push_back(w!=0.);
+    if(d.layout==site_.surveyLayout) {
+        // The old survey split long windows at partitions. Carry open
+        // sashes to the nearest surviving light on that same room wall.
+        auto old=*homes_->lots().at(id).building;
+        old.walls.reset();
+        const auto prior=city::home::layout(old,graded_->utilities,std::cref(*graded_->grid)).value();
+        if(d.windows.size()!=prior.windows.size())
+            throw std::invalid_argument("invalid saved original aperture count");
+        auto fitted=city::home::initial(plan,outside);
+        if(state.air.size()!=plan.rooms.size())
+            throw std::invalid_argument("invalid saved room count");
+        for(size_t i=0;i<state.air.size();++i) {
+            state.air[i].conductance=fitted.air[i].conductance;
+            state.air[i].glazing=fitted.air[i].glazing;
+        }
+        state.windows.resize(plan.windows.size());
+        for(size_t i=0;i<prior.windows.size();++i) {
+            if(!d.windows[i]) continue;
+            const auto& from=prior.windows[i];
+            std::optional<size_t> target;
+            double distance=std::numeric_limits<double>::infinity();
+            for(size_t j=0;j<plan.windows.size();++j) {
+                const auto& to=plan.windows[j];
+                if(!to.operable || to.room!=from.room || to.wall!=from.wall) continue;
+                const auto gap=glm::distance(from.opening.center(),to.opening.center());
+                if(gap<distance) { target=j; distance=gap; }
+            }
+            if(target) state.windows[*target]=true;
+        }
+    } else {
+        if(d.layout!=city::derive(site_.surveyLayout, 1296, 1) || d.windows.size()!=plan.windows.size())
+            throw std::invalid_argument("world slot does not match surveyed windows");
+        for(double w:d.windows) state.windows.push_back(w!=0.);
+    }
     homes_->resume(id,vector(site_.surveyPoint(point(d.feet))),axes_*d.facing,std::move(state),outside);
     visiting_=true;
     if(floor()!=d.floor) throw std::invalid_argument("saved home floor mismatch");
