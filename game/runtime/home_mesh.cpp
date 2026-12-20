@@ -94,37 +94,39 @@ void doormat(Builder &m, Vec c) {
 
 // Split the slab's top face at wet-room boundaries. Preserve the single
 // physical floor and the stair opening, including on stepped upper levels.
-void floorFinish(Builder &m, Box slab, const Plan &p, unsigned k, Paint woodFloor) {
+void floorFinish(Builder &m, Box slab, const Plan &p, unsigned k,
+                 Paint woodFloor) {
   std::vector<Box> dry{slab};
   for (const auto &r : p.rooms) {
-    if (r.floor != k || (r.purpose != Purpose::Kitchen && r.purpose != Purpose::Bath))
+    if (r.floor != k ||
+        (r.purpose != Purpose::Kitchen && r.purpose != Purpose::Bath))
       continue;
     std::vector<Box> remaining;
     for (auto piece : dry) {
       auto wet = piece;
-      for (int i : {0,1}) {
-        wet.lo[i] = std::max(piece.lo[i],r.clear.lo[i]);
-        wet.hi[i] = std::min(piece.hi[i],r.clear.hi[i]);
+      for (int i : {0, 1}) {
+        wet.lo[i] = std::max(piece.lo[i], r.clear.lo[i]);
+        wet.hi[i] = std::min(piece.hi[i], r.clear.hi[i]);
       }
       if (wet.lo.x >= wet.hi.x || wet.lo.y >= wet.hi.y) {
         remaining.push_back(piece);
         continue;
       }
-      m.face(wet,2,true,{{.49,.453,.389},Finish::Tile,.54f});
-      for (int i : {0,1}) {
+      m.face(wet, 2, true, {{.49, .453, .389}, Finish::Tile, .54f});
+      for (int i : {0, 1}) {
         if (piece.lo[i] < wet.lo[i]) {
-          auto strip=piece;
-          strip.hi[i]=piece.lo[i]=wet.lo[i];
+          auto strip = piece;
+          strip.hi[i] = piece.lo[i] = wet.lo[i];
           remaining.push_back(strip);
         }
         if (piece.hi[i] > wet.hi[i]) {
-          auto strip=piece;
-          strip.lo[i]=piece.hi[i]=wet.hi[i];
+          auto strip = piece;
+          strip.lo[i] = piece.hi[i] = wet.hi[i];
           remaining.push_back(strip);
         }
       }
     }
-    dry=std::move(remaining);
+    dry = std::move(remaining);
   }
   for (auto piece : dry)
     m.face(piece, 2, true, woodFloor);
@@ -172,6 +174,37 @@ void gallery(Builder &m, const Box &well, bool ground) {
   }
 }
 
+// Closed landing doors on a continuous reserved shaft. They have no
+// interaction target until there is a lift controller.
+void liftLanding(Builder &m, const Box &shaft, Box storey) {
+  auto [a, b] = shaft;
+  double z = storey.lo.z, h = storey.size().z;
+  auto center = shaft.center();
+  auto brushed = Paint{{.40, .432, .444}, Finish::Brushed, .39f};
+  auto place = [&](double x, double y, double elevation, double width,
+                   double depth, double height, Paint stock) {
+    m.trim({center.x + x, a.y + y, z + elevation}, {width, depth, height},
+           stock);
+  };
+  const double depth = shaft.size().y;
+  place(0., depth - .055, h * .5, 1.36, .11, h, plaster);
+  place(.628, depth * .5, h * .5, .104, depth, h, plaster);
+  place(0., .08, 2.185 + (h - 2.185) * .5, 1.16, .16, h - 2.185, plaster);
+  place(0., .062, 1.09, 1.1, .02, 2.18, black);
+  for (double s : {-1., 1.}) {
+    place(s * .25, .032, 1.076, .491, .031, 2.134, brushed);
+    place(s * .54, .035, 1.078, .072, .068, 2.156, black);
+    place(s * .62, .08, h * .5, .12, .16, h, plaster);
+  }
+  place(0., .035, 2.167, 1.15, .068, .055, black);
+  place(0., .03, 2.36, .32, .025, .122, black);
+  place(0., .014, 2.36, .124, .012, .023, brass);
+  place(.616, -.012, 1.14, .09, .024, .26, black);
+  for (double y : {1.09, 1.19})
+    m.rod({center.x + .616, a.y - .034, z + y},
+          {center.x + .616, a.y - .024, z + y}, .028, brass, 10);
+}
+
 void floors(Shell &part, const Plan &p, unsigned k) {
   auto &storey = p.levels[k].inside;
   const bool mill = p.planetary && p.use == Use::Factory;
@@ -216,6 +249,8 @@ void floors(Shell &part, const Plan &p, unsigned k) {
   auto [a, b] = storey;
   Builder top{part.ceiling};
   auto &court = p.levels[k].court;
+  if (p.lift)
+    liftLanding(m, *p.lift, storey);
   if (court)
     gallery(m, *court, !k);
   if (k + 1 == p.levels.size()) {
@@ -379,7 +414,8 @@ void detail::exteriorWalls(Shell &part, const Plan &plan,
           slab(depth - .07, depth - .02, -.20, -.18);
           balconyGuard(l, r, depth, [&](const GuardMember &m) {
             joinery.box(bounds(m.left, m.right, t + m.back, t + m.front,
-                               a.z + m.base, a.z + m.top), black);
+                               a.z + m.base, a.z + m.top),
+                        black);
           });
         }
         if (reduced)
@@ -470,6 +506,20 @@ void lighting(Shell &part, const Plan &plan, unsigned k) {
     const bool publicSpace =
         r.purpose == Purpose::Reception || r.purpose == Purpose::Reading;
     const bool grid = mill || publicSpace;
+    if (mill && !hall && b.z - a.z > 4.6) {
+      // Steel I-section bearers sit on the two long walls. The lighting
+      // rows hang in the middle of each clear bay.
+      const int bays = int(std::ceil((b.y - a.y) / 6.));
+      for (int i = 1; i < bays; ++i) {
+        auto c = Vec{(a.x + b.x) * .5, std::lerp(a.y, b.y, double(i) / bays),
+                     b.z - .19};
+        for (double dz : {-.17, .17})
+          m.trim(c + Z * dz, {b.x - a.x, .21, .04}, black);
+        m.trim(c, {b.x - a.x, .025, .30}, tread);
+        for (double x : {a.x + .12, b.x - .12})
+          m.trim({x, c.y, c.z - .225}, {.24, .255, .07}, black);
+      }
+    }
     const int rows = grid ? int(std::ceil((b.y - a.y) / 6.))
                           : (hall && b.y - a.y > 5. ? 2 : 1);
     const int cols = grid ? int(std::ceil((b.x - a.x) / 6.)) : 1;
@@ -478,6 +528,9 @@ void lighting(Shell &part, const Plan &plan, unsigned k) {
       for (int i = 0; i < rows; ++i) {
         Vec center{glm::mix(a.x, b.x, (j + .5) / cols),
                    glm::mix(a.y, b.y, (i + .5) / rows), b.z};
+        if (hall && plan.lift && center.y > plan.lift->lo.y - .26 &&
+            center.y < plan.lift->hi.y + .26)
+          center.x = (plan.lift->hi.x + b.x) * .5;
         const auto pendant = !hall && b.z - a.z >= 2.8;
         // Suspend high-bay lights below the structural trusses so the pools
         // of light still overlap on the factory floor.
@@ -519,12 +572,15 @@ Shell buildShell(const Plan &p, const Building &b, unsigned k) {
     shell.sconce = detail::appendEntrance(shell.fittings, p, b);
   lighting(shell, p, k);
   if (p.planetary) {
-    constexpr V wall[]{{.87,.94,.85},{.97,.90,.84},{.86,.93,1.},{.87,.98,.96}};
-    constexpr V oil[]{{1.07,1.17,1.25},{.67,.56,.56},{1.,1.26,1.56},{.86,.86,.91}};
-    const auto theme=interiorTheme(p.building);
+    constexpr V wall[]{
+        {.87, .94, .85}, {.97, .90, .84}, {.86, .93, 1.}, {.87, .98, .96}};
+    constexpr V oil[]{
+        {1.07, 1.17, 1.25}, {.67, .56, .56}, {1., 1.26, 1.56}, {.86, .86, .91}};
+    const auto theme = interiorTheme(p.building);
     for (auto &v : shell.structure.vertices) {
-      if (v.metalRough.x == finish(Finish::Parquet,0).x) v.albedo *= oil[theme];
-      if (v.metalRough.x == finish(Finish::Plaster,0).x && v.albedo == chalk)
+      if (v.metalRough.x == finish(Finish::Parquet, 0).x)
+        v.albedo *= oil[theme];
+      if (v.metalRough.x == finish(Finish::Plaster, 0).x && v.albedo == chalk)
         v.albedo *= wall[theme];
     }
   }

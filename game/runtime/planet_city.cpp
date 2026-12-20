@@ -256,6 +256,14 @@ std::optional<StreetShot> PlanetCity::visitHome(env::Outdoor outside,std::string
     constexpr auto house=5951801644940649434ull;
     struct Stop { std::string_view site; city::Id address; Purpose use; };
     constexpr Stop stops[]{
+        {"factory_entry",713512638011295723ull,Purpose::Workshop},
+        {"factory_interior",713512638011295723ull,Purpose::Workshop},
+        {"courtyard_entry",14453823251692985879ull,Purpose::Hall},
+        {"courtyard_interior",14453823251692985879ull,Purpose::Hall},
+        {"civic_interior",15870384524865735191ull,Purpose::Reception},
+        {"steep_or_compact_entry",13580775446926742657ull,Purpose::Bedroom},
+        {"compact_interior",13580775446926742657ull,Purpose::Bedroom},
+        {"tower_lobby_or_upper",8536479928367288300ull,Purpose::Hall},
         {"living_room",house,Purpose::Living}, {"interior_closeup",house,Purpose::Living},
         {"bedroom",house,Purpose::Bedroom}, {"kitchen_dining",house,Purpose::Kitchen},
         {"shop_interior",62714716715079416ull,Purpose::Shop},
@@ -275,7 +283,26 @@ std::optional<StreetShot> PlanetCity::visitHome(env::Outdoor outside,std::string
             return roam.local(Q(pos),pos.z);
         };
         auto p=local({x,-2.75,0});
-        if(std::hypot(p.x,p.y)<100.) continue;
+        if(site.empty() && std::hypot(p.x,p.y)<100.) continue;
+        // Follow the graded approach from the parcel's street access up to
+        // the same handoff used by a live player approaching the house.
+        if(!site.empty() && (site.ends_with("_entry") || site.ends_with("_interior") ||
+                            site=="tower_lobby_or_upper") && site!="shop_interior") {
+            const auto& parcel=*std::ranges::find(graded_->parcels,lot.building->parcel,&city::Parcel::id);
+            auto street=city::home::approachStart(parcel);
+            city::home::Plan outdoors;
+            city::home::Collision road{outdoors,{},{},[&](Q xy){return homes_->streetHeight(xy);}};
+            auto pos=D(street,road.outside(street));
+            const auto end=Q(plan.world({x,-2.75,0.}));
+            const int steps=int(std::ceil(glm::distance(street,end)/.03));
+            for(int i=1;i<=steps;++i) {
+                auto dest=glm::mix(street,end,double(i)/steps);
+                pos=city::home::walk(road,pos,dest-Q(pos));
+                p=roam.local(Q(pos),pos.z);
+                if(glm::distance(Q(pos),dest)>.00001 || roam.blocked(p) || !roam.walk(p.x,p.y))
+                    throw std::runtime_error(std::format("street approach blocked {} at step {}",id,i));
+            }
+        }
         const auto direction=point(glm::transpose(axes_)*D(plan.y,0));
         if(!approach(p,direction,outside) || homes_->nearby()!=id)
             throw std::runtime_error("surveyed entry apron is obstructed");
@@ -294,7 +321,11 @@ std::optional<StreetShot> PlanetCity::visitHome(env::Outdoor outside,std::string
             for(int i=0;i<60;++i) step({},dt,outside,dt);
             if (!site.empty()) step({.turn=-turn,.tilt=.21},dt,outside,dt);
         };
-        advance({x,-1.5});
+        if(site.ends_with("_entry")) {
+            advance({x,-2.48});
+            return StreetShot{eye(),local({x,.05,.71}),1.36f};
+        }
+        advance({x,plan.use==city::Use::Factory ? -1.21 : -1.5});
         use(0);
         if(homes_->session().homes.at(id).doors.front()!=1.)
             throw std::runtime_error("survey entrance did not open");
@@ -303,12 +334,41 @@ std::optional<StreetShot> PlanetCity::visitHome(env::Outdoor outside,std::string
         if(!homes_->room()) throw std::runtime_error("survey replay did not reach the hall");
         log(LogLevel::info,std::format("[SurveyHome] entered={} rooms={} levels={}",id,plan.rooms.size(),plan.levels.size()));
         if(site.empty()) return std::nullopt;
+        if (site=="courtyard_interior" || site=="tower_lobby_or_upper") {
+            const auto& stair=plan.stairs.front();
+            const auto mid=stair.well.center().x, foot=stair.well.lo.y-.48;
+            const auto landing=std::lerp(stair.landing,stair.well.hi.y,.47);
+            if(const auto& well=plan.levels.front().court) {
+                advance({well->lo.x-.68,at().y});
+                advance({at().x,foot});
+            }
+            if (plan.lift) advance({mid+.59,at().y});
+            advance({mid+.59,foot});
+            advance({mid+.59,landing});
+            advance({mid-.59,landing});
+            advance({mid-.59,foot});
+            if(floor()!=1) throw std::runtime_error("incomplete gallery stair flight");
+            if (const auto& well=plan.levels[1].court) {
+                advance({well->center().x,foot});
+                return StreetShot{local(D(at(),well->lo.z+1.57)),
+                                  local(well->center()+D(.38,0.,1.42)),1.43f};
+            }
+            advance({mid-.59,landing});
+            advance({mid+.59,landing});
+            advance({mid+.59,foot});
+            if(floor()!=0) throw std::runtime_error("incomplete tower stair descent");
+            advance({mid+.59,1.77});
+            advance({x,1.77});
+            advance({x,.64});
+            return StreetShot{local(D(at(),1.56)),local({mid,foot,1.20}),1.38f};
+        }
         const auto room=std::ranges::find(plan.rooms,stop->use,&city::home::Room::purpose);
         if(room==plan.rooms.end()) throw std::logic_error("missing bookmarked room");
         if(room->floor) {
             const auto& stair=plan.stairs.front();
             const auto mid=stair.well.center().x, foot=stair.well.lo.y-.48;
             const auto landing=std::lerp(stair.landing,stair.well.hi.y,.47);
+            if (plan.lift) advance({mid+.59,at().y});
             advance({mid+.59,foot});
             advance({mid+.59,landing});
             advance({mid-.59,landing});
@@ -330,6 +390,11 @@ std::optional<StreetShot> PlanetCity::visitHome(env::Outdoor outside,std::string
             lens=glm::mix(lens,focus,.55);
             lens.z=b.lo.z+.92;
             focus.z=b.lo.z+.37;
+        }
+        if (site=="factory_interior" || site=="civic_interior") {
+            focus=b.center();
+            focus.z=site=="factory_interior"?1.54:1.12;
+            return StreetShot{local(lens),local(focus),1.36f};
         }
         log(LogLevel::info,std::format("[Indoor] site={} room={} eye={:.3f},{:.3f},{:.3f}",site,room->id,lens.x,lens.y,lens.z));
         return StreetShot{local(lens),local(focus),site=="interior_closeup"?.85f:1.17f};
