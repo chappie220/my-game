@@ -285,12 +285,17 @@ TEST(PlanetNature, GrassWithoutParentAndWorkerOrder) {
     }
     World world(def);
     world.advance(30);
-    auto render = [&](unsigned jobs) {
+    auto render = [&](unsigned jobs, bool approach = false) {
         Foliage foliage;
         TaskSystem tasks(jobs);
         Frame frame;
         frame.viewProjection=glm::scale(glm::mat4(1.f),glm::vec3(.01f));
         frame.viewProjection[3].z=.5;
+        if (approach) {
+            auto clear = frame;
+            const auto axis = Tangent::at(cover[4]->origin).axes[0];
+            foliage.draw(clear,world,def,cover,cover[4]->origin+105.*axis,tasks,glm::mat4(1),{});
+        }
         foliage.draw(frame,world,def,cover,cover[4]->origin,tasks,glm::mat4(1),{});
         std::vector<glm::mat4> result;
         for (auto &draw : frame.draws) result.insert(result.end(),draw.instances->begin(),draw.instances->end());
@@ -300,6 +305,7 @@ TEST(PlanetNature, GrassWithoutParentAndWorkerOrder) {
     EXPECT_FALSE(first.empty());
     std::ranges::reverse(cover);
     EXPECT_EQ(first,render(4));
+    EXPECT_EQ(first,render(3,true));
     world.advance(1);
     EXPECT_EQ(first,render(2));
 }

@@ -359,7 +359,10 @@ void deciduous(Model &m, bool fine, bool bush, unsigned variant) {
                         spray(m,surface,3,bud,growth + sign*.16f*size*side,size*.91f,.183f*size,
                               sign*.79f + .64f*curl,.91f*curl,crown,tint);
                 } else {
-                    spray(m,surface,1,glm::mix(fork,tip,.68f),bud-.68f*tip-.32f*fork+size*glm::normalize(shoot),
+                    // Keep the lower rank on the crown collar. At distance the
+                    // thin basal stems alone project to less than a pixel.
+                    const V base = bush && k == 0 ? fork : glm::mix(fork,tip,.68f);
+                    spray(m,surface,1,base,bud-base+size*glm::normalize(shoot),
                           size*2.39f,0,.98f*curl,0,crown,tint);
                 }
             }

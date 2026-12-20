@@ -5,6 +5,7 @@
 #include "engine/planet/coordinates.hpp"
 #include <algorithm>
 #include <cmath>
+#include <optional>
 #include <glm/gtc/matrix_transform.hpp>
 
 namespace omg::env {
@@ -51,7 +52,7 @@ struct Foliage::Cached {
     uint64_t surface;
     float limit;
     Stand stand;
-    std::vector<Tuft> grass;
+    std::optional<std::vector<Tuft>> grass;
     std::vector<uint64_t> halo;
 };
 
@@ -139,18 +140,25 @@ NatureCounts Foliage::draw(Frame &frame, const World &world, const planet::Defin
     };
     std::vector<Visible> visible;
     auto pending = std::make_shared<std::vector<Work>>();
-    auto leases = std::make_shared<std::vector<planet::Lease>>(cover.begin(),cover.end());
     const D camera = glm::normalize(eye);
     const double span = def.radius * std::numbers::pi / (2u << 19);
     // A neighboring LOD change can alter a log's second contact or a tuft's shade.
     // Use a canonical local halo, independent of cover iteration order.
-    std::vector<std::pair<D,uint64_t>> nearby;
+    struct Neighbor {
+        D center;
+        double radius;
+        uint64_t checksum;
+    };
+    const double fullRange = std::max(94.+span, 36.+3.*span);
+    const double shadeRange = 2.*span+4.;
+    std::vector<Neighbor> nearby;
     for (const auto &lease : cover) {
         const auto t = lease->patch.tile;
         if (t.level < 13 || t.level > 19) continue;
         const auto d = planet::direction(t);
-        if (glm::distance(d,camera)*def.radius < 160. + span * (1u << (19-t.level)))
-            nearby.emplace_back(d,lease->checksum);
+        const auto radius = span * (1u << (19-t.level));
+        if (glm::distance(d,camera)*def.radius < fullRange + shadeRange + radius)
+            nearby.push_back({d,radius,lease->checksum});
     }
     for (const auto &lease : cover) {
         const auto t = lease->patch.tile;
@@ -161,7 +169,7 @@ NatureCounts Foliage::draw(Frame &frame, const World &world, const planet::Defin
         auto bounds = lease->mesh.bounds;
         bounds.minimum -= V(18);
         bounds.maximum += V(18);
-        if (nearest > 100. &&
+        if (nearest > fullRange &&
             !intersectsFrustum(bounds, frame.viewProjection * planetToScene *
                                glm::translate(glm::mat4(1.f), planet::relativeFloat(lease->origin, eye))))
             continue;
@@ -174,23 +182,28 @@ NatureCounts Foliage::draw(Frame &frame, const World &world, const planet::Defin
             // Cache tier is only a conservative compute budget. The exact
             // inclusion test uses each individual root's 3D eye distance.
             const float needed = canopyDensity(distance - span);
-            const float limit = distance < 94. + span ? 1.f : needed > .5f ? .99f :
+            const float limit = distance < fullRange ? 1.f : needed > .5f ? .99f :
                                 needed > .20f ? .5f : .20f;
             std::vector<uint64_t> halo;
             if (limit == 1.f) {
-                for (const auto &[center,checksum] : nearby)
-                    if (glm::distance(center,d)*def.radius < 3.*span) halo.push_back(checksum);
+                for (const auto &[center,radius,checksum] : nearby)
+                    if (glm::distance(center,d)*def.radius < shadeRange + radius) halo.push_back(checksum);
                 std::ranges::sort(halo);
             }
+            // A distant, tree-only neighbor must never determine the grass
+            // mask. Within this radius the whole shade halo has full stands.
+            const bool groundLayer = t.level == 19 && distance < 31. + span;
             auto it = cache_.find(patch);
             if (it != cache_.end() && it->second->surface == lease->checksum &&
-                it->second->limit >= limit && (limit < 1.f || it->second->halo == halo)) {
+                it->second->limit >= limit && (!groundLayer || it->second->grass) &&
+                (limit < 1.f || it->second->halo == halo)) {
                 visible.push_back({patch,it->second,region});
                 continue;
             }
             auto entry = std::make_shared<Cached>();
             entry->surface = lease->checksum;
             entry->limit = limit;
+            if (groundLayer) entry->grass.emplace();
             entry->halo = std::move(halo);
             visible.push_back({patch,entry,region});
             pending->push_back({patch, lease, {}, region, entry});
@@ -199,6 +212,7 @@ NatureCounts Foliage::draw(Frame &frame, const World &world, const planet::Defin
     std::vector<Task> tasks;
     if (!pending->empty()) {
         const auto climate = habitat_;
+        auto leases = std::make_shared<const std::vector<planet::Lease>>(cover.begin(),cover.end());
         // Amortize queue overhead for sparse distant patches. Jobs own all inputs,
         // including the stitched neighbors borrowed for log endpoint checks.
         for (size_t first = 0; first < pending->size(); first += 16)
@@ -214,11 +228,11 @@ NatureCounts Foliage::draw(Frame &frame, const World &world, const planet::Defin
         jobs.submitAfter(tasks, [] {}).get();
         tasks.clear();
         for (const auto &w : *pending) {
-            if (w.terrain->patch.tile.level != 19 || w.result->limit != 1.f) continue;
+            if (!w.result->grass) continue;
             Stand neighbors;
             const auto d = planet::direction(w.patch);
             for (const auto &v : visible)
-                if (glm::distance(planet::direction(v.patch),d)*def.radius < 2.*span+4.)
+                if (glm::distance(planet::direction(v.patch),d)*def.radius < shadeRange)
                     neighbors.insert(neighbors.end(), v.entry->stand.begin(), v.entry->stand.end());
             tasks.push_back(jobs.submit([def,w,neighbors=std::move(neighbors)] {
                 w.result->grass = groundCover(def,*w.terrain,w.climate,neighbors);
@@ -254,10 +268,10 @@ NatureCounts Foliage::draw(Frame &frame, const World &world, const planet::Defin
     for (const auto &[cell,entry,region] : visible) {
         const auto &plants = world.communities()[region].plants;
         const auto &herbs = plants[2];
-        if (herbs.stage != Stage::dead && !entry->grass.empty() &&
+        if (herbs.stage != Stage::dead && entry->grass &&
             glm::distance(planet::direction(cell),camera)*def.radius < 31. + span) {
             const float biomass = .56f + .44f * std::sqrt(float(herbs.biomass));
-            for (const auto &tuft : entry->grass) {
+            for (const auto &tuft : *entry->grass) {
                 const auto rel = planet::relativeFloat(tuft.position, eye);
                 const float distance = glm::length(rel);
                 if (distance >= 31.f || reserved(tuft.position,.2)) continue;
