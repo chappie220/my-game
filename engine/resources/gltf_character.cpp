@@ -115,11 +115,11 @@ auto parseJson(Bytes bytes) {
     return root;
 }
 
-constexpr unsigned u8 = 5121, u16 = 5123, u32 = 5125, f32 = 5126;
+constexpr unsigned s8 = 5120, u8 = 5121, s16 = 5122, u16 = 5123, u32 = 5125, f32 = 5126;
 unsigned width(unsigned type) {
     switch (type) {
-        case u8: return 1;
-        case u16: return 2;
+        case s8: case u8: return 1;
+        case s16: case u16: return 2;
         case u32: case f32: return 4;
         default: fail("unsupported componentType");
     }
@@ -131,12 +131,14 @@ struct Stream {
     unsigned stride, type;
     unsigned raw(unsigned i, unsigned c = 0) const {
         auto p = data + i * stride;
-        if (type == u8) return p[c];
-        if (type == u16) return little<std::uint16_t>(p + c * 2);
+        if (type == s8 || type == u8) return p[c];
+        if (type == s16 || type == u16) return little<std::uint16_t>(p + c * 2);
         return little<std::uint32_t>(p + c * 4);
     }
     float get(unsigned i, unsigned c) const {
         auto bits = raw(i, c);
+        if (type == s8) return std::max(-1.f, float(std::int8_t(bits)) / 127.f);
+        if (type == s16) return std::max(-1.f, float(std::int16_t(bits)) / 32767.f);
         if (type != f32) return float(bits) / (type == u8 ? 255.f : 65535.f);
         auto x = std::bit_cast<float>(bits);
         require(std::isfinite(x), "non-finite accessor component");
@@ -149,7 +151,8 @@ struct View {
     unsigned stride, offset;
 };
 
-enum class Encoding { floating, index, joint, normalized };
+enum class Encoding { floating, index, joint, normalized, rotation };
+enum class Content { character, animations };
 struct Reader {
     Json root;
     Bytes bin;
@@ -171,7 +174,7 @@ struct Reader {
     }
     Stream stream(Json obj, unsigned count, unsigned components, unsigned type, bool packed) const {
         auto data = view(field(obj, "bufferView"));
-        require(!packed || !data.stride, "unexpected interleaved indices or sparse data");
+        require(!packed || !data.stride, "unexpected byteStride for packed data");
         const unsigned offset = integer(obj, "byteOffset");
         unsigned size = components * width(type);
         auto stride = data.stride ? data.stride : size;
@@ -197,6 +200,10 @@ struct Reader {
             case Encoding::floating: require(!normalized && type == f32, "expected float data"); break;
             case Encoding::index: require(!normalized && (small || type == u32), "invalid index format"); break;
             case Encoding::joint: require(!normalized && small, "invalid joint format"); break;
+            case Encoding::rotation:
+                require((normalized && (small || type == s8 || type == s16)) || (!normalized && type == f32),
+                        "invalid quaternion encoding");
+                break;
             case Encoding::normalized:
                 require((normalized && small) || (!normalized && type == f32), "invalid attribute format");
                 break;
@@ -204,9 +211,47 @@ struct Reader {
         return type;
     }
     Stream dense(Json obj, unsigned count, unsigned components, Encoding encoding = Encoding::floating) const {
-        require(!member(obj, "sparse"), "sparse data supported only for morph targets");
+        require(!member(obj, "sparse"), "unsupported sparse mesh attribute");
         auto type = layout(obj, count, components, encoding);
         return stream(obj, count, components, type, encoding == Encoding::index);
+    }
+    template<class Write>
+    void overrides(Json sparse, unsigned n, unsigned count, unsigned components, unsigned type, Write write) const {
+        auto indices = field(sparse, "indices");
+        auto indexType = number(field(indices, "componentType"));
+        require(indexType == u8 || indexType == u16 || indexType == u32, "invalid sparse index type");
+        auto ids = stream(indices, n, 1, indexType, true);
+        auto values = stream(field(sparse, "values"), n, components, type, true);
+        unsigned previous{};
+        for (unsigned i = 0; i < n; ++i) {
+            auto id = ids.raw(i);
+            require(id < count && (!i || id > previous), "invalid sparse index order or range");
+            previous = id;
+            write(id, values, i);
+        }
+    }
+    // Animation accessors expand once, including glTF zero bases and sparse overrides.
+    template<class T, class Decode>
+    unsigned keys(Json obj, unsigned count, unsigned components, Encoding encoding,
+                  std::vector<T>& out, Decode decode) {
+        auto type = layout(obj, count, components, encoding);
+        charge(count, sizeof(T));
+        if (member(obj, "bufferView")) {
+            auto source = stream(obj, count, components, type, true);
+            out.reserve(count);
+            for (unsigned i = 0; i < count; ++i) out.push_back(decode(source, i));
+        } else {
+            require(!integer(obj, "byteOffset"), "animation offset without bufferView");
+            out.assign(count, T(0));
+        }
+        if (auto sparse = member(obj, "sparse")) {
+            auto n = number(field(sparse, "count"));
+            require(n && n <= count, "invalid sparse key count");
+            overrides(sparse, n, count, components, type, [&](unsigned id, Stream values, unsigned i) {
+                out[id] = decode(values, i);
+            });
+        }
+        return type;
     }
     GltfDelta delta(Json ref, unsigned count) {
         auto obj = accessor(ref);
@@ -224,27 +269,18 @@ struct Reader {
         if (auto sparse = member(obj, "sparse")) {
             auto n = number(field(sparse, "count"));
             require(n && n <= count, "invalid sparse count");
-            auto indices = field(sparse, "indices");
-            unsigned type = number(field(indices, "componentType"));
-            require(type == u8 || type == u16 || type == u32, "invalid sparse index type");
-            auto ids = stream(indices, n, 1, type, true);
-            auto values = stream(field(sparse, "values"), n, 3, f32, true);
             if (!base) {
                 charge(n, sizeof(unsigned) + sizeof(glm::vec3));
                 result.indices.reserve(n);
                 result.values.reserve(n);
             }
-            unsigned previous{};
-            for (unsigned i = 0; i < n; ++i) {
-                auto id = ids.raw(i);
-                require(id < count && (!i || id > previous), "invalid sparse index order or range");
-                previous = id;
+            overrides(sparse, n, count, 3, f32, [&](unsigned id, Stream values, unsigned i) {
                 if (base) result.values[id] = values.vec(i);
                 else {
                     result.indices.push_back(id);
                     result.values.push_back(values.vec(i));
                 }
-            }
+            });
         }
         return result;
     }
@@ -252,7 +288,9 @@ struct Reader {
     Image texture(Json info, bool srgb);
     void material(GltfPrimitive& p, Json obj);
     GltfPrimitive primitive(Json source);
-    GltfCharacter read();
+    void hierarchy(GltfCharacter&);
+    void animations(animation::Library&);
+    GltfCharacter read(Content content);
 };
 
 // glTF determines the transfer function by texture role. Use the native
@@ -565,7 +603,208 @@ GltfPrimitive Reader::primitive(Json source) {
     return p;
 }
 
-GltfCharacter Reader::read() {
+animation::Transform restPose(Json node) {
+    animation::Transform pose;
+    if (auto matrix = member(node, "matrix")) {
+        require(!member(node, "translation") && !member(node, "rotation") && !member(node, "scale") &&
+                length(matrix) == 16, "invalid node matrix or conflicting TRS");
+        glm::mat4 m;
+        for (unsigned c = 0; c < 16; ++c) m[c/4][c%4] = scalar(item(matrix, c));
+        require(m[0].w == 0 && m[1].w == 0 && m[2].w == 0 && m[3].w == 1, "non-affine node");
+        pose.translation = glm::vec3(m[3]);
+        glm::mat3 frame(m);
+        for (int c = 0; c < 3; ++c) {
+            const float scale = glm::length(frame[c]);
+            require(scale > 0 && std::isfinite(scale), "singular node matrix");
+            pose.scale[c] = scale;
+            frame[c] /= scale;
+        }
+        if (glm::determinant(frame) < 0) {
+            pose.scale.x = -pose.scale.x;
+            frame[0] = -frame[0];
+        }
+        require(std::abs(glm::dot(frame[0], frame[1])) < 1.e-5f &&
+                std::abs(glm::dot(frame[0], frame[2])) < 1.e-5f &&
+                std::abs(glm::dot(frame[1], frame[2])) < 1.e-5f, "sheared node transform");
+        pose.rotation = glm::normalize(glm::quat_cast(frame));
+    } else {
+        if (auto t = member(node, "translation")) pose.translation = triple(t);
+        if (auto s = member(node, "scale")) pose.scale = triple(s);
+        if (auto q = member(node, "rotation")) {
+            require(length(q) == 4, "expected rotation quaternion");
+            glm::quat r{scalar(item(q, 3)), scalar(item(q, 0)), scalar(item(q, 1)), scalar(item(q, 2))};
+            require(std::abs(glm::length(r) - 1.f) < 1.e-4f, "non-unit node rotation");
+            pose.rotation = glm::normalize(r);
+        }
+    }
+    return pose;
+}
+
+void Reader::hierarchy(GltfCharacter& result) {
+    auto& lib = result.library;
+    auto nodes = member(root, "nodes");
+    const auto n = nodes ? length(nodes) : 0;
+    require(n <= 65536, "too many nodes");
+    charge(n, sizeof(animation::Node) + sizeof(unsigned) + sizeof(glm::mat4));
+    lib.nodes.resize(n);
+    lib.order.reserve(n);
+    for (unsigned i = 0; i < n; ++i) {
+        auto src = item(nodes, i);
+        auto& node = lib.nodes[i];
+        if (auto name = member(src, "name")) node.name = stringValue(name);
+        node.rest = restPose(src);
+        if (auto children = member(src, "children")) {
+            for (unsigned j = 0; j < length(children); ++j) {
+                unsigned index = number(item(children, j));
+                require(index < n && lib.nodes[index].parent == -1, "invalid or repeated child node");
+                lib.nodes[index].parent = int(i);
+            }
+        }
+    }
+
+    // Iterative traversal also bounds stack use for deep or cyclic assets.
+    std::vector<glm::mat4> global(n);
+    for (unsigned i = 0; i < n; ++i)
+        if (lib.nodes[i].parent == -1) lib.order.push_back(i);
+    for (unsigned j = 0; j < lib.order.size(); ++j) {
+        const auto i = lib.order[j];
+        const auto& node = lib.nodes[i];
+        auto local = glm::mat4_cast(node.rest.rotation);
+        for (int c = 0; c < 3; ++c) local[c] *= node.rest.scale[c];
+        local[3] = glm::vec4(node.rest.translation, 1.f);
+        global[i] = node.parent == -1 ? local : global[node.parent] * local;
+        for (int c = 0; c < 4; ++c)
+            for (int r = 0; r < 3; ++r)
+                require(std::isfinite(global[i][c][r]), "node hierarchy overflow");
+        if (auto children = member(item(nodes, i), "children"))
+            for (unsigned k = 0; k < length(children); ++k) lib.order.push_back(number(item(children, k)));
+    }
+    require(lib.order.size() == n, "node cycle");
+
+    auto skins = member(root, "skins");
+    if (!skins) return;
+    require(length(skins) == 1, "expected one shared character skin");
+    auto skin = item(skins, 0);
+    auto joints = field(skin, "joints");
+    const auto count = length(joints);
+    require(count && count <= n, "invalid skin joint count");
+    std::vector<bool> descendant(n);
+    if (auto skeleton = member(skin, "skeleton")) {
+        const auto index = number(skeleton);
+        require(index < n, "invalid skeleton index");
+        for (auto i : lib.order) {
+            const int p = lib.nodes[i].parent;
+            descendant[i] = index == i || (p >= 0 && descendant[p]);
+        }
+    } else {
+        std::fill(descendant.begin(), descendant.end(), true);
+    }
+    charge(count, sizeof(unsigned) + sizeof(glm::mat4) + sizeof(glm::vec3));
+    for (unsigned i = 0; i < count; ++i) {
+        const auto index = number(item(joints, i));
+        require(index < n && descendant[index], "repeated joint or joint outside skeleton");
+        descendant[index] = false;
+        lib.joints.push_back(index);
+        result.jointOrigins.emplace_back(global[index][3]);
+    }
+    if (auto ref = member(skin, "inverseBindMatrices")) {
+        auto obj = accessor(ref);
+        const auto size = number(field(obj, "count"));
+        require(size >= count && stringValue(field(obj, "type")) == "MAT4" &&
+                number(field(obj, "componentType")) == f32 && !member(obj, "sparse"),
+                "expected inverse bind matrices");
+        auto data = stream(obj, size, 16, f32, true);
+        for (unsigned i = 0; i < count; ++i) {
+            auto& m = lib.inverseBindMatrices.emplace_back();
+            for (unsigned c = 0; c < 16; ++c) m[c/4][c%4] = data.get(i, c);
+            const float determinant = glm::determinant(glm::mat3(m));
+            require(m[0].w == 0 && m[1].w == 0 && m[2].w == 0 && m[3].w == 1 &&
+                    std::isfinite(determinant) && determinant != 0, "invalid inverse bind transform");
+        }
+    } else {
+        // glTF 2.0 defines identity for a skin with no inverseBindMatrices accessor.
+        lib.inverseBindMatrices.assign(count, glm::mat4(1));
+    }
+}
+
+animation::Path targetPath(std::string_view name) {
+    if (name == "translation") return animation::Path::translation;
+    if (name == "rotation") return animation::Path::rotation;
+    if (name == "scale") return animation::Path::scale;
+    fail("unsupported skeletal animation path");
+}
+animation::Interpolation interpolation(Json sampler) {
+    auto mode = member(sampler, "interpolation");
+    if (!mode) return animation::Interpolation::linear;
+    const auto name = stringValue(mode);
+    if (name == "LINEAR") return animation::Interpolation::linear;
+    if (name == "STEP") return animation::Interpolation::step;
+    if (name == "CUBICSPLINE") return animation::Interpolation::cubicSpline;
+    fail("unknown interpolation");
+}
+
+void Reader::animations(animation::Library& lib) {
+    auto entries = field(root, "animations");
+    require(length(entries) && length(entries) <= 4096, "invalid animation count");
+    charge(length(entries), sizeof(animation::Clip));
+    lib.clips.reserve(length(entries));
+    for (unsigned i = 0; i < length(entries); ++i) {
+        auto entry = item(entries, i);
+        auto& clip = lib.clips.emplace_back();
+        if (auto name = member(entry, "name")) clip.name = stringValue(name);
+        auto samplers = field(entry, "samplers");
+        auto channels = field(entry, "channels");
+        require(length(channels) && length(channels) <= 3 * lib.nodes.size(), "invalid channel count");
+        charge(length(channels), sizeof(animation::Channel));
+        clip.channels.reserve(length(channels));
+        std::set<std::pair<unsigned, animation::Path>> targets;
+        for (unsigned j = 0; j < length(channels); ++j) {
+            auto src = item(channels, j);
+            auto target = field(src, "target");
+            auto sampler = item(samplers, number(field(src, "sampler")));
+            auto& c = clip.channels.emplace_back();
+            c.node = number(field(target, "node"));
+            auto node = item(field(root, "nodes"), c.node);
+            require(!member(node, "matrix"), "animation requires TRS node");
+            c.path = targetPath(stringValue(field(target, "path")));
+            require(targets.emplace(c.node, c.path).second, "duplicate animation target");
+            c.interpolation = interpolation(sampler);
+            const bool cubic = c.interpolation == animation::Interpolation::cubicSpline;
+            auto input = accessor(field(sampler, "input"));
+            auto count = number(field(input, "count"));
+            require(count >= (cubic ? 2u : 1u), "insufficient sampler keys");
+            keys(input, count, 1, Encoding::floating, c.times, [](Stream data, unsigned k) {
+                return data.get(k, 0);
+            });
+            require(c.times[0] >= 0, "negative animation time");
+            for (unsigned k = 1; k < count; ++k)
+                require(c.times[k] > c.times[k-1], "non-increasing animation time");
+            auto min = field(input, "min"), max = field(input, "max");
+            require(length(min) == 1 && length(max) == 1 &&
+                    scalar(item(min, 0)) == c.times.front() && scalar(item(max, 0)) == c.times.back(),
+                    "incorrect time range");
+            clip.duration = std::max(clip.duration, c.times.back());
+
+            const bool rotation = c.path == animation::Path::rotation;
+            const unsigned outputs = cubic ? 3 * count : count;
+            auto output = accessor(field(sampler, "output"));
+            auto type = keys(output, outputs, rotation ? 4 : 3, rotation ? Encoding::rotation : Encoding::floating,
+                             c.values, [rotation](Stream data, unsigned k) {
+                return glm::vec4(data.vec(k), rotation ? data.get(k, 3) : 0.f);
+            });
+            if (rotation) {
+                const float error = width(type) == 1 ? .01f : .0001f;
+                for (unsigned k = cubic ? 1 : 0; k < outputs; k += cubic ? 3 : 1) {
+                    const float norm = glm::length(c.values[k]);
+                    require(std::abs(norm - 1.f) < error, "non-unit rotation key");
+                    c.values[k] /= norm;
+                }
+            }
+        }
+    }
+}
+
+GltfCharacter Reader::read(Content content) {
     require(stringValue(field(field(root, "asset"), "version")) == "2.0", "expected glTF 2.0");
     if (auto required = member(root, "extensionsRequired"))
         require(!length(required), "unsupported required glTF extension");
@@ -578,33 +817,15 @@ GltfCharacter Reader::read() {
     bin = bin.first(size);
 
     GltfCharacter result;
-    Json skeleton{};
+    hierarchy(result);
+    if (member(root, "animations")) animations(result.library);
+    if (content == Content::animations) {
+        require(!result.library.clips.empty(), "empty animation library");
+        return result;
+    }
     if (auto skins = member(root, "skins")) {
-        require(length(skins) == 1, "expected one shared character skin");
         auto skin = item(skins, 0);
         auto joints = field(skin, "joints");
-        require(length(joints) && length(joints) <= 65536, "invalid skin joint count");
-        std::set<unsigned> seen;
-        for (unsigned i = 0; i < length(joints); ++i) {
-            unsigned index = number(item(joints, i));
-            require(seen.insert(index).second, "repeated skin joint");
-            auto node = item(field(root, "nodes"), index);
-            require(!member(node, "matrix") && !member(node, "rotation") &&
-                    !member(node, "scale"), "expected flat translation rig");
-            auto t = member(node, "translation");
-            result.jointOrigins.push_back(t ? triple(t) : glm::vec3(0));
-        }
-        if (auto parent = member(skin, "skeleton")) {
-            const auto index = number(parent);
-            skeleton = item(field(root, "nodes"), index);
-            require(!seen.contains(index) && !member(skeleton, "translation") &&
-                    !member(skeleton, "rotation") && !member(skeleton, "scale") &&
-                    !member(skeleton, "matrix") && !member(skeleton, "mesh"), "expected identity skeleton");
-            auto children = field(skeleton, "children");
-            require(length(children) == length(joints), "incomplete skeleton");
-            for (unsigned i = 0; i < length(children); ++i)
-                require(seen.erase(number(item(children, i))) == 1, "invalid skeleton child");
-        }
         if (auto extras = member(skin, "extras")) {
             if (auto morphs = member(extras, "jointMorphs")) {
                 require(json_object_is_type(morphs, json_type_object) && json_object_object_length(morphs) <= 256,
@@ -621,21 +842,6 @@ GltfCharacter Reader::read() {
                 }
             }
         }
-        if (auto ref = member(skin, "inverseBindMatrices")) {
-            auto obj = accessor(ref);
-            unsigned n = number(field(obj, "count"));
-            require(n == length(joints) && stringValue(field(obj, "type")) == "MAT4" &&
-                    number(field(obj, "componentType")) == f32 && !member(obj, "sparse"),
-                    "expected inverse bind matrices");
-            auto s = stream(obj, n, 16, f32, true);
-            for (unsigned i = 0; i < n; ++i) {
-                glm::mat4 expected(1.f);
-                expected[3] = glm::vec4(-result.jointOrigins[i], 1.f);
-                for (unsigned c = 0; c < 16; ++c)
-                    require(std::abs(s.get(i, c) - expected[c / 4][c % 4]) < 1.e-5f,
-                            "inconsistent bind translation");
-            }
-        }
     }
     auto meshes = field(root, "meshes");
     require(length(meshes), "missing character mesh");
@@ -644,7 +850,6 @@ GltfCharacter Reader::read() {
     if (auto nodes = member(root, "nodes")) {
         for (unsigned i = 0; i < length(nodes); ++i) {
             auto node = item(nodes, i);
-            require(node == skeleton || !member(node, "children"), "expected flat character nodes");
             if (auto mesh = member(node, "mesh")) {
                 require(number(mesh) < length(meshes), "node mesh index out of range");
                 require(!member(node, "translation") && !member(node, "matrix") &&
@@ -685,9 +890,8 @@ GltfCharacter Reader::read() {
     }
     return result;
 }
-} // namespace
 
-GltfCharacter loadGltfCharacter(const std::filesystem::path& path) {
+GltfCharacter load(const std::filesystem::path& path, Content content) {
     const auto file = readFile(path);
     require(little<std::uint32_t>(file.data()) == 0x46546c67 &&
             little<std::uint32_t>(file.data() + 4) == 2 &&
@@ -696,7 +900,16 @@ GltfCharacter loadGltfCharacter(const std::filesystem::path& path) {
     auto root = parseJson(chunk(data, 0x4e4f534a));
     auto bin = chunk(data, 0x004e4942);
     require(data.empty(), "unexpected trailing chunks");
-    return Reader{root.get(), bin, {}}.read();
+    return Reader{root.get(), bin, {}}.read(content);
+}
+} // namespace
+
+GltfCharacter loadGltfCharacter(const std::filesystem::path& path) {
+    return load(path, Content::character);
+}
+
+animation::Library animation::loadLibrary(const std::filesystem::path& path) {
+    return load(path, Content::animations).library;
 }
 
 namespace {

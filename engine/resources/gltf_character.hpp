@@ -1,5 +1,6 @@
 #pragma once
 
+#include "engine/animation/clip.hpp"
 #include "engine/renderer/material.hpp"
 #include "engine/renderer/mesh.hpp"
 #include <filesystem>
@@ -32,8 +33,9 @@ struct GltfPrimitive {
     bool hasNormals{}, hasTangents{};
 };
 struct GltfCharacter {
+    animation::Library library;
     std::vector<GltfPrimitive> primitives;
-    std::vector<glm::vec3> jointOrigins; // Flat bind translations in skin joint order
+    std::vector<glm::vec3> jointOrigins; // Global bind translations in skin joint order
     std::map<std::string, std::vector<glm::vec3>> jointMorphs;
 };
 
