@@ -309,7 +309,7 @@ void main() {
         return;
     }
 #endif
-    vec3 G=unitVector(n), V=unitVector(scene.eye.xyz-world);
+    vec3 G=unitVector(n), V=unitVector(scene.settings.w>0. ? -world : scene.eye.xyz-world);
     vec3 T=unitVector(t.xyz-G*dot(G,t.xyz)), B=cross(G,T)*sign(t.w);
     vec3 L=unitVector(scene.lightDirection.xyz);
     vec3 c=vertexColor*drawData.baseMetal.rgb;

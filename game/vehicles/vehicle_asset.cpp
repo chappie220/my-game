@@ -254,6 +254,19 @@ struct Rig {
             for (auto &p : parts(a.lamps[i]))
                 p.lamp = Lamp(i);
         }
+        // Non-actuated sockets may be nested under static trim only.
+        auto stationary = [&](NodeId node) {
+            for (auto parent = a.nodes[node].parent; parent; parent = a.nodes[*parent].parent) {
+                const auto &n = a.nodes[*parent].name;
+                require(*parent != a.steering && !n.starts_with("wheel_") && !n.starts_with("door_"),
+                        "fixed socket below an actuator");
+            }
+        };
+        for (auto id :
+             {a.cockpit, a.hood, a.cargo, a.interior, a.glass, a.steering, a.screens[0], a.screens[1]})
+            stationary(id);
+        for (auto id : std::span(a.seats).first(s.seatCount))
+            stationary(id);
         unsigned wheels = 0, doors = 0;
         for (auto &node : a.nodes) {
             wheels += node.name.starts_with("wheel_");
@@ -337,6 +350,12 @@ std::shared_ptr<const VehicleAsset> decode(Accessors reader, const physics::vehi
     visit(visit, number(item(roots, 0)), {}, 0);
     rig.start.push_back(car->parts.size());
     rig.bind();
+    // The caller inserts opaque occupants and other scene objects before
+    // submitting the final transparent range.
+    const auto split =
+        std::stable_partition(car->parts.begin(), car->parts.end(),
+                              [](const VehiclePart &part) { return !part.material.blended(); });
+    car->opaqueCount = unsigned(split - car->parts.begin());
     return car;
 }
 } // namespace

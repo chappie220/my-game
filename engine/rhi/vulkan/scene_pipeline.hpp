@@ -8,12 +8,13 @@
 #include <stdexcept>
 
 namespace omg::scene_detail {
-enum class Variant { Standard, Cutout, CutoutReverse, CutoutShadow, StrandFringe, Interior, InteriorTransition, Glass, Overlay, DepthPost };
+enum class Variant { Standard, Cutout, CutoutReverse, CutoutShadow, StrandFringe, Interior, InteriorTransition,
+                     Glass, GlassReverse, Overlay, DepthPost };
 inline VkPipeline makePipeline(VkDevice device, VkPipelineLayout layout, VkFormat color, PassId pass,
                                bool reverse = false, bool transition = false,
                                Variant variant = Variant::Standard, bool skinned = false) {
     const bool overlay = variant == Variant::Overlay;
-    const bool glass = variant == Variant::Glass;
+    const bool glass = variant == Variant::Glass || variant == Variant::GlassReverse;
     const bool fringe = variant == Variant::StrandFringe;
     const bool tone = pass == PassId::Tone;
     const bool triangle = pass == PassId::Triangle || tone;
@@ -107,6 +108,7 @@ inline VkPipeline makePipeline(VkDevice device, VkPipelineLayout layout, VkForma
     VkPipelineRasterizationStateCreateInfo raster{};
     raster.sType = VK_STRUCTURE_TYPE_PIPELINE_RASTERIZATION_STATE_CREATE_INFO;
     raster.polygonMode = VK_POLYGON_MODE_FILL;
+    raster.cullMode = VK_CULL_MODE_NONE;
     raster.lineWidth = 1.f;
     // Cover the depth gradient across the sliding 3x3 PCF footprint.
     raster.depthBiasEnable = shadow;
@@ -180,14 +182,15 @@ struct Pipelines {
     VkPipeline triangle{}, opaque{}, reversed{}, shadow{}, tone{};
     VkPipeline transition{}, transitionReverse{}, transitionShadow{};
     VkPipeline cutout{}, cutoutReverse{}, cutoutShadow{}, strandFringe{};
-    VkPipeline interior{}, interiorTransition{}, glazing{}, overlay{}, walkTone{};
+    VkPipeline interior{}, interiorTransition{}, glazing{}, glazingReverse{}, overlay{}, walkTone{};
     explicit Pipelines(VkDevice dev) : device(dev) {}
     Pipelines(const Pipelines &) = delete;
     ~Pipelines() {
         for (const auto &[_, pipeline] : skin)
             vkDestroyPipeline(device, pipeline, nullptr);
         for (auto p : {triangle, opaque, reversed, shadow, tone, transition, transitionReverse, transitionShadow,
-                       cutout, cutoutReverse, cutoutShadow, strandFringe, interior, interiorTransition, glazing, overlay, walkTone})
+                       cutout, cutoutReverse, cutoutShadow, strandFringe, interior, interiorTransition,
+                       glazing, glazingReverse, overlay, walkTone})
             vkDestroyPipeline(device, p, nullptr);
     }
     VkPipeline skinPipeline(VkPipelineLayout layout, VkFormat format, SkinKey key) {
@@ -206,6 +209,7 @@ struct Pipelines {
         case Variant::Overlay: return overlay;
         case Variant::DepthPost: return walkTone;
         case Variant::Glass: return glazing;
+        case Variant::GlassReverse: return glazingReverse;
         case Variant::Interior: return interior;
         case Variant::InteriorTransition: return interiorTransition;
         case Variant::Standard: break;
@@ -219,7 +223,8 @@ struct Pipelines {
             bool display = variant == Variant::Overlay || variant == Variant::DepthPost;
             auto pass = display ? PassId::Tone : variant == Variant::CutoutShadow ? PassId::Shadow : PassId::Opaque;
             slot = makePipeline(device, layout, display ? format : hdrFormat, pass,
-                                variant == Variant::CutoutReverse, false, variant);
+                                variant == Variant::CutoutReverse || variant == Variant::GlassReverse,
+                                false, variant);
         }
     }
     void rebuild(VkPipelineLayout layout, VkFormat format) {
@@ -238,6 +243,7 @@ struct Pipelines {
         if (interior) next.ensure(layout, format, Variant::Interior);
         if (interiorTransition) next.ensure(layout, format, Variant::InteriorTransition);
         if (glazing) next.ensure(layout, format, Variant::Glass);
+        if (glazingReverse) next.ensure(layout, format, Variant::GlassReverse);
         if (overlay) next.ensure(layout, format, Variant::Overlay);
         if (walkTone) next.ensure(layout, format, Variant::DepthPost);
         for (const auto &[key, _] : skin)
@@ -251,6 +257,7 @@ struct Pipelines {
         std::swap(interior, next.interior);
         std::swap(interiorTransition, next.interiorTransition);
         std::swap(glazing, next.glazing);
+        std::swap(glazingReverse, next.glazingReverse);
         std::swap(overlay, next.overlay);
         std::swap(transition, next.transition);
         std::swap(transitionReverse, next.transitionReverse);

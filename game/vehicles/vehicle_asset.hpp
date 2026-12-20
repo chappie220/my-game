@@ -38,6 +38,7 @@ struct VehicleAsset {
     physics::vehicle::VehicleSpec spec;
     std::vector<VehicleNode> nodes;
     std::vector<VehiclePart> parts;
+    unsigned opaqueCount;
     NodeId chassis, glass, interior, steering, cockpit, hood, cargo;
     std::array<NodeId, 2> screens;
     std::array<NodeId, physics::vehicle::maxSeats> seats{};

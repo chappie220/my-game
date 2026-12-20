@@ -101,8 +101,8 @@ struct Scene::Impl {
             for (auto &d : frame.draws) {
                 if (!d.visible && !(d.castsShadow && frame.shadows)) continue;
                 d.material.validate();
-                if (d.material.model != Material::Model::Standard &&
-                    (frame.reverseNear > 0 || (d.material.blended() && d.castsShadow)))
+                if ((frame.reverseNear > 0 && d.material.model != Material::Model::Standard &&
+                     d.material.model != Material::Model::Glass) || (d.material.blended() && d.castsShadow))
                     throw std::invalid_argument("unsupported interior draw");
                 if (!(d.coverage.lower >= 0 && d.coverage.lower <= d.coverage.upper && d.coverage.upper <= 1) ||
                     (d.coverage.region != Coverage::Region::Everywhere &&

@@ -19,9 +19,9 @@ using namespace scene_detail;
 
 // Fully opaque furniture and walls can reject hidden fragments before
 // evaluating the room lights. Only fades and glass need the coverage test.
-Variant interiorVariant(const Draw &draw) {
+Variant interiorVariant(const Draw &draw, bool reverse) {
     if (draw.material.blended())
-        return Variant::Glass;
+        return reverse ? Variant::GlassReverse : Variant::Glass;
     return draw.coverage.full() ? Variant::Interior : Variant::InteriorTransition;
 }
 
@@ -255,7 +255,7 @@ struct SceneGpu::Impl {
                         variant = shadowPass ? Variant::CutoutShadow
                             : draw.strandFringe ? Variant::StrandFringe : Variant::Cutout;
                     else if (!shadowPass && m.model != Material::Model::Standard)
-                        variant = interiorVariant(draw);
+                        variant = interiorVariant(draw, frame.reverseNear > 0);
                     pipeline = pipelines.skinPipeline(bindings.layout, format,
                         {pass, !shadowPass && frame.reverseNear > 0, !draw.coverage.full(), variant});
                 } else if (cutout)
@@ -263,7 +263,7 @@ struct SceneGpu::Impl {
                                : shadowPass ? pipelines.cutoutShadow
                                : frame.reverseNear > 0 ? pipelines.cutoutReverse : pipelines.cutout;
                 else if (!shadowPass && m.model != Material::Model::Standard)
-                    pipeline = pipelines.optionalPipeline(interiorVariant(draw));
+                    pipeline = pipelines.optionalPipeline(interiorVariant(draw, frame.reverseNear > 0));
                 if (bound != pipeline) {
                     vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, pipeline);
                     bound = pipeline;
@@ -430,11 +430,11 @@ struct SceneGpu::Impl {
                         pipelines.ensure(bindings.layout, format, Variant::CutoutShadow);
                 }
                 if (draw.material.model != Material::Model::Standard) {
-                    const bool blended = draw.material.blended();
-                    if (frame.reverseNear > 0 || (blended && draw.castsShadow))
+                    if ((frame.reverseNear > 0 && draw.material.model != Material::Model::Glass) ||
+                        (draw.material.blended() && draw.castsShadow))
                         throw std::invalid_argument("unsupported interior draw");
                     if (draw.visible && !draw.jointCount)
-                        pipelines.ensure(bindings.layout, format, interiorVariant(draw));
+                        pipelines.ensure(bindings.layout, format, interiorVariant(draw, frame.reverseNear > 0));
                 }
                 const auto *mesh = &pin(draw.mesh);
                 validateSkin(draw, frame.joints.size());
