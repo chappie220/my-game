@@ -104,6 +104,9 @@ class StaticTable {
   public:
     StaticTable(Grid, std::size_t retireCapacity);
     StaticTable(PlanetCover, std::size_t retireCapacity);
+    // Supplemental slots follow the cone catalog. They may straddle faces and
+    // overlap the terrain, but can never satisfy missing terrain coverage.
+    StaticTable(PlanetCover, std::size_t retireCapacity, std::size_t supplementalSlots);
     ~StaticTable();
     StaticTable(const StaticTable &) = delete;
     StaticTable &operator=(const StaticTable &) = delete;

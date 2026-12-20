@@ -11,10 +11,13 @@ struct SurfaceInput {
     float paceSpeed = physics::LocomotionConfig{}.jog;
 };
 
+enum class LandingCargo { supplies, none };
+
 class PlanetPhysics {
   public:
-    PlanetPhysics(const Definition &, const TileStream &, const Hit &ground, glm::dvec3 facing);
-    void sync(const TileStream &stream) { terrain_.sync(stream); }
+    PlanetPhysics(const Definition &, const TileStream &, const Hit &ground, glm::dvec3 facing,
+                  RoadCover = {}, LandingCargo = LandingCargo::supplies);
+    void sync(const TileStream &, RoadCover = {});
     physics::CharacterStepStatus step(const SurfaceInput &);
     const physics::CharacterPose &current() const { return actor_.controller().current(); }
     const physics::rigid::World &world() const { return world_; }

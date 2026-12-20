@@ -2,6 +2,7 @@
 #include "engine/physics/terrain_cook.hpp"
 
 #include <algorithm>
+#include <bit>
 #include <set>
 #include <stdexcept>
 
@@ -62,17 +63,29 @@ struct Region {
     r::PagePair pages;
     Chunks mounted;
 
-    Region(std::uint64_t world, const std::set<Patch> &patches) : pages(patches.size() * 2) {
+    std::vector<Chunk> roads;
+    std::vector<r::Slot> roadSlots;
+
+    Region(std::uint64_t world, const std::set<Patch> &patches, std::size_t count = 0)
+        : pages((patches.size() + count) * 2), roadSlots(count) {
         std::vector<r::ChunkKey> catalog;
         catalog.reserve(patches.size());
         for (const auto &p : patches) {
             slots.emplace(p, r::Slot{std::uint32_t(catalog.size()), 1});
             catalog.push_back(key(world, p));
         }
-        table = std::make_unique<r::StaticTable>(r::PlanetCover{{}, catalog}, catalog.size());
+        for (std::size_t i = 0; i < count; ++i)
+            roadSlots[i] = {std::uint32_t(catalog.size() + i), 1};
+        table = std::make_unique<r::StaticTable>(r::PlanetCover{{}, catalog}, catalog.size() + count, count);
     }
 
-    void replace(Chunks next, std::uint64_t epoch) {
+    void replace(Chunks next, std::span<const Chunk> layers, std::uint64_t epoch) {
+        // Stable traversal order even when worker completions arrive out of order.
+        std::vector<Chunk> incoming(layers.begin(), layers.end());
+        const auto object = [](const Chunk &c) { return c->key.object; };
+        std::ranges::sort(incoming, {}, object);
+        if (std::ranges::adjacent_find(incoming, {}, object) != incoming.end())
+            throw std::logic_error("duplicate highway collision object");
         std::vector<r::Command> batch;
         for (const auto &[p, chunk] : mounted) {
             const auto it = next.find(p);
@@ -89,6 +102,17 @@ struct Region {
                 ++slot.generation;
             batch.emplace_back(r::Mount{slot, chunk});
         }
+        auto nextSlots = roadSlots;
+        for (std::size_t i = 0; i < std::max(roads.size(), incoming.size()); ++i) {
+            if (i < roads.size()) {
+                if (i < incoming.size() && roads[i] == incoming[i])
+                    continue;
+                batch.emplace_back(r::Unmount{nextSlots[i], roads[i]->key});
+                ++nextSlots[i].generation;
+            }
+            if (i < incoming.size())
+                batch.emplace_back(r::Mount{nextSlots[i], incoming[i]});
+        }
         if (batch.empty())
             return;
         if (r::seal(pages, {epoch, epoch, batch}) != r::Publish::accepted ||
@@ -99,6 +123,8 @@ struct Region {
             ++slots.at({{k.face, k.level, k.x, k.y}, k.stitch}).generation;
         }
         mounted = std::move(next);
+        roads = std::move(incoming);
+        roadSlots = std::move(nextSlots);
         table->reclaim();
     }
 };
@@ -112,7 +138,8 @@ struct PlanetCollision::Impl {
     const std::string definition;
     const dit::Effort effort;
     const TileStream *owner{};
-    std::uint64_t epoch{};
+    std::optional<std::uint64_t> terrainEpoch;
+    std::uint64_t publication{};
     std::size_t cooks{};
     std::unique_ptr<Region> region;
     // Only the last two published sets retain cooked resources.
@@ -122,9 +149,10 @@ struct PlanetCollision::Impl {
 PlanetCollision::PlanetCollision(const Definition &def) : impl_(std::make_unique<Impl>(def)) {}
 PlanetCollision::~PlanetCollision() = default;
 std::size_t PlanetCollision::cooks() const { return impl_->cooks; }
+bool PlanetCollision::awaitingRoads() const { return !impl_->terrainEpoch; }
 r::StaticView PlanetCollision::view() const { return impl_->region->table->view(); }
 
-void PlanetCollision::sync(const TileStream &stream) {
+void PlanetCollision::sync(const TileStream &stream, RoadCover cover) {
     auto &x = *impl_;
     if (!x.owner) {
         const auto &definition = stream.definition();
@@ -134,8 +162,17 @@ void PlanetCollision::sync(const TileStream &stream) {
     } else if (x.owner != &stream) {
         throw std::invalid_argument("planetary collision belongs to another stream");
     }
+    if (cover.pending) {
+        if (x.terrainEpoch) {
+            auto prior = x.region->mounted;
+            x.region->replace({}, {}, ++x.publication);
+            x.previous = std::move(prior);
+            x.terrainEpoch.reset();
+        }
+        return;
+    }
     const auto epoch = stream.stats().epoch;
-    if (epoch == x.epoch)
+    if (epoch == x.terrainEpoch && std::ranges::is_permutation(x.region->roads, cover.chunks))
         return;
 
     Chunks next;
@@ -162,15 +199,17 @@ void PlanetCollision::sync(const TileStream &stream) {
     }
 
     auto prior = x.region->mounted;
-    if (std::ranges::all_of(next, [&](const auto &entry) { return x.region->slots.contains(entry.first); })) {
-        x.region->replace(std::move(next), epoch);
+    if (cover.chunks.size() <= x.region->roadSlots.size() &&
+        std::ranges::all_of(next, [&](const auto &entry) { return x.region->slots.contains(entry.first); })) {
+        x.region->replace(std::move(next), cover.chunks, ++x.publication);
     } else {
         // Build the new index out of sight, then replace it at the frame barrier.
-        auto replacement = std::make_unique<Region>(x.world, directory(next));
-        replacement->replace(std::move(next), epoch);
+        const auto count = std::max(x.region->roadSlots.size(), std::bit_ceil(cover.chunks.size()));
+        auto replacement = std::make_unique<Region>(x.world, directory(next), count);
+        replacement->replace(std::move(next), cover.chunks, ++x.publication);
         x.region = std::move(replacement);
     }
     x.previous = std::move(prior);
-    x.epoch = epoch;
+    x.terrainEpoch = epoch;
 }
 } // namespace omg::planet

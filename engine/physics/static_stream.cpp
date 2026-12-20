@@ -160,6 +160,12 @@ struct StaticTable::Impl {
     std::optional<Grid> grid;
     D center{};
     std::vector<Cone> cones;
+    std::size_t supplemental{};
+    Tick supplementalEpoch{};
+
+    std::span<const Entry> layers() const {
+        return std::span{slots}.last(supplemental);
+    }
 
     // Unseen cells, including those just outside this window, have a
     // table-local grid key. Preserve signed cell coordinates in the bit fields.
@@ -188,13 +194,15 @@ struct StaticTable::Impl {
                     slots[index({x, y, z})].key = gridKey({x, y, z});
     }
     Index index(glm::uvec3 p) const { return p.x + grid->counts.x * (p.y + grid->counts.y * p.z); }
-    explicit Impl(PlanetCover cover, std::size_t capacity)
-        : slots(cover.catalog.size()), retired(capacity), center(cover.center) {
-        if (!capacity || cover.catalog.empty() || cover.catalog.size() >= none || !finite(center))
+    Impl(PlanetCover cover, std::size_t capacity, std::size_t extras)
+        : retired(capacity), center(cover.center), supplemental(extras) {
+        if (!capacity || cover.catalog.empty() || extras >= none ||
+            cover.catalog.size() >= none - extras || !finite(center))
             throw std::invalid_argument("invalid planet cover");
+        slots.resize(cover.catalog.size() + extras);
         for (Index face = 0; face < 6; ++face)
             cones.emplace_back(ChunkKey{cover.catalog.front().world, 0, face, 0, 0, 0, 0}, none);
-        for (Index slot = 0; slot < slots.size(); ++slot) {
+        for (Index slot = 0; slot < cover.catalog.size(); ++slot) {
             const auto key = cover.catalog[slot];
             planet::Tile{key.face, key.level, key.x, key.y}.validate();
             if (key.world != cover.catalog.front().world)
@@ -309,7 +317,10 @@ struct StaticTable::Impl {
 StaticTable::StaticTable(Grid grid, std::size_t capacity) : impl_(std::make_unique<Impl>(grid, capacity)) {
 }
 StaticTable::StaticTable(PlanetCover cover, std::size_t capacity)
-    : impl_(std::make_unique<Impl>(cover, capacity)) {
+    : StaticTable(cover, capacity, 0) {
+}
+StaticTable::StaticTable(PlanetCover cover, std::size_t capacity, std::size_t extras)
+    : impl_(std::make_unique<Impl>(cover, capacity, extras)) {
 }
 StaticTable::~StaticTable() {
     assert(!impl_->readers.load());
@@ -373,6 +384,8 @@ Commit commit(StaticTable &table, PagePair &pair, Tick tick) {
         if (m) {
             if (e.node != none && e.key != m->chunk->key)
                 return Commit::superseded;
+            if (!x.grid && m->chunk->key.world != x.cones.front().key.world)
+                throw std::invalid_argument("static geometry belongs to another planet");
             if (x.grid) {
                 const auto &g = *x.grid;
                 const Index xy = g.counts.x * g.counts.y;
@@ -424,6 +437,8 @@ Commit commit(StaticTable &table, PagePair &pair, Tick tick) {
         e.key = e.stagedKey;
         if (e.node != none)
             x.publishCone(e.node);
+        else if (!x.grid)
+            x.supplementalEpoch = page.epoch;
     }
     x.epoch = page.epoch;
     x.tail.store(tail, std::memory_order_release);
@@ -455,6 +470,10 @@ Tick StaticView::epoch() const {
 }
 
 bool StaticView::unchanged(const Sweep &s, Tick since) const {
+    // A removed span no longer has bounds here. Invalidate saved contacts on
+    // every supplemental publication, including a last-page unmount.
+    if (owner_.impl_->supplementalEpoch > since)
+        return false;
     auto stable = [since](const Entry &e) { return e.chunk && e.changed <= since; };
     return owner_.impl_->query(glm::min(s.start, s.end) - double(s.radius),
                                glm::max(s.start, s.end) + double(s.radius), stable);
@@ -485,6 +504,11 @@ void StaticView::visit(D lo, D hi, void *context, Visitor callback) const {
     };
     if (!owner_.impl_->query(lo, hi, visitChunk))
         throw std::logic_error("triangle query outside ready coverage");
+    for (const auto &e : owner_.impl_->layers()) {
+        if (e.chunk && !glm::any(glm::lessThan(e.chunk->hi, lo)) &&
+            !glm::any(glm::greaterThan(e.chunk->lo, hi)))
+            visitChunk(e);
+    }
 }
 
 void StaticTable::Impl::gridRay(RaySearch &s, glm::uvec3 low, glm::uvec3 high, Interval range) const {
@@ -583,6 +607,9 @@ RayResult StaticTable::Impl::search(const WorldRay &ray, double radius) const {
         }
     } else {
         planetRay(s, 0, 6, range);
+        for (const auto &e : layers())
+            if (e.chunk)
+                s.test(e, range);
     }
     if (s.missing && (!s.hit || s.firstUnknown <= s.hit->distance))
         return *s.missing;

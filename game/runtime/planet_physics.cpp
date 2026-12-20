@@ -31,17 +31,20 @@ r::Body crate(unsigned index, p::Pose pose, V velocity = {}, V spin = {}) {
 }
 } // namespace
 
-PlanetPhysics::PlanetPhysics(const Definition &definition, const TileStream &stream, const Hit &ground, D facing)
+PlanetPhysics::PlanetPhysics(const Definition &definition, const TileStream &stream, const Hit &ground, D facing,
+                             RoadCover roads, LandingCargo cargo)
     : definition_(definition), terrain_(definition),
       world_(2, {256, 1024, 3072, 64}, {ground.position, Tangent::at(ground.position).axes}),
       actor_(10, touchdown(definition, ground, facing)) {
-    terrain_.sync(stream);
+    terrain_.sync(stream, roads);
     world_.execution({1, true});
     const auto scene = view();
     const auto &pose = current();
     committed_.previous = committed_.current = pose;
     publish();
 
+    if (cargo == LandingCargo::none)
+        return;
     const D up = unitDirection(pose.foot), front(pose.forward), left = glm::cross(up, front);
     // Align each case with the actual triangle under its centre. Keep the
     // load in the landing zone rather than creating new props while walking.
@@ -88,18 +91,17 @@ void PlanetPhysics::maintainBubble(const r::StaticView &scene) {
     }
 }
 
+void PlanetPhysics::sync(const TileStream &stream, RoadCover roads) {
+    terrain_.sync(stream, roads);
+    // Creation and retirement own shape buffers. Keep them on the resource
+    // side of the fixed step and retain deferred pushes across a freeze.
+    if (!roads.pending)
+        maintainBubble(view());
+}
+
 p::CharacterStepStatus PlanetPhysics::step(const SurfaceInput &input) {
     const auto scene = view();
-    for (const auto &request : requests_) {
-        const auto status = world_.impulseAt(request.target, request.impulse, request.point);
-        if (status != r::ImpulseStatus::applied)
-            throw std::logic_error("unexpected supply case generation or motion");
-        ++pushes_;
-    }
-    requests_ = {};
-    maintainBubble(scene);
-    const auto step = world_.step(gravity_, scene);
-    if (step.status == r::Status::waitingForCoverage) {
+    const auto freeze = [&] {
         committed_.previous = committed_.current;
         committed_.appliedYaw = 0;
         committed_.action = p::Action::none;
@@ -107,7 +109,27 @@ p::CharacterStepStatus PlanetPhysics::step(const SurfaceInput &input) {
         committed_.deck.reset();
         publish();
         return p::CharacterStepStatus::waitingForCoverage;
+    };
+    if (terrain_.awaitingRoads()) {
+        // An empty road/terrain transaction also collapses the rigid
+        // interpolation interval without applying an outstanding impulse.
+        if (!world_.snapshot().bodies.empty()) {
+            const auto result = world_.step(gravity_, scene);
+            if (result.status != r::Status::waitingForCoverage)
+                throw std::logic_error("partial planetary coverage at player");
+        }
+        return freeze();
     }
+    for (const auto &request : requests_) {
+        const auto status = world_.impulseAt(request.target, request.impulse, request.point);
+        if (status != r::ImpulseStatus::applied)
+            throw std::logic_error("unexpected supply case generation or motion");
+        ++pushes_;
+    }
+    requests_ = {};
+    const auto step = world_.step(gravity_, scene);
+    if (step.status == r::Status::waitingForCoverage)
+        return freeze();
     if (step.status != r::Status::advanced)
         throw std::runtime_error("planetary rigid solver budget exhausted");
 
@@ -128,7 +150,8 @@ p::CharacterStepStatus PlanetPhysics::step(const SurfaceInput &input) {
     move.swimVertical = float(input.ascend) - float(input.crouch);
     const float height = pose.stance == p::Stance::standing ? 1.80f : 1.15f;
     p::LocomotionEnvironment env;
-    env.water = [&](D foot, V up, std::uint64_t) { return waterAt(definition_, scene, foot, up, height); };
+    auto water = [&](D foot, V up, std::uint64_t) { return waterAt(definition_, scene, foot, up, height); };
+    env.water = std::ref(water);
     const auto motion = actor_.step(scene, world_, gravity_, env, move);
     const auto status = motion.movement.status;
     rejection_ = motion.movement.rejection;
