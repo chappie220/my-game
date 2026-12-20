@@ -322,7 +322,7 @@ void audit(const walkable::XiangzhouSite &site, const city::Lease &lease,
     const auto &lot=*std::ranges::find(survey.parcels,b.parcel,&city::Parcel::id);
     auto frontage=garden(p,b,lot,*survey.grid,296.15,survey.site.wetness);
     for (const auto &step:p.surfaces) {
-      if (step.lo.y>=0.) continue;
+      if (step.hi.y>0.) continue;
       for (const auto &box:frontage.obstacles)
         ASSERT_FALSE(intersects(box,step)) << "frontage intersects entry stair";
     }

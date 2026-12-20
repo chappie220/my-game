@@ -291,7 +291,9 @@ Fitout garden(const Plan &p, const Building &b, const Parcel &parcel,
   double clearLo = std::min({access.x, court.start.x, door.x}) - 1.19;
   double clearHi = std::max({access.x, court.start.x, door.x}) + 1.19;
   for (const auto &t : p.surfaces) {
-    if (t.lo.y >= 0.) continue;
+    // Upper slab edges can round just below local y=0. Only exterior
+    // treads end on or in front of the threshold.
+    if (t.hi.y > 0.) continue;
     toe = std::min(toe, t.lo.y);
     // Industrial jambs and their treads extend beyond the pedestrian strip.
     // Keep the same side clearance as the original residential nosing.
