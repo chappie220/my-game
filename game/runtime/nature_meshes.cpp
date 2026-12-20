@@ -3,6 +3,7 @@
 #include <cassert>
 #include <cmath>
 #include <numbers>
+#include <span>
 
 namespace omg::env {
 namespace {
@@ -508,6 +509,26 @@ struct Strata {
     unsigned flakes;
 };
 
+#include "assets/nature/rock_07.inc"
+
+void scannedBoulder(Model &m, bool fine) {
+    using Rows = std::span<const int16_t[11]>;
+    const auto vertices = fine ? Rows(rockFine) : Rows(rockFar);
+    const auto start = m.next();
+    for (const auto &packed : vertices) {
+        const auto triplet = [&](unsigned i) { return V(packed[i], packed[i+1], packed[i+2])/30000.f; };
+        const auto p = triplet(0), n = glm::normalize(triplet(3)), t = triplet(6);
+        const auto uv = glm::vec2(.5f) + glm::vec2(packed[9], packed[10])/30000.f;
+        const V color(.66f+.34f*glm::smoothstep(-.01f,.39f,p.y));
+        m.mesh.vertices.push_back({p,n,color,{0,.5f},uv,{glm::normalize(t-glm::dot(t,n)*n),1}});
+    }
+    const auto indices = fine ? std::span<const uint16_t>(rockFineIndices)
+                              : std::span<const uint16_t>(rockFarIndices);
+    auto &part = m.indices[unsigned(Surface::granite)];
+    for (auto i : indices)
+        part.push_back(start+i);
+}
+
 // Granite, jointed crag, mossy block, water-worn cobble, mossy shelf, reef fins.
 constexpr Strata strata[] = {
     {{.68f,.55f,.57f}, .91f,.19f,-.14f,1},
@@ -519,6 +540,10 @@ constexpr Strata strata[] = {
 };
 
 void outcrop(Model &m, bool large, bool fine, unsigned variant) {
+    if (large && variant == 1) {
+        scannedBoulder(m,fine);
+        return;
+    }
     const auto [axes, phase, rounding, shear, flakes] = strata[variant];
     const bool coast = variant == 3 || variant == 5 || (variant == 0 && !large);
     const auto surface = coast ? Surface::coastal : Surface::granite;
