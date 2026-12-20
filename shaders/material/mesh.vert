@@ -35,14 +35,19 @@ void main() {
     vec4 relative = model * vec4(local, 1);
     relative.xyz += plantMotion(model,local,legacyMetalRough);
     mat3 basis = mat3(model);
-#ifdef OMG_SKIN
-    // The inverse transpose of the product handles both blended joints
-    // and non-uniform instance transforms with a single inverse.
-    basis *= mat3(skin);
-#endif
     world = relative.xyz;
-    n = transpose(inverse(basis)) * normal;
-    t = vec4(basis * tangent.xyz, tangent.w * sign(determinant(basis)));
+#ifdef OMG_SKIN
+    // Match the CPU vertex frame before interpolation. A blend of rotations
+    // can scale normals and tangents even if each joint is rigid.
+    mat3 linear = mat3(skin);
+    vec3 localNormal = normalize(transpose(inverse(linear)) * normal);
+    vec4 localTangent = vec4(normalize(linear * tangent.xyz), tangent.w * sign(determinant(linear)));
+#else
+    vec3 localNormal = normal;
+    vec4 localTangent = tangent;
+#endif
+    n = transpose(inverse(basis)) * localNormal;
+    t = vec4(basis * localTangent.xyz, localTangent.w * sign(determinant(basis)));
     vertexColor = albedo;
     surfaceData = legacyMetalRough;
     texCoord = uv;

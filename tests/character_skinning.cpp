@@ -2,6 +2,7 @@
 #include "game/character/model.hpp"
 
 #include <gtest/gtest.h>
+#include <iomanip>
 #include <iostream>
 #include <limits>
 
@@ -79,7 +80,7 @@ TEST(CharacterSkinning, PaletteMatchesEveryVertexAcrossProfilesAndPoses) {
             }
         }
     }
-    std::cout << "CharacterSkinning vertices=" << compared << " max_position_m=" << maxPosition
+    std::cout << std::setprecision(9) << "CharacterSkinning vertices=" << compared << " max_position_m=" << maxPosition
               << " min_normal_dot=" << minNormal << " min_tangent_dot=" << minTangent << '\n';
     EXPECT_GT(compared, 0u);
     EXPECT_LT(maxPosition, 1.e-4f);
