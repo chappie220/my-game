@@ -82,6 +82,9 @@ TEST(VehiclePresentation, ThreeRigsHaveRealCabinGlassAndSharedScans) {
         EXPECT_GE(seats, s.seatCount);
         EXPECT_TRUE(clearcoat);
         EXPECT_GE(glass, s.doorCount + 1);
+        EXPECT_EQ(a.opaqueCount + glass, a.parts.size());
+        for (unsigned i = 0; i < a.parts.size(); ++i)
+            ASSERT_EQ(a.parts[i].material.blended(), i >= a.opaqueCount);
         for (unsigned i = 0; i < s.count; ++i) {
             const auto &w = s.wheels[i];
             const auto pivot = a.socket(a.wheels[i].pivot);
@@ -237,6 +240,14 @@ TEST(VehiclePresentation, MovingPivotsLightsAndMetrePrecision) {
             const auto &door = spec.doors[i];
             auto actual = relative * m[a->doors[i]];
             EXPECT_LT(glm::distance(xyz(actual), door.hinge), .00001);
+            for (auto &part : a->parts)
+                if (part.node == a->doors[i] || part.node == a->sideGlass[i]) {
+                    for (auto &vert : part.mesh->vertices) {
+                        auto offset = xyz(a->nodes[part.node].bind, vert.position) - door.hinge;
+                        ASSERT_LE(-offset.x, door.length + .006f);
+                        ASSERT_LE(std::abs(offset.z), door.height * .5f + .006f);
+                    }
+                }
             auto q = glm::angleAxis(.5f * door.angle, door.axis);
             auto glass = a->sideGlass[i];
             auto pane = std::ranges::find(a->parts, glass, &v::VehiclePart::node);
@@ -289,66 +300,74 @@ TEST(VehiclePresentation, MovingPivotsLightsAndMetrePrecision) {
 }
 TEST(VehiclePresentation, SeatedPaletteBetweenHeadlinerAndFootwell) {
     character::Model model;
-    const character::Profile profile{};
-    v::SeatedDriver driver(model, profile);
-    const auto parts = model.bind(profile);
-    float crown = -10, sole = 10;
-    for (auto &part : parts) {
-        auto &mesh = part.mesh;
-        ASSERT_EQ(mesh.jointCount, 45u);
-        for (unsigned i = 0; i < mesh.vertices.size(); ++i) {
-            auto &skin = mesh.skin[i];
-            M blend(0);
-            for (int j = 0; j < 4; ++j)
-                blend += skin.weights[j] * driver.joints[skin.joints[j]];
-            V p = xyz(driver.hipFromModel * blend, mesh.vertices[i].position);
-            crown = std::max(crown, p.z);
-            sole = std::min(sole, p.z);
+    for (int style = -1; style <= character::maximum(character::Field::hair); ++style) {
+        SCOPED_TRACE(style);
+        character::Profile profile{};
+        if (style >= 0) {
+            profile.values[unsigned(character::Field::height)] = 10;
+            profile.values[unsigned(character::Field::hair)] = style;
+            profile.values[unsigned(character::Field::gender)] = 10;
         }
-    }
-    for (auto [file, make] : models) {
-        auto spec = make();
-        auto a = v::VehicleAsset::load(v::vehicleDirectory() / file, spec);
-        v::VehiclePresentation view(a);
-        auto s = rest(spec);
-        view.update(s, s, 1, {}, Mode::Cockpit);
-        EXPECT_FALSE(view.driver(driver));
-        s.seats[0] = {82, k::OccupantState::Seated, 0};
-        view.update(s, s, 1, {}, Mode::Cockpit);
-        const auto binding = view.driver(driver).value();
-        const auto at = xyz(binding * glm::inverse(driver.hipFromModel));
-        EXPECT_LT(glm::distance(at, spec.seats[0].position), .00001f);
-        float roof = 100, floor = -100;
-        // Intersect the real cabin triangles above the hip and below the shoes.
-        for (const auto &part : a->parts)
-            if (part.node == a->interior) {
-                auto &m = *part.mesh;
-                for (unsigned i = 0; i < m.indices.size(); i += 3) {
-                    auto vertex = [&](unsigned k) {
-                        return xyz(a->nodes[part.node].bind, m.vertices[m.indices[i + k]].position);
-                    };
-                    const V p = vertex(0), q = vertex(1) - p, r = vertex(2) - p;
-                    const glm::mat2 xy{glm::vec2(q), glm::vec2(r)};
-                    if (std::abs(glm::determinant(xy)) < 1.e-8)
-                        continue;
-                    for (float offset : {0.f, .55f}) {
-                        const auto uv = glm::inverse(xy) * glm::vec2(at + V(offset, 0, 0) - p);
-                        if (uv.x < 0 || uv.y < 0 || uv.x + uv.y > 1)
+        v::SeatedDriver driver(model, profile);
+        const auto parts = model.bind(profile);
+        float crown = -10, sole = 10;
+        for (auto &part : parts) {
+            auto &mesh = part.mesh;
+            ASSERT_EQ(mesh.jointCount, 45u);
+            for (unsigned i = 0; i < mesh.vertices.size(); ++i) {
+                auto &skin = mesh.skin[i];
+                M blend(0);
+                for (int j = 0; j < 4; ++j)
+                    blend += skin.weights[j] * driver.joints[skin.joints[j]];
+                V p = xyz(driver.hipFromModel * blend, mesh.vertices[i].position);
+                crown = std::max(crown, p.z);
+                sole = std::min(sole, p.z);
+            }
+        }
+        for (auto [file, make] : models) {
+            auto spec = make();
+            auto a = v::VehicleAsset::load(v::vehicleDirectory() / file, spec);
+            v::VehiclePresentation view(a);
+            auto s = rest(spec);
+            view.update(s, s, 1, {}, Mode::Cockpit);
+            EXPECT_FALSE(view.driver(driver));
+            s.seats[0] = {82, k::OccupantState::Seated, 0};
+            view.update(s, s, 1, {}, Mode::Cockpit);
+            const auto binding = view.driver(driver).value();
+            const auto at = xyz(binding * glm::inverse(driver.hipFromModel));
+            EXPECT_LT(glm::distance(at, spec.seats[0].position), .00001f);
+            float roof = 100, floor = -100;
+            // Intersect the real cabin triangles above the hip and below the shoes.
+            for (const auto &part : a->parts)
+                if (part.node == a->interior) {
+                    auto &m = *part.mesh;
+                    for (unsigned i = 0; i < m.indices.size(); i += 3) {
+                        auto vertex = [&](unsigned k) {
+                            return xyz(a->nodes[part.node].bind, m.vertices[m.indices[i + k]].position);
+                        };
+                        const V p = vertex(0), q = vertex(1) - p, r = vertex(2) - p;
+                        const glm::mat2 xy{glm::vec2(q), glm::vec2(r)};
+                        if (std::abs(glm::determinant(xy)) < 1.e-8)
                             continue;
-                        const float z = p.z + uv.x * q.z + uv.y * r.z;
-                        if (offset == 0 && z > at.z)
-                            roof = std::min(roof, z);
-                        if (offset > 0 && z < at.z)
-                            floor = std::max(floor, z);
+                        for (float offset : {0.f, .55f}) {
+                            const auto uv = glm::inverse(xy) * glm::vec2(at + V(offset, 0, 0) - p);
+                            if (uv.x < 0 || uv.y < 0 || uv.x + uv.y > 1)
+                                continue;
+                            const float z = p.z + uv.x * q.z + uv.y * r.z;
+                            if (offset == 0 && z > at.z)
+                                roof = std::min(roof, z);
+                            if (offset > 0 && z < at.z)
+                                floor = std::max(floor, z);
+                        }
                     }
                 }
-            }
-        const auto overhead = roof - at.z - crown, under = at.z + sole - floor;
-        EXPECT_LT(roof, 2);
-        EXPECT_GT(floor, -2);
-        EXPECT_GT(overhead, 0);
-        EXPECT_GT(under, 0);
-        std::cout << file << " head_clearance_m=" << overhead << " sole_clearance_m=" << under << '\n';
+            const auto overhead = roof - at.z - crown, under = at.z + sole - floor;
+            EXPECT_LT(roof, 2);
+            EXPECT_GT(floor, -2);
+            EXPECT_GT(overhead, 0);
+            EXPECT_GT(under, 0);
+            std::cout << file << " head_clearance_m=" << overhead << " sole_clearance_m=" << under << '\n';
+        }
     }
 }
 TEST(VehiclePresentation, CommittedTelemetryFollowsDriverAndWaitsForPhysics) {

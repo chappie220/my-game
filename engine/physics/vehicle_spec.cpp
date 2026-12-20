@@ -130,6 +130,16 @@ void validate(const VehicleSpec &s) {
             throw std::invalid_argument("invalid socket");
 }
 
+namespace {
+void passengerDoors(VehicleSpec &s) {
+    // Include the movable upper frame and both lower door trims.
+    for (unsigned i = 0; i < s.doorCount; ++i) {
+        auto &door = s.doors[i];
+        door.hinge.z = .237f;
+        door.height = 1.534f;
+    }
+}
+} // namespace
 VehicleSpec electricSedan() {
     VehicleSpec s;
     for (unsigned i = 0; i < 4; ++i) {
@@ -142,6 +152,7 @@ VehicleSpec electricSedan() {
     s.buoyancy.floodDepth = .42f;
     s.buoyancy.floodSeconds = .45f;
     cabin(s, 2, -.095f, .616f);
+    passengerDoors(s);
     return s;
 }
 VehicleSpec trailSuv() {
@@ -177,6 +188,7 @@ VehicleSpec trailSuv() {
     displacement(s, .48f, 4.35f, -.18f);
     s.buoyancy.intakePoint.z = -.10f;
     cabin(s, 2, -.10f, .611f);
+    passengerDoors(s);
     return s;
 }
 VehicleSpec utilityTruck() {

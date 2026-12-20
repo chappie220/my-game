@@ -92,8 +92,8 @@ def car(suv):
     glass = root.child("glass")
     cabin = root.child("interior")
     axles = (1.36,-1.36)
-    l,w,r,z,travel,roof,floor,hip = ((2.26,.96,.395,-.30,.235,.906,-.645,-.10)
-                                     if suv else (2.12,.89,.335,-.255,.18,.905,-.643,-.095))
+    l,w,r,z,travel,roof,floor,hip = ((2.26,.96,.395,-.30,.235,1.006,-.645,-.10)
+                                     if suv else (2.12,.89,.335,-.255,.18,1.005,-.643,-.095))
     belt = .232 if suv else .193
     bottom = -.51 if suv else -.48
     arch = r+.077
@@ -115,12 +115,15 @@ def car(suv):
             panel(node,s,a,b,w,bottom,belt,axles,z,arch,door=door)
         body(root,-l,end-.006)
         body(root,front+.006,l)
-        root.block("trim",(-.147,s*(w-.077),-.17),(.059,.024,.711))
+        # Solid B pillar between the two 940 mm moving leaves.
+        jamb = front-.94
+        body(root,mid+.006,jamb-.006)
+        root.block("trim",((mid+jamb)*.5,s*(w-.077),-.17),(.14,.024,.711))
         root.block("trim",(0,s*(w-.058),bottom-.028),(1.79,.118,.087),.022)
-        for row,a,b,u,v in [("f",mid+.006,front,mid+.006,front_top),
+        for row,a,b,u,v in [("f",jamb,front,jamb,front_top),
                             ("r",end,mid,end if suv else rear_top,mid)]:
             label=row+side
-            door=root.child(f"door_{label}",(b,s*w,0))
+            door=root.child(f"door_{label}",(b,s*w,.237))
             body(door,a,b,True)
             wind = (base_x-front)/(base_x-front_top)
             if row=="f":
@@ -157,7 +160,8 @@ def car(suv):
         for xb, xt in [(rear_base,rear_top),(base_x,front_top)]:
             root.rod("paint",(xb,s*(w-.054),belt),(xt,s*tw,top),.042,10)
         root.rod("paint",(rear_top,s*tw,top),(front_top,s*tw,top),.044)
-        root.rod("trim",(mid,s*(w-.063),belt),(mid,s*tw,top),.041)
+        root.face("trim",[(mid,s*(w-.046),belt),(jamb+.02,s*(w-.046),belt),
+                          (jamb+.02,s*tw,top),(mid,s*tw,top)],mul(Y,s))
     # Closed roof cross section, dark window seals and rake-specific windscreens.
     root.block("paint",((rear_top+front_top)*.5,0,top),(front_top-rear_top+.046,2*tw,.094),.046)
     cabin.block("lining",((rear_top+front_top)*.5,0,top-.057),(front_top-rear_top,2*tw-.061,.022),.01)
