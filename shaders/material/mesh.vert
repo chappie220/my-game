@@ -61,8 +61,8 @@ void main() {
     texCoord = uv;
     substrate = ecology = vec4(0.);
     if (legacyMetalRough.y >= .996 && legacyMetalRough.y < 1.5 && legacyMetalRough.x >= 0. &&
-        drawData.factors.z <= -2097152.) {
-        uvec2 bits = uvec2(uv);
+        uv.x<0.) {
+        uvec2 bits = uvec2(-1.-uv.x,uv.y);
         texCoord = vec2(bits & 31u) / 16.;
         substrate = chart(bits.x);
         ecology = chart(bits.y);
@@ -72,7 +72,20 @@ void main() {
         substrate.w = (legacyMetalRough.y-1.)*65536.;
         // Separate inland free surfaces BEFORE interpolation. A triangle with
         // one ocean vertex must not leak a barycentric mask onto the beach.
-        surfaceData.x = substrate.w>0. && legacyMetalRough.x>=.5 ? legacyMetalRough.x : 0.;
+        if (drawData.factors.z <= -2097152.)
+            surfaceData.x = substrate.w>0. && legacyMetalRough.x>=.5 ? legacyMetalRough.x : 0.;
+    }
+    // Project the transformed parcel, not each scaled window box. Repeated
+    // panels share the same mortar courses and a matching tangent frame.
+    if (legacyMetalRough.x==-2. && legacyMetalRough.y>=33. && legacyMetalRough.y<=44.) {
+        vec3 localUp=normalize(drawData.model[2].xyz);
+        vec3 direction=normalize(n);
+        vec3 u=abs(dot(direction,localUp))>.999 ? normalize(drawData.model[0].xyz)
+                                                : normalize(cross(localUp,direction));
+        vec3 delta=relative.xyz-drawData.model[3].xyz;
+        texCoord=vec2(dot(delta,u),dot(delta,cross(direction,u)));
+        t=vec4(u,1.);
+        surfaceData.x=max(0.,dot(localUp,delta));
     }
     // Only legacy tiles use the interior projection marker. Authored
     // maps and cutouts use the same mesh UVs as the shadow pass.

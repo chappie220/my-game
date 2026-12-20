@@ -1,4 +1,6 @@
 #include "game/runtime/surface_maps.hpp"
+#include "game/runtime/city_maps.hpp"
+#include <span>
 #include "game/runtime/nature_maps.hpp"
 #include <algorithm>
 #include <cmath>
@@ -297,39 +299,50 @@ Material claddingMap() {
     }
     return f.publish();
 }
+Material atlas(std::span<const char *const> names, unsigned cols) {
+    const unsigned width=cols*side, height=unsigned(names.size())/cols*side;
+    auto sheet = [&](bool color) {
+        return std::make_shared<TextureImage>(width,height,color,false,std::vector<uint8_t>(4*width*height));
+    };
+    auto base=sheet(true), normal=sheet(false), orm=sheet(false);
+    for (unsigned slot=0; slot<names.size(); ++slot) {
+        auto material=planetMaterial(names[slot],side);
+        auto copy = [&](TextureImage &dest,const TextureImage &src) {
+            for (unsigned y=0; y<side; ++y) {
+                auto row=(slot/cols*side+y)*width + slot%cols*side;
+                std::copy_n(src.rgba.data()+4*y*side,4*side,dest.rgba.data()+4*row);
+            }
+        };
+        copy(*base,*material.albedoMap);
+        copy(*normal,*material.normalMap);
+        copy(*orm,*material.ormMap);
+    }
+    Material m;
+    m.roughness=m.albedoWeight=m.normalScale=1.f;
+    m.albedoMap=base;
+    m.normalMap=normal;
+    m.ormMap=orm;
+    m.validate();
+    return m;
+}
 } // namespace
 
 const Material &planetGround() {
-    static const auto atlas = [] {
-        auto sheet = [](bool color) {
-            return std::make_shared<TextureImage>(2 * side, 4 * side, color, false,
-                                                  std::vector<uint8_t>(32 * side * side));
-        };
-        auto base = sheet(true), normal = sheet(false), orm = sheet(false);
-        unsigned slot = 0;
-        // Chart indices match planet_ground.glsl. ORM alpha is linear relief.
-        for (auto name : {"meadow", "forest", "shore", "scree", "loam", "cliff", "snow", "wetSand"}) {
-            auto material = planetMaterial(name, side);
-            auto copy = [&](TextureImage &dest, const TextureImage &src) {
-                for (int y = 0; y < side; ++y) {
-                    auto row = (slot / 2 * side + y) * 2 * side + slot % 2 * side;
-                    std::copy_n(src.rgba.data() + 4 * y * side, 4 * side, dest.rgba.data() + 4 * row);
-                }
-            };
-            copy(*base, *material.albedoMap);
-            copy(*normal, *material.normalMap);
-            copy(*orm, *material.ormMap);
-            ++slot;
-        }
-        Material m;
-        m.roughness = m.albedoWeight = m.normalScale = 1.f;
-        m.albedoMap = base;
-        m.normalMap = normal;
-        m.ormMap = orm;
-        m.validate();
+    constexpr const char *names[]{"meadow","forest","shore","scree","loam","cliff","snow","wetSand"};
+    static const auto value=atlas(names,2);
+    return value;
+}
+
+const Material &cityAtlas() {
+    static const auto value=[] {
+        constexpr const char *names[]{"asphalt","paver","curb","redBrick","greyBrick","cement",
+                                      "limestone","stucco","timber","steel","roofGravel","roofTile"};
+        static_assert(std::size(names)==unsigned(CityMap::roofTile)+1);
+        auto m=atlas(names,4);
+        m.metallic=1.f; // the scan's ORM.B separates painted metal from dielectrics
         return m;
     }();
-    return atlas;
+    return value;
 }
 
 const Material &cladding() {

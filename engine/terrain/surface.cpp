@@ -352,7 +352,9 @@ Terrain buildTerrain(const Definition &world, Patch patch, Survey survey) {
         glm::vec2 uv = glm::vec2(i % stride, i / stride) / float(cells);
         float elevation = float(s.height);
         if (charts) {
-            uv = {chart(i % stride, s.rock, s.soil, s.sand, s.ice),
+            // Negative first coordinate identifies chart payloads even when
+            // the landed district omits distant ground texture bindings.
+            uv = {-1.f-chart(i % stride, s.rock, s.soil, s.sand, s.ice),
                   chart(i / stride, s.gravel, s.vegetation, s.incision, s.snow)};
             // Keep the surface geometry at sea level. The signed bed in the
             // optical band resolves the waterline even on mixed wet triangles.

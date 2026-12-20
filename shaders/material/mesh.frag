@@ -422,6 +422,7 @@ vec3 harborRadiance(vec2 p,float clock,vec3 ray,vec3 sun,vec3 normal,float foam,
 }
 
 #include "material/planet_ground.glsl"
+#include "material/city.glsl"
 
 void main() {
     vec3 geom = unitVector(n);
@@ -460,6 +461,9 @@ void main() {
     }
     // Paving finishes use metric UVs, Planet terrain retains tile UVs
     // for the climate grid and projects the soil in the planet frame.
+    bool urbanPaving = tag>=45 && tag<=50;
+    if (urbanPaving) tag-=34;
+    bool urban = urbanPaving || (tag>=33 && tag<=44);
     bool paved = maps!=0u && tag>=11 && tag<=16;
     bool meadow = paved && tag==15;
     bool concrete = tag==13 || tag==14;
@@ -486,9 +490,18 @@ void main() {
         wall=vec2(dot(facadePosition,T),dot(facadePosition,B));
         uv=wall*.5;
     }
-    vec4 albedoSample = groundPBR ? vec4(vertexColor,1.) : texture(albedoMap, uv);
-    vec4 orm = !groundPBR && (maps & 4u) != 0u ? texture(ormMap,uv) : vec4(1.);
-    vec3 mapped = groundPBR ? vec3(0.,0.,1.) : texture(normalMap,uv).xyz * 2. - 1.;
+    vec4 albedoSample = (groundPBR || urban) ? vec4(vertexColor,1.) : texture(albedoMap, uv);
+    vec4 orm = !groundPBR && !urban && (maps & 4u) != 0u ? texture(ormMap,uv) : vec4(1.);
+    vec3 mapped = (groundPBR || urban) ? vec3(0.,0.,1.) : texture(normalMap,uv).xyz * 2. - 1.;
+    vec2 dx=dFdx(texCoord),dy=dFdy(texCoord);
+    if (urban) {
+        int slot=urbanPaving ? (tag==13 ? 2 : tag==14 ? 1 : 0) : tag-33;
+        float pixel=max(.26*max(length(dx),length(dy)),sqrt(abs(dx.x*dy.y-dx.y*dy.x)));
+        CitySample scan=citySurface(slot,texCoord,surfaceData.x,pixel);
+        albedoSample=vec4(scan.color,1.);
+        mapped=scan.relief;
+        orm=vec4(scan.orm,1.);
+    }
     if (tag==23) {
         // Use object-space metre charts on overhangs and vertical strata.
         vec3 p=vec3(texCoord,surfaceData.x-20.)*.39;
@@ -518,7 +531,6 @@ void main() {
     }
     vec3 tint = mix(vec3(1.), albedoSample.rgb, weight);
     vec3 albedo = groundPBR ? vertexColor : clamp(drawData.baseMetal.rgb * vertexColor * tint, 0., 1.);
-    vec2 dx=dFdx(texCoord),dy=dFdy(texCoord);
     vec2 uvPixel=max(abs(dx),abs(dy));
     vec3 wx=dFdx(world),wy=dFdy(world);
     if ((maps & 2u)==0u && (tag==4 || tag==7 || tag==8)) {
@@ -570,8 +582,8 @@ void main() {
             vec2 edge = min(pos,1.-pos);
             float aa = min(.15,footprint*.52);
             float seam = kerb ? edge.x : min(edge.x,edge.y);
-            float gap = 1.-smoothstep(.002,.009+aa,seam);
-            float bevel = (1.-smoothstep(.009,.024+aa,seam))*resolved(footprint*9.);
+            float gap = urbanPaving && !kerb ? 0. : 1.-smoothstep(.002,.009+aa,seam);
+            float bevel = urbanPaving && !kerb ? 0. : (1.-smoothstep(.009,.024+aa,seam))*resolved(footprint*9.);
             float stone = cellHash(floor(kerb ? vec2(slab.x,0.) : slab));
             albedo *= (1.-.74*gap*resolved(footprint*8.))*(.88+.26*stone);
             if (kerb) albedo *= mix(.28,1.13,surfaceData.x);
@@ -595,7 +607,7 @@ void main() {
                 N=unitVector(N+band*dome*2.6*(cell.x*T+cell.y*B));
             }
         } else {
-            albedo *= vec3(.56,.59,.61);
+            albedo *= urbanPaving ? vec3(.84,.87,.89) : vec3(.56,.59,.61);
             float track = abs(surfaceData.x);
             float tire = 1.-smoothstep(.025,.126,abs(abs(track-.49)-.22));
             float edge = smoothstep(.85,1.,track);
@@ -832,7 +844,7 @@ void main() {
 #endif
     Deposit coat=Deposit(0.,0.,0.);
     bool plant=abs(surfaceData.y-.875)<.0001;
-    bool roof=tag==21 || (maps!=0u && abs(surfaceData.y-.65)<.0001);
+    bool roof=tag==21 || tag==43 || tag==44 || (maps!=0u && abs(surfaceData.y-.65)<.0001);
     bool outdoor=paved || roof || plant || mineral || proxy || tag==19 || tag==9 || tag==10;
     if (climate && outdoor && (scene.weatherSurface.x>0. || scene.weatherSurface.y>0. || scene.weatherMotion.z>0.))
         coat=weatherSurface(s,N,geom,V,facadePosition,tag,footprint,plant,roof);

@@ -99,7 +99,7 @@ TEST(PlanetNature, ClimateGridGeologyAndSignedOceanBed) {
         const auto flight = generateFlight(def,{tile});
         for (unsigned i=0; i<active.mesh.vertices.size(); ++i) {
             const auto &v = active.mesh.vertices[i];
-            const unsigned u=unsigned(v.uv.x), w=unsigned(v.uv.y);
+            const unsigned u=unsigned(-1.f-v.uv.x), w=unsigned(v.uv.y);
             const unsigned a=i%(cells+1), b=i/(cells+1);
             ASSERT_EQ(u&31u,a);
             ASSERT_EQ(w&31u,b);
