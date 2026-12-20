@@ -18,15 +18,10 @@ void main() {
         vec3 ray = normalize((inverse(scene.viewProjection)*vec4(ndc, .5, 1.)).xyz);
         if (planetary()) {
             if (scene.weatherSurface.w < 0.) {
-                // Negative clearance denotes a submerged planet camera.
-                // Reverse-Z stores camera range in kilometres in HDR alpha.
-                float depth = -scene.weatherSurface.w;
-                float up = dot(scene.sky.xyz,ray);
-                float path = pixel.a > 0. ? pixel.a * 1000. : 1.e5;
-                float daylight = smoothstep(-.12,.45,dot(scene.sky.xyz,scene.lightDirection.xyz));
-                vec3 scatter = mix(vec3(.002,.048,.072),vec3(.085,.36,.42),smoothstep(-.55,1.,up));
-                vec3 transmittance = exp(-vec3(.42,.149,.115)*path);
-                hdr = mix(scatter * (.12+daylight),hdr,transmittance) * exp(-.065*depth);
+                // Geometry integrates its own path before transparent
+                // blending. Only empty rays see the water column here.
+                if (pixel.a == 0.)
+                    hdr = underwaterRadiance(ray,vec3(0.),1.e5);
             } else hdr = atmosphericView(ray,hdr,pixel.a);
         } else {
             float elevation = max(0.,dot(ray, scene.sky.xyz));

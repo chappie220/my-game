@@ -110,6 +110,15 @@ float fogOpacity(float metres,float slope,float startHeight) {
     float mean=exp(-min(z0,z1)/scale)*(k<.001 ? 1.-.5*k : (1.-exp(-k))/k);
     return 1.-exp(-metres*mean*scene.fogLightning.x);
 }
+vec3 underwaterRadiance(vec3 ray, vec3 radiance, float metres) {
+    float depth = -scene.weatherSurface.w;
+    float up = dot(scene.sky.xyz,ray);
+    float daylight = smoothstep(-.12,.45,dot(scene.sky.xyz,scene.lightDirection.xyz));
+    vec3 scatter = mix(vec3(.002,.048,.072),vec3(.085,.36,.42),smoothstep(-.55,1.,up));
+    vec3 transmittance = exp(-vec3(.42,.149,.115)*metres);
+    return mix(scatter * (.12+daylight),radiance,transmittance) * exp(-.065*depth);
+}
+
 vec3 applyAerialAndFog(vec3 color,vec3 ray,float distanceKm) {
     float slope=dot(ray,scene.sky.xyz);
     float height=scene.weatherSurface.w;

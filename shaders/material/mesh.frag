@@ -1159,6 +1159,12 @@ void main() {
 #endif
     // Keep complete radiance for ordinary tone mapping and reflections.
     // The second attachment also isolates translucent fibres over skin.
+    // Hair fringe alpha is opacity, not the opaque range in kilometres.
+    // Integrate each fragment over its own range before source-over.
+    if (climate && scene.settings.w>0. && scene.weatherSurface.w<0.) {
+        hdr=underwaterRadiance(-V,hdr+sharp,length(world));
+        sharp=vec3(0.);
+    }
     outColor=vec4(max(hdr+sharp,vec3(0.)),alpha);
     outSpecular=vec4(sharp,0.);
 #ifdef OMG_ALPHA_CUTOUT
