@@ -133,6 +133,7 @@ TEST(PlanetCityGen, SurveyPreservesGlazingAndDiversifiesRoofAndMaterial) {
     city::Request request{};
     request.config=world.local(place->id);
     request.deferPavement=true;
+    request.planetFacades=true;
     auto survey=city::generate(request);
     std::map<int,size_t> finishes;
     size_t varied=0;

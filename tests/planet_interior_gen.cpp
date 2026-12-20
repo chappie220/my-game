@@ -216,6 +216,7 @@ TEST(PlanetInteriorGen, GradedDistrictClearanceDiversityAndReplay) {
   city::Request request{};
   request.config = world.local(place->id);
   request.deferPavement = true;
+  request.planetFacades = true;
   auto lease = std::make_shared<city::Snapshot>(city::generate(request));
   const auto seed = world.config.world.seed;
   auto site = walkable::trySelectPlayableSite(*lease, seed).value();
