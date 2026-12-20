@@ -29,11 +29,13 @@ struct DrivetrainSpec {
 struct AeroSpec {
     float cdA = .61f, downforce = .13f, sideArea = 3.7f;
 };
-inline constexpr unsigned maxDoors=8, maxSeats=8;
-struct CabinBox { glm::vec3 center,half; };
+inline constexpr unsigned maxDoors = 8, maxSeats = 8;
+struct CabinBox {
+    glm::vec3 center, half;
+};
 struct CabinSpec {
     CabinBox bounds, entrance; // COM frame, walkable envelope & threshold
-    std::array<CabinBox,16> solids{};
+    std::array<CabinBox, 16> solids{};
     unsigned count{};
 };
 struct SeatSpec {
@@ -43,7 +45,7 @@ struct SeatSpec {
 struct DoorSpec {
     glm::vec3 hinge, axis;
     float angle;
-    float length=.94f, height=1.04f, thickness=.055f, angularSpeed=2.8f, minimum=.93f;
+    float length = .94f, height = 1.04f, thickness = .055f, angularSpeed = 2.8f, minimum = .93f;
 };
 enum class Socket { cockpit, chase, cargo };
 struct SocketSpec {
@@ -84,7 +86,7 @@ struct VehicleSpec {
     BuoyancySpec buoyancy;
     std::optional<MarinePropulsionSpec> marine;
     std::optional<CabinSpec> cabin;
-    float maxSafeExitSpeed=1.5f;
+    float maxSafeExitSpeed = 1.5f;
 };
 void validate(const VehicleSpec &);
 VehicleSpec electricSedan();

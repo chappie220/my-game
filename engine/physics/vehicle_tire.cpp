@@ -218,7 +218,6 @@ std::optional<rigid::World::TrialMotion> solve(Vehicle &v, const rigid::State &b
     if (view.coverage(sweep) == Coverage::pending)
         return {};
     auto &out = v.trial;
-    out = v.current;
     out.waterDepth = out.intakeDepth = out.submergence = out.thrust = 0;
     out.restart = RestartResult::none;
     // Use this tick's actual suspension stroke for both displaced volume
@@ -256,6 +255,14 @@ std::optional<rigid::World::TrialMotion> solve(Vehicle &v, const rigid::State &b
         m.spin += inv * D(fluidForce.torque) * double(dt);
     } else if (v.restartRequested || v.current.waterDepth > 0)
         ignition(v, fixedDelta);
+    if (out.rightingActive) {
+        for (unsigned i = 0; i < s.count; ++i) {
+            auto &w = out.wheels[i];
+            w.contact = WheelContactState::airborne;
+            w.load = w.compression = w.slip = w.slipAngle = 0;
+        }
+        return rigid::World::TrialMotion{v.body, V(m.velocity), V(m.spin)};
+    }
     if (!s.count) {
         out.reverseLights = v.input.reverse;
         out.gear = v.input.reverse ? -1 : 1;

@@ -1,4 +1,5 @@
 #include "engine/physics/vehicle_tire.hpp"
+#include "engine/physics/vehicle_righting.hpp"
 #include <algorithm>
 #include <cassert>
 #include <cmath>
@@ -31,9 +32,62 @@ struct VehicleSystem::Impl {
     ResourceStore<Vehicle, VehicleTag> vehicles;
     std::vector<rigid::World::TrialMotion> motions;
     std::vector<ForceModule> modules;
-    explicit Impl(rigid::World &w) : world(w) { motions.reserve(w.capacity()); }
+    std::vector<VehicleEvent> events;
+    std::vector<DoorLeaf> leaves;
+    VehicleHooks hooks{};
+    std::span<const CharacterCoupling> nearby;
+    bool waiting{};
+    bool ownsReporting;
+    explicit Impl(rigid::World &w) : world(w), ownsReporting(w.impactCapacity() == 0) {
+        motions.reserve(w.capacity());
+        leaves.reserve(w.capacity() * maxDoors);
+        world.trackImpacts(true);
+        try {
+            events.reserve(limit());
+        } catch (...) {
+            if (ownsReporting)
+                world.trackImpacts(false);
+            throw;
+        }
+    }
+    std::size_t limit() const { return world.capacity() * (maxSeats + 1) + 2 * world.impactCapacity(); }
+    bool busy(BodyId id) {
+        bool found = false;
+        vehicles.each([&](VehicleHandle, Vehicle &v) {
+            found |= v.passengers.contains(id) || (v.cabin && v.cabin->contains(id));
+        });
+        return found;
+    }
+    void collisions(VehicleHandle h, const Vehicle &v) {
+        const auto id = world.state(v.body)->id;
+        const auto first = events.size();
+        for (const auto &r : world.impacts()) {
+            const bool a = r.a == id;
+            const bool b = !r.streamed && r.b == id;
+            if (!(a && r.appliedA) && !(b && r.appliedB))
+                continue;
+            const auto peer = a ? r.b : r.a;
+            const auto normal = a ? r.normal : -r.normal;
+            auto end = events.end();
+            auto found = std::find_if(events.begin() + first, end, [&](auto &e) {
+                auto &hit = std::get<CollisionEvent>(e);
+                return hit.other == peer && hit.streamed == r.streamed;
+            });
+            if (found == end) {
+                events.emplace_back(CollisionEvent{h, peer, r.point, normal,
+                                                   a ? r.relativeVelocity : -r.relativeVelocity, r.impulse,
+                                                   a ? r.motionB : r.motionA, r.streamed});
+            } else {
+                auto &hit = std::get<CollisionEvent>(*found);
+                hit.impulse += r.impulse;
+                hit.point += (r.point - hit.point) * (double(r.impulse) / hit.impulse);
+            }
+        }
+    }
     ~Impl() {
         vehicles.each([&](VehicleHandle, Vehicle &v) { world.destroy(v.body); });
+        if (ownsReporting)
+            world.trackImpacts(false);
     }
     const Vehicle &get(VehicleHandle h) const {
         if (auto *v = vehicles.get(h))
@@ -41,15 +95,26 @@ struct VehicleSystem::Impl {
         throw std::invalid_argument("stale vehicle read");
     }
     void collapse() {
-        vehicles.each([](VehicleHandle, Vehicle &v) { v.previous = v.current; });
+        vehicles.each([](VehicleHandle, Vehicle &v) {
+            v.previous = v.current;
+            if (v.cabin)
+                v.cabin->freeze();
+            for (auto &link : v.passengers.links)
+                if (link.rider)
+                    link.rider->freeze();
+        });
     }
     CommandStatus dispatch(VehicleHandle h, Vehicle &v, Action &a) {
         if (std::holds_alternative<Destroy>(a)) {
+            if (v.passengers.occupied() || (v.cabin && v.cabin->occupied()))
+                return CommandStatus::occupied;
             world.destroy(v.body);
             if (!vehicles.erase(h))
                 throw std::logic_error("vehicle handle invalidated during dispatch");
         } else if (auto *i = std::get_if<VehicleInput>(&a))
-            v.input = controls(*i);
+            v.latched = controls(*i);
+        else if (std::holds_alternative<RequestRighting>(a))
+            v.rightingRequested = true;
         else if (std::holds_alternative<RestartEngine>(a))
             v.restartRequested = true;
         else if (auto *imp = std::get_if<ApplyImpulse>(&a)) {
@@ -102,7 +167,12 @@ VehicleHandle VehicleSystem::spawn(const Spawn &spawn) {
         snap.wheels[i].omega = speed / s.wheels[i].radius;
     v.previous = snap;
     try {
-        return x.vehicles.emplace(v);
+        if (s.cabin) {
+            v.cabin = std::make_unique<detail::Cabin>(*s.cabin);
+            detail::updateGrid(v.current);
+            v.previous = v.current;
+        }
+        return x.vehicles.emplace(std::move(v));
     } catch (...) {
         x.world.destroy(body);
         throw;
@@ -112,7 +182,7 @@ CommandStatus VehicleSystem::setInput(VehicleHandle h, VehicleInput input) {
     auto *v = impl_->vehicles.get(h);
     if (!v)
         return CommandStatus::staleHandle;
-    v->input = controls(input);
+    v->latched = controls(input);
     return CommandStatus::applied;
 }
 void VehicleSystem::consume(VehicleCommandBuffer &buffer) {
@@ -132,6 +202,132 @@ void VehicleSystem::consume(VehicleCommandBuffer &buffer) {
         else
             c.status = CommandStatus::staleHandle;
     }
+}
+void VehicleSystem::hooks(VehicleHooks callbacks) {
+    impl_->hooks = callbacks;
+}
+void VehicleSystem::pedestrians(std::span<const CharacterCoupling> nearby) {
+    impl_->nearby = nearby;
+}
+std::span<const VehicleEvent> VehicleSystem::events() const {
+    return impl_->events;
+}
+RightingStatus VehicleSystem::rightingStatus(VehicleHandle h) const {
+    const auto &v = impl_->get(h);
+    if (v.rightingRequested || v.current.rightingActive) {
+        if (impl_->waiting)
+            return RightingStatus::waitingForCoverage;
+        if (v.rightingRequested)
+            return RightingStatus::queued;
+    }
+    return v.current.righting;
+}
+BoardStatus VehicleSystem::board(VehicleHandle h, unsigned seat, CharacterCoupling &person,
+                                 const rigid::StaticView &view, const rigid::Gravity &gravity) {
+    auto &x = *impl_;
+    auto *v = x.vehicles.get(h);
+    if (!v)
+        return BoardStatus::staleHandle;
+    if (seat >= v->spec.seatCount)
+        return BoardStatus::invalidSeat;
+    if (v->passengers.links[seat].rider)
+        return BoardStatus::seatOccupied;
+    if (person.inGrid() || person.seated() || x.busy(person.id()) || v->current.overturned)
+        return BoardStatus::busy;
+    if (x.hooks.canEnter && !x.hooks.canEnter(x.hooks.context, h, person.id(), seat))
+        return BoardStatus::policyDenied;
+    return detail::board(*v, seat, person, {view, x.world, gravity, x.nearby});
+}
+DisembarkStatus VehicleSystem::exit(VehicleHandle h, unsigned seat, const rigid::StaticView &view,
+                                    const rigid::Gravity &gravity) {
+    auto &x = *impl_;
+    auto *v = x.vehicles.get(h);
+    if (!v)
+        return DisembarkStatus::staleHandle;
+    if (seat >= v->spec.seatCount)
+        return DisembarkStatus::invalidSeat;
+    auto &link = v->passengers.links[seat];
+    if (link.phase != OccupantState::Seated)
+        return DisembarkStatus::notSeated;
+    if (x.hooks.canExit && !x.hooks.canExit(x.hooks.context, h, link.rider->id(), seat))
+        return DisembarkStatus::policyDenied;
+    return detail::exit(*v, seat, {view, x.world, gravity, x.nearby});
+}
+CommandStatus VehicleSystem::drive(VehicleHandle h, BodyId driver, VehicleInput input) {
+    auto *v = impl_->vehicles.get(h);
+    if (!v)
+        return CommandStatus::staleHandle;
+    const auto &link = v->passengers.links.front();
+    if (link.phase != OccupantState::Seated || link.rider->id() != driver)
+        return CommandStatus::notDriver;
+    v->latched = controls(input);
+    return CommandStatus::applied;
+}
+CabinStatus VehicleSystem::enterCabin(VehicleHandle h, CharacterCoupling &c) {
+    auto *v = impl_->vehicles.get(h);
+    if (!v)
+        return CabinStatus::staleHandle;
+    if (!v->cabin)
+        return CabinStatus::noCabin;
+    if (c.inGrid() || c.seated() || impl_->busy(c.id()))
+        return CabinStatus::busy;
+    if (c.fixedDelta() != float(impl_->world.schedule().fixedDelta))
+        throw std::invalid_argument("different cabin clocks");
+    return v->cabin->enter(c, *v->current.grid);
+}
+CabinStatus VehicleSystem::leaveCabin(VehicleHandle h, CharacterCoupling &c) {
+    auto *v = impl_->vehicles.get(h);
+    if (!v)
+        return CabinStatus::staleHandle;
+    if (!v->cabin)
+        return CabinStatus::noCabin;
+    return v->cabin->leave(c, *v->current.grid);
+}
+CabinStatus VehicleSystem::walkCabin(VehicleHandle h, CharacterCoupling &c, LocomotionInput input) {
+    auto *v = impl_->vehicles.get(h);
+    if (!v)
+        return CabinStatus::staleHandle;
+    if (!v->cabin)
+        return CabinStatus::noCabin;
+    return v->cabin->input(c, input);
+}
+
+CommandStatus VehicleSystem::push(const PushRequest &request) {
+    auto &x = *impl_;
+    const auto *body = x.world.state(request.target);
+    if (!body)
+        return CommandStatus::staleHandle;
+    CommandStatus status = CommandStatus::staleHandle;
+    x.vehicles.each([&](VehicleHandle, Vehicle &v) {
+        if (v.body != request.target)
+            return;
+        if (!finite(request.impulse) || !finite(request.point))
+            throw std::invalid_argument("invalid push");
+        // A character has its own aggregate push budget. Also bound the
+        // vehicle response to callers with a higher character force budget.
+        const double size = glm::length(glm::dvec3(request.impulse));
+        const double limit = 1200. * x.world.schedule().fixedDelta;
+        const auto impulse = size > limit ? request.impulse * float(limit / size) : request.impulse;
+        v.pending.force += impulse;
+        v.pending.torque += glm::cross(glm::vec3(request.point - body->current.center), impulse);
+        status = CommandStatus::applied;
+    });
+    return status;
+}
+CoupledResult VehicleSystem::walkOutside(CharacterCoupling &person, const rigid::StaticView &view,
+                                         const rigid::Gravity &gravity, const LocomotionEnvironment &env,
+                                         LocomotionInput input) {
+    auto &leaves = impl_->leaves;
+    leaves.clear();
+    impl_->vehicles.each([&](VehicleHandle, Vehicle &v) {
+        for (unsigned i = 0; i < v.spec.doorCount; ++i)
+            if (v.current.doors[i])
+                leaves.push_back(detail::leaf(v, i));
+    });
+    auto result = person.step(view, impl_->world, gravity, env, input, {}, leaves);
+    for (auto &request : result.pushes)
+        push(request);
+    return result;
 }
 void VehicleSystem::attach(ForceModule m) {
     if (!m.evaluate)
@@ -169,6 +365,9 @@ StepStatus VehicleSystem::advance(const rigid::Gravity &gravity, const rigid::St
     if (!finite(weather.wind) || !fraction(weather.glaze) || !fraction(weather.wetness) ||
         !fraction(weather.snow))
         throw std::invalid_argument("invalid road weather");
+    if (x.limit() > x.events.capacity() || !x.world.impactCapacity())
+        throw std::logic_error("changed impact budget while vehicle system is attached");
+    x.events.clear();
     x.motions.clear();
     auto status = StepStatus::advanced;
     x.vehicles.each([&](VehicleHandle h, Vehicle &v) {
@@ -176,6 +375,9 @@ StepStatus VehicleSystem::advance(const rigid::Gravity &gravity, const rigid::St
             return;
         const auto *body = x.world.state(v.body);
         assert(body); // membership is owned by this system
+        v.input =
+            x.hooks.modifyInput ? controls(x.hooks.modifyInput(x.hooks.context, h, v.latched)) : v.latched;
+        v.trial = v.current;
         Wrench external;
         for (auto module : x.modules) {
             auto a = module.evaluate(module.context, h, v.current, dt);
@@ -185,6 +387,16 @@ StepStatus VehicleSystem::advance(const rigid::Gravity &gravity, const rigid::St
             external.torque += a.torque;
         }
         const auto g = gravity.at(body->current.center, body->velocity);
+        if (detail::righting(v, *body, view, x.world, g, external, schedule.fixedDelta) ==
+                Coverage::pending ||
+            detail::doors(v, {view, x.world, gravity, x.nearby}, schedule.fixedDelta) ==
+                Coverage::pending ||
+            (v.cabin && v.cabin->occupied() && v.cabin->trial(*v.current.grid, g) == Coverage::pending)) {
+            status = StepStatus::waitingForCoverage;
+            return;
+        }
+        if (v.trial.rightingActive)
+            v.input = {};
         auto motion = detail::solve(v, *body, view, g, weather, external, schedule.fixedDelta, water,
                                     x.world.revision());
         if (motion)
@@ -196,17 +408,29 @@ StepStatus VehicleSystem::advance(const rigid::Gravity &gravity, const rigid::St
         status = x.world.step(gravity, view, x.motions).status;
     else
         x.world.freeze();
+    x.waiting = status == StepStatus::waitingForCoverage;
     if (status != StepStatus::advanced) {
         x.collapse();
         return status;
     }
-    x.vehicles.each([&](VehicleHandle, Vehicle &v) {
+    x.vehicles.each([&](VehicleHandle h, Vehicle &v) {
         const auto &state = *x.world.state(v.body);
         v.previous = v.current;
         v.current = v.trial;
         v.current.pose = state.current;
         v.current.velocity = state.velocity;
         v.current.spin = state.spin;
+        if (v.cabin) {
+            v.current.acceleration = glm::dvec3(state.velocity - v.previous.velocity) / schedule.fixedDelta;
+            v.current.angularAcceleration = glm::dvec3(state.spin - v.previous.spin) / schedule.fixedDelta;
+            detail::updateGrid(v.current);
+            v.cabin->commit();
+        }
+        detail::publishSeats(v, h, x.events);
+        if (v.current.overturned != v.previous.overturned)
+            x.events.emplace_back(RolloverEvent{h, v.current.overturned});
+        x.collisions(h, v);
+        v.rightingRequested = false;
         v.pending = {};
         v.restartRequested = false;
         v.shiftDelay = v.nextDelay;
@@ -229,6 +453,14 @@ VehicleSnapshot interpolate(const VehicleSnapshot &a, const VehicleSnapshot &b, 
     out.velocity = a.velocity + (b.velocity - a.velocity) * u;
     out.spin = a.spin + (b.spin - a.spin) * u;
     out.rpm = std::lerp(a.rpm, b.rpm, u);
+    for (unsigned i = 0; i < maxDoors; ++i)
+        out.doors[i] = std::lerp(a.doors[i], b.doors[i], u);
+    if (b.grid) {
+        out.acceleration = a.acceleration + (b.acceleration - a.acceleration) * alpha;
+        out.angularAcceleration =
+            a.angularAcceleration + (b.angularAcceleration - a.angularAcceleration) * alpha;
+        detail::updateGrid(out);
+    }
     out.submergence = std::lerp(a.submergence, b.submergence, u);
     out.intakeDepth = std::lerp(a.intakeDepth, b.intakeDepth, u);
     out.waterDepth = std::lerp(a.waterDepth, b.waterDepth, u);

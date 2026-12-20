@@ -56,6 +56,7 @@ if(BUILD_TESTING)
 endif()
 include(engine/foundation.cmake)
 add_library(omg_physics engine/physics/sphere_island.cpp engine/physics/dynamic_tree.cpp
+    engine/physics/vehicle_occupant.cpp engine/physics/vehicle_cabin.cpp engine/physics/vehicle_righting.cpp
     engine/physics/vehicle_medium.cpp engine/physics/vehicle_spec.cpp engine/physics/vehicle_tire.cpp engine/physics/vehicle_controller.cpp
     engine/physics/character_controller.cpp engine/physics/character_snapshot.cpp
     engine/physics/character_locomotion.cpp engine/physics/character_climb.cpp
@@ -90,6 +91,9 @@ if(BUILD_TESTING)
   add_executable(omg_vehicle_allocation_tests tests/vehicle_allocations.cpp)
   target_link_libraries(omg_vehicle_allocation_tests PRIVATE omg_physics GTest::gtest_main)
   gtest_discover_tests(omg_vehicle_allocation_tests DISCOVERY_MODE PRE_TEST)
+  add_executable(omg_vehicle_coupling_tests tests/vehicle_coupling.cpp tests/vehicle_cabin.cpp tests/vehicle_righting.cpp)
+  target_link_libraries(omg_vehicle_coupling_tests PRIVATE omg_physics GTest::gtest_main)
+  gtest_discover_tests(omg_vehicle_coupling_tests DISCOVERY_MODE PRE_TEST)
   add_executable(omg_vehicle_medium_tests tests/vehicle_medium.cpp tests/vehicle_heavy.cpp)
   target_link_libraries(omg_vehicle_medium_tests PRIVATE omg_physics GTest::gtest_main)
   gtest_discover_tests(omg_vehicle_medium_tests DISCOVERY_MODE PRE_TEST)

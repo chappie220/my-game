@@ -1,5 +1,6 @@
 #pragma once
-#include "engine/physics/vehicle_controller.hpp"
+#include "engine/physics/vehicle_occupant.hpp"
+#include "engine/physics/vehicle_cabin.hpp"
 
 namespace omg::physics::vehicle::detail {
 struct Vehicle {
@@ -12,6 +13,9 @@ struct Vehicle {
     float shiftDelay{}, nextDelay{};
     float reach{};
     bool restartRequested{}, rightingRequested{};
+    VehicleInput latched{};
+    Passengers passengers;
+    std::unique_ptr<Cabin> cabin;
     void updateReach();
 };
 struct DriveSplit {

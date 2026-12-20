@@ -1,4 +1,5 @@
 #include "engine/physics/vehicle_spec.hpp"
+#include "engine/physics/vehicle_cabin.hpp"
 #include <algorithm>
 #include <cmath>
 #include <stdexcept>
@@ -106,14 +107,21 @@ void validate(const VehicleSpec &s) {
     for (unsigned i = 0; i < d.keys; ++i)
         if (!nonnegative(d.curve[i].nm) || (i && !(d.curve[i].rpm > d.curve[i - 1].rpm)))
             throw std::invalid_argument("invalid torque curve");
+    if (s.cabin)
+        detail::validateCabin(*s.cabin);
+    if (!positive(s.maxSafeExitSpeed))
+        throw std::invalid_argument("invalid exit speed");
     if (s.seatCount > s.seats.size() || s.doorCount > s.doors.size())
         throw std::invalid_argument("invalid cabin");
     for (unsigned i = 0; i < s.seatCount; ++i)
-        if (!finite(s.seats[i].position) || s.seats[i].door >= s.doorCount)
+        if (!inside(s.seats[i].position) || s.seats[i].door >= s.doorCount)
             throw std::invalid_argument("invalid seat");
     for (unsigned i = 0; i < s.doorCount; ++i) {
         auto &door = s.doors[i];
-        if (!finite(door.hinge) || !unit(door.axis) ||
+        if (!inside(door.hinge) || !unit(door.axis) || door.axis.z < .9f ||
+            !(door.hinge.y * door.angle < 0) || !positive(door.angularSpeed) || !positive(door.minimum) ||
+            !(door.minimum <= std::abs(door.angle)) || !positive(door.thickness) ||
+            !positive(door.length) || !positive(door.height) ||
             !(std::abs(door.angle) > 0 && std::abs(door.angle) <= 3.142f))
             throw std::invalid_argument("invalid hinge");
     }
@@ -189,6 +197,7 @@ VehicleSpec utilityTruck() {
     }
     displacement(s, .5f, 6.4f, -.19f);
     cabin(s, 1);
+    s.cabin = detail::makeCabin(s);
     return s;
 }
 namespace {
@@ -242,7 +251,9 @@ VehicleSpec heavyTruck8x4() {
     return s;
 }
 VehicleSpec cityBus() {
-    return diesel(12000, {5.85f, 1.24f, 1.41f}, {3.86f, -1.28f, -2.58f});
+    auto s = diesel(12000, {5.85f, 1.24f, 1.41f}, {3.86f, -1.28f, -2.58f});
+    s.cabin = detail::makeCabin(s);
+    return s;
 }
 VehicleSpec utilityBoat() {
     VehicleSpec s;
@@ -257,6 +268,7 @@ VehicleSpec utilityBoat() {
     s.buoyancy.angularDamping = {6, 5, 1.2f};
     s.buoyancy.intakePoint = {-2.f, 0, .46f};
     s.marine = MarinePropulsionSpec{{-2.51f, 0, -.39f}, .15f, 8000, .54f, .31f, .085f};
+    s.cabin = detail::makeCabin(s);
     s.sockets = {{{Socket::cockpit, {.24f, .32f, .5f}},
                   {Socket::chase, {-2.8f, 0, .5f}},
                   {Socket::cargo, {1.5f, 0, .05f}}}};
