@@ -214,12 +214,17 @@ Status World::Impl::integrate(const StepView &view, Result &result) try {
         Row row{};
         row.ra = e.armA;
         row.rb = e.armB;
+        std::optional<V> approach;
+        if (reports)
+            approach = relativeVelocity(block, row);
         const Contact cold{};
         Solver solver{velocity, spin, {&row, 1}, {0, 0}};
         solver.prepare(block, {&cold, 1}, std::max(a.material.restitution, b.material.restitution));
         for (unsigned pass = 0; pass < timing.iterations; ++pass)
             if (solver.solve(block) == Solver::Change::unchanged)
                 break;
+        if (approach)
+            recordImpact(block, row, e.idB, *approach);
     }
     return Status::advanced;
 } catch (const SweepExhausted &) {

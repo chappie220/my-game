@@ -68,6 +68,18 @@ struct Event {
     BodyId a, b;
     unsigned substep;
 };
+// One positive normal impulse (N s) per contact point, in solver order.
+// World-space point on A, normal A -> B, pre-solve point velocity A - B.
+// A streamed B uses a chunk object ID, not a live body ID. One-way
+// contacts transfer momentum only on the sides marked applied.
+struct CollisionReport {
+    BodyId a, b;
+    Motion motionA, motionB;
+    glm::dvec3 point;
+    glm::vec3 normal, relativeVelocity;
+    float impulse;
+    bool streamed, appliedA, appliedB;
+};
 struct Contact {
     BodyId a, b;
     std::uint64_t feature;
@@ -174,6 +186,11 @@ class World {
     Snapshot snapshot() const;
     std::span<const Contact> contacts() const;
     std::span<const Event> triggers() const;
+    // Opt in between steps. Borrowed until another successful commit, a
+    // tracking change, reserve or configure. Failed trials never publish.
+    void trackImpacts(bool enabled);
+    std::size_t impactCapacity() const;
+    std::span<const CollisionReport> impacts() const;
 
   private:
     Result advance(const Gravity &, const CoverageQuery *, const StaticView *, std::span<const TrialMotion> = {});

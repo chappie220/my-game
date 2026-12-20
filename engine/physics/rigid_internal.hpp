@@ -94,6 +94,13 @@ struct Pages {
           order(b.rows / 3, &r), color(b.rows / 3, &r), offsets(b.rows / 3 + 2, &r) {}
 };
 
+struct ImpactPages {
+    Array<CollisionReport> staged, published;
+    Array<V> relative;
+    explicit ImpactPages(std::pmr::memory_resource &r) : staged(&r), published(&r), relative(&r) {}
+    void prepare(const Pages &, Schedule);
+};
+
 struct Island {
     BodyId root;
     double quiet{};
@@ -210,6 +217,10 @@ struct World::Impl {
     std::optional<std::uint64_t> staticEpoch;
     std::uint64_t scene{};
     void commit(Array<Contact> &last, Budget used);
+    std::optional<runtime::ImpactPages> reports;
+    V relativeVelocity(const solver::Block &, const solver::Row &) const;
+    void recordImpact(const solver::Block &, const solver::Row &, BodyId other, V relative);
+    void solveTracked(Solver &, std::size_t, Array<Contact> &, Result &);
 };
 
 } // namespace omg::physics::rigid

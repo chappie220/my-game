@@ -374,6 +374,8 @@ void World::configure(Schedule timing, std::optional<Spring> spring) {
     }
     if (!(h > 0 && std::isfinite(h) && std::isfinite(soft.gamma) && std::isfinite(soft.biasRate)))
         throw std::invalid_argument("step coefficients outside solver range");
+    if (impl_->reports)
+        impl_->reports->prepare(impl_->pages, timing);
     impl_->timing = timing;
     impl_->h = h;
     impl_->soft = soft;
@@ -409,6 +411,8 @@ void World::reserve(Budget b) {
     Array<Event> events(b.events, &x.resource);
     std::copy_n(x.history.begin(), x.cached, history.begin());
     std::copy_n(x.events.begin(), x.published, events.begin());
+    if (x.reports)
+        x.reports->prepare(replacement, x.timing);
     x.history.swap(history);
     x.events.swap(events);
     x.pages = std::move(replacement);
@@ -424,7 +428,79 @@ std::span<const Event> World::triggers() const {
     return std::span(impl_->events).first(impl_->published);
 }
 
+namespace {
+std::size_t reportLimit(const Pages &pages, Schedule timing) {
+    // Discrete budget resets each substep. TOI budget spans the entire tick.
+    const auto rows = std::min(pages.rows.size(), pages.first.size());
+    if (rows > (std::numeric_limits<std::size_t>::max() - timing.toiBudget) / timing.substeps)
+        throw std::length_error("collision report capacity overflow");
+    return rows * timing.substeps + timing.toiBudget;
+}
+} // namespace
+
+void runtime::ImpactPages::prepare(const Pages &pages, Schedule timing) {
+    const auto bound = reportLimit(pages, timing);
+    staged.reserve(bound);
+    published.reserve(bound);
+    relative.resize(std::min(pages.rows.size(), pages.first.size()));
+}
+
+void World::trackImpacts(bool enabled) {
+    auto &x = *impl_;
+    if (!enabled) {
+        x.reports.reset();
+    } else if (!x.reports) {
+        runtime::ImpactPages pages(x.resource);
+        pages.prepare(x.pages, x.timing);
+        x.reports.emplace(std::move(pages));
+    }
+}
+
+std::size_t World::impactCapacity() const {
+    return impl_->reports ? reportLimit(impl_->pages, impl_->timing) : 0;
+}
+
+std::span<const CollisionReport> World::impacts() const {
+    if (!impl_->reports)
+        return {};
+    return impl_->reports->published;
+}
+
+V World::Impl::relativeVelocity(const Block &block, const Row &row) const {
+    return velocity[block.a] - velocity[block.b] +
+           (glm::cross(spin[block.a], row.ra) - glm::cross(spin[block.b], row.rb));
+}
+
+void World::Impl::recordImpact(const Block &block, const Row &row, BodyId other, V relative) {
+    if (row.normal <= 0)
+        return;
+    const auto i = block.a;
+    const auto &a = properties[i];
+    const bool streamed = block.b == immovable();
+    const auto peer = streamed ? Motion::fixed : properties[block.b].motion;
+    const D point = frame.origin + frame.axes * (*anchor + D(base[i]) + D(dx[i]) + D(row.ra));
+    auto &out = reports->staged;
+    assert(out.size() < out.capacity());
+    out.push_back({a.id, other, a.motion, peer, point, M(frame.axes) * block.normal,
+                   M(frame.axes) * relative, row.normal, streamed, block.left.mass > 0, block.right.mass > 0});
+}
+
+void World::Impl::solveTracked(Solver &solver, std::size_t count, Array<Contact> &out, Result &result) {
+    // Capture before any warm start. Read final rows after all worker jobs
+    // join: the support cache deliberately omits restitution impulses.
+    const auto blocks = std::span(pages.blocks).first(count);
+    for (const auto &b : blocks)
+        for (auto k = b.first; k < b.first + b.count; ++k)
+            reports->relative[k] = relativeVelocity(b, pages.rows[k]);
+    solve(solver, count, out, result);
+    for (const auto &b : blocks)
+        for (auto k = b.first; k < b.first + b.count; ++k)
+            recordImpact(b, pages.rows[k], out[k].b, reports->relative[k]);
+}
+
 void World::Impl::resetTrial() {
+    if (reports)
+        reports->staged.clear();
     const M local(glm::transpose(frame.axes));
     // Keep the spatial index in a persistent frame. If the active group
     // outgrows it, recenter on the extent of the entire group, not one ID.
@@ -843,6 +919,8 @@ void World::Impl::commit(Array<Contact> &last, Budget used) {
     history.swap(last);
     cached = used.points;
     events.swap(pages.events);
+    if (reports)
+        reports->published.swap(reports->staged);
     published = used.events;
     lastH = h;
 }
@@ -982,7 +1060,10 @@ Result World::advance(const Gravity &gravity, const CoverageQuery *custom, const
                     return result;
                 x.completePatches = false;
             }
-            x.solve(solver, count, *next, result);
+            if (x.reports)
+                x.solveTracked(solver, count, *next, result);
+            else
+                x.solve(solver, count, *next, result);
             result.status = x.integrate(view, result);
             if (x.restart)
                 break;
