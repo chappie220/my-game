@@ -152,7 +152,13 @@ TEST(HomeSession, StreetAndExposedSoilBothReachTheHillsideDoor) {
   auto s = generate(r);
   ASSERT_TRUE(s.grid);
   auto mesh = paths(s);
-  for (Id id : {15366772716325544494ULL, 15242912516225076159ULL}) {
+  // The Windows survey publishes different hillside lots for seed 74821.
+#ifdef _WIN32
+  constexpr Id houses[]{15438566584633833833ULL, 11297533308756163041ULL};
+#else
+  constexpr Id houses[]{15366772716325544494ULL, 15242912516225076159ULL};
+#endif
+  for (Id id : houses) {
     SCOPED_TRACE(id);
     home::Neighborhood entry(s, r.config, mesh, r.key(), id);
     auto &p = entry.residence(id).plan;
@@ -186,10 +192,15 @@ TEST(HomeSession, CrossTheOpenDoorAndWalkAroundTheShelfToAWindow) {
     unsigned rings;
     Id id;
   };
+#ifdef _WIN32
+  constexpr Id floodAddress = 8883425556124015736ULL;
+#else
+  constexpr Id floodAddress = 15607605526740795978ULL;
+#endif
   constexpr Address cases[]{{"bay", 1, 10363604781334834977ULL},
                             {"irregular", 1, 12611820492644126841ULL},
                             {"coast", 1, 2333323372171896682ULL},
-                            {"flood", 4, 15607605526740795978ULL}};
+                            {"flood", 4, floodAddress}};
   for (auto [name, rings, id] : cases) {
     SCOPED_TRACE(name);
     Request r;

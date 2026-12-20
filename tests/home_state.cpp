@@ -1,4 +1,5 @@
 #include "engine/persistence/home_save.hpp"
+#include "save_link.hpp"
 #include <cstdlib>
 #include <fstream>
 #include <future>
@@ -332,9 +333,20 @@ TEST_F(HomeSlot, DoesNotReplaceUnrelatedPrimaryBackupOrSymlink) {
   EXPECT_EQ(contents(prev), "unrelated");
   EXPECT_EQ(contents(path), original);
   fs::remove(prev);
-  fs::create_symlink(path, prev);
+  makeLink(path, prev);
+#ifdef _WIN32
+  const auto attributes = GetFileAttributesW(prev.c_str());
+  ASSERT_NE(attributes, INVALID_FILE_ATTRIBUTES);
+  ASSERT_NE(attributes & FILE_ATTRIBUTE_REPARSE_POINT, 0u);
+#endif
   EXPECT_THROW(saveHome(path, world, find, s), std::runtime_error);
+#ifdef _WIN32
+  EXPECT_EQ(GetFileAttributesW(prev.c_str()), attributes);
+  if (!(attributes & FILE_ATTRIBUTE_DIRECTORY))
+    EXPECT_TRUE(fs::is_symlink(prev));
+#else
   EXPECT_TRUE(fs::is_symlink(prev));
+#endif
   EXPECT_EQ(contents(path), original);
 }
 
