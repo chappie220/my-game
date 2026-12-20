@@ -33,8 +33,7 @@ void visit(const Motor &m, const Interactions &ctx, const rigid::MovingShape &mo
                          [](void *arg, const rigid::PartView &part) {
                              (*static_cast<decltype(inspect) *>(arg))(part);
                          });
-    if (ctx.door) {
-        const auto &door = *ctx.door;
+    auto visitDoor = [&](const DoorPose &door) {
         const auto &hinge = door.leaf.hinge();
         const M turn = local * M(hinge.axes) * glm::mat3_cast(glm::angleAxis(door.angle, vertical));
         for (const auto &box : door.leaf.boxes()) {
@@ -42,7 +41,11 @@ void visit(const Motor &m, const Interactions &ctx, const rigid::MovingShape &mo
             const auto center = m.frame.point(hinge.origin) + turn * box.center;
             fn(rigid::MovingShape{shape, center, turn, {}, {}}, DoorSource{});
         }
-    }
+    };
+    if (ctx.door)
+        visitDoor(*ctx.door);
+    for (const auto &leaf : ctx.leaves)
+        visitDoor({leaf, leaf.angle(), DoorStatus::unchanged});
 }
 } // namespace
 

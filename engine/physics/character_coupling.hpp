@@ -4,6 +4,7 @@
 #include "engine/physics/physics_space.hpp"
 
 namespace omg::physics {
+namespace vehicle::detail { struct SeatBinding; }
 struct DoorBox {
     glm::vec3 center, half; // relative to the hinge in the closed frame
 };
@@ -51,18 +52,22 @@ class CharacterCoupling {
     CharacterCoupling(BodyId, CharacterPose, CouplingConfig = {});
     [[nodiscard]] CoupledResult step(const rigid::StaticView &, const rigid::World &,
                                      const rigid::Gravity &, const LocomotionEnvironment &,
-                                     LocomotionInput, std::optional<DoorMotion> = std::nullopt);
+                                     LocomotionInput, std::optional<DoorMotion> = std::nullopt,
+                                     std::span<const DoorLeaf> leaves = {});
     void enter(const rigid::LocalGrid &);
     void leave(const rigid::LocalGrid &);
-    BodyId id()const{return id_;}
-    const CouplingConfig &config()const{return config_;}
-    void freeze(){locomotion_.controller_.freeze();}
+    bool seated() const { return seated_; }
+    BodyId id() const { return id_; }
+    const CouplingConfig &config() const { return config_; }
+    void freeze() { locomotion_.controller_.freeze(); }
     float fixedDelta() const { return config_.locomotion.body.fixedDelta; }
     bool inGrid() const { return local_; }
     const CharacterLocomotion &locomotion() const { return locomotion_; }
     const CharacterController &controller() const { return locomotion_.controller(); }
 
   private:
+    friend struct vehicle::detail::SeatBinding;
+    void seatPose(CharacterPose, glm::vec3 velocity, bool seated);
     struct Anchor {
         rigid::BodyHandle handle;
         glm::dvec3 foot;
@@ -77,6 +82,6 @@ class CharacterCoupling {
     // One incoming hit + six slide iterations + one support. A successful
     // stair replaces the slide. Reserve a second full pass for contacts.
     std::array<PushRequest, 16> requests_;
-    bool local_{};
+    bool local_{}, seated_{};
 };
 } // namespace omg::physics

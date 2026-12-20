@@ -36,7 +36,23 @@ CharacterCoupling::CharacterCoupling(BodyId id, CharacterPose initial, CouplingC
         throw std::invalid_argument("invalid character coupling parameters");
 }
 
+void CharacterCoupling::seatPose(CharacterPose pose, V velocity, bool seated) {
+    auto &motor = locomotion_.controller_;
+    motor.previous_ = seated && seated_ ? motor.current_ : pose;
+    motor.current_ = pose;
+    motor.velocity_ = velocity;
+    motor.support_ = seated ? Support::airborne : Support::grounded;
+    locomotion_.state_ = seated ? LocomotionState::Airborne : LocomotionState::Grounded;
+    locomotion_.traversal_.reset();
+    locomotion_.coyote_ = locomotion_.buffer_ = 0;
+    anchor_.reset();
+    owner_ = revision_ = 0;
+    seated_ = seated;
+}
+
 void CharacterCoupling::enter(const rigid::LocalGrid &grid) {
+    if (seated_)
+        throw std::logic_error("seated character cannot enter another grid");
     if (local_)
         throw std::logic_error("character already in a grid");
     locomotion_.controller_.transfer(grid, true);
@@ -56,7 +72,10 @@ void CharacterCoupling::leave(const rigid::LocalGrid &grid) {
 
 CoupledResult CharacterCoupling::step(const rigid::StaticView &scene, const rigid::World &world,
                                        const rigid::Gravity &gravity, const LocomotionEnvironment &env,
-                                       LocomotionInput input, std::optional<DoorMotion> door) {
+                                       LocomotionInput input, std::optional<DoorMotion> door,
+                                       std::span<const DoorLeaf> leaves) {
+    if (seated_)
+        throw std::logic_error("seated character cannot walk");
     if (local_ != gravity.movingFrame())
         throw std::invalid_argument("character and gravity must share a space");
     CharacterLocomotion::validate(env, input);
@@ -72,6 +91,7 @@ CoupledResult CharacterCoupling::step(const rigid::StaticView &scene, const rigi
     };
     auto next = locomotion_;
     Interactions ctx{world, config_, id_, next.tick(), requests_, {}, {}};
+    ctx.leaves = leaves;
     auto motorAt = [&](const CharacterPose &pose) {
         return Motor{scene, cfg, {pose.foot, glm::dmat3(basis(pose))}, controller().slopeCos_,
                      pose.stance == Stance::standing ? cfg.standingHeight : cfg.crouchingHeight, &ctx};

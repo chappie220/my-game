@@ -22,6 +22,7 @@ struct Interactions {
     std::size_t count{};
     Obstruction obstruction = Obstruction::clear;
     bool checkingTransport{};
+    std::span<const DoorLeaf> leaves{};
 };
 inline V pointVelocity(const rigid::State &s, D p) {
     return s.velocity + glm::cross(s.spin, V(p - s.current.center));
