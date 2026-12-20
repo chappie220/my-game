@@ -122,6 +122,7 @@ p::CharacterStepStatus PlanetPhysics::step(const SurfaceInput &input) {
     if (speed > 1)
         move.move /= speed;
     move.gait = input.crouch && !swimming ? p::Gait::Crouch : input.sprint ? p::Gait::Sprint : p::Gait::Jog;
+    move.paceSpeed = input.paceSpeed;
     move.jump = input.jump && !swimming;
     move.climb = input.climb;
     move.swimVertical = float(input.ascend) - float(input.crouch);

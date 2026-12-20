@@ -8,6 +8,7 @@ struct SurfaceInput {
     float forward{}, right{};
     bool sprint{}, crouch{}, jump{}, climb{}, ascend{};
     physics::YawSample yaw;
+    float paceSpeed = physics::LocomotionConfig{}.jog;
 };
 
 class PlanetPhysics {

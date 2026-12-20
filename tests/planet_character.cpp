@@ -100,6 +100,70 @@ TEST(PlanetCharacter, InputBetweenTicksAndContinuousFlightHandoff) {
     EXPECT_LT(play.camera().arm, .025);
 }
 
+TEST(PlanetCharacter, WheelPaceSurvivesShiftAndFocusLossAndOnlyOTakesOff) {
+    Zone zone(meadow, 0);
+    omg::RuntimeConfig config;
+    config.characterAsset = OMG_TEST_CHARACTER_GLB;
+    PlanetSurface play(zone.def, zone.stream, zone.floor(), zone.front, config, {}, true, 0, false);
+    omg::InputState keys;
+    omg::FrameClock clock;
+    const auto render = [&](double dt = 1./60) {
+        play.update(zone.stream, keys, clock.advance(dt));
+        keys.beginFrame();
+        omg::Frame frame;
+        play.draw(frame, 1120, 720);
+        return frame.overlay;
+    };
+    render();
+    EXPECT_EQ(play.takeWork().hudBuilds, 1u);
+    keys.apply(omg::WheelEvent{0, -50.f});
+    const auto slow = render(1./240); // no fixed tick
+    ASSERT_TRUE(slow);
+    ASSERT_FALSE(slow->patches.empty());
+    EXPECT_FLOAT_EQ(play.paceSpeed(), .65f);
+    EXPECT_EQ(play.takeWork().hudBuilds, 1u);
+    for (int i=0; i<42; ++i)
+        EXPECT_EQ(render(), slow);
+    EXPECT_EQ(play.takeWork().hudBuilds, 0u);
+    EXPECT_FALSE(play.takeoff());
+    keys.apply(omg::WheelEvent{0, .001f});
+    EXPECT_EQ(render(), slow); // unchanged rounded readout
+    EXPECT_GT(play.paceSpeed(), .65f);
+    EXPECT_EQ(play.takeWork().hudBuilds, 0u);
+    keys.apply(omg::WheelEvent{0, 50.f});
+    EXPECT_NE(render(), slow);
+    EXPECT_FLOAT_EQ(play.paceSpeed(), 4.8f);
+    keys.apply(omg::WheelEvent{0, -7.5f});
+    keys.apply(omg::WheelEvent{0, .25f});
+    keys.apply(omg::ButtonEvent{omg::Key::s, true});
+    render(1./15); // four fixed ticks, one adjustment
+    constexpr float selected = 4.8f - 7.25f * .25f;
+    EXPECT_FLOAT_EQ(play.paceSpeed(), selected);
+    for (int i=0; i<20; ++i) render();
+    EXPECT_NEAR(play.speed(), selected, .02);
+    keys.apply(omg::ButtonEvent{omg::Key::leftShift, true});
+    render();
+    EXPECT_GT(play.speed(), selected);
+    EXPECT_LT(play.speed(), 6.);
+    for (int i=0; i<20; ++i) render();
+    EXPECT_NEAR(play.speed(), 6., .02);
+    EXPECT_FLOAT_EQ(play.paceSpeed(), selected);
+    keys.apply(omg::ButtonEvent{omg::Key::leftShift, false});
+    for (int i=0; i<15; ++i) render();
+    EXPECT_NEAR(play.speed(), selected, .02);
+    keys.setFocus(false);
+    keys.apply(omg::WheelEvent{0, -50.f});
+    keys.apply(omg::ButtonEvent{omg::Key::o, true});
+    for (int i=0; i<42; ++i) render();
+    EXPECT_NEAR(play.speed(), 0., .01);
+    EXPECT_FLOAT_EQ(play.paceSpeed(), selected);
+    EXPECT_FALSE(play.takeoff());
+    keys.setFocus(true);
+    keys.apply(omg::ButtonEvent{omg::Key::o, true});
+    for (int i=0; i<42 && !play.takeoff(); ++i) render();
+    EXPECT_EQ(play.takeoff(), 65.);
+}
+
 TEST(CharacterSkinning, PlanetRetainsBindMeshesWhileMovingAndSwitchingPerspective) {
     Zone zone(meadow, 0);
     omg::RuntimeConfig config;

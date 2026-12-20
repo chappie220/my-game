@@ -6,6 +6,7 @@
 
 #include <algorithm>
 #include <cassert>
+#include <format>
 #include <optional>
 
 namespace omg::planet {
@@ -164,14 +165,14 @@ void drawCargo(Frame &frame, unsigned index, const physics::Pose &pose, glm::dve
     submitInstance(frame, {cases.at(index), {}}, model, materials);
 }
 
-std::shared_ptr<const Overlay> surfaceHud(std::string_view state, bool third, unsigned w, unsigned h) {
+std::shared_ptr<const Overlay> surfaceHud(std::string_view state, bool third, unsigned paceCm, unsigned w, unsigned h) {
     // Straight-alpha sRGB. The caller retains the patch until its text or size changes.
     using Color = std::uint32_t;
     constexpr Color slate=0xdf211811, ivory=0xffeff6fa, sun=0xff50bdff, muted=0xffa99e92;
     auto overlay = std::make_shared<Overlay>();
     const unsigned d = std::clamp(std::min(w/440, h/300), 1u, 4u);
-    const unsigned margin = 9*d, key = 17*d + 6*d*unsigned(state.size());
-    const unsigned width = key + 31*d, height = 19*d;
+    const unsigned margin = 9*d, key = 77*d;
+    const unsigned width = key + 31*d, height = 38*d;
     if (w < width + 2*margin || h < height + 2*margin)
         return overlay;
     Overlay::Patch plate{margin,h-margin-height,width,height,std::vector<Color>(width*height)};
@@ -184,22 +185,36 @@ std::shared_ptr<const Overlay> surfaceHud(std::string_view state, bool third, un
         const unsigned left = 4*d-std::min(4*d,height-1-j);
         rect(left,j,width-left-cut,1,slate);
     }
-    auto text = [&](unsigned left, std::string_view value, Color color) {
+    auto text = [&](unsigned left, unsigned top, std::string_view value, Color color) {
         for (unsigned char c : value) {
             const auto g = city::home::hud::bitmap(c, int(8*d));
             for (int j=0; j<g.height; ++j)
                 for (int i=0; i<g.width; ++i)
                     if (g.coverage[j*g.width+i])
-                        plate.pixels[(j+6*d)*width+left+i] = color;
+                        plate.pixels[(j+top)*width+left+i] = color;
             left += unsigned(g.advance);
         }
     };
     rect(4*d,5*d,2*d,9*d,sun);
-    text(10*d,state,ivory);
+    text(10*d,6*d,state == "SPRINT" ? "GROUNDED" : state,ivory);
     rect(key-4*d,5*d,1,9*d,muted);
     rect(key,4*d,11*d,11*d,ivory);
-    text(key+3*d,"V",0xff211811);
-    text(key+15*d,third ? "3P" : "1P",sun);
+    text(key+3*d,6*d,"V",0xff211811);
+    text(key+15*d,6*d,third ? "3P" : "1P",sun);
+    // The dial shows the selected cruise target, independent of slope, drag and acceleration.
+    const auto gait = state == "SPRINT" ? "SPRINT" : state != "GROUNDED" ? "PACE" :
+                      paceCm < 220 ? "WALK" : "JOG";
+    text(6*d,18*d,std::format("{}.{:02} M/S", paceCm/100, paceCm%100),ivory);
+    text(60*d,18*d,gait,sun);
+    constexpr unsigned segments = 20;
+    const unsigned fill = paceCm * segments * 5*d / 600;
+    for (unsigned i = 0; i < segments; ++i) {
+        const unsigned offset = i*5*d;
+        const unsigned top = (i%5 == 0 ? 28 : 30)*d;
+        rect(5*d+offset,top,4*d,33*d-top,muted);
+        if (offset < fill)
+            rect(5*d+offset,top,std::min(4*d, fill-offset),33*d-top,sun);
+    }
     overlay->patches.push_back(std::move(plate));
     return overlay;
 }

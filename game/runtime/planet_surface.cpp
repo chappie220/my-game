@@ -41,6 +41,15 @@ PlanetSurface::PlanetSurface(const Definition &def, const TileStream &stream, co
     }
 }
 
+void PlanetSurface::adjustPace(float wheel) {
+    if (!std::isfinite(wheel))
+        throw std::invalid_argument("invalid surface wheel delta");
+    // Keep fractional high-resolution input. Fixed ticks consume the target,
+    // never the wheel event, even when a frame schedules multiple ticks.
+    input_.paceSpeed = std::clamp(input_.paceSpeed + .25f * wheel,
+                                  p::LocomotionInput::minPace, p::LocomotionInput::maxPace);
+}
+
 void PlanetSurface::tick() {
     status_ = sim_.step(input_);
     if (status_ == Status::advanced) {
@@ -93,11 +102,16 @@ void PlanetSurface::present(double alpha, double elapsed) {
 // Multi-frame runs spread the same inputs over actual GPU submissions.
 void PlanetSurface::replayInputs(std::string_view name) {
     const bool hill = name == "hill", arm = name == "arm";
+    const bool pace = name == "walk_slow" || name == "jog" || name == "sprint";
     const unsigned ticks = name == "wade" ? 77 : name == "swim" ? 302 : name == "dive" ? 470 :
                            name == "push" ? 164 : name == "jump" ? 111 : name == "mantle" ? 139 :
                            hill ? 58 : arm ? 32 : 90;
     pitch_ = arm ? -.092 : hill ? -.27 : name == "swim" ? -.25 : -.18;
     if (!replay_) {
+        if (pace) {
+            adjustPace(name == "walk_slow" ? -10.f : -1.f);
+            input_.sprint = name == "sprint";
+        }
         const auto bodies = sim_.world().snapshot().bodies;
         replay_.emplace(sim_.current().foot, bodies.empty() ? std::optional<D>{} : bodies.front().current.center);
     }
@@ -107,9 +121,9 @@ void PlanetSurface::replayInputs(std::string_view name) {
     for (unsigned n = unsigned(sim_.committed().tick); n < end; ++n) {
         if (hill && n == 0)
             input_.yaw = {1, 1.45};
-        if ((name == "jump" || name == "crouch") && n == 0)
+        if ((name == "jump" || name == "crouch" || pace) && n == 0)
             input_.yaw = {1, -1.5};
-        input_.forward = float(hill || coast(name) || (name == "push" && n >= 90) ||
+        input_.forward = float(hill || pace || coast(name) || (name == "push" && n >= 90) ||
                                (name == "mantle" && n >= 90 && n < 108));
         input_.crouch = name == "crouch" || (name == "dive" && n > 305);
         input_.jump = name == "jump" && n == 94;
@@ -121,15 +135,18 @@ void PlanetSurface::replayInputs(std::string_view name) {
             if (name == "push" || name == "before" || name == "mantle")
                 input_.yaw = {2, .79};
             if (coast(name)) input_.yaw = {2, -1.26};
-            if (name == "jump" || name == "crouch") input_.yaw = {2, -.47};
+            if (name == "jump" || name == "crouch" || pace) input_.yaw = {2, -.47};
         }
         present(1., 1./60.);
     }
     if (end != ticks) return;
     const auto &box = replay_->box;
+    if (pace && std::abs(speed() - (input_.sprint ? p::LocomotionConfig{}.sprint : paceSpeed())) > .05)
+        throw std::runtime_error(std::format("{} missed target pace at {:.3f} m/s", name, speed()));
     const auto expected = name == "wade" ? "WADING" : name == "swim" ? "SWIMMING" :
                           name == "dive" ? "UNDERWATER" : name == "jump" ? "AIRBORNE" :
-                          name == "crouch" ? "CROUCH" : name == "mantle" ? "MANTLE" : "GROUNDED";
+                          name == "crouch" ? "CROUCH" : name == "mantle" ? "MANTLE" :
+                          name == "sprint" ? "SPRINT" : "GROUNDED";
     if (label() != expected || (arm && cameraView_.visibility != c::Visibility::obstructed) ||
         (name == "dive" && eyeDepth_ <= 0) || (name == "push" && !sim_.pushes()))
         throw std::runtime_error(std::format("surface replay {} missed its target, state {}", name, label()));
@@ -161,11 +178,9 @@ void PlanetSurface::update(const TileStream &stream, const InputState &keys, con
     }
     if (keys.button(Key::o).pressed)
         ascent_ = 65.;
-    else if (const auto wheel = keys.mouseWheel().y; wheel != 0) {
-        const double goal = std::min(3.e7, ascent_.value_or(1.75) * std::exp(-.25 * wheel));
-        if (goal > 2.) ascent_ = goal;
-        else ascent_.reset();
-    }
+    // A wheel impulse on the touchdown frame already went to orbital navigation.
+    else if (const float wheel = keys.mouseWheel().y; wheel != 0 && !ascent_ && !arriving_)
+        adjustPace(wheel);
     const auto down = [&](Key k) { return keys.button(k).down; };
     const auto move = keys.mouseMotion();
     const double dt = time.elapsed;
@@ -283,10 +298,14 @@ void PlanetSurface::draw(Frame &frame, unsigned width, unsigned height) {
         }
     }
     if (config_.hideHud) return;
-    if (label_ != label() || third_ != hudThird_ || width != hudWidth_ || height != hudHeight_) {
+    const auto state = label();
+    const float target = state == "SPRINT" ? p::LocomotionConfig{}.sprint : paceSpeed();
+    const auto paceCm = unsigned(std::lround(100.f * target));
+    if (label_ != state || third_ != hudThird_ || paceCm != hudPaceCm_ || width != hudWidth_ || height != hudHeight_) {
         ++work_.hudBuilds;
-        hud_ = surfaceHud(label(), third_, width, height);
-        label_ = label();
+        hud_ = surfaceHud(state, third_, paceCm, width, height);
+        label_ = state;
+        hudPaceCm_ = paceCm;
         hudThird_ = third_;
         hudWidth_ = width;
         hudHeight_ = height;

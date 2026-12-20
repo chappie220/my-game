@@ -30,6 +30,7 @@ class PlanetSurface {
     bool thirdPerson() const { return third_; }
     double pitch() const { return pitch_; }
     double speed() const { return animation_.speed; }
+    float paceSpeed() const { return input_.paceSpeed; }
     struct Work {
         double jointMicros{};
         unsigned meshBuilds{}, hudBuilds{}, bedBuilds{};
@@ -70,13 +71,14 @@ class PlanetSurface {
     };
     std::optional<Replay> replay_;
     std::string_view label_;
-    unsigned hudWidth_{}, hudHeight_{};
+    unsigned hudWidth_{}, hudHeight_{}, hudPaceCm_{};
     bool hudThird_{};
     std::shared_ptr<const Overlay> hud_;
     std::array<physics::Pose, 2> cargo_;
     std::array<unsigned, 2> indices_;
     std::size_t count_{};
 
+    void adjustPace(float wheel);
     void tick();
     void present(double alpha, double elapsed);
     void replayInputs(std::string_view);
