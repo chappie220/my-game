@@ -16,7 +16,7 @@ constexpr D base{0., 0., 1.e7};
 struct Voyage {
     v::VehicleSpec spec;
     r::StaticTable cover{r::Grid{base - D(512), 1024, {1, 1, 1}}, 2};
-    r::World world{1, {64, 128, 384, 16}, {base}};
+    r::World world{2, {64, 128, 384, 16}, {base}};
     v::VehicleSystem fleet{world};
     r::Gravity gravity{D(0), 9.81f};
     v::VehicleHandle handle;
@@ -109,7 +109,7 @@ TEST(VehicleCoupling, ThousandDoorwayRoundTripsOnMovingBusAndBoat) {
                     position, glm::length(frame.origin + frame.axes * c.sample(alpha).foot - prior.foot));
                 EXPECT_LT(glm::length(frame.axes * D(c.sample(alpha).forward) - D(prior.forward)), 1.e-5);
             }
-            ASSERT_EQ(t.fleet.leaveCabin(t.handle, person), v::CabinStatus::left);
+            ASSERT_EQ(t.fleet.transferFromCabin(t.handle, person), v::CabinStatus::left);
             EXPECT_FALSE(person.inGrid());
             speed = std::max(speed, double(glm::length(c.velocity())));
             position = std::max(position, glm::distance(c.current().foot, prior.foot));
@@ -146,7 +146,7 @@ TEST(VehicleCoupling, WalkingThroughAftLandingPreservesBothFrames) {
     ASSERT_NEAR(c.current().foot.z, origin.z, .002);
     const auto local = c;
     const auto &frame = t.grid().frame();
-    ASSERT_EQ(t.fleet.leaveCabin(t.handle, occupant), v::CabinStatus::left);
+    ASSERT_EQ(t.fleet.transferFromCabin(t.handle, occupant), v::CabinStatus::left);
     for (double alpha : {0., .25, .5, 1.})
         EXPECT_LT(glm::distance(frame.origin + frame.axes * local.sample(alpha).foot, c.sample(alpha).foot),
                   .001);
@@ -176,7 +176,7 @@ TEST(VehicleCoupling, CabinAisleLandingWallsStandingAndCoverageRollback) {
         const auto anchor = c.current().foot;
         EXPECT_GT(anchor.x, s.cabin->entrance.center.x + 1.8);
         EXPECT_NEAR(anchor.z, s.cabin->entrance.center.z + .16, .002);
-        EXPECT_EQ(t.fleet.leaveCabin(t.handle, walker), v::CabinStatus::outsideEntrance);
+        EXPECT_EQ(t.fleet.transferFromCabin(t.handle, walker), v::CabinStatus::outsideEntrance);
         double drift = 0;
         for (unsigned i = 0; i < 600; ++i) {
             auto drive = v::VehicleInput{.throttle = .26f, .steer = i < 90 ? 0.f : .12f};
@@ -217,5 +217,24 @@ TEST(VehicleCoupling, CabinAisleLandingWallsStandingAndCoverageRollback) {
         }
         EXPECT_GT(c.current().foot.y, .52);
     }
+}
+TEST(VehicleCoupling, ExteriorTransferChecksSupportBlockersAndCoverage) {
+    Voyage t(v::cityBus());
+    p::CharacterCoupling visitor(21, t.threshold());
+    ASSERT_EQ(t.fleet.enterCabin(t.handle, visitor), v::CabinStatus::entered);
+    auto leave = [&] { return t.fleet.leaveCabin(t.handle, visitor, t.cover.view()); };
+    EXPECT_EQ(leave(), v::CabinStatus::blocked);
+    t.pavement(false, 2);
+    EXPECT_EQ(leave(), v::CabinStatus::waitingForCoverage);
+    t.pavement(true, 3);
+    const auto foot = t.threshold().foot;
+    auto wall = t.world.create(
+        {100, {{r::Box{{.12f, .12f, .8f}}}}, {foot + D(0, 0, .81)}, {}, {}, r::Motion::fixed});
+    EXPECT_EQ(leave(), v::CabinStatus::blocked);
+    ASSERT_TRUE(visitor.inGrid());
+    t.world.destroy(wall);
+    t.world.create({101, {{r::Box{{.55f, .55f, .08f}}}}, {foot - D(0, 0, .081)}, {}, {}, r::Motion::fixed});
+    ASSERT_EQ(leave(), v::CabinStatus::left);
+    EXPECT_LT(glm::distance(visitor.controller().current().foot, foot), .001);
 }
 } // namespace

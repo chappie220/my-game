@@ -96,6 +96,8 @@ struct VehicleSystem::Impl {
     }
     void collapse() {
         vehicles.each([](VehicleHandle, Vehicle &v) {
+            v.pushes = {};
+            v.pushUsed = 0;
             v.previous = v.current;
             if (v.cabin)
                 v.cabin->freeze();
@@ -275,13 +277,22 @@ CabinStatus VehicleSystem::enterCabin(VehicleHandle h, CharacterCoupling &c) {
         throw std::invalid_argument("different cabin clocks");
     return v->cabin->enter(c, *v->current.grid);
 }
-CabinStatus VehicleSystem::leaveCabin(VehicleHandle h, CharacterCoupling &c) {
+CabinStatus VehicleSystem::transferFromCabin(VehicleHandle h, CharacterCoupling &c) {
     auto *v = impl_->vehicles.get(h);
     if (!v)
         return CabinStatus::staleHandle;
     if (!v->cabin)
         return CabinStatus::noCabin;
-    return v->cabin->leave(c, *v->current.grid);
+    return v->cabin->leave(c, *v->current.grid, impl_->world, nullptr);
+}
+CabinStatus VehicleSystem::leaveCabin(VehicleHandle h, CharacterCoupling &c,
+                                      const rigid::StaticView &view) {
+    auto *v = impl_->vehicles.get(h);
+    if (!v)
+        return CabinStatus::staleHandle;
+    if (!v->cabin)
+        return CabinStatus::noCabin;
+    return v->cabin->leave(c, *v->current.grid, impl_->world, &view);
 }
 CabinStatus VehicleSystem::walkCabin(VehicleHandle h, CharacterCoupling &c, LocomotionInput input) {
     auto *v = impl_->vehicles.get(h);
@@ -297,7 +308,7 @@ CommandStatus VehicleSystem::push(const PushRequest &request) {
     const auto *body = x.world.state(request.target);
     if (!body)
         return CommandStatus::staleHandle;
-    CommandStatus status = CommandStatus::staleHandle;
+    CommandStatus status = CommandStatus::notVehicle;
     x.vehicles.each([&](VehicleHandle, Vehicle &v) {
         if (v.body != request.target)
             return;
@@ -306,10 +317,11 @@ CommandStatus VehicleSystem::push(const PushRequest &request) {
         // A character has its own aggregate push budget. Also bound the
         // vehicle response to callers with a higher character force budget.
         const double size = glm::length(glm::dvec3(request.impulse));
-        const double limit = 1200. * x.world.schedule().fixedDelta;
+        const double limit = 1200. * x.world.schedule().fixedDelta - v.pushUsed;
+        v.pushUsed += std::min(limit, size);
         const auto impulse = size > limit ? request.impulse * float(limit / size) : request.impulse;
-        v.pending.force += impulse;
-        v.pending.torque += glm::cross(glm::vec3(request.point - body->current.center), impulse);
+        v.pushes.force += impulse;
+        v.pushes.torque += glm::cross(glm::vec3(request.point - body->current.center), impulse);
         status = CommandStatus::applied;
     });
     return status;
@@ -426,12 +438,14 @@ StepStatus VehicleSystem::advance(const rigid::Gravity &gravity, const rigid::St
             detail::updateGrid(v.current);
             v.cabin->commit();
         }
-        detail::publishSeats(v, h, x.events);
+        detail::publishSeats(v, h, x.events, {view, x.world, gravity, x.nearby});
         if (v.current.overturned != v.previous.overturned)
             x.events.emplace_back(RolloverEvent{h, v.current.overturned});
         x.collisions(h, v);
         v.rightingRequested = false;
         v.pending = {};
+        v.pushes = {};
+        v.pushUsed = 0;
         v.restartRequested = false;
         v.shiftDelay = v.nextDelay;
     });

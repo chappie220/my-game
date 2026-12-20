@@ -118,10 +118,10 @@ void validate(const VehicleSpec &s) {
             throw std::invalid_argument("invalid seat");
     for (unsigned i = 0; i < s.doorCount; ++i) {
         auto &door = s.doors[i];
-        if (!inside(door.hinge) || !unit(door.axis) || door.axis.z < .9f ||
-            !(door.hinge.y * door.angle < 0) || !positive(door.angularSpeed) || !positive(door.minimum) ||
-            !(door.minimum <= std::abs(door.angle)) || !positive(door.thickness) ||
-            !positive(door.length) || !positive(door.height) ||
+        if (!inside(door.hinge) || std::abs(door.hinge.y) != s.half.y || !unit(door.axis) ||
+            door.axis.z < .9f || !(door.hinge.y * door.angle < 0) || !positive(door.angularSpeed) ||
+            !positive(door.minimum) || !(door.minimum <= std::abs(door.angle)) ||
+            !positive(door.thickness) || !positive(door.length) || !positive(door.height) ||
             !(std::abs(door.angle) > 0 && std::abs(door.angle) <= 3.142f))
             throw std::invalid_argument("invalid hinge");
     }

@@ -115,12 +115,12 @@ Clearance failure(CharacterStepStatus e) {
     return e == CharacterStepStatus::waitingForCoverage ? Clearance::pending : Clearance::blocked;
 }
 Path access(const Vehicle &v, unsigned index, const CharacterCoupling &c, bool boarding,
-            const DoorScene &env) {
+            const DoorScene &env, bool finalPose = false) {
     const auto &d = v.spec.doors[index];
     auto door = leaf(v, index);
-    float angle = d.angle;
+    float angle = finalPose ? door.angle() : d.angle;
     auto arcResult = arc(door, angle, v, env, boarding ? &c : nullptr);
-    if (arcResult == Clearance::blocked && d.minimum < std::abs(angle)) {
+    if (!finalPose && arcResult == Clearance::blocked && d.minimum < std::abs(angle)) {
         angle = std::copysign(d.minimum, d.angle);
         arcResult = arc(door, angle, v, env, boarding ? &c : nullptr);
     }
@@ -142,7 +142,7 @@ Path access(const Vehicle &v, unsigned index, const CharacterCoupling &c, bool b
     const D target = anchor - basis[0] * (d.length + cfg.radius + .07) + left * (side * (cfg.radius + .36));
     const D origin = target - up * (v.spec.half.z - .25);
     cd::Interactions ctx{env.world, c.config(), c.id(), 0, {}, cd::DoorPose{door, angle, DoorStatus::moved},
-                         v.body};
+                         {}};
     cd::Motor motor{
         env.view,           cfg, {origin, {forward, left, up}}, std::cos(glm::radians(cfg.maxSlopeDegrees)),
         cfg.standingHeight, &ctx};
@@ -176,12 +176,14 @@ Path access(const Vehicle &v, unsigned index, const CharacterCoupling &c, bool b
             return failure(hit.error());
         return *hit ? Clearance::blocked : Clearance::clear;
     };
+    ctx.exclude = v.body;
     const D aperture =
         anchor - basis[0] * (.72 * d.length) - left * (side * .14) - up * (v.spec.half.z - .25);
     auto passage = clearTo(aperture);
     if (passage != Clearance::clear)
         return std::unexpected(passage);
     if (boarding) {
+        ctx.exclude.reset();
         const auto from = c.controller().current().foot;
         if (glm::length(from - foot) > 1.25)
             return std::unexpected(Clearance::blocked);
@@ -218,13 +220,22 @@ bool Passengers::contains(BodyId id) const {
     return std::ranges::any_of(
         links, [&](const SeatBinding &link) { return link.rider && link.rider->id() == id; });
 }
-bool Passengers::reserved(unsigned door) const {
-    return std::ranges::any_of(
-        links, [&](const SeatBinding &link) { return opening(link.phase) && link.door == door; });
+// The leading passenger stands just aft of the leaf. A rear leaf
+// on that side can sweep through the same capsule even at full opening.
+static bool reserved(const Vehicle &v, unsigned door) {
+    const auto sameSide = [&](unsigned i) {
+        return v.spec.doors[door].hinge.y * v.spec.doors[i].hinge.y > 0;
+    };
+    for (unsigned i = 0; i < v.spec.doorCount; ++i)
+        if (i != door && v.current.doors[i] != 0 && sameSide(i))
+            return true;
+    return std::ranges::any_of(v.passengers.links, [&](const SeatBinding &link) {
+        return opening(link.phase) && sameSide(link.door);
+    });
 }
 BoardStatus board(Vehicle &v, unsigned seat, CharacterCoupling &c, const DoorScene &env) {
     const unsigned door = v.spec.seats[seat].door;
-    if (v.passengers.reserved(door))
+    if (reserved(v, door))
         return BoardStatus::busy;
     if (tooFast(v, door))
         return BoardStatus::movingTooFast;
@@ -244,7 +255,7 @@ DisembarkStatus exit(Vehicle &v, unsigned seat, const DoorScene &env) {
         return DisembarkStatus::movingTooFast;
     for (unsigned i = 0; i < v.spec.doorCount; ++i) {
         const auto door = (preferred + i) % v.spec.doorCount;
-        if (v.passengers.reserved(door) || tooFast(v, door))
+        if (reserved(v, door) || tooFast(v, door))
             continue;
         auto path = access(v, door, *link.rider, false, env);
         if (!path) {
@@ -286,7 +297,6 @@ Coverage doors(Vehicle &v, const DoorScene &env, double dt) {
         auto &angle = out.doors[link.door];
         if (std::abs(angle - path->angle) <= increment) {
             angle = path->angle;
-            link.landing = path->pose;
             if (link.phase == OpeningToBoard)
                 s.state = Seated;
             else
@@ -309,21 +319,36 @@ Coverage doors(Vehicle &v, const DoorScene &env, double dt) {
     }
     return Coverage::ready;
 }
-void publishSeats(Vehicle &v, VehicleHandle h, std::vector<VehicleEvent> &events) {
+void publishSeats(Vehicle &v, VehicleHandle h, std::vector<VehicleEvent> &events, const DoorScene &env) {
     for (unsigned i = 0; i < v.spec.seatCount; ++i) {
         auto &link = v.passengers.links[i];
         if (!link.rider)
             continue;
-        const auto state = v.current.seats[i].state;
+        auto &snapshot = v.current.seats[i];
+        std::optional<CharacterPose> landing;
+        // A moving obstacle may have entered the transfer path during the
+        // committed rigid interval. Never bind to a stale support or angle.
+        if ((snapshot.state == Outside && link.phase == OpeningToExit) ||
+            (snapshot.state == Seated && link.phase == OpeningToBoard)) {
+            const auto path = access(v, link.door, *link.rider, link.phase == OpeningToBoard, env, true);
+            if (!path && path.error() == Clearance::pending) {
+                snapshot = {link.rider->id(), link.phase, link.door};
+            } else if (!path || tooFast(v, link.door)) {
+                snapshot = link.phase == OpeningToBoard ? SeatState{}
+                                                        : SeatState{link.rider->id(), Seated, link.door};
+            } else
+                landing = path->pose;
+        }
+        const auto state = snapshot.state;
         const auto id = link.rider->id();
         if (state == Outside) {
             if (link.phase == OpeningToExit) {
-                auto speed = velocity(v.previous, link.landing.foot);
-                speed = cd::tangent(speed, link.landing.up);
+                auto speed = velocity(v.current, landing->foot);
+                speed = cd::tangent(speed, landing->up);
                 const auto length = glm::length(speed);
                 if (length > v.spec.maxSafeExitSpeed)
                     speed *= v.spec.maxSafeExitSpeed / length;
-                link.bind(link.landing, speed, false);
+                link.bind(*landing, speed, false);
                 events.emplace_back(DisembarkEvent{h, id, i, link.door});
                 if (!i)
                     v.latched = {};

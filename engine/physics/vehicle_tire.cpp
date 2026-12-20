@@ -211,8 +211,10 @@ std::optional<rigid::World::TrialMotion> solve(Vehicle &v, const rigid::State &b
         -.6125 * (axes[0] * (s.aero.cdA * x * std::abs(x)) + axes[1] * (s.aero.sideArea * y * std::abs(y)) +
                   axes[2] * (s.aero.downforce * x * x));
     Motion m{D(body.velocity) +
-                 (D(v.pending.force) + (D(extra.force) + drag) * double(dt)) / double(s.mass),
-             D(body.spin) + inv * (D(v.pending.torque) + D(extra.torque) * double(dt)), 1. / s.mass, inv};
+                 (D(v.pending.force) + D(v.pushes.force) + (D(extra.force) + drag) * double(dt)) /
+                     double(s.mass),
+             D(body.spin) + inv * (D(v.pending.torque) + D(v.pushes.torque) + D(extra.torque) * double(dt)),
+             1. / s.mass, inv};
     m.velocity += D(gravity * dt);
     const auto sweep = Sweep{pose.center, pose.center + double(dt) * m.velocity, v.reach};
     if (view.coverage(sweep) == Coverage::pending)

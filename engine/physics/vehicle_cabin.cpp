@@ -1,5 +1,5 @@
 #include "engine/physics/vehicle_cabin.hpp"
-#include "engine/physics/character_motor.hpp"
+#include "engine/physics/character_obstacles.hpp"
 #include <algorithm>
 #include <cassert>
 #include <stdexcept>
@@ -132,14 +132,42 @@ CabinStatus Cabin::enter(CharacterCoupling &person, const rigid::LocalGrid &grid
     return CabinStatus::entered;
 }
 
-CabinStatus Cabin::leave(CharacterCoupling &person, const rigid::LocalGrid &grid) {
+CabinStatus Cabin::leave(CharacterCoupling &person, const rigid::LocalGrid &grid, const rigid::World &world,
+                         const rigid::StaticView *exterior) {
     auto slot = std::ranges::find(riders_, &person, &Rider::person);
     if (slot == riders_.end())
         return CabinStatus::notAboard;
     const auto &pose = person.controller().current();
     if (!inside(spec_.entrance, pose.foot))
         return CabinStatus::outsideEntrance;
-    person.leave(grid);
+    auto next = person;
+    next.leave(grid);
+    if (exterior) {
+        const auto &c = person.config().locomotion.body;
+        const auto &out = next.controller().current();
+        character_detail::Interactions ctx{world, person.config(), person.id(), 0, {}, {}, {}};
+        character_detail::Motor motor{*exterior,
+                                      c,
+                                      {out.foot, glm::dmat3(character_detail::basis(out))},
+                                      std::cos(glm::radians(c.maxSlopeDegrees)),
+                                      out.stance == Stance::standing ? c.standingHeight : c.crouchingHeight,
+                                      &ctx};
+        const auto fail = [](CharacterStepStatus error) {
+            return error == CharacterStepStatus::waitingForCoverage ? CabinStatus::waitingForCoverage
+                                                                    : CabinStatus::blocked;
+        };
+        const auto correction = motor.recover();
+        if (!correction)
+            return fail(correction.error());
+        if (glm::length(*correction) > c.skin + character_detail::tolerance)
+            return CabinStatus::blocked;
+        const auto ground = motor.ground(*correction, c.stepDownHeight);
+        if (!ground)
+            return fail(ground.error());
+        if (ground->support != Support::grounded)
+            return CabinStatus::blocked;
+    }
+    person = next;
     *slot = {};
     return CabinStatus::left;
 }

@@ -75,7 +75,8 @@ enum class CabinStatus {
     outsideEntrance,
     busy,
     blocked,
-    notAboard
+    notAboard,
+    waitingForCoverage
 };
 struct VehicleHooks {
     void *context{};
@@ -154,7 +155,7 @@ struct ApplyImpulse {
 struct RestartEngine {};
 using Action = std::variant<Spawn, Destroy, VehicleInput, TuneWheel, DrivetrainSpec, ApplyImpulse,
                             RestartEngine, RequestRighting>;
-enum class CommandStatus { queued, applied, staleHandle, capacity, occupied, notDriver };
+enum class CommandStatus { queued, applied, staleHandle, capacity, occupied, notDriver, notVehicle };
 struct Command {
     VehicleHandle target;
     Action action;
@@ -195,7 +196,10 @@ class VehicleSystem {
     CommandStatus drive(VehicleHandle, BodyId, VehicleInput);
     RightingStatus rightingStatus(VehicleHandle) const;
     CabinStatus enterCabin(VehicleHandle, CharacterCoupling &);
-    CabinStatus leaveCabin(VehicleHandle, CharacterCoupling &);
+    // Pure frame handoff at a matching threshold owned by another movement system.
+    CabinStatus transferFromCabin(VehicleHandle, CharacterCoupling &);
+    // Walking onto world geometry additionally requires exterior clearance and support.
+    CabinStatus leaveCabin(VehicleHandle, CharacterCoupling &, const rigid::StaticView &);
     CabinStatus walkCabin(VehicleHandle, CharacterCoupling &, LocomotionInput);
     const VehicleSnapshot &current(VehicleHandle) const;
     const VehicleSnapshot &previous(VehicleHandle) const;

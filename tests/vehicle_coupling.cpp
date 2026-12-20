@@ -294,4 +294,84 @@ TEST(VehicleCoupling, PedestrianPushAndIncomingChassisStaySeparated) {
             EXPECT_GT(walker.controller().current().foot.x, 4.);
     }
 }
+TEST(VehicleCoupling, SameSideTransfersCannotSweepEachOthersLanding) {
+    Street t;
+    auto spec = v::electricSedan();
+    spec.doors[0].hinge.y = .01f;
+    EXPECT_THROW(v::validate(spec), std::invalid_argument);
+    p::CharacterCoupling rear(47, {{-1.43, 1.51, .001}});
+    auto boardRear = [&] { return t.fleet.board(t.car, 2, rear, t.table.view(), t.g); };
+    ASSERT_EQ(t.board(), v::BoardStatus::opening);
+    EXPECT_EQ(boardRear(), v::BoardStatus::busy);
+    ASSERT_NO_FATAL_FAILURE(t.ticks(28));
+    EXPECT_EQ(boardRear(), v::BoardStatus::busy);
+    ASSERT_NO_FATAL_FAILURE(t.ticks(26));
+    ASSERT_EQ(boardRear(), v::BoardStatus::opening);
+    ASSERT_NO_FATAL_FAILURE(t.ticks(54));
+    ASSERT_TRUE(rear.seated());
+    ASSERT_EQ(t.exit(), v::DisembarkStatus::opening);
+    ASSERT_EQ(t.fleet.exit(t.car, 2, t.table.view(), t.g), v::DisembarkStatus::opening);
+    ASSERT_NO_FATAL_FAILURE(t.ticks(26));
+    EXPECT_EQ(t.exits, 2u);
+    EXPECT_LT(rear.controller().current().foot.y, -1.25);
+    EXPECT_GT(t.driver.controller().current().foot.y, 1.25);
+}
+TEST(VehicleCoupling, LastTickMovingBoxCancelsUnsafeExit) {
+    Street t;
+    ASSERT_EQ(t.board(), v::BoardStatus::opening);
+    ASSERT_NO_FATAL_FAILURE(t.ticks(54));
+    ASSERT_EQ(t.exit(), v::DisembarkStatus::opening);
+    ASSERT_NO_FATAL_FAILURE(t.ticks(25));
+    ASSERT_EQ(t.state().seats[0].state, v::OccupantState::OpeningToExit);
+    auto box = t.world.create(
+        {19, {{r::Box{{.18f, .18f, .4f}}}}, {{-.35, 2.04, .48}}, {0, -12, 0}, {}, r::Motion::kinematic});
+    ASSERT_NO_FATAL_FAILURE(t.ticks(1));
+    EXPECT_LT(t.world.state(box)->current.center.y, 1.90);
+    EXPECT_EQ(t.state().seats[0].state, v::OccupantState::Seated);
+    EXPECT_TRUE(t.driver.seated());
+    EXPECT_EQ(t.exits, 0u);
+}
+TEST(VehicleCoupling, FrozenPushingNeverChargesAFutureImpulse) {
+    Street t;
+    p::WaterQuery pending = [](D, V, std::uint64_t) -> p::WaterResult { return p::Pending{}; };
+    t.fleet.setInput(t.car, {});
+    p::PushRequest push{0, 99, t.fleet.chassis(t.car), t.state().pose.center, {1, 0, 0}, {20, 0, 0}};
+    for (unsigned i = 0; i < 600; ++i) {
+        push.tick = i;
+        ASSERT_EQ(t.fleet.push(push), v::CommandStatus::applied);
+        ASSERT_EQ(t.fleet.step(t.g, t.table.view(), {}, pending), v::StepStatus::waitingForCoverage);
+    }
+    ASSERT_NO_FATAL_FAILURE(t.ticks(1));
+    Street control;
+    control.fleet.setInput(control.car, {});
+    ASSERT_NO_FATAL_FAILURE(control.ticks(1));
+    EXPECT_EQ(t.state().velocity, control.state().velocity);
+    EXPECT_EQ(t.state().spin, control.state().spin);
+    for (int i = 0; i < 100; ++i)
+        ASSERT_EQ(t.fleet.push(push), v::CommandStatus::applied);
+    ASSERT_NO_FATAL_FAILURE(t.ticks(1));
+    EXPECT_LE(t.state().velocity.x, 20.f / 1650 + .00001f);
+    push.target = t.world.create({27, {{r::Box{{.1f, .1f, .1f}}}}, {{0, 5, .1}}});
+    EXPECT_EQ(t.fleet.push(push), v::CommandStatus::notVehicle);
+    t.world.destroy(push.target);
+    EXPECT_EQ(t.fleet.push(push), v::CommandStatus::staleHandle);
+}
+TEST(VehicleCoupling, OffCentreRoofLoad) {
+    Street t;
+    auto spec = v::electricSedan();
+    auto top = double(spec.half.z) - spec.com.z;
+    const auto cargo = t.world.create(
+        {31, {{r::Box{{.25f, .25f, .25f}}, {}, {1, 0, 0, 0}, 192.f}}, {{1.45, 0, .54 + top + .25}}});
+    double transferred = 0;
+    for (int i = 0; i < 120; ++i) {
+        ASSERT_EQ(t.fleet.step(t.g, t.table.view()), v::StepStatus::advanced) << i;
+        for (const auto &event : t.fleet.events()) {
+            auto &hit = std::get<v::CollisionEvent>(event);
+            ASSERT_EQ(hit.other, 31u);
+            transferred += hit.impulse;
+        }
+    }
+    EXPECT_NEAR(t.world.state(cargo)->current.center.z, .54 + top + .25, .03);
+    EXPECT_NEAR(transferred, 24 * 9.81 * 2, 15.);
+}
 } // namespace

@@ -11,7 +11,8 @@ class Cabin {
   public:
     explicit Cabin(const CabinSpec &);
     CabinStatus enter(CharacterCoupling &, const rigid::LocalGrid &);
-    CabinStatus leave(CharacterCoupling &, const rigid::LocalGrid &);
+    CabinStatus leave(CharacterCoupling &, const rigid::LocalGrid &, const rigid::World &,
+                      const rigid::StaticView *);
     CabinStatus input(CharacterCoupling &, LocomotionInput);
     bool occupied() const;
     bool contains(BodyId) const;

@@ -9,6 +9,8 @@ struct Vehicle {
     glm::mat3 inverse;
     VehicleInput input{};
     Wrench pending{}; // linear & angular impulses retained until a successful step
+    Wrench pushes{};  // pedestrian impulses expire on any trial, including Pending
+    double pushUsed{};
     VehicleSnapshot previous{}, current{}, trial{};
     float shiftDelay{}, nextDelay{};
     float reach{};
