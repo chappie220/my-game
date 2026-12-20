@@ -30,8 +30,13 @@ struct Material {
         for (float x : {emissive.x, emissive.y, emissive.z, normalScale})
             if (!(x >= 0 && std::isfinite(x)))
                 throw std::invalid_argument("invalid emissive or normal scale");
-        if (model != Model::Standard && (textured() || alphaCutoff > 0))
-            throw std::invalid_argument("texture maps and cutouts require the standard mesh shader");
+        if (model != Model::Standard && (alphaCutoff > 0 || (textured() && model != Model::Interior)))
+            throw std::invalid_argument("unsupported material maps or cutout");
+        if (model == Model::Interior && textured() &&
+            (!albedoMap || !albedoMap->srgb || !normalMap || !ormMap ||
+             albedoMap->width != normalMap->width || albedoMap->width != ormMap->width ||
+             albedoMap->height != normalMap->height || albedoMap->height != ormMap->height))
+            throw std::invalid_argument("interior requires matching sRGB, normal and ORM sheets");
         if (albedoMap) albedoMap->validate();
         if (normalMap) normalMap->validate();
         if (ormMap) ormMap->validate();

@@ -7,6 +7,7 @@ namespace omg::env {
 enum class CityMap { asphalt, paver, curb, redBrick, greyBrick, cement, limestone,
                      stucco, timber, steel, roofGravel, roofTile };
 const Material &cityAtlas();
+const Material &interiorAtlas();
 // Keep the traffic channels intact. The fragment stage recovers Paving before
 // evaluating markings, water, and tire tracks.
 inline void cityPaving(Mesh &mesh) {

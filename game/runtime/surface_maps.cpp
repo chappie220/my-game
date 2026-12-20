@@ -299,18 +299,27 @@ Material claddingMap() {
     }
     return f.publish();
 }
+template<unsigned resolution=side,unsigned border=0>
 Material atlas(std::span<const char *const> names, unsigned cols) {
+    constexpr unsigned side=resolution+2*border;
     const unsigned width=cols*side, height=unsigned(names.size())/cols*side;
     auto sheet = [&](bool color) {
         return std::make_shared<TextureImage>(width,height,color,false,std::vector<uint8_t>(4*width*height));
     };
     auto base=sheet(true), normal=sheet(false), orm=sheet(false);
     for (unsigned slot=0; slot<names.size(); ++slot) {
-        auto material=planetMaterial(names[slot],side);
+        auto material=planetMaterial(names[slot],resolution);
         auto copy = [&](TextureImage &dest,const TextureImage &src) {
             for (unsigned y=0; y<side; ++y) {
                 auto row=(slot/cols*side+y)*width + slot%cols*side;
-                std::copy_n(src.rgba.data()+4*y*side,4*side,dest.rgba.data()+4*row);
+                const auto sy=(y+resolution-border)%resolution;
+                const auto *from=src.rgba.data()+4*sy*resolution;
+                auto *to=dest.rgba.data()+4*row;
+                std::copy_n(from,4*resolution,to+4*border);
+                if constexpr (border) {
+                    std::copy_n(from+4*(resolution-border),4*border,to);
+                    std::copy_n(from,4*border,to+4*(resolution+border));
+                }
             }
         };
         copy(*base,*material.albedoMap);
@@ -339,6 +348,18 @@ const Material &cityAtlas() {
                                       "limestone","stucco","timber","steel","roofGravel","roofTile"};
         static_assert(std::size(names)==unsigned(CityMap::roofTile)+1);
         return atlas(names,4);
+    }();
+    return value;
+}
+
+const Material &interiorAtlas() {
+    static const auto value=[] {
+        constexpr const char *names[]{"interior_parquet","interior_oak","interior_walnut",
+            "interior_plaster","interior_linen","interior_rug",
+            "interior_leather","interior_stone","interior_tile"};
+        auto m=atlas<512,8>(names,3);
+        m.model=Material::Model::Interior;
+        return m;
     }();
     return value;
 }

@@ -38,13 +38,15 @@ struct InteriorScan {
 InteriorScan interiorChart(int slot, vec2 q, float texels) {
     // Differentiate before wrapping. The eight-pixel gutters repeat the
     // opposite edge. Keep both trilinear samples in the cell at coarse LODs.
-    vec2 origin = vec2(slot%3,slot/3)*512.;
-    float inset = clamp(texels,1.,256.);
-    vec2 st = (origin+clamp(8.+496.*fract(q),vec2(inset),vec2(512.-inset)))/1536.;
-    float lod = log2(inset);
-    return InteriorScan(textureLod(albedoMap,st,lod).rgb,
-                        textureLod(normalMap,st,lod).xyz*2.-1.,
-                        textureLod(ormMap,st,lod).rgb);
+    vec2 origin = vec2(slot%3,slot/3)*528.;
+    vec2 st = (origin+8.+512.*fract(q))/1584.;
+    float lod = log2(clamp(texels,1.,16.));
+    // Level four has half a texel of wrap on each side. Fade to the
+    // measured average instead of letting coarser mips cross materials.
+    float far = smoothstep(8.,32.,texels);
+    return InteriorScan(mix(textureLod(albedoMap,st,lod).rgb,scanMean[slot].rgb,far),
+                        mix(textureLod(normalMap,st,lod).xyz*2.-1.,vec3(0,0,1),far),
+                        mix(textureLod(ormMap,st,lod).rgb,vec3(1,scanMean[slot].w,0),far));
 }
 
 void interiorFinish(int slot, int type, vec2 p, float pixel, inout vec3 color,
