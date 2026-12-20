@@ -80,6 +80,8 @@ TEST(PlanetCharacter, OceanBedSupportsWadingDivingAndWalkingAshore) {
     const auto floor = r::cast(view, {position(), -radial, 3.});
     ASSERT_TRUE(std::holds_alternative<r::Hit>(floor));
     EXPECT_GE(std::get<r::Hit>(floor).distance, 0);
+    const auto datum = flightDatum(bath.world, std::get<r::Hit>(floor).point);
+    EXPECT_NEAR(glm::length(datum) - bath.world.radius, 0., 1.e-6);
     for (int i = 0; i < 120 && c.locomotion().state() == Mode::Underwater; ++i)
         step(0, 1);
     ASSERT_EQ(c.locomotion().state(), Mode::Swimming);
@@ -118,6 +120,8 @@ TEST(PlanetCharacter, HighlandLakeAndIncisedRiverShareTerrainDatum) {
         }
         const auto bed = r::cast(view, {water.surface, -radial, 5.});
         ASSERT_TRUE(std::holds_alternative<r::Hit>(bed));
+        const auto datum = flightDatum(bath.world, std::get<r::Hit>(bed).point);
+        EXPECT_NEAR(glm::distance(datum, water.surface), 0., 1.e-5);
         EXPECT_NEAR(std::get<r::Hit>(bed).distance, lake ? 1.984 : 3.5, .005);
         EXPECT_TRUE(std::holds_alternative<p::Dry>(waterAt(bath.world, view, foot + radial * 2., V(radial), 1.8f)));
         EXPECT_TRUE(std::holds_alternative<p::Pending>(waterAt(bath.world, view, -foot, V(-radial), 1.8f)));

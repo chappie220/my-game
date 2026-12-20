@@ -47,8 +47,25 @@ void PlanetSurface::present(double alpha, double elapsed) {
     const auto &snapshot = lease.snapshot();
     const auto scene = sim_.view();
     const auto mode = third_ && !arriving_ && !ascent_ ? c::Perspective::third : c::Perspective::first;
-    arriving_ = false;
     cameraView_ = camera_.update(snapshot, scene, alpha, elapsed, {input_.yaw, pitch_, mode});
+    // Blend between the swimmer's eye and the flight eye above the
+    // free surface. Sweep the extra rise independently of arm retraction.
+    flightBlend_ = arriving_ ? 1. : std::lerp(flightBlend_, ascent_ ? 1. : 0., -std::expm1(-12. * elapsed));
+    arriving_ = false;
+    if (flightBlend_ > 1.e-5) {
+        const D up = unitDirection(cameraView_.eye);
+        const double radius = glm::length(flightDatum(definition_, snapshot.current.foot)) + 1.75;
+        const double rise = (radius - glm::length(cameraView_.eye)) * flightBlend_;
+        if (rise > 0.) {
+            const auto probe = p::rigid::cast(scene, p::rigid::WorldSphereSweep{
+                cameraView_.eye, up, rise, c::CameraConfig{}.radius});
+            if (std::holds_alternative<p::rigid::Miss>(probe))
+                cameraView_.eye += up * rise;
+            else
+                cameraView_.visibility = std::holds_alternative<p::rigid::Pending>(probe)
+                    ? c::Visibility::pending : c::Visibility::obstructed;
+        }
+    }
     const auto water = waterAt(definition_, scene, cameraView_.eye,
                                glm::vec3(unitDirection(cameraView_.eye)), .09f);
     if (const auto *column = std::get_if<p::Submerged>(&water))
@@ -97,6 +114,12 @@ void PlanetSurface::replayInputs(std::string_view name) {
         }
         present(1., 1./60.);
     }
+    const auto expected = name == "wade" ? "WADING" : name == "swim" ? "SWIMMING" :
+                          name == "dive" ? "UNDERWATER" : name == "jump" ? "AIRBORNE" :
+                          name == "crouch" ? "CROUCH" : name == "mantle" ? "MANTLE" : "GROUNDED";
+    if (label() != expected || (arm && cameraView_.visibility != c::Visibility::obstructed) ||
+        (name == "dive" && eyeDepth_ <= 0) || (name == "push" && !sim_.pushes()))
+        throw std::runtime_error(std::format("surface replay {} missed its target, state {}", name, label()));
     std::clog << std::format("[PlanetCharacter] {} ticks={} state={} distance={:.3f} arm={:.4f} depth={:.3f} pushes={} box_m={:.4f} ik={:.2f},{:.2f}\n",
         name, ticks, label(), glm::distance(start, sim_.current().foot), cameraView_.arm, eyeDepth_, sim_.pushes(),
         box ? glm::distance(*box, cargo_[0].center) : 0., animation_.feet[0].weight, animation_.feet[1].weight);
@@ -104,7 +127,9 @@ void PlanetSurface::replayInputs(std::string_view name) {
 
 std::optional<double> PlanetSurface::takeoff() const {
     // Hand the eye to flight only after the spring arm has retracted.
-    return cameraView_.arm < .025 ? ascent_ : std::nullopt;
+    if (flightBlend_ < .994 || cameraView_.arm >= .025 || cameraView_.visibility != c::Visibility::clear)
+        return std::nullopt;
+    return ascent_;
 }
 
 void PlanetSurface::update(const TileStream &stream, const InputState &keys, const FrameTiming &time) {

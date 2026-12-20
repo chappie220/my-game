@@ -145,6 +145,7 @@ Session::Session(const RuntimeConfig &c, ResourceManager &catalog, Scene &scene,
       slot_->profile=character::randomize(def_.seed);
     }
   }
+  surfaceThird_ = slot_ && state_.revision ? slot_->thirdPerson : c.surfacePlay;
   environment_.emplace(workers,def_,c,
       slot_ && state_.revision ? std::optional{slot_->hour} : std::nullopt,
       slot_ ? slot_->weather : std::nullopt);
@@ -348,7 +349,10 @@ bool Session::land(Frame &frame, const city::Lease &lease, unsigned index) {
 }
 
 void Session::takeoff(Frame &frame, unsigned index) {
-  if (slot_) district_->capture(*slot_);
+  if (slot_) {
+    district_->capture(*slot_);
+    surfaceThird_ = slot_->thirdPerson;
+  }
   district_->leaveDistrict();
   syncPlayer(65.);
   pitch_ = .22;
@@ -450,6 +454,8 @@ void Session::update(Frame &frame, Scene &scene, const Window &window,
   const auto &input = window.input();
   if (surface_ && surface_->takeoff()) {
     desiredHeight_ = surface_->takeoff();
+    const D look = surface_->camera().forward;
+    state_.heading = std::atan2(glm::dot(look, east_), glm::dot(look, glm::cross(state_.up, east_)));
     surface_.reset();
     frame.overlay.reset();
   }
@@ -552,11 +558,22 @@ void Session::update(Frame &frame, Scene &scene, const Window &window,
         !(civilization_ && civilization_->travelling())) {
       desiredHeight_.reset();
       const auto profile = slot_ ? slot_->profile : character::randomize(def_.seed);
-      const bool third = slot_ && state_.revision ? slot_->thirdPerson : config_.surfacePlay;
-      surface_ = std::make_unique<PlanetSurface>(def_, stream_, *hit, facing, config_, profile, third, -dip, presented_);
+      surface_ = std::make_unique<PlanetSurface>(def_, stream_, *hit, facing, config_, profile, surfaceThird_, -dip, presented_);
     }
-    if (!surface_)
-      scene.transform(player_).position = hit->position;
+    if (!surface_) {
+      // Hydraulic collision follows the bed, including deep water. Ease
+      // from the local launch datum to the orbital sampler as we climb.
+      const bool local = playable(config_) && ready_ && altitude < 64. && footing_->patch.tile.level >= 17;
+      const D datum = local ? flightDatum(def_, hit->position) : hit->position;
+      scene.transform(player_).position = datum;
+      if (local)
+        eye = glm::mix(datum + up * altitude, eye, glm::smoothstep(2., 64., altitude));
+      else if (altitude <= 2. && ready_)
+        eye = datum + up * altitude;
+      // Bootstrap tiles can be chords kilometres below sea level.
+      if (glm::length(eye) < glm::length(datum) + 1.75)
+        eye = datum + up * 1.75;
+    }
     if (coastalReplay && !ready_ && settled && civilization_->coastalArrived() &&
         altitude<=2. && footing_->patch.tile.level>=18) {
       if (surface.water>=.5f || glm::dot(hit->normal,up)<=.60)
@@ -566,12 +583,6 @@ void Session::update(Frame &frame, Scene &scene, const Window &window,
                 << " collision_support=1 water=" << surface.water << '\n';
       ready_=true;
     }
-    // Bootstrap tiles are chords across a cube face, kilometres below
-    // sea level. Use the sampled surface until walking support is ready.
-    if (altitude <= 2. && ready_)
-      eye = hit->position + up * altitude;
-    else if (glm::length(eye) < glm::length(hit->position) + 1.75)
-      eye = hit->position + up * 1.75;
     if (ready_ && altitude <= 2.) {
       const auto cell = locate(up, 19);
       if (previous_ != cell) {
@@ -592,7 +603,8 @@ void Session::update(Frame &frame, Scene &scene, const Window &window,
     state_.heading = std::atan2(glm::dot(D(actor.forward), east_),
                                glm::dot(D(actor.forward), glm::cross(state_.up, east_)));
     pitch_ = std::clamp(-surface_->pitch() - basePitch, -1.2, 1.2);
-    if (slot_) slot_->thirdPerson = surface_->thirdPerson();
+    surfaceThird_ = surface_->thirdPerson();
+    if (slot_) slot_->thirdPerson = surfaceThird_;
     walked_ += surface_->walked() - before;
     speed_ = surface_->speed();
     eye = surface_->camera().eye;

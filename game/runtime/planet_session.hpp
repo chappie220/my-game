@@ -47,7 +47,7 @@ class Session {
     std::optional<env::EnvironmentView> environment_;
     Expedition state_;
     std::optional<WorldSave> slot_;
-    bool resuming_{};
+    bool resuming_{}, surfaceThird_{};
     bool prepareDistrict(const city::Lease&);
     Entity camera_, player_;
     Lease footing_;

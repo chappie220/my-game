@@ -10,6 +10,16 @@ Terrain playableTerrain(const Definition &world, Patch patch) {
     return generateHydraulic(world, patch);
 }
 
+glm::dvec3 flightDatum(const Definition &world, glm::dvec3 support) {
+    const auto radial = glm::normalize(support);
+    if (const auto column = waterColumn(world, radial)) {
+        const double radius = world.radius + column->elevation;
+        if (radius > glm::length(support))
+            return radial * radius;
+    }
+    return support;
+}
+
 physics::WaterResult waterAt(const Definition &world, const physics::rigid::StaticView &scene,
                              glm::dvec3 foot, glm::vec3 up, float height) {
     using D = glm::dvec3;

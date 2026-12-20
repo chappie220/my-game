@@ -99,6 +99,39 @@ TEST(PlanetCharacter, InputBetweenTicksAndContinuousFlightHandoff) {
     EXPECT_LT(play.camera().arm, .025);
 }
 
+TEST(PlanetCharacter, OceanTakeoffUsesFreeSurfaceInsteadOfSeabed) {
+    const D shore = unitDirection({.781598263005491, -.083908587027065, -.618112857243660});
+    const auto axes = Tangent::at(shore).axes;
+    Zone zone(shore * 6371000. + 18. * (axes[0]*std::sin(.9) + axes[1]*std::cos(.9)), .9);
+    const auto bed = zone.floor();
+    ASSERT_LT(glm::length(bed.position), zone.def.radius - 2.);
+    omg::RuntimeConfig config;
+    config.characterAsset = OMG_TEST_CHARACTER_GLB;
+    PlanetSurface play(zone.def, zone.stream, bed, zone.front, config, {}, false, 0, true);
+    omg::InputState keys;
+    keys.setFocus(true);
+    omg::FrameClock clock;
+    const auto frame = [&] {
+        play.update(zone.stream, keys, clock.advance(1./120));
+        keys.beginFrame();
+        return glm::length(play.camera().eye) - zone.def.radius;
+    };
+    EXPECT_NEAR(frame(), 1.75, .01);
+    double eye{};
+    for (int i=0; i<120; ++i)
+        eye = frame();
+    EXPECT_LT(eye, .5);
+    keys.apply(omg::ButtonEvent{omg::Key::o, true});
+    for (int i=0; i<90 && !play.takeoff(); ++i) {
+        const double next = frame();
+        EXPECT_LT(std::abs(next - eye), .18);
+        eye = next;
+    }
+    ASSERT_EQ(play.takeoff(), 65.);
+    EXPECT_NEAR(eye, 1.75, .012);
+    EXPECT_NEAR(glm::length(flightDatum(zone.def, bed.position)) - zone.def.radius, 0., 1.e-6);
+}
+
 TEST(PlanetCharacter, DeferredPushOnStitchedGroundAndFrozenInput) {
     Zone zone(meadow, 0);
     PlanetPhysics play(zone.def, zone.stream, zone.floor(), zone.front);

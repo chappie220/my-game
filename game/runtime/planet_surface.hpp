@@ -45,7 +45,7 @@ class PlanetSurface {
     SurfaceInput input_;
     bool third_, arriving_;
     std::optional<double> ascent_;
-    double pitch_;
+    double pitch_, flightBlend_{};
     const Definition &definition_;
     float eyeDepth_{};
     std::map<Patch, std::pair<std::uint64_t, std::shared_ptr<const Mesh>>> beds_;
