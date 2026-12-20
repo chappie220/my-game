@@ -2061,3 +2061,44 @@ evidence = "9a6bffb 默认 1.35 m/s，保留滚轮和 Shift。DX12 地表四档�
 [task.gate.performance]
 result = "not-applicable"
 evidence = "本次调整步态和动作观感，没有变更 GPU 布局或设定新帧时预算。离屏录制不用于实时性能比较。"
+
+[[task]]
+id = "OMG-PLANET-001"
+title = "Planet 生态分布与 Poly Haven 材质"
+team = "World"
+owner = "environment-engineer"
+implementer = "environment-engineer"
+input = "96b87bd，Planet 缝合地形和自然库"
+output = "离线材质库、生态布点、双 LOD 原型与实机验收"
+paths = ["engine/environment/diffusion_nature.cpp", "engine/environment/diffusion_nature.hpp", "engine/terrain/hydrograph.hpp", "engine/terrain/surface.cpp", "game/runtime/foliage.cpp", "game/runtime/foliage.hpp", "game/runtime/ground_cover.cpp", "game/runtime/ground_cover.hpp", "game/runtime/nature_assets.hpp", "game/runtime/nature_maps.hpp", "game/runtime/nature_meshes.cpp", "game/runtime/nature_textures.cpp", "tools/fetch_polyhaven_assets.py", "tools/bake_rock.py", "assets/textures/polyhaven", "assets/nature", "game/runtime/surface_maps.cpp", "game/runtime/surface_maps.hpp", "game/runtime/environment_view.cpp", "game/runtime/planet_session.cpp", "tests/planet_nature.cpp", "CMakeLists.txt", "shaders/material/mesh.frag", "docs/FOLIAGE.md", "docs/DIFFUSION_WORLD.md"]
+depends = ["OMG-CHARACTER-008"]
+acceptance = ["资产哈希与加载", "跨块确定性与接地", "DX12 同机位回读"]
+branch = "codex/omg-planet-gen-001"
+status = "Completed"
+candidate = "0fb39e27e97ac7315287443ded8e519d2f1fe4e8e41956890eea40a36e241967"
+
+[task.gate.build]
+result = "passed"
+evidence = "0fb39e2 MSVC Release，build/anim-ph-7.log，包括运行时与自然测试。"
+
+[task.gate.test]
+result = "passed"
+by = "test-engineer"
+evidence = "0fb39e2 独立 CTest 235/235，专项 7/7，含 105 m 接近顺序回放。build/ph-final-qa.log 和 build/ph-final-metrics.log。"
+
+[task.gate.review]
+result = "passed"
+by = "independent-code-reviewer"
+evidence = "0fb39e2 复核草层首次生成范围和混合 LOD 斜对角邻域，23996a2 的两处缓存问题已解决。"
+
+[task.gate.static]
+result = "passed"
+evidence = "0fb39e2 git diff --check，DX12 和 Vulkan 共 40 个 SPIR-V 通过 spirv-val 和清单摘要校验，build/anim-spirv.log。"
+
+[task.gate.interface]
+result = "passed"
+evidence = "0fb39e2 保留 reserves，DX12 预设 19/19，build/ph-dx.log。GTX 1050 Ti 六组同机位对照 PNG 已逐张检查。"
+
+[task.gate.performance]
+result = "passed"
+evidence = "0fb39e2 五个机位每版本两轮，每轮 120 取后 100 帧，build/planet-gen-p1-captures/timings.csv。森林 p95 降 3.94 ms，其他机位升 0.66–2.81 ms，完整材质库含 mip 增约 52 MiB。"
