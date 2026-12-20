@@ -146,6 +146,38 @@ bool separatingBall(const MovingShape &platform, const MovingShape &ball, V n, f
     return speed >= curvature*duration;
 }
 
+// A small crate resting off centre on a long rotating deck shares only
+// part of its supporting face. A world-fixed plane bounds the wrong corner
+// of the deck in that case. Instead co-rotate the separating plane with A.
+// The signed distance of each corner of B is bounded below by a concave
+// quadratic, so its minimum on the interval occurs at one of the endpoints.
+bool separatingBox(const MovingShape &a, const MovingShape &b, V n, float duration, float residual) {
+    if (!std::holds_alternative<Box>(b.shape))
+        return false;
+    const V h = std::get<Box>(b.shape).half;
+    const V d = (b.center - b.offset) - (a.center - a.offset);
+    const V v = b.velocity - a.velocity;
+    const V dn = glm::cross(a.spin, n);
+    const float speed = glm::dot(n, v) + glm::dot(dn, d);
+    const float curvature =
+        glm::length(dn) *
+        (glm::length(a.spin) * (glm::length(d) + duration * glm::length(v)) + 2 * glm::length(v));
+    const V relative = b.spin - a.spin;
+    const float rotation = glm::length(relative) * (glm::length(a.spin) + glm::length(b.spin));
+    const V local = glm::transpose(b.rotation) * n;
+    const float extent = glm::dot(glm::abs(local), h);
+    for (unsigned i = 0; i < 8; ++i) {
+        const V vertex{i & 1 ? h.x : -h.x, i & 2 ? h.y : -h.y, i & 4 ? h.z : -h.z};
+        const V arm = b.offset + b.rotation * vertex;
+        const float gap = extent + glm::dot(local, vertex);
+        const float rate = speed + glm::dot(n, glm::cross(relative, arm));
+        const float bend = curvature + rotation * glm::length(arm);
+        if (gap + duration * (rate - .5f * duration * bend) < -residual)
+            return false;
+    }
+    return true;
+}
+
 template <bool skinCast = false, class PathB>
 auto advance(const MotionPath &a, const PathB &b, V relativeVelocity, V anchor,
              float duration, float skin = 0) -> std::conditional_t<skinCast, LinearCast, std::optional<Impact>> {
@@ -201,6 +233,11 @@ auto advance(const MotionPath &a, const PathB &b, V relativeVelocity, V anchor,
                 if constexpr (std::is_same_v<PathB,MotionPath>) {
                     if (separatingBall(x,y,axis,duration-t) || separatingBall(y,x,-axis,duration-t))
                         return {};
+                    if constexpr (!skinCast) {
+                        if (separatingBox(x, y, axis, duration - t, residual) ||
+                            separatingBox(y, x, -axis, duration - t, residual))
+                            return {};
+                    }
                 }
                 // A departing contact may rotate back towards the capsule.
                 // Spend at most a quarter of its inflated shell on this

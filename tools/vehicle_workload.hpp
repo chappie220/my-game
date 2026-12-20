@@ -230,7 +230,7 @@ Run measure(unsigned cars, std::span<Sample> trace, std::span<const WaterLane> w
 
 // Both chassis remain parked. The passenger crosses the entrance step and
 // paces the aisle. A second character cycles the driver's door independently.
-// A supported ball supplies real normal impulses throughout the measurement.
+// An off-centre roof crate supplies real normal impulses throughout the measurement.
 Run measureCoupling(std::span<Sample> trace) {
     namespace p = omg::physics;
     Probes probes;
@@ -250,7 +250,9 @@ Run measureCoupling(std::span<Sample> trace) {
     const auto car = vehicles.spawn({2, carSpec, {carOrigin}});
     constexpr p::BodyId cargo = 3;
     const double top = double(carSpec.half.z) - carSpec.com.z;
-    world.create({cargo, {{r::Ball{.25f}, {}, {1, 0, 0, 0}, 365.f}}, {carOrigin + D(0, 0, top + .25)}});
+    world.create({cargo,
+                  {{r::Box{{.25f, .25f, .25f}}, {}, {1, 0, 0, 0}, 192.f}},
+                  {carOrigin + D(1.45, 0, top + .25)}});
     if (vehicles.enterCabin(bus, passenger) != v::CabinStatus::entered)
         throw std::runtime_error("passenger could not board bus");
 
