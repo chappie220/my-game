@@ -83,7 +83,8 @@ class Geometry {
             throw std::invalid_argument("invalid indexed mesh");
         const auto vb = UINT(mesh->vertices.size() * sizeof(Vertex));
         const auto ib = UINT(mesh->indices.size() * sizeof(UINT));
-        const UINT64 size = UINT64(vb) + ib;
+        const auto weights = mesh->skin.size() * sizeof(SkinVertex);
+        const UINT64 size = UINT64(vb) + ib + weights;
         const bool shared = size <= Ranges::capacity;
         if (shared) {
             for (auto &page : pages) {
@@ -112,6 +113,10 @@ class Geometry {
             Mapping map(upload);
             std::memcpy(map.data, mesh->vertices.data(), vb);
             std::memcpy(map.data + vb, mesh->indices.data(), ib);
+            if (weights) {
+                std::memcpy(map.data + UINT64(vb) + ib, mesh->skin.data(), weights);
+                stats.skinUploadBytes += vb + weights;
+            }
         }
         cmd->CopyBufferRegion(dst.resource.Get(), slice.offset, upload, 0, size);
         auto start = dst.resource->GetGPUVirtualAddress() + slice.offset;
@@ -137,6 +142,12 @@ class Geometry {
     void bind(Commands *cmd, const Mesh *mesh) const {
         auto &slice = meshes.at(mesh);
         cmd->IASetVertexBuffers(0, 1, &slice.vertices);
+        if (!mesh->skin.empty()) {
+            const D3D12_VERTEX_BUFFER_VIEW skin{
+                slice.indices.BufferLocation + slice.indices.SizeInBytes,
+                UINT(mesh->skin.size() * sizeof(SkinVertex)), sizeof(SkinVertex)};
+            cmd->IASetVertexBuffers(2, 1, &skin);
+        }
         cmd->IASetIndexBuffer(&slice.indices);
     }
 };

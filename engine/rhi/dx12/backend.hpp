@@ -100,7 +100,7 @@ struct Targets {
 
 struct PipelineKey {
     PassId pass;
-    bool reverse{}, transition{}, cutout{}, fringe{}, interior{}, glass{}, walk{}, overlay{};
+    bool reverse{}, transition{}, cutout{}, fringe{}, interior{}, glass{}, walk{}, overlay{}, skinned{};
     auto operator<=>(const PipelineKey &) const = default;
 };
 class Pipelines {

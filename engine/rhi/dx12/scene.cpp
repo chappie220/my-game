@@ -63,7 +63,7 @@ struct Scene::Impl {
     Geometry geometry;
     Materials materials;
     Pipelines pipelines;
-    Resource uniforms, transforms, hud;
+    Resource uniforms, transforms, hud, palette;
     // Fence completion precedes prepare(). Keep frequently updated buffers
     // across frames, separate from one-shot mesh and image transfer sources.
     ID3D12Resource *reserve(Resource &resource, UINT size) {
@@ -81,7 +81,7 @@ struct Scene::Impl {
         stats.uploads = stats.draws = 0;
         stats.visible = frame.triangle() ? 0 : frame.visible;
         stats.culled = frame.triangle() ? 0 : frame.culled;
-        stats.meshBytes = 0;
+        stats.meshBytes = stats.skinUploadBytes = stats.paletteBytes = 0;
         stats.deviceLocalBytes = targets.localBytes;
         geometry.begin();
         materials.begin();
@@ -109,6 +109,7 @@ struct Scene::Impl {
                      !(frame.blendSphere.w > 0 && std::isfinite(glm::length(frame.blendSphere)))))
                     throw std::invalid_argument("invalid coverage");
                 geometry.pin(cmd, uploads, d.mesh, stats);
+                scene_detail::validateSkin(d, frame.joints.size());
                 if (!d.count || d.count % 3 || UINT64(d.first) + d.count > d.mesh->indices.size())
                     throw std::invalid_argument("draw outside mesh");
                 if (d.instances) {
@@ -120,6 +121,15 @@ struct Scene::Impl {
                     instances.insert(instances.end(), models.begin(), models.end());
                 }
                 if (d.material.textured()) materials.use(cmd, uploads, d.material);
+            }
+            if (!frame.joints.empty()) {
+                const auto bytes = frame.joints.size() * sizeof(glm::mat4);
+                if (bytes > (1ull << 31))
+                    throw std::length_error("joint palette exceeds upload buffer capacity");
+                auto *data = reserve(palette, UINT(bytes));
+                std::memcpy(Mapping(data).data, frame.joints.data(), bytes);
+                cmd->SetGraphicsRootShaderResourceView(5, data->GetGPUVirtualAddress());
+                stats.paletteBytes = bytes;
             }
             UINT size = UINT(instances.size() * sizeof(glm::mat4));
             auto *data = reserve(transforms, size);
@@ -148,7 +158,7 @@ struct Scene::Impl {
         }
         materials.finish(cmd, uploads, targets, overlay, pixels, stats);
         stats.allocatedBytes = stats.deviceLocalBytes;
-        for (auto *dynamic : {uniforms.Get(), transforms.Get(), hud.Get()})
+        for (auto *dynamic : {uniforms.Get(), transforms.Get(), hud.Get(), palette.Get()})
             if (dynamic) stats.allocatedBytes += bytes(uploads.device, dynamic);
         for (auto &staging : uploads.staging) stats.allocatedBytes += bytes(uploads.device, staging.Get());
     }
@@ -185,7 +195,7 @@ struct Scene::Impl {
             auto &m = d.material;
             auto pipeline = pipelines.get({pass, !shadow && frame.reverseNear > 0, !d.coverage.full(),
                 m.alphaCutoff > 0, !shadow && d.strandFringe, !shadow && m.model != Material::Model::Standard,
-                !shadow && m.blended()});
+                !shadow && m.blended(), false, false, d.jointCount != 0});
             if (pipeline != bound) cmd->SetPipelineState(bound = pipeline);
             materials.bind(cmd, m);
             geometry.bind(cmd, d.mesh.get());

@@ -5,7 +5,7 @@
 namespace omg::dx {
 Pipelines::Pipelines(ID3D12Device *dev) : device(dev) {
     // Scene, per-draw constants, base vertex/instance, then t1..8 and s1..8.
-    D3D12_ROOT_PARAMETER params[5]{};
+    D3D12_ROOT_PARAMETER params[6]{};
     params[0].ParameterType = D3D12_ROOT_PARAMETER_TYPE_CBV;
     params[0].Descriptor = {0, 0};
     params[1].ParameterType = D3D12_ROOT_PARAMETER_TYPE_32BIT_CONSTANTS;
@@ -20,7 +20,11 @@ Pipelines::Pipelines(ID3D12Device *dev) : device(dev) {
         params[i + 3].DescriptorTable = {1, &ranges[i]};
         params[i + 3].ShaderVisibility = D3D12_SHADER_VISIBILITY_PIXEL;
     }
-    D3D12_ROOT_SIGNATURE_DESC desc{5, params, 0, nullptr,
+    // The skinned vertex variants read one frame-local ByteAddressBuffer.
+    params[5].ParameterType = D3D12_ROOT_PARAMETER_TYPE_SRV;
+    params[5].Descriptor = {9, 0};
+    params[5].ShaderVisibility = D3D12_SHADER_VISIBILITY_VERTEX;
+    D3D12_ROOT_SIGNATURE_DESC desc{6, params, 0, nullptr,
                                    D3D12_ROOT_SIGNATURE_FLAG_ALLOW_INPUT_ASSEMBLER_INPUT_LAYOUT};
     ComPtr<ID3DBlob> blob, error;
     check(D3D12SerializeRootSignature(&desc, D3D_ROOT_SIGNATURE_VERSION_1, &blob, &error), "serialize root signature");
@@ -41,9 +45,12 @@ static std::vector<char> shader(const char *name) {
 ComPtr<ID3D12PipelineState> Pipelines::create(PipelineKey k) {
     const bool shadow = k.pass == PassId::Shadow, opaque = k.pass == PassId::Opaque;
     const bool mesh = shadow || opaque;
-    auto vs = shader(shadow ? (k.cutout ? "shadow_cutout.vert" : "shadow.vert")
-                     : opaque ? "mesh.vert" : k.overlay ? "overlay.vert"
-                     : k.pass == PassId::Tone ? "tone.vert" : "triangle.vert");
+    const char *vertex = shadow ? (k.cutout ? "shadow_cutout.vert" : "shadow.vert")
+                       : opaque ? "mesh.vert" : k.overlay ? "overlay.vert"
+                       : k.pass == PassId::Tone ? "tone.vert" : "triangle.vert";
+    if (k.skinned)
+        vertex = shadow ? (k.cutout ? "shadow_cutout_skin.vert" : "shadow_skin.vert") : "mesh_skin.vert";
+    auto vs = shader(vertex);
     std::vector<char> ps;
     if (!shadow || k.cutout || k.transition)
         ps = shader(shadow ? (k.cutout ? "shadow_cutout.frag" : "coverage.frag")
@@ -70,6 +77,12 @@ ComPtr<ID3D12PipelineState> Pipelines::create(PipelineKey k) {
                 layout.push_back({"TEXCOORD", i, formats[i], 0, offsets[i], D3D12_INPUT_CLASSIFICATION_PER_VERTEX_DATA, 0});
         for (UINT i = 0; i < 4; ++i)
             layout.push_back({"TEXCOORD", i + 6, vec4, 1, i * 16, D3D12_INPUT_CLASSIFICATION_PER_INSTANCE_DATA, 1});
+        if (k.skinned) {
+            layout.push_back({"TEXCOORD", 10, DXGI_FORMAT_R16G16B16A16_UINT, 2, offsetof(SkinVertex, joints),
+                              D3D12_INPUT_CLASSIFICATION_PER_VERTEX_DATA, 0});
+            layout.push_back({"TEXCOORD", 11, vec4, 2, offsetof(SkinVertex, weights),
+                              D3D12_INPUT_CLASSIFICATION_PER_VERTEX_DATA, 0});
+        }
         p.InputLayout = {layout.data(), UINT(layout.size())};
     }
     p.PrimitiveTopologyType = D3D12_PRIMITIVE_TOPOLOGY_TYPE_TRIANGLE;
