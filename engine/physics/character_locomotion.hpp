@@ -1,7 +1,7 @@
 #pragma once
 
 #include "engine/physics/character_controller.hpp"
-#include <functional>
+#include "engine/physics/water_query.hpp"
 
 namespace omg::physics {
 enum class LocomotionState { Grounded, Sliding, Airborne, Mantle, Vault, Wading, Swimming, Underwater };
@@ -12,18 +12,6 @@ enum class ClimbRejection {
     targetChanged, pathBlocked, noProgress
 };
 
-struct Dry {};
-struct Submerged {
-    std::uint64_t waterId;
-    glm::dvec3 surface;
-    glm::vec3 normal;
-    float depth, immersion; // metres along up, fraction of body height
-    glm::vec3 flow;
-    float density;
-};
-struct Pending {};
-using WaterResult = std::variant<Dry, Submerged, Pending>;
-using WaterQuery = std::function<WaterResult(glm::dvec3, glm::vec3, std::uint64_t)>;
 using FrictionQuery = std::function<float(glm::dvec3, glm::vec3, std::uint64_t)>;
 struct LocomotionEnvironment {
     WaterQuery water = [](glm::dvec3, glm::vec3, std::uint64_t) -> WaterResult { return Dry{}; };

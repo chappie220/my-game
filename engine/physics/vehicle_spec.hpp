@@ -49,13 +49,13 @@ struct FloatCell {
     float radius, volume;
 };
 struct BuoyancySpec {
-    std::array<FloatCell,12> cells{};
+    std::array<FloatCell, 12> cells{};
     unsigned count{};
     glm::vec3 intakePoint{};
-    float floodDepth=.04f, floodSeconds=.18f;
-    glm::vec3 dragArea{1.6f,4.f,5.f}; // effective full-immersion CdA (m^2)
-    float wheelDrag=1.05f, heaveDamping=4.f;
-    glm::vec3 angularDamping{3,3,1}; // per second at full immersion
+    float floodDepth = .04f, floodSeconds = .18f;
+    glm::vec3 dragArea{1.6f, 4.f, 5.f}; // effective full-immersion CdA (m^2)
+    float wheelDrag = 1.05f, heaveDamping = 4.f, swayDamping = 1.7f;
+    glm::vec3 angularDamping{3, 3, 1}; // per second at full immersion
 };
 struct MarinePropulsionSpec {
     glm::vec3 point;

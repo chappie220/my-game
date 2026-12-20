@@ -1,6 +1,6 @@
 #pragma once
 #include "engine/physics/static_stream.hpp"
-#include "engine/physics/character_locomotion.hpp"
+#include "engine/physics/water_query.hpp"
 #include "engine/physics/vehicle_spec.hpp"
 #include <variant>
 
@@ -63,7 +63,8 @@ struct ApplyImpulse {
     glm::dvec3 point;
 };
 struct RestartEngine {};
-using Action = std::variant<Spawn, Destroy, VehicleInput, TuneWheel, DrivetrainSpec, ApplyImpulse, RestartEngine>;
+using Action =
+    std::variant<Spawn, Destroy, VehicleInput, TuneWheel, DrivetrainSpec, ApplyImpulse, RestartEngine>;
 enum class CommandStatus { queued, applied, staleHandle, capacity };
 struct Command {
     VehicleHandle target;
@@ -97,6 +98,7 @@ class VehicleSystem {
 
     [[nodiscard]] StepStatus step(const rigid::Gravity &, const rigid::StaticView &, RoadWeather,
                                   const WaterQuery &);
+
   private:
     StepStatus advance(const rigid::Gravity &, const rigid::StaticView &, RoadWeather, const WaterQuery *);
     struct Impl;

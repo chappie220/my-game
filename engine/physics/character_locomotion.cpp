@@ -7,15 +7,10 @@ using State = LocomotionState;
 using Water = std::optional<Submerged>;
 
 Trial<Water> sampleWater(const WaterQuery &query, D p, V up, std::uint64_t tick) {
-    const auto result = query(p, up, tick);
+    const auto result = queryWater(query, p, up, tick);
     if (std::holds_alternative<Pending>(result))
         return std::unexpected(Status::waitingForCoverage);
     if (const auto *w = std::get_if<Submerged>(&result)) {
-        if (!w->waterId || !std::isfinite(glm::length(w->surface)) ||
-            !std::isfinite(glm::length(w->flow)) || !(std::abs(glm::length(w->normal) - 1) < 1.e-4f) ||
-            !(glm::dot(w->normal, up) > 0 && w->depth >= 0 && std::isfinite(w->depth) &&
-              w->immersion >= 0 && w->immersion <= 1 && w->density > 0 && std::isfinite(w->density)))
-            throw std::invalid_argument("invalid submerged sample");
         return *w;
     }
     return std::nullopt;
