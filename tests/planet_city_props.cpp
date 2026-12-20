@@ -2,6 +2,8 @@
 #include "game/settlement/planet_roam.hpp"
 #include "engine/settlement/global.hpp"
 #include "engine/settlement/stream.hpp"
+#include "game/settlement/walkable_facade.hpp"
+#include <iostream>
 #include <algorithm>
 #include <array>
 #include <cmath>
@@ -38,6 +40,18 @@ TEST(PlanetCityGen, DrainedSlabsReserveWalkwaysAndEntrances) {
     ASSERT_EQ(props.size(),replay.size());
     std::array<int,7> counts{};
     int slopes=0;
+    double minWalk=100., minEmbed=100., maxError=0.;
+    std::vector<Rect> entrances;
+    for(const auto &lot:site.district.parcels) {
+        const double side=std::copysign(1.,lot.origin.y);
+        for(const auto &v:exterior(lot,place->id)) {
+            if((v.finish!=Finish::Door && v.finish!=Finish::Storefront) ||
+               std::abs(v.center.z-v.half.z)>.001) continue;
+            const double x=lot.origin.x+side*v.center.x;
+            entrances.push_back({x-1.6, std::min(0.,lot.origin.y),x+1.6,std::max(0.,lot.origin.y)});
+        }
+    }
+    EXPECT_EQ(entrances.size(),11u);
     for(std::size_t i=0;i<props.size();++i) {
         const auto &o=props[i];
         SCOPED_TRACE(testing::Message()<<i<<" at "<<o.center.x<<", "<<o.center.y);
@@ -54,12 +68,13 @@ TEST(PlanetCityGen, DrainedSlabsReserveWalkwaysAndEntrances) {
             EXPECT_FALSE(f.x0<bay.x+bayHalfLength && f.x1>bay.x-bayHalfLength);
         for(const auto &lot:site.district.parcels) {
             EXPECT_FALSE(intersects(f,lot.footprint));
-            if(lot.origin.y*o.center.y<=0.) continue;
-            if(lot.kind==Kind::MixedUse) for(double dx:{-10.70,0.,9.5}) {
-                double x=lot.origin.x+dx*std::copysign(1.,lot.origin.y);
-                EXPECT_FALSE(f.x0<x+1.6 && f.x1>x-1.6);
+            if(o.mesh==PropMesh::Tree) {
+                auto form=treeForm(o.variation);
+                const double r=std::max(form.radiusX,form.radiusY)+.68;
+                EXPECT_FALSE(intersects({o.center.x-r,o.center.y-r,o.center.x+r,o.center.y+r},lot.footprint));
             }
         }
+        for(auto door:entrances) EXPECT_FALSE(intersects(f,door));
         const auto &n=o.seat.normal;
         slopes+=std::abs(n.y)>.01;
         for(double x:{f.x0,o.center.x,f.x1}) for(double y:{f.y0,o.center.y,f.y1}) {
@@ -68,9 +83,17 @@ TEST(PlanetCityGen, DrainedSlabsReserveWalkwaysAndEntrances) {
             EXPECT_FALSE(roam.drive(float(x),float(y)));
             const auto h=roam.walk(x,y).value();
             EXPECT_LT(o.center.z-o.half.z-o.seat.embed,h);
-            EXPECT_NEAR(o.seat.height-(n.x*(x-o.center.x)+n.y*(y-o.center.y))/n.z,h,.0015);
+            const double projected=o.seat.height-(n.x*(x-o.center.x)+n.y*(y-o.center.y))/n.z;
+            EXPECT_NEAR(projected,h,.0015);
+            maxError=std::max(maxError,std::abs(projected-h));
+            minWalk=std::min(minWalk,.5*city::frontageWidth-std::abs(y));
+            minEmbed=std::min(minEmbed,h-o.seat.height+o.seat.embed);
         }
     }
+    std::cout<<"props="<<props.size()<<" crossfall="<<slopes<<" min_lane="<<minWalk
+             <<" min_embed="<<minEmbed<<" max_error="<<maxError<<" by_type";
+    for(auto n:counts) std::cout<<" "<<n;
+    std::cout<<'\n';
     EXPECT_GT(slopes,0);
     for(auto n:counts) EXPECT_GT(n,0);
     const auto &east=site.surveyEast;
