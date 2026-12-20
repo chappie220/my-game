@@ -1,6 +1,6 @@
 # OMG 载具控制器
 
-**交付边界**　Stage 1–2 已在 [omg_physics](../engine/physics/vehicle_controller.hpp) 落地并通过 Windows x64 测试。Stage 3–4 与模组接口仍是设计草案。[现有 2.5D 原型](../game/vehicles/vehicles.hpp) 保持原样，正式驾驶接入留在 Stage 4。
+**交付边界**　Stage 1–3 已在 [omg_physics](../engine/physics/vehicle_controller.hpp) 落地并通过 Windows x64 测试。Stage 4 与脚本运行时仍是设计草案。[现有 2.5D 原型](../game/vehicles/vehicles.hpp) 保持原样，正式驾驶接入留在 Stage 4。
 
 ## 四阶段总体数据流（含规划）
 
@@ -208,11 +208,82 @@ cmake --build build/char-crt --target omg_vehicle_bench
 
 水面测试使用由引擎测试夹具提供的水柱、横流与球面海洋，未在可玩关卡注册驾驶或船只。实桥测试直接使用星球 B2 生成、分块与 BVH。排水体积是有限个等效球缺与轮胎圆柱的合计，不模拟破损舱进水、自由液面、波浪拍击或空化。多轴均载采用弹簧预载与真实接触求解，未实现液压主动调平或逐轮精确阿克曼几何。轨道牵引、飞行器以及 `engine/transport` 业务适配仍为后续设计。
 
-## Stage 3（规划）　乘员状态机、`LocalGrid` 耦合与世界交互
+## Stage 3　乘员、行走舱室与世界交互（已实现）
 
-- **落座模式（驾驶位 / 乘客位）**　上车请求先经 Luau 钩子 `CanEnterVehicle` 校验，联动 [DoorLeaf](../engine/physics/character_coupling.hpp) 车门动画后，将角色绑定至 `seat_*` 挂点并切换输入焦点至 `VehicleInput`。下车前沿车门外侧对 `StaticView` 做胶囊净空与地面落脚点探测，受阻时自动尝试备选车门或拒绝下车，杜绝卡墙或坠落。
-- **舱内行走模式（`LocalGrid`）**　大型载具（公交、列车、船只、客机）在每个固定步提交后产出不可变的 [rigid::LocalGrid](../engine/physics/physics_space.hpp) 快照。未落座角色通过 `CharacterCoupling::enter(grid)` / `leave(grid)` 在行驶或旋转的舱内自由行走，并正确扣除/加回载具线速度与 `ω × r`。
-- **碰撞与脱困**　车身与静态环境、其他动态刚体及角色通过 `rigid::World` 双向交换冲量；支持翻车姿态检测与受控扶正请求。
+### 步序、所有权与事件
+
+[VehicleSystem](../engine/physics/vehicle_controller.hpp) 与刚体世界共用一条所有者线程。先配置世界容量和时间步，再构造系统。登记的角色地址在退座、离舱、取消或系统销毁之前必须稳定。系统拒绝销毁仍有乘员的载具。每帧提交给 `pedestrians(span)` 的附近行人由调用方持有，角色离开范围或释放前更新借用。
+
+1. 步间调用 `board`、`exit` 或 `drive`。座位 0 接受该乘员的驾驶输入，其他座位无驾驶权限。模拟所有者仍可通过 `setInput` 与命令队列输入 AI 或测试指令。纯 C++ `VehicleHooks` 借用上下文和可选函数指针。准入回调接收句柄、角色 ID 和座位索引。`modifyInput` 每次从原始锁存值开始处理，拒步重试可能再次调用，回调须无副作用。
+2. 车外行人用 `walkOutside` 测试车身过去一帧的扫掠区和所有打开的门叶。车身推力自动排入试算，返回的 `pushes` 中只有非车辆请求交由调用方继续处理。每辆车单步合计预算 1,200 N × dt，按接触点传递力矩。失败即丢弃本轮角色冲量，显式 `ApplyImpulse` 命令保留至首次成功提交。
+3. 先试算扶正、门角和舱内角色副本，再求解轮胎、流体与刚体。地形或水体 Pending 时整批折叠前后帧，门角、座位、舱室和角色不前进。刚体提交后才复查最终交接、绑定乘员和发布事件。
+4. `events()` 返回至下一步前有效的只读 span。按成功交接和翻车标记变化分别产生 `BoardEvent`、`DisembarkEvent`、`RolloverEvent`。[刚体世界](../engine/physics/rigid_world.hpp) 按需记录离散求解和连续碰撞的正法向冲量。单车按对方 ID 与流送来源聚合，报告冲量加权点、首个法向（本车朝对方）、求解前接触点相对速度（本车减对方）及总法向冲量。持续支承可连续多步有事件。流送静态面使用区块 object ID。容量上界为每车最多 8 次座位交接和 1 次翻车变化，另加每条刚体冲量行至多两条事件。
+
+### 车门与安全落脚
+
+[乘员状态机](../engine/physics/vehicle_occupant.cpp) 按座位执行 `Outside → OpeningToBoard → Seated → OpeningToExit → Outside`。同侧前后门互斥至关回，异侧可并发。门板和独立把手绕铰链扫过静态三角面、刚体部件和已登记行人的胶囊。优先试全角，受限时试最小角，均不可用则拒绝。默认角度为 1.18 / 0.93 rad，角速度 2.8 rad/s。下车按首选门、其余门依次检查，缺块不当空地。铰链点速度超过默认 1.5 m/s 拒绝交接。
+
+落脚使用角色自己的站姿胶囊、沿重力方向探地及可站坡度。落脚时包含本车碰撞，只在从落点穿过已开启门洞的通行扫掠中排除本车。交接帧按刚体提交后的位姿与速度再次检查，突入的障碍可取消交接，保持原乘坐关系。若新位置需要额外覆盖，暂缓交接，下步由覆盖预检处理。成功下车继承限幅的切向接触点速度。座椅与车门挂点以车身盒中心定义，角色依旧由 `CharacterCoupling` 写入。落座禁止重复步行积分。
+
+### 移动舱与翻车扶正
+
+[CabinSpec](../engine/physics/vehicle_spec.hpp) 以质心为原点。公交、货车和船只生成地板、后端踏步、侧壁或栏板，封闭车厢另有顶板。生成时一次烘焙舱内静态 BVH。每车最多 8 个行走槽。步后从刚体位姿、速度及相邻步的线速度和角速度差分构造 `snapshot.grid`。角色按当前已发布网格的非惯性重力在舱内积分一次。高刷采样使用双精度平移、旋转球插值以及同一时刻的门角与网格。
+
+- `enterCabin` 在有支承和净空的门槛切换两帧角色坐标，扣除平移速度与 ω × r。`walkCabin` 给下一步提交行走意图，返回上次已提交的舱内结果。
+- `leaveCabin(handle, person, view)` 另查世界侧站立净空和允许下台阶高度内的静态或刚体支承。被挡、无地面或 Pending 时继续留舱。`transferFromCabin` 仅供外部已有接管方的门槛坐标交接，调用方承担对接面安全检查。两条路径均使用同一不可变网格转换前后帧并加回接触点速度。
+- [翻车检测](../engine/physics/vehicle_righting.cpp) 要求车身上轴与重力反向点积小于 0.25，速度不超过 0.65 m/s、角速度不超过 0.55 rad/s，持续 0.5 s。显式 `RequestRighting` 检查静态支承、各轮落点、抬升覆盖和包含滚转弧的保守包围盒。重力补偿和高度 PD 先抬车，再按最短弧误差、世界惯量与角速度施加力矩，接近正立后下降。由世界执行积分和碰撞。
+
+### 验收与限制
+
+代码候选 `c53de11`，Windows x64、MSVC 14.52，60 Hz。固定步入座使用经过扫掠检查的交接点，肢体上下车动画留到 Stage 4。
+
+| 测试 | 实测 |
+|---|---|
+| 1,000 次上下车 | 375 次首选、500 次改门、125 次留座，错误落脚 0。覆盖左右墙、双墙、斜坡、桥边、护栏、活动箱体和无障碍路面 |
+| 额外边界 | 同侧双门互斥、门弧立柱、行人和末帧冲入的箱体，乘员与驾驶权限，10,000 次旧句柄拒绝 |
+| 车外推力 | 600 次冻结后与无推力对照的速度和角速度完全相同。连续重复请求也受同一步总预算约束 |
+| 公交、船只各 1,000 次移动门槛坐标交接 | 球面坐标 10⁷ m，最大位置误差 3.56 × 10⁻¹⁵ m，速度误差 4.77 × 10⁻⁷ m/s |
+| 舱内原地 600 步 | 加速、转弯、制动中公交漂移 0.00614 mm，船只 0 mm。另测地形、水体各冻结 600 步，舱内位置与时钟不前进 |
+| 轿车、SUV 扶正 | 分别 174、175 步，质心峰值 1.357、1.572 m，完成后四轮有载且可重新加速。未翻、过快、低顶、夹墙、缺块均有独立结果 |
+| 冲量交叉检查 | 固定护栏、动态箱体、静态三角墙与求解器报告逐项对照。偏心车顶箱另测 120 步承重，检查总冲量接近重量 × 2 秒 |
+
+移动门槛往返按同一已发布帧进入和离开，测量的是坐标变换的连续性。另以穿过踏步、沿过道行走、贴侧壁和离舱支承探测验证行走路径。普通下车检查离散刚体步前和步末的环境，门扇本身是几何扫掠约束，不产生铰链反作用力。高速外物在单个固定步内完全穿过门扇又离开的情况不在此保证内。舱内固定几何不模拟随车滑动的散货或乘客拥挤。扶正只处理有合适静态地面和完整空间的情况，保守包围盒可能拒绝狭窄位置。未接入可玩星球、脚本 VM、外部动画或车机界面。
+
+### Stage 3 验证与微基准
+
+逐名核对 Stage 2 星球综合名单的 301 项，新增 19 项 `VehicleCoupling.*`。常规 320/320（144.63 s），乱序种子 27933 同样 320/320（130.26 s）。另用种子 33757 独立乱序验证全部 55 项载具测试。MSVC AddressSanitizer 覆盖全部载具、物理与角色测试 239/239（395.09 s）。证据在 `build/v3-{ship,random,asan}.log` 和 `build/v3-qa-c53de11.log`。
+
+[微基准](../tools/vehicle_workload.hpp) 每轮预热 600 步，再记录 3,000 步。表内各列均按三轮运行顺序排列，数值为每个固定步的墙钟时间。联合工况在 20,480 个静态三角形上同时运行一辆公交与一辆电轿车，分别执行舱内往返和驾驶位上下车。偏心放在轿车车顶的 24 kg 箱体持续向事件页写入实际支承冲量。每轮采样期完成 29 次入座、28 次离座、3,000 次箱体接触，乘客累计步行 156.15 m。运动中进出舱由上表独立验证。
+
+| 工况 | 每步水样数 | p50 µs | p95 µs | 最大 µs |
+|---|---:|---:|---:|---:|
+| 电轿车干地 | 0 | 17.9 / 18.1 / 18.1 | 22.3 / 49.9 / 23.5 | 62.1 / 167.0 / 54.1 |
+| 16 辆干地合计 | 0 | 300.5 / 290.2 / 287.3 | 796.8 / 783.2 / 765.4 | 1505.2 / 1735.7 / 1273.4 |
+| 电轿车涉水 | 13 | 21.7 / 21.7 / 21.7 | 26.8 / 26.9 / 35.6 | 65.6 / 145.4 / 117.8 |
+| 船只 | 10 | 3.3 / 3.3 / 3.3 | 3.4 / 9.5 / 6.3 | 12.0 / 88.1 / 37.0 |
+| 8×4 重卡涉水 | 17 | 44.2 / 44.3 / 44.4 | 48.9 / 48.3 / 49.1 | 90.0 / 117.3 / 173.0 |
+| 混合三车合计 | 40 | 69.1 / 70.1 / 69.4 | 81.3 / 198.0 / 144.9 | 162.9 / 459.6 / 391.5 |
+| 公交舱内 + 轿车门 + 车顶箱 | 0 | 85.6 / 85.0 / 86.7 | 148.9 / 124.4 / 161.4 | 499.6 / 354.2 / 435.6 |
+
+七组 Release 与调试 CRT 分别复算 63,000 条样本。PMR 和全局 new 在两种构建中均为 0，额外的 /MDd 分配钩子也为 0。联合场景选定字段的三轮重放摘要在两种构建中均为 `9067199595036198749`。Release 单车最高 p95 为 49.9 µs，低于 250 µs 门槛。相对 Stage 2 的历史 16 车干地合计，p50 范围从 304.2–320.1 降至 287.3–300.5 µs，p95 从 537.1–771.5 升至 765.4–796.8 µs。两次采样未做同进程交错对照，不据此推断车队尾延迟变动原因。
+
+### Stage 3 复现
+
+沿用 Stage 1 配置的 Release、ASan 和调试 CRT 目录，以及 Stage 2 的综合测试名单。ASan 使用与工具链匹配的 GoogleTest。仅在 Windows x64 上执行。
+
+```powershell
+$targets = 'omg_vehicle_tests','omg_vehicle_medium_tests','omg_vehicle_allocation_tests','omg_vehicle_highway_tests','omg_vehicle_coupling_tests'
+$core = 'omg_physics_tests','omg_rigid_tests','omg_island_tests','omg_streaming_tests','omg_character_tests','omg_locomotion_tests','omg_coupling_tests','omg_presentation_tests'
+cmake --build build/dx12 --target @targets @core omg_vehicle_bench omg_xiangzhou_vehicles_tests omg_walkable_payload_tests omg_home_tests omg_planet_city_tests omg_planet_character_tests
+$set = '^(VehicleCoupling\.|VehicleMedium\.|VehicleKernel\.|Physics|Character|ContinentalHighways\.|HomeStreet\.CachedDrawTracksARealDoorAfterTheInteriorIsReleased$|InteriorMotion\.|Planet(AllInteriors|Character|CityGen|Glazing|HighwayRuntime|InteriorGen|Nature|Streaming|Terrain)\.|diffusion\.nature$|gltf_character$|xiangzhou\.(character|profile|vehicles)$)'
+ctest --test-dir build/dx12 -j 4 -R $set --no-tests=error --output-on-failure
+ctest --test-dir build/dx12 -j 4 -R $set --no-tests=error --output-on-failure --schedule-random --schedule-random-seed 27933
+cmake --build build/v1-asan --target @targets @core
+ctest --test-dir build/v1-asan -j 2 -R '^(VehicleMedium|VehicleCoupling|Character|VehicleKernel|Physics)' --no-tests=error --output-on-failure
+cmake --build build/char-crt --target omg_vehicle_bench
+./build/dx12/omg_vehicle_bench.exe build/v3-final-summary.csv build/v3-final-samples.csv
+./build/char-crt/omg_vehicle_bench.exe build/v3-crt-summary.csv build/v3-crt-samples.csv
+```
 
 ## Stage 4（规划）　高刷相机、动画与车内前端屏幕
 
@@ -243,5 +314,5 @@ cmake --build build/char-crt --target omg_vehicle_bench
 |---|---|
 | Stage 1 内核（已验收） | 60 Hz 固定步内堆分配 0；单车单步 p95 ≤ 250 µs；大坐标（10⁷ m）与跨区块缝直线行驶横偏 < 1 mm；缺块冻结 600 步零漂移、零速度累积，复挂后平滑恢复 |
 | Stage 2 介质（已验收） | 涉水与浮力采样遇 `Pending` 严格冻结；干/湿/雪/冰四种路面制动距离与侧滑阈值符合单调物理预期 |
-| Stage 3 耦合 | 1,000 次受阻环境上下车穿墙 0；行驶与转弯载具内 `LocalGrid` 进出 1,000 次脚锚误差 < 1 mm；Luau 钩子拦截与改装命令 100% 生效且无野句柄崩溃 |
+| Stage 3 耦合 | 1,000 次受阻环境上下车穿墙 0；行驶与转弯载具内 `LocalGrid` 进出 1,000 次脚锚误差 < 1 mm；C++ 策略回调、改装命令和过期句柄拒绝通过。Luau 接入另行验证 |
 | Stage 4 呈现 | 60 Hz 模拟配 120/240 Hz 渲染零额外输入延迟；1,000 次高速遮挡切换追尾镜头穿墙 0；3D 车机屏幕离线/离开视野自动降帧不拖垮主帧率 |

@@ -2512,3 +2512,44 @@ evidence = "角色水样协议和旧版车辆测试保持兼容。B2 河桥公�
 [task.gate.performance]
 result = "passed"
 evidence = "六工况各 3 轮，Release 单车最高 p95 125.2 µs。Release、调试 CRT 各复算 54000 行，PMR、全局 new、调试 CRT 均无步内分配。build/v2-{final,crt}-summary.csv。"
+
+[[task]]
+id = "OMG-VEHICLE-003"
+title = "乘员、门、舱内行走、碰撞和翻车扶正"
+team = "Engine"
+owner = "studio-cto"
+implementer = "studio-cto"
+input = "fd93051 轮式与介质内核、角色耦合与刚体试算"
+output = "状态机、门扇扫掠、舱室与事后事件"
+paths = ["engine/physics","tools/vehicle_bench.cpp","CMakeLists.txt"]
+depends = ["OMG-VEHICLE-002"]
+acceptance = ["受阻上下车","移动舱室","真实碰撞与扶正","零分配和回归"]
+branch = "codex/omg-vehicle-001"
+status = "Completed"
+candidate = "c53de11ca3e60a4f0851b3c596d3c5b640277554e835ab1a0cc60c5900fc033f"
+
+[task.gate.build]
+result = "passed"
+evidence = "Windows x64 MSVC Release、/MDd、ASan 构建通过，build/v3-gate.log、v3-crt-build.log、v3-asan-build.log。"
+
+[task.gate.test]
+by = "test-engineer"
+result = "passed"
+evidence = "候选 c53de11 独立乱序 55/55，种子 33757，build/v3-qa-c53de11.log。原 301 项逐名保留，新增 19 项，常规与乱序各 320/320，ASan 239/239。build/v3-{ship,random,asan}.log。"
+
+[task.gate.static]
+result = "passed"
+evidence = "git diff --check fd93051..c53de11 通过。最终增量构建未见新增 MSVC C 系警告，原物理目标仍有 D9025。"
+
+[task.gate.review]
+by = "independent-code-reviewer"
+result = "passed"
+evidence = "69591a3 阻塞项包括同侧门冲突、移动障碍、冻结推力及本车净空。c53de11 修复并区分离舱支承与坐标交接、非车辆与过期句柄，含偏心承重 CCD 改进，复核放行。"
+
+[task.gate.interface]
+result = "passed"
+evidence = "CharacterCoupling 仍是角色位姿唯一写入者。新旧车辆、角色、真实公路 BVH 和 3 城建筑回归通过。公交、船只各 1000 次交接，最大速度误差小于 0.000001 m/s。"
+
+[task.gate.performance]
+result = "passed"
+evidence = "联合步进三轮 p95 148.9 / 124.4 / 161.4 µs。Release 和调试 CRT 各复核 63000 行，PMR、全局 new 和调试 CRT 零步内分配。build/v3-{final,crt}-summary.csv。"
