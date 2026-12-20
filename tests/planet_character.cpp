@@ -182,6 +182,7 @@ TEST(CharacterSkinning, PlanetRetainsBindMeshesWhileMovingAndSwitchingPerspectiv
         play.draw(frame, 1120, 720);
     };
     render();
+    EXPECT_FLOAT_EQ(play.paceSpeed(), 1.35f);
     const auto pinned = frame.residentMeshes;
     ASSERT_FALSE(pinned.empty());
     EXPECT_EQ(play.takeWork().meshBuilds, pinned.size());

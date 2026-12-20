@@ -15,6 +15,7 @@ namespace p = physics;
 namespace c = character;
 using D = glm::dvec3;
 using Status = p::CharacterStepStatus;
+bool paceReplay(std::string_view name) { return name == "walk" || name == "walk_slow" || name == "jog" || name == "sprint"; }
 bool coast(std::string_view name) { return name == "swim" || name == "wade" || name == "dive"; }
 } // namespace
 
@@ -33,6 +34,7 @@ PlanetSurface::PlanetSurface(const Definition &def, const TileStream &stream, co
                              D facing, const RuntimeConfig &config, c::Profile profile, bool third, double pitch, bool arriving)
     : config_(config), sim_(def, stream, ground, facing), profile_(profile), model_(config.characterAsset),
       driver_(model_.legs(profile_), model_.motions()), camera_({.length = 4.15}), third_(third), arriving_(arriving), pitch_(pitch), definition_(def) {
+    input_.paceSpeed = animation::GraphConfig{}.walk;
     // Appearance is fixed for the lifetime of this surface session.
     for (auto &part : model_.bind(profile_)) {
         const bool strands = part.surfaceTag == 6 && part.material.alphaCutoff > 0.f;
@@ -63,7 +65,12 @@ void PlanetSurface::present(double alpha, double elapsed) {
     const auto &snapshot = lease.snapshot();
     const auto scene = sim_.view();
     const auto mode = third_ && !arriving_ && !ascent_ ? c::Perspective::third : c::Perspective::first;
-    cameraView_ = camera_.update(snapshot, scene, alpha, elapsed, {input_.yaw, pitch_, mode});
+    // Keep the pace replay at one viewing angle throughout a capture sequence.
+    // The camera offset is never consumed by the movement controller.
+    auto look = input_.yaw;
+    if (!config_.sequence.empty() && paceReplay(config_.surfaceReplay))
+        look = {2, -.16};
+    cameraView_ = camera_.update(snapshot, scene, alpha, elapsed, {look, pitch_, mode});
     // Blend between the swimmer's eye and the flight eye above the
     // free surface. Sweep the extra rise independently of arm retraction.
     flightBlend_ = arriving_ ? 1. : std::lerp(flightBlend_, ascent_ ? 1. : 0., -std::expm1(-12. * elapsed));
@@ -116,16 +123,19 @@ void PlanetSurface::present(double alpha, double elapsed) {
 // Multi-frame runs spread the same inputs over actual GPU submissions.
 void PlanetSurface::replayInputs(std::string_view name) {
     const bool hill = name == "hill", arm = name == "arm";
-    const bool pace = name == "walk_slow" || name == "jog" || name == "sprint";
+    const bool pace = paceReplay(name);
     const unsigned ticks = name == "wade" ? 77 : name == "swim" ? 302 : name == "dive" ? 470 :
                            name == "push" ? 164 : name == "jump" ? 111 : name == "mantle" ? 139 :
                            hill ? 58 : arm ? 32 : 90;
     pitch_ = arm ? -.092 : hill ? -.27 : name == "swim" ? -.25 : -.18;
     if (!replay_) {
-        if (pace) {
-            adjustPace(name == "walk_slow" ? -10.f : -1.f);
-            input_.sprint = name == "sprint";
+        // Recorded routes retain their original input speeds. Walk uses
+        // exactly the interactive spawn pace, with no wheel or sprint input.
+        if (name != "walk") {
+            input_.paceSpeed = p::LocomotionConfig{}.jog;
+            if (pace) adjustPace(name == "walk_slow" ? -10.f : -1.f);
         }
+        input_.sprint = name == "sprint";
         const auto bodies = sim_.world().snapshot().bodies;
         replay_.emplace(sim_.current().foot, bodies.empty() ? std::optional<D>{} : bodies.front().current.center);
     }

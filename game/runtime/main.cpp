@@ -247,7 +247,7 @@ omg::RuntimeConfig parse(int argc, char **argv) {
             config.surfaceReplay = argv[++i];
             static const std::set<std::string> cases{"hill", "wade", "swim", "jump", "crouch",
                                                      "before", "push", "arm", "mantle", "dive",
-                                                     "walk_slow", "jog", "sprint"};
+                                                     "walk", "walk_slow", "jog", "sprint"};
             if (!cases.contains(config.surfaceReplay)) throw std::invalid_argument("unknown --surface-replay");
         }
         else if (arg == "--planet")
