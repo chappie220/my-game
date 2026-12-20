@@ -2348,3 +2348,44 @@ evidence = "DX12 预设 19/19，build/furniture-pbr/dx12.log。测绘住宅同�
 [task.gate.performance]
 result = "passed"
 evidence = "GTX 1050 Ti 咖啡店实走 120 帧取末 100 帧，GPU p95 21.38 到 21.45 ms，见 build/furniture-pbr/{before-perf,after-perf}/quest.csv。"
+
+[[task]]
+id = "OMG-PLANET-008"
+title = "星球大陆公路连通、工程分页与城市接驳"
+team = "World"
+owner = "studio-cto"
+implementer = "studio-cto"
+input = "0910624 星球高程水文、聚落和实住街区"
+output = "陆路图、桥隧桩号、查询页和星球绘制"
+paths = ["engine/terrain", "engine/settlement", "game/runtime", "game/settlement", "tests", "CMakeLists.txt", "docs"]
+depends = ["OMG-PLANET-007"]
+acceptance = ["多种子连通与线形审计", "三城接驳", "星球 DX12 读回"]
+branch = "codex/omg-planet-gen-001"
+status = "Completed"
+candidate = "f1925a316c575f141908c6ff6ecb03571bac46d29ad03cdab75bc4f8ff3406a6"
+
+[task.gate.build]
+result = "passed"
+evidence = "MSVC x64 Release omg_runtime、omg_continental_tests、omg_planet_city_tests，build/b1-{wet,journey}.log。"
+
+[task.gate.test]
+by = "test-engineer"
+result = "passed"
+evidence = "f1925a3 独立乱序 4/4，build/b1-independent-f1925a3.log。另测常规、乱序星球综合集各 260/260，build/b1-final-{release,random}.log。"
+
+[task.gate.static]
+result = "passed"
+evidence = "git diff --check 0910624 f1925a3 通过。build/b1-journey.log 增量构建无编译警告。"
+
+[task.gate.review]
+by = "independent-code-reviewer"
+result = "passed"
+evidence = "f1925a3 复审区域与聚落边界、水文采样、街道至邻城路径及出口间距通过。短引道河槽净空验证范围见 docs/CONTINENTAL_HIGHWAYS.md。"
+
+[task.gate.interface]
+result = "passed"
+evidence = "DX12 19/19、星球会话 2/2、既有道路与区域测试 19/19、SPIR-V 40 与 DXIL 21，build/b1-{dx,unified,extra,shader}.log。"
+
+[task.gate.performance]
+result = "passed"
+evidence = "GTX 1050 Ti 四个星球机位实读，120 取末 100 帧，build/planet-highway-b1-captures/timings.csv。保留接驳首测尖峰与两轮复测，分页查询和规划见 build/b1-audit.log。"

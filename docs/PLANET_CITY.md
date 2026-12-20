@@ -1,5 +1,7 @@
 # Planet 落地城市 · 生成 Phase 3–4
 
+城际交通见 [Milestone B1 · 大陆路网与落地接驳](CONTINENTAL_HIGHWAYS.md)，含两颗星球的连通审计、三座城市的出城口、实机机位和帧时。
+
 ## 范围和可复现入口
 
 只通过 `--planet --planet-play` 进入已有的 GroundedDistrict。选址、道路、区划、步行和室内会话都沿用星球存档。五个 [机位](../game/runtime/planet_street_sites.hpp) 只设置离屏相机。脚下的城市、场景流送、门扇与车位仍来自实际降落会话。
