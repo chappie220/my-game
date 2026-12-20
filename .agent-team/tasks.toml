@@ -2471,3 +2471,44 @@ evidence = "真实大陆跨河桥实驶 425.377 m，2146 步四轮支承。旧�
 [task.gate.performance]
 result = "passed"
 evidence = "60 Hz 预热 600 采样 3000 三轮，单车 Release p95 最大 118.1 µs，1/16 车三探针零分配，见 build/v1-{final,crt-isolated}-summary.csv。"
+
+[[task]]
+id = "OMG-VEHICLE-002"
+title = "载具介质耦合、重型底盘与水面推进"
+team = "Engine"
+owner = "studio-cto"
+implementer = "studio-cto"
+input = "c8ed694 轮式内核、WaterQuery 与 B2 桥面"
+output = "介质试算、进水保护、船只及多轴实测"
+paths = ["engine/physics/vehicle_medium.cpp","engine/physics/vehicle_spec.cpp","engine/physics/vehicle_tire.cpp","engine/physics/vehicle_controller.cpp","tools/vehicle_bench.cpp","CMakeLists.txt"]
+depends = ["OMG-VEHICLE-001"]
+acceptance = ["介质冻结与船体稳性","重车跨桥与附着","零分配、回归与 ASan"]
+branch = "codex/omg-vehicle-001"
+status = "Completed"
+candidate = "891bb2bb74d854de6cdc31f7660cb8b7e5776ce0f9c348fe0e9a7961d44fc091"
+
+[task.gate.build]
+result = "passed"
+evidence = "Windows x64 MSVC 14.52 Release、/MDd 与 ASan，build/v2-fast-build.log、v2-crt-ship.log、v2-fast-asan-build.log。"
+
+[task.gate.test]
+by = "test-engineer"
+result = "passed"
+evidence = "891bb2b 独立乱序 36/36，build/v2-qa-891bb2b.log。原 284 + 17 项常规和乱序均 301/301，ASan 126/126，build/v2-fast-{normal,random,asan}.log。"
+
+[task.gate.static]
+result = "passed"
+evidence = "git diff --check c8ed694..891bb2b 通过。最终增量编译未见新增 MSVC C 系警告，原物理目标保留 D9025。"
+
+[task.gate.review]
+by = "independent-code-reviewer"
+result = "passed"
+evidence = "4d36f6f 审查发现浸水时钟和两栖换向问题，bd0db12 修复并通过复核。891bb2b 成对收敛复审放行。"
+
+[task.gate.interface]
+result = "passed"
+evidence = "角色水样协议和旧版车辆测试保持兼容。B2 河桥公交 2057 步、重卡 2062 步全轮有支承。"
+
+[task.gate.performance]
+result = "passed"
+evidence = "六工况各 3 轮，Release 单车最高 p95 125.2 µs。Release、调试 CRT 各复算 54000 行，PMR、全局 new、调试 CRT 均无步内分配。build/v2-{final,crt}-summary.csv。"
