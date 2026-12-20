@@ -8,6 +8,7 @@
 #include "game/runtime/foliage.hpp"
 #include "game/runtime/core_street.hpp"
 #include "game/runtime/street_furniture.hpp"
+#include "game/runtime/planet_street_sites.hpp"
 #include "game/runtime/street_views.hpp"
 #include "game/runtime/surface_maps.hpp"
 
@@ -260,6 +261,7 @@ struct View::State {
             streetShot=skyShot(furniture,cityView->roam,anchor->localYaw(-std::numbers::pi/2.));
             if(c.xiangzhouView=="weather") streetShot->aim.z=streetShot->eye.z+.095;
         }
+        if (cityView) streetShot=planetStreetSite(c.site);
         if(c.xiangzhouView=="facades") streetShot=facadeShot(district,cityView->roam);
         if(c.xiangzhouView=="street-fixtures") streetShot=fixtureShot(furniture,cityView->roam);
         log(LogLevel::info,std::format("Walkable startup parcels={} active=0 model_requests=0",district.parcels.size()));

@@ -1,5 +1,6 @@
 #include "game/runtime/planet_session.hpp"
 #include "game/runtime/planet_water.hpp"
+#include "game/runtime/planet_street_sites.hpp"
 #include "engine/planet/coordinates.hpp"
 #include "engine/renderer/render_world.hpp"
 #include "engine/terrain/collision.hpp"
@@ -57,6 +58,8 @@ bool playable(const RuntimeConfig &c) {
   return c.route == "fixed" && (c.surfacePlay || !c.frames);
 }
 Site startingSite(const RuntimeConfig &c) {
+  if (settlement::walkable::planetStreetSite(c.site))
+    return sites.at("globe");
   if (c.surfacePlay && c.site == "globe") {
     const auto site = replaySite(c.surfaceReplay);
     return {site.up, 1.75, site.heading, .06};

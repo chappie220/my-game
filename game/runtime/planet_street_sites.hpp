@@ -1,0 +1,22 @@
+#pragma once
+#include "game/runtime/street_views.hpp"
+#include <array>
+#include <optional>
+#include <string_view>
+
+namespace omg::settlement::walkable {
+// Fixed local camera poses in the actual landed district. These never move the walker.
+inline std::optional<StreetShot> planetStreetSite(std::string_view name) {
+    struct Station { std::string_view name; StreetShot shot; };
+    constexpr Station stations[]{
+        {"street_frontage", {{-35.,-2.,2.2}, {-12.,8.,4.8}, 1.06f}},
+        {"junction_furniture", {{2.1,-1.4,2.15}, {-7.,-5.5,1.45}, .99f}},
+        {"city_overview", {{-66.,-73.,64.}, {12.,5.,6.}, .90f}},
+        {"facade_closeup", {{-18.,-.65,1.55}, {-25.,-9.,1.94}, .94f}},
+        {"slope_street", {{19.,-2.6,1.15}, {9.,-7.,1.38}, .90f}}
+    };
+    for (auto &station : stations)
+        if (station.name==name) return station.shot;
+    return std::nullopt;
+}
+}

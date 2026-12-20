@@ -1,6 +1,7 @@
 #include "engine/logging/log.hpp"
 #include "engine/rhi/device.hpp"
 #include "game/runtime/runtime.hpp"
+#include "game/runtime/planet_street_sites.hpp"
 #include "game/gameplay/home_tour.hpp"
 #include "engine/environment/paths.hpp"
 #include "engine/environment/weather_state.hpp"
@@ -436,6 +437,12 @@ omg::RuntimeConfig parse(int argc, char **argv) {
         if(config.headless && !config.frames && !config.capture.empty()) config.frames=1;
     } else if(!mixedOptions.empty()) throw std::invalid_argument("--mixed-view requires --mixed-use");
     config.planetPlay=config.planet && play;
+    if (omg::settlement::walkable::planetStreetSite(config.site)) {
+        if (!config.surfacePlay || !config.headless || !config.frames || !config.xiangzhouView.empty() ||
+            !config.worldSave.empty() || !config.worldState.empty())
+            throw std::invalid_argument("district site requires --planet-play --headless --frames N without a save or alternate camera");
+        config.planetPlay=true;
+    }
     if (config.surfacePlay && (play || config.route != "fixed" || config.center || config.characterCreator ||
         config.industrialCity || !config.settlement.empty() || config.triangle || config.moveCamera ||
         config.orthographic || config.checkWindow))
