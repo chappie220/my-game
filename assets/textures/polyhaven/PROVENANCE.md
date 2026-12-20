@@ -1,8 +1,8 @@
-# Planet 自然与城市材质来源
+# Planet 自然、城市与室内材质来源
 
 全部源图来自 [Poly Haven](https://polyhaven.com/)，适用 [CC0](https://polyhaven.com/license)。
-离线工具 fetch_polyhaven_assets.py v3 用[官方文件 API](https://polyhaven.com/our-api) 获取 JPEG 和位移 PNG。sources.json 固定输入通道和原文件 SHA-256。
-输入列为本次实际下载的正方形图边长，最大列为来源资产公布的最大边长，单位均为像素。
+离线工具 fetch_polyhaven_assets.py v4 用[官方文件 API](https://polyhaven.com/our-api) 获取 JPEG 和位移 PNG。sources.json 固定输入通道和原文件 SHA-256。
+输入列为本次实际下载的图像尺寸，最大列为来源资产公布的最大尺寸。正方形图仅列边长，单位均为像素。
 
 |目录|Poly Haven ID|作者|最大|输入|输出|许可|
 |---|---|---|---:|---:|---:|---|
@@ -38,10 +38,20 @@
 |steel|[metal_plate_02](https://polyhaven.com/a/metal_plate_02)|Rob Tuytel|8192|1024|1024|CC0|
 |roofGravel|[gravel_floor](https://polyhaven.com/a/gravel_floor)|Jenelle van Heerden, Matterfield|8192|1024|1024|CC0|
 |roofTile|[clay_roof_tiles](https://polyhaven.com/a/clay_roof_tiles)|Amal Kumar|8192|1024|1024|CC0|
+|interior_parquet|[herringbone_parquet](https://polyhaven.com/a/herringbone_parquet)|Jenelle van Heerden, Sergej Majboroda|16384|1024|512|CC0|
+|interior_oak|[white_oak_veneer](https://polyhaven.com/a/white_oak_veneer)|Jenelle van Heerden|8192|1024|512|CC0|
+|interior_walnut|[natural_walnut_veneer](https://polyhaven.com/a/natural_walnut_veneer)|Jenelle van Heerden|8192|1024|512|CC0|
+|interior_plaster|[white_plaster_02](https://polyhaven.com/a/white_plaster_02)|Rob Tuytel|8192|1024|512|CC0|
+|interior_linen|[rough_linen](https://polyhaven.com/a/rough_linen)|colormass, Rico Cilliers|8233×8251|1024×1026|512|CC0|
+|interior_rug|[quatrefoil_jacquard_fabric](https://polyhaven.com/a/quatrefoil_jacquard_fabric)|colormass, Rico Cilliers|8522×8634|1024×1037|512|CC0|
+|interior_leather|[brown_leather](https://polyhaven.com/a/brown_leather)|Rob Tuytel|8192|1024|512|CC0|
+|interior_stone|[marble_01](https://polyhaven.com/a/marble_01)|Rob Tuytel|8192|4096|512|CC0|
+|interior_tile|[interior_tiles](https://polyhaven.com/a/interior_tiles)|Charlotte Baglioni|16384|1024|512|CC0|
 
 产物采用 RGBA8。albedo 为 sRGB，normal 和 orm 为线性。三图同时翻行以让 GL 法线 +Y 对应增加的 V。
 法线经单位化。ARM 保留 AO 和粗糙度。steel 原样保留金属度，其他非金属蓝通道去除有损压缩串色。
 城市十二组按 1024² 输出。greyBrick 在线性空间按 RGB 乘数 (0.94, 1.51, 2.68) 校正暖色砌块为冷灰。limestone 槽采用花岗岩板材 granite_tile_03，供裙楼和树池共用。
+室内九组 interior_* 各输出 512²。人字拼地板、白橡、胡桃、白灰泥、粗麻、四叶提花、棕皮、大理石与瓷砖三通道组共计约 36 MiB（RGBA8，含完整 mip 链，未计驱动对齐）。亚麻与地毯保留整幅织纹后重采样。台面从 4K marble_01 裁取无砖缝区域 [336, 1232) × [2944, 3840)，分别对两轴重叠的 128 像素平滑拼接后缩放，三图同位。室内材质只在离线烘焙阶段下载，运行时读取本地 PNG。
 地表八组 cliff、forest、loam、meadow、scree、shore、snow、wetSand 的 orm.a 存储同向的相对高度。将 Displacement 的第 1 至 99 百分位线性映射到 0–255，高处更亮，仅用于材质混合。其余 orm.a 恒为 255。
 五张植物卡从模型图集裁取枝、叶或草簇，按根部定位重新拼接，旋转时同步变换切线空间法线，根部加深遮蔽，限制湿亮反光。rings 取枯木断口局部，裁出 164×164 后放大。
 

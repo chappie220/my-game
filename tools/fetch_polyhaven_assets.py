@@ -25,6 +25,8 @@ SOLIDS = {"coniferBark", "deciduousBark", "decay", "rings", "granite", "mossy", 
 CARDS = {"pine", "broadleaf", "sprig", "frond", "grass"}
 CITY = {"asphalt", "paver", "curb", "redBrick", "greyBrick", "cement", "limestone", "stucco",
         "timber", "steel", "roofGravel", "roofTile"}
+INTERIOR = {"interior_parquet", "interior_oak", "interior_walnut", "interior_plaster",
+            "interior_linen", "interior_rug", "interior_leather", "interior_stone", "interior_tile"}
 
 
 def fetch(path, url, offline):
@@ -59,7 +61,7 @@ def load(record, cache, offline):
         if len(data) != f["size"] or hashlib.sha256(data).hexdigest() != sha:
             raise ValueError(f"source differs from lock, inspect and refresh {file}")
         with Image.open(file, formats=("PNG" if height else "JPEG",)) as image:
-            if image.size != (size, size):
+            if image.size != (size, record.get("input_height", size)):
                 raise ValueError(f"incorrect dimensions: {file}")
             key = channel.lower()
             if height:
@@ -173,6 +175,21 @@ def card(name, images, size):
     return canvas, byte(255 * opacity)
 
 
+def slab(image):
+    import numpy as np
+    from PIL import Image
+
+    # Isolate one unjointed 896² section of marble_01 4k. Crossfade 128 pixels
+    # at the wrap of each axis with the same registration for all nine channels.
+    pixels = np.asarray(image.crop((336, 2944, 1232, 3840)), dtype=float)
+    t = np.linspace(0, 1, 128)[:, None, None]
+    t = t * t * (3 - 2 * t)
+    for _ in range(2):
+        pixels[:128] = pixels[-128:] * (1 - t) + pixels[:128] * t
+        pixels = pixels[:-128].swapaxes(0, 1)
+    return Image.fromarray(byte(pixels))
+
+
 def bake(name, record, source, dest):
     import numpy as np
     from PIL import Image, PngImagePlugin
@@ -183,6 +200,8 @@ def bake(name, record, source, dest):
     else:
         if name == "rings":
             source = {k: im.crop((2233, 83, 2397, 247)) for k, im in source.items()}
+        elif name == "interior_stone":
+            source = {k: slab(im) for k, im in source.items()}
         # In the source increasing GL +Y points up the image. OMG's V increases
         # with row number, so reverse the rows of all channels, retaining green.
         rgb = np.concatenate([np.asarray(source[k].resize((side, side), Image.Resampling.LANCZOS),
@@ -232,25 +251,34 @@ def bake(name, record, source, dest):
 
 def provenance(lock):
     lines = [
-        "# Planet 自然与城市材质来源",
+        "# Planet 自然、城市与室内材质来源",
         "",
         "全部源图来自 [Poly Haven](https://polyhaven.com/)，适用 [CC0](https://polyhaven.com/license)。",
-        "离线工具 fetch_polyhaven_assets.py v3 用[官方文件 API](https://polyhaven.com/our-api) 获取 JPEG 和位移 PNG。sources.json 固定输入通道和原文件 SHA-256。",
-        "输入列为本次实际下载的正方形图边长，最大列为来源资产公布的最大边长，单位均为像素。",
+        "离线工具 fetch_polyhaven_assets.py v4 用[官方文件 API](https://polyhaven.com/our-api) 获取 JPEG 和位移 PNG。sources.json 固定输入通道和原文件 SHA-256。",
+        "输入列为本次实际下载的图像尺寸，最大列为来源资产公布的最大尺寸。正方形图仅列边长，单位均为像素。",
         "",
         "|目录|Poly Haven ID|作者|最大|输入|输出|许可|",
         "|---|---|---|---:|---:|---:|---|",
     ]
     for key, record in lock.items():
         aid = record["id"]
+        peak, raw = record["max"], record["input"]
+        if "input_height" in record:
+            peak = f"{peak}×{record['max_height']}"
+            raw = f"{raw}×{record['input_height']}"
         lines.append(f"|{key}|[{aid}](https://polyhaven.com/a/{aid})|{', '.join(record['authors'])}|"
-                     f"{record['max']}|{record['input']}|{record['side']}|CC0|")
+                     f"{peak}|{raw}|{record['side']}|CC0|")
     lines.extend([
         "",
         "产物采用 RGBA8。albedo 为 sRGB，normal 和 orm 为线性。三图同时翻行以让 GL 法线 +Y 对应增加的 V。",
         "法线经单位化。ARM 保留 AO 和粗糙度。steel 原样保留金属度，其他非金属蓝通道去除有损压缩串色。",
         "城市十二组按 1024² 输出。greyBrick 在线性空间按 RGB 乘数 (0.94, 1.51, 2.68) 校正暖色砌块为冷灰。"
         "limestone 槽采用花岗岩板材 granite_tile_03，供裙楼和树池共用。",
+        "室内九组 interior_* 各输出 512²。人字拼地板、白橡、胡桃、白灰泥、粗麻、四叶提花、棕皮、大理石与瓷砖"
+        "三通道组共计约 36 MiB（RGBA8，含完整 mip 链，未计驱动对齐）。"
+        "亚麻与地毯保留整幅织纹后重采样。台面从 4K marble_01 裁取无砖缝区域"
+        " [336, 1232) × [2944, 3840)，分别对两轴重叠的 128 像素平滑拼接后缩放，三图同位。"
+        "室内材质只在离线烘焙阶段下载，运行时读取本地 PNG。",
         "地表八组 " + "、".join(sorted(TERRAIN)) + " 的 orm.a 存储同向的相对高度。"
         "将 Displacement 的第 1 至 99 百分位线性映射到 0–255，高处更亮，仅用于材质混合。"
         "其余 orm.a 恒为 255。",
@@ -304,16 +332,18 @@ def main():
     args = parser.parse_args()
     sources = OUTPUT / "sources.json"
     lock = json.loads(sources.read_bytes())
-    if lock.keys() != TERRAIN | SOLIDS | CARDS | CITY:
+    if lock.keys() != TERRAIN | SOLIDS | CARDS | CITY | INTERIOR:
         raise ValueError("incomplete Poly Haven lock")
     for name, record in lock.items():
-        if not re.fullmatch("[A-Za-z]+", name) or not re.fullmatch("[a-z0-9_]+", record["id"]):
-            raise ValueError("invalid Poly Haven material name or source ID")
-        if name in TERRAIN or name in CITY:
+        if not re.fullmatch("[a-z0-9_]+", record["id"]):
+            raise ValueError("invalid Poly Haven source ID")
+        if name in TERRAIN or name in CITY or name in INTERIOR:
             channels = {"Diffuse", "nor_gl", "arm"}
             if name in TERRAIN:
                 channels.add("Displacement")
-            if record["input"] != 1024 or record["side"] != 1024 or record["files"].keys() != channels:
+            width = 4096 if name == "interior_stone" else 1024
+            side = 512 if name in INTERIOR else 1024
+            if record["input"] != width or record["side"] != side or record["files"].keys() != channels:
                 raise ValueError(f"{name}: invalid Planet surface inputs")
         elif record["side"] not in (512, 1024) or record["input"] not in (1024, 2048, 4096):
             raise ValueError("resolution outside Planet budget")
