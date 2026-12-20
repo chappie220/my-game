@@ -43,7 +43,7 @@ struct StreetState {
   bool matches(const State *) const;
   bool lit(const Plan &, Id room) const;
 };
-Mesh streetShell(const Plan &, const Building &, const StreetState &);
+Mesh streetShell(const Plan &, const Building &, const StreetState &, std::optional<Id> place = {});
 namespace detail {
 void exteriorWalls(Shell &, const Plan &, const Building &, unsigned floor,
                    const StreetState *reduced);

@@ -817,7 +817,7 @@ void main() {
     }
     if(tag==5 && maps!=0u)
         albedo=eyeColor(texCoord,dx,dy,geom,V,L,vertexColor)*drawData.baseMetal.rgb;
-    float metal = drawData.baseMetal.w * orm.b;
+    float metal = urban ? orm.b : drawData.baseMetal.w * orm.b;
     Surface s = Surface(albedo, mix(vec3(.04), albedo, metal), metal, clamp(drawData.emissiveRough.w, .05, 1.));
     if (tag>=4 && tag<=8) detailSurface(s,N,T,B,tag,surfaceData.x,texCoord,uvPixel,maps!=0u);
     else if (surfaceData.y < 0.) s.rough = mix(.69,.225,glazing);
@@ -827,7 +827,7 @@ void main() {
     } else if (survey) {
         s.rough = mix(.78, .19, water);
         s.f0 = mix(s.f0, vec3(.0204), water);
-    } else if (!paved && scene.settings.w > 0.)
+    } else if (!urban && !paved && scene.settings.w > 0.)
         s.rough = mix(s.rough, .24, max(wet,surfaceData.x));
     if ((maps & 4u) != 0u) s.rough = clamp(s.rough * orm.g, .05, 1.);
     if (mineral) s.rough=clamp(s.rough,.72,.92);
@@ -845,7 +845,7 @@ void main() {
     Deposit coat=Deposit(0.,0.,0.);
     bool plant=abs(surfaceData.y-.875)<.0001;
     bool roof=tag==21 || tag==43 || tag==44 || (maps!=0u && abs(surfaceData.y-.65)<.0001);
-    bool outdoor=paved || roof || plant || mineral || proxy || tag==19 || tag==9 || tag==10;
+    bool outdoor=urban || paved || roof || plant || mineral || proxy || tag==19 || tag==9 || tag==10;
     if (climate && outdoor && (scene.weatherSurface.x>0. || scene.weatherSurface.y>0. || scene.weatherMotion.z>0.))
         coat=weatherSurface(s,N,geom,V,facadePosition,tag,footprint,plant,roof);
     vec3 sun = scene.sunColor.rgb * scene.lightDirection.w;

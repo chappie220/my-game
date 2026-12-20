@@ -102,7 +102,7 @@ void HomeScene::Resident::unload() {
 }
 void HomeScene::building(Frame &frame, Neighborhood &game, const Address &lot,
                          Resident &cache, float weight, double distance,
-                         int cut, double seconds) {
+                         int cut, double seconds, std::optional<Id> planetPlace) {
   auto &b = *lot.building;
   auto &house = game.residence(b.id);
   auto &p = house.plan;
@@ -110,7 +110,9 @@ void HomeScene::building(Frame &frame, Neighborhood &game, const Address &lot,
   auto state = states.find(b.id);
   auto *s = state == states.end() ? nullptr : &state->second;
   if (!cache.fitted) {
-    cache.roof = std::make_shared<Mesh>(buildingCover(b));
+    auto roof=buildingCover(b,planetPlace);
+    if (planetPlace) finishBuildingMesh(roof,b,*planetPlace);
+    cache.roof = std::make_shared<Mesh>(std::move(roof));
     cache.levels.resize(p.levels.size());
     cache.panels.resize(p.doors.size());
     cache.details.resize(p.levels.size());
@@ -126,7 +128,7 @@ void HomeScene::building(Frame &frame, Neighborhood &game, const Address &lot,
   clear.model = Model::Glass;
   Coverage coverage{0, weight};
   if (cut < 0) {
-    submit(frame, cache.roof, M(1), mat, coverage);
+    submit(frame, cache.roof, M(1), planetPlace ? Material{} : mat, coverage);
     submit(frame, game.frontage(b.id), transform, mat, coverage);
   }
   auto detail =
@@ -325,7 +327,7 @@ void HomeScene::draw(Frame &frame, Neighborhood &game, double seconds,
         inspect ? 1.f
                 : 1.f - glm::smoothstep(14.f, 23.f, float(d) * distanceScale);
     if (fit > 0. && !game.residence(id).plan.levels.empty()) {
-      building(frame, game, lot, entry, fit, d, inspect ? floor : -1, seconds);
+      building(frame, game, lot, entry, fit, d, inspect ? floor : -1, seconds, planetPlace);
     } else {
       fit = 0;
       if (entry.fitted && d > 25.) {
@@ -345,8 +347,10 @@ void HomeScene::draw(Frame &frame, Neighborhood &game, double seconds,
           controls = {current->doors.at(0), current->lights, current->windows};
         auto &plan = game.residence(id).plan;
         auto &b = *lot.building;
-        auto exterior = plan.levels.empty() ? buildingMesh(b, true) : streetShell(plan, b, controls);
-        if (planetPlace) finishBuildingMesh(exterior,b,*planetPlace);
+        auto exterior = plan.levels.empty()
+            ? (planetPlace ? buildingMesh(b,true,*planetPlace) : buildingMesh(b,true))
+            : streetShell(plan,b,controls,planetPlace);
+        if (planetPlace && !plan.levels.empty()) finishBuildingMesh(exterior,b,*planetPlace);
         entry.shell = std::make_shared<Mesh>(std::move(exterior));
         entry.exterior = std::move(controls);
         if (!entry.fitted && d >= 23.)

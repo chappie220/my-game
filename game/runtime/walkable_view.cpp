@@ -289,12 +289,14 @@ struct View::State {
         streets();
         publicSpace.push_back(draw(districtTerrain(district),env::meadow()));
         streetFurniture();
-        if(cityView) weatherFx.setShelters(district,cityView->weatherSurvey(),cityView->weatherTransform());
+        if(cityView) {
+            weatherFx.setShelters(district,cityView->weatherSurvey(),cityView->weatherTransform());
+            streetShot=planetStreetSite(c.site);
+        }
         if(c.xiangzhouView=="sky" || c.xiangzhouView=="weather" || c.xiangzhouView=="rainbow" || c.xiangzhouView=="transition-drying") {
             streetShot=skyShot(furniture,cityView->roam,anchor->localYaw(-std::numbers::pi/2.));
             if(c.xiangzhouView=="weather") streetShot->aim.z=streetShot->eye.z+.095;
         }
-        if (cityView) streetShot=planetStreetSite(c.site);
         if(c.xiangzhouView=="facades") streetShot=facadeShot(district,cityView->roam);
         if(c.xiangzhouView=="street-fixtures") streetShot=fixtureShot(furniture,cityView->roam);
         log(LogLevel::info,std::format("Walkable startup parcels={} active=0 model_requests=0",district.parcels.size()));

@@ -338,9 +338,7 @@ const Material &cityAtlas() {
         constexpr const char *names[]{"asphalt","paver","curb","redBrick","greyBrick","cement",
                                       "limestone","stucco","timber","steel","roofGravel","roofTile"};
         static_assert(std::size(names)==unsigned(CityMap::roofTile)+1);
-        auto m=atlas(names,4);
-        m.metallic=1.f; // the scan's ORM.B separates painted metal from dielectrics
-        return m;
+        return atlas(names,4);
     }();
     return value;
 }

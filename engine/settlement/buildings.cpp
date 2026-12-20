@@ -1252,9 +1252,9 @@ void finishBuildingMesh(Mesh &mesh, const Building &b, Id place) {
   finishSurvey(mesh,b,finishSchedule(b,place));
 }
 
-Mesh buildingCover(const Building &b) {
+Mesh buildingCover(const Building &b, std::optional<Id> place) {
   Mesh mesh;
-  emit(b,true,nullptr,mesh,false,true);
+  emit(b,true,nullptr,mesh,false,true,place ? std::optional{finishSchedule(b,*place)} : std::nullopt);
   mesh.finalize();
   return mesh;
 }

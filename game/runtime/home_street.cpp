@@ -209,7 +209,7 @@ void detail::streetWindow(Mesh &mesh, const Plan &p, Use use, size_t index,
   }
 }
 
-Mesh streetShell(const Plan &p, const Building &b, const StreetState &state) {
+Mesh streetShell(const Plan &p, const Building &b, const StreetState &state, std::optional<Id> place) {
   double progress = state.progress;
   if (p.levels.empty() || p.levels.size() != b.floors || p.doors.empty() ||
       p.building != b.id || p.doors.front().from ||
@@ -220,7 +220,7 @@ Mesh streetShell(const Plan &p, const Building &b, const StreetState &state) {
 
   Shell shell;
   auto &mesh = shell.structure;
-  mesh = buildingCover(b);
+  mesh = buildingCover(b,place);
   // The cover is already in survey space. Combine the reduced local wall
   // and entrance sections into the same draw before publishing its bounds.
   auto first = mesh.vertices.size();

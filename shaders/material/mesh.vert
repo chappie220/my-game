@@ -89,7 +89,7 @@ void main() {
     }
     // Only legacy tiles use the interior projection marker. Authored
     // maps and cutouts use the same mesh UVs as the shadow pass.
-    if (gl_InstanceIndex != 0 && uv.x >= 10000. && drawData.factors.z >= 0.) {
+    else if (gl_InstanceIndex != 0 && uv.x >= 10000. && drawData.factors.z >= 0.) {
         vec3 U = normalize(t.xyz);
         vec3 V = cross(normalize(n), U) * t.w;
         texCoord = vec2(dot(world, U), dot(world, V));

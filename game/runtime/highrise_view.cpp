@@ -82,8 +82,7 @@ std::shared_ptr<const Mesh> shellMesh(hillside::Surface surface,bool whiteUnders
     const auto matte=city::home::finish(city::home::Finish::Plaster,.92f);
     auto mesh=std::make_shared<Mesh>(cubeMesh());
     for(auto &v:mesh->vertices) {
-        if(surface.metalRough.x!=-2.f)
-            v.uv.x+=10000.f; // request shared interior shader's metric world UVs
+        v.uv.x+=10000.f; // request shared interior shader's metric world UVs
         v.metalRough=surface.metalRough;
         if(whiteUnderside) {
             if(v.normal.z<-.99f) {

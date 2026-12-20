@@ -26,7 +26,7 @@ class HomeScene {
   };
   std::vector<Source> lamps_;
   void building(Frame &, Neighborhood &, const Address &, Resident &,
-                float weight, double distance, int cut, double seconds);
+                float weight, double distance, int cut, double seconds, std::optional<Id> planetPlace);
 
 public:
   void draw(Frame &, Neighborhood &, double seconds, Id inspect = 0,
