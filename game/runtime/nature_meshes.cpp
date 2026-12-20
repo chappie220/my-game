@@ -486,10 +486,9 @@ void stone(Model &m, Surface surface, V base, V scale, float phase, float roundi
         constexpr glm::vec2 du{.065f,0};
         V p = position(uv);
         V tangent = glm::normalize(position(uv+du)-position(uv-du));
-        V n(0);
         V tone = surface == Surface::coastal ? V(1,.97f,.91f) : V(1.f);
         tone *= .66f+.34f*glm::smoothstep(-.11f,.22f,p.y);
-        m.mesh.vertices.push_back({p,n,tone,{0,.5f},.36f*uv + glm::vec2(.5f),{tangent,1}});
+        m.mesh.vertices.push_back({p,V(0),tone,{0,.5f},.36f*uv + glm::vec2(.5f),{tangent,1}});
     };
     auto top = m.next();
     push({0,0});
