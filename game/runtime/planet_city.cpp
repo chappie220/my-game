@@ -216,13 +216,6 @@ void PlanetCity::restore(const planet::DistrictState& d,env::Outdoor outside) {
         const auto prior=city::home::layout(old,graded_->utilities,std::cref(*graded_->grid)).value();
         if(d.windows.size()!=prior.windows.size())
             throw std::invalid_argument("invalid saved original aperture count");
-        auto fitted=city::home::initial(plan,outside);
-        if(state.air.size()!=plan.rooms.size())
-            throw std::invalid_argument("invalid saved room count");
-        for(size_t i=0;i<state.air.size();++i) {
-            state.air[i].conductance=fitted.air[i].conductance;
-            state.air[i].glazing=fitted.air[i].glazing;
-        }
         state.windows.resize(plan.windows.size());
         for(size_t i=0;i<prior.windows.size();++i) {
             if(!d.windows[i]) continue;
@@ -241,6 +234,15 @@ void PlanetCity::restore(const planet::DistrictState& d,env::Outdoor outside) {
         if(d.layout!=city::derive(site_.surveyLayout, 1296, 1) || d.windows.size()!=plan.windows.size())
             throw std::invalid_argument("world slot does not match surveyed windows");
         for(double w:d.windows) state.windows.push_back(w!=0.);
+    }
+    // Room air is persistent, envelope conductance and solar aperture are
+    // derived from the live survey even if the sash count has not changed.
+    auto fitted=city::home::initial(plan,outside);
+    if(state.air.size()!=plan.rooms.size())
+        throw std::invalid_argument("invalid saved room count");
+    for(size_t i=0;i<state.air.size();++i) {
+        state.air[i].conductance=fitted.air[i].conductance;
+        state.air[i].glazing=fitted.air[i].glazing;
     }
     homes_->resume(id,vector(site_.surveyPoint(point(d.feet))),axes_*d.facing,std::move(state),outside);
     visiting_=true;

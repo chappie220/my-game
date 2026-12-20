@@ -20,6 +20,8 @@ inline void climb(const Plan &p, std::span<const Box> furniture) {
                     Vec{x - .59, turn, (z + high) * .5},
                     Vec{x + .59, turn, (z + high) * .5}, start}) {
       at = walk(c, at, city::Point(to - at));
+      auto volume = roomAt(p, at);
+      ASSERT_TRUE(volume == stair.lower || volume == stair.upper);
       ASSERT_LT(glm::distance(at, to), 1.e-5)
           << "stair " << z << " at " << at.x << "," << at.y << "," << at.z;
     }

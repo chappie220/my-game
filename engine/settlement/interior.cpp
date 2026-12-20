@@ -537,6 +537,16 @@ Id roomAt(const Plan &p, Vec feet) {
       result = r.id;
     }
   }
-  return result;
+  if (result || !p.planetary)
+    return result;
+  // The treads of a direct-entry studio sit outside its furnishing
+  // rectangle. The stair owns the intervening air up to the next slab.
+  for (const auto &stair : p.stairs) {
+    const auto &[a, b] = stair.well;
+    if (feet.x >= a.x && feet.x <= b.x && feet.y >= a.y && feet.y <= b.y &&
+        feet.z >= a.z - tolerance && feet.z <= b.z + tolerance)
+      return feet.z < (a.z + b.z) * .5 ? stair.lower : stair.upper;
+  }
+  return {};
 }
 } // namespace omg::city::home

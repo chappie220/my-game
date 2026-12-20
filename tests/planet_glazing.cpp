@@ -339,10 +339,15 @@ TEST(PlanetGlazing, SurveySaveMigration) {
     }
   for (size_t i = 0; i < now.rooms.size(); ++i)
     EXPECT_EQ(migrated.rooms[i].glazing, save.rooms[i].glazing);
+  // An older save may have the same window count but a different glass area.
+  migrated.rooms.front().glazing+=.125;
+  migrated.rooms.front().conductance+=1.;
   ASSERT_NO_THROW(district.restore(migrated, {}));
   omg::planet::DistrictState again;
   district.capture(again);
   EXPECT_EQ(again.windows, migrated.windows);
+  EXPECT_EQ(again.rooms.front().glazing, save.rooms.front().glazing);
+  EXPECT_EQ(again.rooms.front().conductance, save.rooms.front().conductance);
   migrated.windows.pop_back();
   EXPECT_THROW(district.restore(migrated, {}), std::invalid_argument);
 }
