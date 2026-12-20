@@ -1,5 +1,6 @@
 #include "game/runtime/nature_assets.hpp"
 #include <algorithm>
+#include <cassert>
 #include <cmath>
 #include <numbers>
 
@@ -151,32 +152,65 @@ void spray(Model &m, Surface leaf, unsigned steps, V root, V extent, float width
     }
 }
 
-void spruce(Model &m, bool fine) {
+// Stature, start of the live crown, basal span, terminal span, branch pitch,
+// lean of the leader, number of whorls. Distinct growth habits survive both LODs.
+struct Conifer {
+    float height, skirt, basal, terminal, pitch, rake;
+    unsigned whorls;
+};
+
+constexpr Conifer conifers[] = {
+    {6.76f, 1.50f, 1.57f, .38f, -.18f,  .06f, 10}, // spruce
+    {8.60f, 1.54f, 1.22f, .24f, -.39f, -.23f, 13}, // spire fir
+    {6.31f, 2.35f, 1.94f, .81f,  .31f,  .48f,  8}, // open pine
+    {3.60f, 1.18f, 1.12f, .53f,  .14f,  .89f,  7}, // snow bent
+    {5.52f, 3.32f, 2.37f, .96f,  .48f, -.51f,  6}, // umbrella
+};
+
+void spruce(Model &m, bool fine, unsigned variant) {
+    const auto [height, skirt, basal, terminal, pitch, rake, whorls] = conifers[variant];
+    const auto bole = [=](float t) {
+        return V(rake*t*t, height*t, .087f*std::sin(5*t)*t);
+    };
     auto bark = Surface::coniferBark;
     if (fine) {
-        wood(m,bark,15,{{{0,-.23f,0},.259f},{{0,.045f,0},.217f},{{-.024f,.43f,0},.153f},
-                        {{-.036f,1.41f,.028f},.135f},{{.017f,2.84f,.05f},.108f},
-                        {{.061f,4.8f,.02f},.07f},{{0,6.76f,0},.017f}});
+        wood(m,bark,15,{{{0,-.23f,0},.259f},{{0,.045f,0},.217f},{bole(.07f),.153f},
+                        {bole(.21f),.135f},{bole(.42f),.108f},{bole(.71f),.07f},{bole(1),.017f}});
         for (unsigned i=0; i<6; ++i) {
             V r = radial(1.047f*i);
             wood(m,bark,6,{{.3f*r-.062f*up,.054f},{.155f*r+.062f*up,.082f},{.35f*up,.057f}});
         }
     } else
-        wood(m,bark,5,{{{0,-.18f,0},.18f},{{0,6.76f,0},.018f}});
+        wood(m,bark,5,{{{0,-.18f,0},.18f},{bole(.47f),.111f},{bole(1),.018f}});
 
-    unsigned layers = fine ? 10 : 7;
+    // Anchor twigs to the polygonal leader, including the open, wind-bent trees.
+    const auto anchor = [&](float t) {
+        if (!fine)
+            return t < .47f ? glm::mix(bole(0),bole(.47f),t/.47f)
+                            : glm::mix(bole(.47f),bole(1),(t-.47f)/.53f);
+        if (t < .21f)
+            return glm::mix(bole(.07f),bole(.21f),(t-.07f)/.14f);
+        if (t < .42f)
+            return glm::mix(bole(.21f),bole(.42f),(t-.21f)/.21f);
+        return t < .71f ? glm::mix(bole(.42f),bole(.71f),(t-.42f)/.29f)
+                        : glm::mix(bole(.71f),bole(1),(t-.71f)/.29f);
+    };
+    unsigned layers = fine ? whorls : whorls*2/3;
     for (unsigned i=0; i<layers; ++i) {
         float t = float(i)/(layers-1);
         unsigned count = fine ? 7 - i%3 : 4;
         for (unsigned j=0; j<count; ++j) {
-            float angle = phyllotaxis*i + tau*j/count + .15f*std::sin(21.f*i+2.f*j);
+            float angle = phyllotaxis*(i+variant) + tau*j/count + .15f*std::sin(21.f*i+2.f*j);
             float drift = std::sin(23*angle + 4*i);
             V r = radial(angle), side = glm::cross(up,r);
-            V base = (1.52f + 4.98f*t + .17f*drift)*up;
-            float length = (1.57f - 1.19f*t)*(.98f + .18f*std::sin(13*angle));
+            float level = (glm::mix(skirt,height-.26f,t) + .14f*drift)/height;
+            V base = anchor(level);
+            const float taper = variant == 4 ? t*t : t;
+            const float windward = variant == 3 ? .74f+.52f*r.x : 1.f;
+            const float length = glm::mix(basal,terminal,taper)*windward*(.98f+.18f*std::sin(13*angle));
             V span = r*length;
-            V joint = base + .48f*span + (.06f + .15f*t)*up;
-            V end = base + span + (-.18f + .42f*t + .1f*drift)*up;
+            V end = base + span + (glm::mix(pitch,.24f,t) + .1f*drift)*up;
+            V joint = glm::mix(base,end,.48f) + .088f*length*up;
             V tint = glm::mix(V(.63f,.79f,.68f),V(1.11f,1,.83f),t) * (1.f+.16f*drift);
             if (fine) {
                 wood(m,bark,5,{{base,.042f-.022f*t},{joint,.025f-.014f*t},{end,.006f}});
@@ -193,14 +227,15 @@ void spruce(Model &m, bool fine) {
                       .43f*drift,-.65f,r,tint*1.17f);
             } else {
                 V tip = end - (.55f-.36f*t)*up + .24f*r;
-                spray(m,Surface::pine,2,base+.42f*up,tip-base-.42f*up,2.32f-1.34f*t,.12f,
+                V start = anchor(level + .42f*(1-t)/height);
+                spray(m,Surface::pine,2,start,tip-start,2.32f-1.34f*t,.12f,
                       .53f*drift,.55f,r,tint);
             }
         }
     }
     for (unsigned k=0; k<4; ++k) {
         V r = radial(phyllotaxis*k);
-        spray(m,Surface::pine,fine?3:1,6.35f*up,.29f*r+(.98f-.12f*k)*up,
+        spray(m,Surface::pine,fine?3:1,anchor(.94f),.29f*r+(.06f*height+.58f-.12f*k)*up,
               .54f,.04f,.72f,.5f,r,V(1.09f,1,.77f));
     }
 }
@@ -237,19 +272,40 @@ void broadleafSprays(Model &m, V turn, V bud, V spread, float angle, float t, un
     }
 }
 
-void deciduous(Model &m, bool fine, bool bush) {
+struct Coppice {
+    unsigned limbs;
+    float azimuth, width, height, lean, fork;
+};
+constexpr Coppice deciduousTrees[] = {
+    {5, 0.f, 1.f, 1.f, 0.f, 1.34f},
+    {7, .8f, .52f, 1.73f, .12f, 1.92f},
+    {6, 1.4f, 1.61f, 1.06f, -.32f, 1.56f},
+    {4, .4f, 1.16f, .64f, .93f, .88f},
+    {8, 1.7f, 1.39f, 1.33f, .27f, 2.1f},
+};
+constexpr Coppice shrubs[] = {
+    {8, 0.f, 1.f, 1.f, 0.f, -.067f},
+    {6, .3f, .59f, 1.5f, .04f, -.06f},
+    {10, .6f, 1.41f, .7f, -.11f, -.058f},
+    {5, 1.2f, .82f, .67f, .23f, -.06f},
+    {12, 1.f, 1.22f, 1.35f, .15f, -.07f},
+    {4, 2.f, .74f, .92f, -.17f, -.057f},
+};
+
+void deciduous(Model &m, bool fine, bool bush, unsigned variant) {
+    const auto [limbs, azimuth, width, height, lean, collar] =
+        bush ? shrubs[variant] : deciduousTrees[variant];
     auto bark = Surface::deciduousBark;
     auto surface = bush ? Surface::sprig : Surface::broadleaf;
-    V fork = bush ? V(0,-.067f,0) : V(-.047f,1.34f,.09f);
-    // The leader continues inside the bole. Stagger the other collars
-    // along its curved axis so no exposed rim cuts across the fork.
-    const V neck{.008f,.86f,.13f};
-    unsigned limbs = bush ? 8 : 5;
+    const V fork = bush ? collar*up : V(-.047f,collar,.09f);
+    const V neck{.008f,.64f*collar,.13f};
     for (unsigned i=0; i<limbs; ++i) {
-        float t = float(i)/(limbs-1), a = phyllotaxis*i;
+        float t = float(i)/(limbs-1), a = phyllotaxis*i+azimuth;
         V r = radial(a), side = glm::cross(up,r);
-        V reach = bush ? (.57f-.39f*t)*r + (.38f+.36f*t)*up
-                       : (1.13f-.78f*t)*r + (1.14f+1.45f*t)*up;
+        const float breadth = variant == 2 || variant == 4 ? 1.f - .6f*t*t : 1.f - .69f*t;
+        const float arch = variant == 2 || variant == 4 ? .75f + .25f*t : .44f+.56f*t;
+        V reach = width*breadth*(bush?.57f:1.13f)*r + (bush?.74f:2.59f)*height*arch*up;
+        reach.x += lean*(.72f+.28f*t);
         V knuckle = fork + .32f*reach + (bush?.052f:.21f)*side;
         V elbow = fork + .64f*reach + (bush?.08f:.24f)*r;
         V tip = fork + reach;
@@ -275,10 +331,10 @@ void deciduous(Model &m, bool fine, bool bush) {
         for (unsigned k=0; k<shoots; ++k) {
             float s = float(k)/(shoots-1);
             V origin = glm::mix(elbow,tip,s);
-            float angle = a + phyllotaxis*k;
+            float angle = a + phyllotaxis*k + azimuth;
             V branch = radial(angle);
             V spread = branch + (.23f+.52f*s)*up + .37f*r;
-            V bud = origin + (bush?.136f:.565f)*spread;
+            V bud = origin + (bush?.136f:.565f)*spread*V(std::sqrt(width),1,std::sqrt(width));
             if (fine) {
                 V turn = glm::mix(origin,bud,.45f) + (bush?.037f:.09f)*up + (bush?.023f:.065f)*side;
                 wood(m,bark,5,{{origin,.32f*radius},{turn,.19f*radius},{bud,.065f*radius}});
@@ -295,7 +351,7 @@ void deciduous(Model &m, bool fine, bool bush) {
                 V crown = glm::normalize(bud + .36f*shoot - (bush?.33f:2.88f)*up);
                 V tint = glm::mix(V(.53f,.68f,.58f),V(1.03f,1.11f,.94f),.71f*t+.29f*s)
                          * V(1+.24f*curl,1+.13f*curl,1-.08f*curl);
-                float size = (bush?.344f:.835f) * (1+.18f*curl);
+                float size = (bush?(variant==5?.218f:.344f):.835f) * (1+.18f*curl);
                 if (fine) {
                     V growth = size*glm::normalize(shoot);
                     for (float sign : {-1.f,1.f})
@@ -310,49 +366,93 @@ void deciduous(Model &m, bool fine, bool bush) {
     }
 }
 
-void understory(Model &m, bool fine) {
-    unsigned count = fine ? 12 : 6;
+void understory(Model &m, bool fine, unsigned variant) {
+    const auto &habit = shrubs[variant];
+    const unsigned count = fine ? habit.limbs+4 : habit.limbs/2+2;
     for (unsigned i=0; i<count; ++i) {
         float t = float(i)/(count-1);
-        V r = radial(phyllotaxis*i);
-        float drift = std::sin(37.f*i);
-        V tip = (.62f-.47f*t+.069f*drift)*r + (.16f+.57f*t+.06f*drift)*up;
-        spray(m,Surface::frond,fine?7:2,-.046f*up,tip,fine?.26f:.38f,.274f-.184f*t,
+        V r = radial(phyllotaxis*i + habit.azimuth);
+        float drift = std::sin(37.f*i+habit.azimuth);
+        V tip = (.62f-.47f*t+.069f*drift)*r*habit.width + (.16f+.57f*t+.06f*drift)*up*habit.height;
+        tip.x += habit.lean*t;
+        spray(m,Surface::frond,fine?7:2,-.046f*up,tip,fine?.26f:.38f,(.274f-.184f*t)*habit.height,
               .34f*drift,.89f*drift,glm::normalize(up+r),V(.93f+.22f*drift,1,.85f));
     }
-    for (unsigned i=0; i<(fine?13u:6u); ++i) {
+    for (unsigned i=0; i<(fine?count:count/2); ++i) {
         V r = radial(phyllotaxis*i + .92f);
         float swing = std::sin(11.f*i);
-        V base = (.28f+.16f*swing)*r - .062f*up;
+        V base = (.28f+.16f*swing)*r*habit.width - .062f*up;
         V tip = (.34f+.16f*std::cos(73.f*i))*up + (.17f+.12f*swing)*r;
-        spray(m,Surface::grass,fine?4:1,base,tip,.38f,.082f,.88f*swing,.62f,r,V(1.1f,1,.78f));
+        spray(m,Surface::grass,fine?4:1,base,tip*habit.height,.38f,.082f,.88f*swing,.62f,r,V(1.1f,1,.78f));
     }
 }
 
-void log(Model &m, bool fine) {
-    auto bark = Surface::decay;
-    if (fine) {
-        wood(m,bark,23,{{{-1.09f,.165f,0},.21f},{{-.96f,.17f,.019f},.195f},
-                        {{-.66f,.183f,.022f},.203f},{{-.43f,.175f,.014f},.192f},
-                        {{-.29f,.16f,.021f},.17f},{{.21f,.172f,.094f},.166f},
-                        {{.58f,.154f,.083f},.17f},{{.85f,.14f,.061f},.151f},{{1.1f,.142f,.038f},.141f}});
-        wood(m,bark,11,{{{-.51f,.24f,-.061f},.089f},{{-.465f,.34f,-.153f},.06f},{{-.36f,.487f,-.186f},.046f}});
-        wood(m,bark,9,{{{.57f,.207f,.151f},.063f},{{.651f,.28f,.253f},.047f},{{.73f,.32f,.321f},.033f}});
-    } else
-        wood(m,bark,8,{{{-1.09f,.165f,0},.21f},{{.21f,.172f,.094f},.166f},{{1.1f,.142f,.038f},.141f}});
+// Snags retain the abrupt fractures, bark ribs and exposed end grain of deadfall.
+// The broken crown forks lower in a deciduous stand than in a conifer stand.
+void snag(Model &m, bool fine, bool conifer) {
+    const float h = conifer ? 4.75f : 3.27f;
+    const float bend = conifer ? .21f : -.53f;
+    const auto spine = [=](float t) { return V(bend*t*t,h*t,.12f*t); };
+    wood(m,Surface::decay,fine?15:6,{{-.22f*up,.234f},{spine(.12f),.156f},
+         {spine(.44f),.129f},{spine(.77f),.103f},{spine(1),.076f}});
+    const unsigned limbs = conifer ? 11 : 5;
+    for (unsigned i=0; i<limbs; ++i) {
+        const float t = .37f + .55f*i/limbs;
+        const V a = spine(t), r = radial(i*phyllotaxis);
+        const V b = a + r*(.31f+.13f*std::sin(12.f*i)) + (conifer?.05f:.33f)*up;
+        const V tip = b + r*(conifer?.17f:.38f) + (conifer?.14f:.64f)*up;
+        wood(m,Surface::decay,fine?7:4,{{a,.054f},{b,.038f},{tip,.021f}});
+        if (fine && i%2==0)
+            wood(m,Surface::decay,5,{{b,.024f},{b+.24f*glm::cross(up,r)+.23f*up,.009f}});
+    }
+}
+
+struct Fallen {
+    float butt, end, bow, rise;
+    unsigned knots;
+};
+constexpr Fallen fallen[] = {
+    {.205f,.149f, .087f,.022f,2},
+    {.153f,.112f,-.161f,.008f,4},
+    {.267f,.197f,-.048f,.061f,1},
+    {.136f,.084f, .151f,.089f,3},
+    {.245f,.121f,-.117f,.067f,5},
+    {.174f,.135f, .057f,.030f,0},
+};
+
+void log(Model &m, bool fine, unsigned variant) {
+    const auto [butt,end,bow,rise,knots] = fallen[variant];
+    const auto section = [=](float t) {
+        const float r = glm::mix(butt,end,t), curve = 4*t*(1-t);
+        return Section{V(-1.1f+2.2f*t,r*.92f+rise*curve,bow*curve),r};
+    };
+    constexpr auto bark = Surface::decay;
+    if (fine)
+        wood(m,bark,21,{section(0),section(.08f),section(.26f),section(.46f),
+                        section(.59f),section(.77f),section(.92f),section(1)});
+    else
+        wood(m,bark,8,{section(0),section(.51f),section(1)});
+    for (unsigned i=0; i<knots; ++i) {
+        const float t = .22f + .61f*i/knots;
+        const auto [center,r] = section(t);
+        const float sign = i%2 ? 1.f : -1.f;
+        const V fork = center + r*V(.25f,1.f,sign*.76f);
+        const V tip = fork + V(.083f,.12f+.078f*std::cos(variant+1.f*i),sign*.105f);
+        wood(m,bark,fine?9:4,{{center,.42f*r},{fork,.29f*r},{tip,.19f*r}});
+    }
 }
 
 // Intersect a ray with the bisector planes of a local 3D Voronoi cell.
 // A rounded maximum bevels each cleavage edge. An oblique erosion band
 // breaks up the silhouette. Use one polar UV chart, closing below grade.
-void stone(Model &m, bool mossy, V base, V scale, float phase, unsigned sides, unsigned rings) {
+void stone(Model &m, Surface surface, V base, V scale, float phase, float rounding,
+           float tilt, unsigned sides, unsigned rings) {
     std::array<V,17> planes;
     for (unsigned i = 0; i < planes.size(); ++i) {
         float y = 1 - (2*i+1.f)/planes.size();
         V normal = y*up + std::sqrt(1-y*y)*radial(i*phyllotaxis + phase);
         planes[i] = normal * (1.13f + .22f*std::sin(7.2f*i+phase));
     }
-    auto surface = mossy ? Surface::granite : Surface::coastal;
     auto position = [&](glm::vec2 uv) {
         float theta = glm::length(uv);
         V dir = std::cos(theta)*up;
@@ -361,20 +461,23 @@ void stone(Model &m, bool mossy, V base, V scale, float phase, unsigned sides, u
         float inv = 0;
         for (auto plane : planes) {
             float h = glm::dot(dir,plane);
-            float edge = std::max(0.f,.17f-std::abs(inv-h));
-            inv = std::max(inv,h) + edge*edge/.68f;
+            float edge = std::max(0.f,rounding-std::abs(inv-h));
+            inv = std::max(inv,h) + edge*edge/(4*rounding);
         }
-        float stratum = dir.y + .31f*dir.x - .19f*dir.z;
-        float erosion = .094f*std::exp(-88*stratum*stratum) + .027f*std::sin(12*dir.x+17*dir.z+phase);
-        return base + scale*dir*(1/inv-erosion);
+        const float stratum = dir.y + .31f*dir.x - .19f*dir.z;
+        const float sediment = .065f*std::exp(-76*stratum*stratum) +
+                               .016f*std::sin(12*dir.x+17*dir.z+phase);
+        V p = scale*dir*(1/inv-(1.f-rounding)*sediment);
+        p.x += tilt*p.y;
+        return base+p;
     };
     auto push = [&](glm::vec2 uv) {
         constexpr glm::vec2 du{.065f,0}, dv{0,.065f};
         V p = position(uv);
         V tangent = glm::normalize(position(uv+du)-position(uv-du));
         V n = glm::normalize(glm::cross(tangent,position(uv+dv)-position(uv-dv)));
-        V tone = mossy ? moss(p,n.y) : V(1,.97f,.91f);
-        tone *= .46f+.54f*glm::smoothstep(-.11f,.22f,p.y);
+        V tone = surface == Surface::coastal ? V(1,.97f,.91f) : V(1.f);
+        tone *= .66f+.34f*glm::smoothstep(-.11f,.22f,p.y);
         m.mesh.vertices.push_back({p,n,tone,{0,.5f},.36f*uv + glm::vec2(.5f),{tangent,1}});
     };
     auto top = m.next();
@@ -393,16 +496,57 @@ void stone(Model &m, bool mossy, V base, V scale, float phase, unsigned sides, u
         }
     }
     auto bottom = m.next();
-    m.mesh.vertices.push_back({base-scale.y*up,-up,V(.46f),{0,.5f},{.5f,.5f},{1,0,0,1}});
+    m.mesh.vertices.push_back({base-scale.y*V(tilt,1,0),-up,V(.46f),{0,.5f},{.5f,.5f},{1,0,0,1}});
     auto &out = m.indices[unsigned(surface)];
     for (unsigned i=0; i<sides; ++i)
         out.insert(out.end(), {bottom,bottom-sides+(i+1)%sides,bottom-sides+i});
 }
 
-void outcrop(Model &m, bool mossy, bool fine) {
-    V scale = mossy ? V(.645f,.453f,.57f) : V(.59f,.55f,.421f);
-    stone(m,mossy,.183f*up,scale,mossy?.91f:4.8f,fine?19:9,fine?12:4);
-    stone(m,mossy,{.446f,.04f,.29f},V(.273f,.19f,.216f),2.37f,fine?10:6,fine?5:3);
+struct Strata {
+    V axes;
+    float phase, rounding, shear;
+    unsigned flakes;
+};
+
+// Granite, jointed crag, mossy block, water-worn cobble, mossy shelf, reef fins.
+constexpr Strata strata[] = {
+    {{.68f,.55f,.57f}, .91f,.19f,-.14f,1},
+    {{.48f,.76f,.54f}, 1.6f,.08f, .36f,2},
+    {{.57f,.44f,.67f}, 3.1f,.32f, .12f,0},
+    {{.76f,.42f,.62f}, 1.3f,.58f, .04f,0},
+    {{.72f,.41f,.46f}, 4.9f,.14f,-.31f,2},
+    {{.34f,.54f,.65f}, 2.4f,.11f, .43f,2},
+};
+
+void outcrop(Model &m, bool large, bool fine, unsigned variant) {
+    const auto [axes, phase, rounding, shear, flakes] = strata[variant];
+    const bool coast = variant == 3 || variant == 5 || (variant == 0 && !large);
+    const auto surface = coast ? Surface::coastal : Surface::granite;
+    const float seed = phase + (large ? 0.f : 2.18f);
+    const unsigned sides = 22-3*flakes;
+    const V scale = large ? axes : axes*V(.85f,.89f,1.17f);
+    stone(m,surface,V(0),scale,seed,rounding,shear,fine?sides:9,fine?12:5);
+    for (unsigned i=0; i<flakes; ++i) {
+        const V axis = radial(variant == 5 ? i*tau*.5f : .55f+i*2.68f);
+        const V center = .47f*axis - .16f*up;
+        const V fragment = variant == 5 ? V(.24f,.42f,.55f) : V(.29f,.25f,.33f);
+        stone(m,surface,center,fragment,seed+i+1,rounding,shear,fine?9:7,fine?5:4);
+    }
+    // Keep the actual outcrop inside the radius used for cross-cell arbitration.
+    // UV tangent vectors follow the same fit; normals use the inverse transpose.
+    float radius = 0, low = 0, high = 0;
+    for (const auto &v : m.mesh.vertices) {
+        radius = std::max(radius,std::hypot(v.position.x,v.position.z));
+        low = std::min(low,v.position.y);
+        high = std::max(high,v.position.y);
+    }
+    const float width = (variant == 1 ? .58f : variant == 2 ? .69f : .79f)/radius;
+    const V fit(width,.90f/(high-low),width);
+    for (auto &v : m.mesh.vertices) {
+        v.position = (v.position-low*up)*fit-.01f*up;
+        v.normal = glm::normalize(v.normal/fit);
+        v.tangent = glm::vec4(glm::normalize(V(v.tangent)*fit),v.tangent.w);
+    }
 }
 } // namespace
 
@@ -450,29 +594,43 @@ std::shared_ptr<const Mesh> streetTreeMesh() {
     return mesh;
 }
 
-std::shared_ptr<const Mesh> sedgeMesh() {
+std::shared_ptr<const Mesh> sedgeMesh(unsigned variant, bool fine) {
+    assert(variant < std::size(shrubs));
     auto mesh = std::make_shared<Mesh>();
     Model m{*mesh};
-    for (unsigned i=0; i<3; ++i) {
-        const V r = radial(i*2.094395f);
-        spray(m, Surface::grass, 2, -.032f*up+.043f*r, .126f*r+(.32f+.052f*i)*up,
-              .48f, .055f, .17f*i, .72f, glm::normalize(r+up), V(.88f,.83f,.68f));
+    const auto &habit = shrubs[variant];
+    const unsigned count = fine ? 2+habit.limbs/4 : 2;
+    for (unsigned i=0; i<count; ++i) {
+        const V r = radial(i*tau/count + habit.azimuth);
+        const V swing = .126f*habit.width*r + V(.57f*habit.lean,0,0);
+        const V tip = swing + (.32f+.052f*(i%3))*habit.height*up;
+        const V tint = variant==5 ? V(1.18f,.82f,.51f) : V(.88f,.89f,.72f);
+        spray(m,Surface::grass,fine?2:1,-.032f*up+.043f*r,tip,.48f*habit.width,
+              .055f,.12f*i,.72f,glm::normalize(r+up),tint);
     }
     m.publish();
     return mesh;
 }
 
-std::shared_ptr<const Mesh> natureMesh(Element kind, bool fine) {
+std::shared_ptr<const Mesh> natureMesh(Element kind, bool fine, unsigned variant) {
+    assert(variant < 6);
     auto mesh = std::make_shared<Mesh>();
     Model m{*mesh};
     switch (kind) {
-    case Element::canopy: spruce(m,fine); break;
-    case Element::secondary: deciduous(m,fine,false); break;
-    case Element::shrub: deciduous(m,fine,true); break;
-    case Element::fern: understory(m,fine); break;
-    case Element::log: log(m,fine); break;
+    case Element::canopy:
+    case Element::secondary:
+        if (variant == 5)
+            snag(m,fine,kind==Element::canopy);
+        else if (kind == Element::canopy)
+            spruce(m,fine,variant);
+        else
+            deciduous(m,fine,false,variant);
+        break;
+    case Element::shrub: deciduous(m,fine,true,variant); break;
+    case Element::fern: understory(m,fine,variant); break;
+    case Element::log: log(m,fine,variant); break;
     case Element::boulder:
-    case Element::rock: outcrop(m,kind==Element::boulder,fine); break;
+    case Element::rock: outcrop(m,kind==Element::boulder,fine,variant); break;
     }
     m.publish();
     return mesh;
