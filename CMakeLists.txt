@@ -265,7 +265,7 @@ target_link_libraries(omg_character_bench PRIVATE omg_character_presentation)
 target_sources(omg_runtime PRIVATE game/runtime/planet_surface.cpp game/runtime/planet_cargo.cpp)
 target_link_libraries(omg_runtime PRIVATE omg_planet_physics omg_character_presentation)
 if(BUILD_TESTING)
-  add_executable(omg_presentation_tests tests/character_skinning.cpp tests/character_camera.cpp tests/character_sweep.cpp
+  add_executable(omg_presentation_tests tests/character_clip.cpp tests/character_graph.cpp tests/character_skinning.cpp tests/character_camera.cpp tests/character_sweep.cpp
       tests/character_animation.cpp tests/character_presentation.cpp game/xiangzhou/presentation.cpp
       game/settlement/xiangzhou_site.cpp game/settlement/walkable_plan.cpp)
   target_compile_definitions(omg_presentation_tests PRIVATE OMG_TEST_CHARACTER_GLB="${PROJECT_SOURCE_DIR}/assets/character/human.glb")

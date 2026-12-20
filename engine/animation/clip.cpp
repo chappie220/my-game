@@ -44,10 +44,10 @@ glm::vec4 evaluate(const Channel& c, float seconds) {
 }
 } // namespace
 
-void sample(const Clip& clip, float seconds, std::span<Transform> pose) {
-    assert(std::isfinite(seconds));
+void detail::sampleBound(const Clip& clip, float seconds, std::span<Transform> pose) {
+    if(!std::isfinite(seconds)) throw std::invalid_argument("non-finite clip time");
     for (const auto& channel : clip.channels) {
-        assert(channel.node < pose.size());
+        assert(channel.node<pose.size());
         auto& local = pose[channel.node];
         const auto value = evaluate(channel, seconds);
         switch (channel.path) {
@@ -56,5 +56,10 @@ void sample(const Clip& clip, float seconds, std::span<Transform> pose) {
             case Path::scale: local.scale = glm::vec3(value); break;
         }
     }
+}
+void sample(const Clip& clip,float seconds,std::span<Transform> pose) {
+    if(std::ranges::any_of(clip.channels,[&](const Channel& c){return c.node>=pose.size();}))
+        throw std::invalid_argument("clip pose buffer too small");
+    detail::sampleBound(clip,seconds,pose);
 }
 } // namespace omg::animation

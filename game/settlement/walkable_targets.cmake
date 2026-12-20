@@ -42,9 +42,10 @@ endif()
 
 find_package(PNG 1.6 REQUIRED)
 target_compile_definitions(omg_runtime PRIVATE OMG_WEATHER_DIR="${PROJECT_SOURCE_DIR}/assets/audio/weather")
-add_library(omg_gltf_character engine/resources/gltf_character.cpp)
+add_library(omg_gltf_character engine/resources/gltf_character.cpp engine/animation/clip.cpp)
 target_link_libraries(omg_gltf_character PUBLIC omg_options glm::glm PRIVATE PNG::PNG json-c::json-c)
-add_library(omg_character game/character/creator.cpp game/character/model.cpp)
+add_library(omg_character game/character/creator.cpp game/character/model.cpp
+    engine/animation/humanoid.cpp engine/animation/graph.cpp)
 target_compile_definitions(omg_character PRIVATE OMG_CHARACTER_DIR="${PROJECT_SOURCE_DIR}/assets/character")
 target_link_libraries(omg_character PUBLIC omg_gltf_character)
 target_link_libraries(omg_runtime PRIVATE omg_character)

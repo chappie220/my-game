@@ -47,4 +47,8 @@ Library loadLibrary(const std::filesystem::path& path);
 // Sample into a local pose initialized from the library's rest transforms.
 // Each channel holds its endpoint value outside its own time interval.
 void sample(const Clip&, float seconds, std::span<Transform> pose);
+namespace detail {
+// MotionBank establishes the remapped target range at bind time.
+void sampleBound(const Clip&, float seconds, std::span<Transform> pose);
+}
 } // namespace omg::animation
