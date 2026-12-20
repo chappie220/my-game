@@ -1,5 +1,6 @@
 #pragma once
 #include <array>
+#include <optional>
 #include <glm/glm.hpp>
 
 namespace omg::physics::vehicle {
@@ -11,6 +12,7 @@ struct WheelSpec {
     float spring = 36000, compression = 3200, rebound = 4200, antiRoll = 12000;
     float inertia = 1.55f, maxSteer = .56f, brakeTorque = 2350;
     bool steering{}, driven = true, parking{};
+    float steerRatio = 1; // relative to the lead axle
 };
 enum class Drive { electric, combustion };
 struct TorqueKey {
@@ -40,6 +42,25 @@ struct SocketSpec {
     Socket name;
     glm::vec3 position;
 };
+// Effective displacement cells with a spherical vertical volume profile.
+// All points (including intake and pump) are relative to the box centre.
+struct FloatCell {
+    glm::vec3 center;
+    float radius, volume;
+};
+struct BuoyancySpec {
+    std::array<FloatCell,12> cells{};
+    unsigned count{};
+    glm::vec3 intakePoint{};
+    float floodDepth=.04f, floodSeconds=.18f;
+    glm::vec3 dragArea{1.6f,4.f,5.f}; // effective full-immersion CdA (m^2)
+    float wheelDrag=1.05f, heaveDamping=4.f;
+    glm::vec3 angularDamping{3,3,1}; // per second at full immersion
+};
+struct MarinePropulsionSpec {
+    glm::vec3 point;
+    float radius, thrust, reverseFraction, steerAngle, rudderArea;
+};
 struct VehicleSpec {
     float mass = 1650;
     glm::vec3 half{2.12f, .89f, .51f}, com{0, 0, -.23f};
@@ -52,9 +73,15 @@ struct VehicleSpec {
     std::array<DoorSpec, 8> doors{};
     unsigned seatCount{}, doorCount{};
     std::array<SocketSpec, 3> sockets{};
+    BuoyancySpec buoyancy;
+    std::optional<MarinePropulsionSpec> marine;
 };
 void validate(const VehicleSpec &);
 VehicleSpec electricSedan();
 VehicleSpec trailSuv();
 VehicleSpec utilityTruck();
+VehicleSpec cityBus();
+VehicleSpec heavyTruck8x4();
+VehicleSpec utilityBoat();
+VehicleSpec amphibiousSuv();
 } // namespace omg::physics::vehicle

@@ -1,5 +1,6 @@
 #pragma once
 #include "engine/physics/static_stream.hpp"
+#include "engine/physics/character_locomotion.hpp"
 #include "engine/physics/vehicle_spec.hpp"
 #include <variant>
 
@@ -21,7 +22,10 @@ struct WheelState {
     WheelContactState contact{};
     float compression{}, steer{}, omega{}, roll{}, slip{}, slipAngle{}, load{}, friction{};
     bool absActive{}, tcsActive{};
+    float waterDepth{};
 };
+enum class EngineFault { none, flooded, isolated };
+enum class RestartResult { none, restarted, submerged };
 struct VehicleSnapshot {
     Pose pose{};
     glm::vec3 velocity{}, spin{};
@@ -30,6 +34,9 @@ struct VehicleSnapshot {
     bool brakeLights{}, reverseLights{};
     unsigned count{};
     std::array<WheelState, maxWheels> wheels{};
+    EngineFault fault{};
+    RestartResult restart{};
+    float submergence{}, waterDepth{}, intakeDepth{}, exposure{}, thrust{};
 };
 VehicleSnapshot interpolate(const VehicleSnapshot &, const VehicleSnapshot &, double alpha);
 struct Wrench {
@@ -55,7 +62,8 @@ struct ApplyImpulse {
     glm::vec3 impulse;
     glm::dvec3 point;
 };
-using Action = std::variant<Spawn, Destroy, VehicleInput, TuneWheel, DrivetrainSpec, ApplyImpulse>;
+struct RestartEngine {};
+using Action = std::variant<Spawn, Destroy, VehicleInput, TuneWheel, DrivetrainSpec, ApplyImpulse, RestartEngine>;
 enum class CommandStatus { queued, applied, staleHandle, capacity };
 struct Command {
     VehicleHandle target;
@@ -87,7 +95,10 @@ class VehicleSystem {
     rigid::BodyHandle chassis(VehicleHandle) const;
     [[nodiscard]] StepStatus step(const rigid::Gravity &, const rigid::StaticView &, RoadWeather = {});
 
+    [[nodiscard]] StepStatus step(const rigid::Gravity &, const rigid::StaticView &, RoadWeather,
+                                  const WaterQuery &);
   private:
+    StepStatus advance(const rigid::Gravity &, const rigid::StaticView &, RoadWeather, const WaterQuery *);
     struct Impl;
     std::unique_ptr<Impl> impl_;
 };
