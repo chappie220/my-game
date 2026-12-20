@@ -1,4 +1,4 @@
-#include "game/runtime/planet_physics.hpp"
+#include "game/runtime/planet_surface.hpp"
 #include "game/runtime/planet_water.hpp"
 #include "engine/persistence/world_save.hpp"
 #include "engine/planet/coordinates.hpp"
@@ -49,6 +49,55 @@ struct Zone {
         throw std::logic_error("no active floor");
     }
 };
+
+TEST(PlanetCharacter, InputBetweenTicksAndContinuousFlightHandoff) {
+    Zone zone(meadow, 0);
+    omg::RuntimeConfig config;
+    config.characterAsset = OMG_TEST_CHARACTER_GLB;
+    PlanetSurface play(zone.def, zone.stream, zone.floor(), zone.front, config, {}, true, 0, true);
+    omg::InputState keys;
+    keys.setFocus(true);
+    omg::FrameClock clock;
+    const auto render = [&] {
+        play.update(zone.stream, keys, clock.advance(1./240));
+        keys.beginFrame();
+    };
+    const auto press = [&](omg::Key key, bool down = true) { keys.apply(omg::ButtonEvent{key, down}); };
+    render();
+    EXPECT_EQ(play.camera().arm, 0);
+    const auto original = play.pose();
+    keys.apply(omg::MotionEvent{0, 0, 100, 0, false});
+    press(omg::Key::leftCtrl);
+    render();
+    EXPECT_EQ(play.pose().forward, original.forward);
+    EXPECT_NEAR(glm::dot(play.camera().forward, zone.front), std::cos(.3), 1.e-6);
+    render();
+    render();
+    EXPECT_NEAR(glm::dot(play.camera().forward, zone.front), std::cos(.3), 1.e-6);
+    EXPECT_EQ(play.pose().stance, p::Stance::crouching);
+    press(omg::Key::leftCtrl, false);
+    press(omg::Key::v);
+    render();
+    EXPECT_FALSE(play.thirdPerson());
+    press(omg::Key::v, false);
+    render();
+    press(omg::Key::v);
+    render();
+    EXPECT_TRUE(play.thirdPerson());
+    keys.apply(omg::WheelEvent{0, -.01f});
+    for (int i=0; i<140; ++i) render();
+    EXPECT_EQ(play.pose().stance, p::Stance::standing);
+    ASSERT_GT(play.camera().arm, 4.);
+    ASSERT_FALSE(play.takeoff());
+    press(omg::Key::o);
+    for (int i=0; i<130 && !play.takeoff(); ++i) {
+        const auto last = play.camera().arm;
+        render();
+        EXPECT_LT(play.camera().arm, last);
+    }
+    ASSERT_EQ(play.takeoff(), 65.);
+    EXPECT_LT(play.camera().arm, .025);
+}
 
 TEST(PlanetCharacter, DeferredPushOnStitchedGroundAndFrozenInput) {
     Zone zone(meadow, 0);

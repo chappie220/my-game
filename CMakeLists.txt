@@ -251,8 +251,11 @@ add_library(omg_planet_physics game/runtime/planet_physics.cpp game/runtime/plan
 target_link_libraries(omg_planet_physics PUBLIC omg_physics omg_planet)
 if(BUILD_TESTING)
   add_executable(omg_planet_character_tests tests/planet_character.cpp tests/planet_cover.cpp tests/planet_climb.cpp
-      tests/planet_water.cpp)
-  target_link_libraries(omg_planet_character_tests PRIVATE omg_planet_physics omg_world_save GTest::gtest_main)
+      tests/planet_water.cpp game/runtime/planet_surface.cpp game/runtime/planet_cargo.cpp
+      game/xiangzhou/presentation.cpp game/settlement/xiangzhou_site.cpp game/settlement/walkable_plan.cpp)
+  target_compile_definitions(omg_planet_character_tests PRIVATE OMG_TEST_CHARACTER_GLB="${PROJECT_SOURCE_DIR}/assets/character/human.glb")
+  target_link_libraries(omg_planet_character_tests PRIVATE omg_planet_physics omg_character_presentation
+      omg_home omg_world_save GTest::gtest_main)
   gtest_discover_tests(omg_planet_character_tests DISCOVERY_MODE PRE_TEST)
 endif()
 add_library(omg_character_presentation game/character/camera.cpp game/character/animation.cpp)
